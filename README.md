@@ -1,10 +1,12 @@
 <p align="center">
   <img
-    src="docs/assets/workshop-brand.png"
-    alt="Workshop — a robot repairing itself with a screwdriver, representing agents that learn by doing"
-    width="100%"
+    src="docs/assets/workshop-icon.png"
+    alt="Workshop icon — a robot repairing itself with a screwdriver"
+    width="220"
   />
 </p>
+
+<h1 align="center">Workshop</h1>
 
 <p align="center">
   <strong>Describe a world. Let the agent build it. Watch it work.</strong>

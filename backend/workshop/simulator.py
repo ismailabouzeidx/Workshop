@@ -16,13 +16,14 @@ from typing import Any
 from .models import (
   CheckpointInfo,
   EnvironmentInfo,
+  MjlabTaskInfo,
+  MjlabWorkspaceState,
   RolloutResult,
   RolloutStats,
+  TrainingDraft,
+  TrainingReadiness,
   WorkshopState,
 )
-from .scene import SceneRuntime
-
-
 G1_ENVIRONMENTS = (
   "Mjlab-Tracking-Flat-Unitree-G1",
   "Mjlab-Tracking-Flat-Unitree-G1-No-State-Estimation",
@@ -68,6 +69,55 @@ def _environment_label(environment_id: str) -> str:
   return label.replace("-", " · ")
 
 
+def _task_terrain(environment_id: str) -> str:
+  return (
+    environment_id.removeprefix("Mjlab-")
+    .replace("-Unitree-G1-No-State-Estimation", "")
+    .replace("-Unitree-G1", "")
+    .split("-", 1)[-1]
+    .replace("Bev", " BEV")
+    .replace("-", " ")
+  )
+
+
+def _demo_task(environment_id: str) -> MjlabTaskInfo:
+  category = "Tracking" if "Tracking" in environment_id else "Velocity"
+  terrain = _task_terrain(environment_id)
+  tracking = category == "Tracking"
+  rough = any(value in environment_id for value in ("Stairs", "Rough"))
+  managers = {
+    "observations": ["actor", "critic"],
+    "actions": ["joint_position"],
+    "rewards": (
+      ["motion_body_pos", "motion_body_ori", "action_rate_l2", "joint_limit"]
+      if tracking
+      else ["track_linear_velocity", "track_angular_velocity", "upright", "action_rate_l2"]
+    ),
+    "terminations": ["time_out", "fell_over"] + (["terrain_bounds"] if rough else []),
+    "events": ["reset_scene", "reset_robot", "randomize_actuators"],
+    "commands": ["motion" if tracking else "twist"],
+    "curriculum": [] if tracking else ["terrain_levels"],
+    "metrics": [] if tracking else ["velocity_tracking"],
+  }
+  return MjlabTaskInfo(
+    id=environment_id,
+    label=f"{category} · {terrain}",
+    category=category,
+    terrain=terrain,
+    family=_environment_family(environment_id),
+    backend="demo",
+    episode_length_s=10.0 if tracking else 20.0,
+    physics_dt_s=0.005,
+    decimation=4,
+    policy_hz=50.0,
+    managers=managers,
+    experiment_name="g1_tracking" if tracking else "g1_velocity",
+    default_max_iterations=30_000,
+    default_num_steps_per_env=24,
+    save_interval=500 if tracking else 50,
+  )
+
+
 class WorkshopRuntime:
   """Stateful, evaluation-only boundary around an mjlab subprocess.
 
@@ -105,20 +155,15 @@ class WorkshopRuntime:
     self.rollouts_dir.mkdir(parents=True, exist_ok=True)
     self._lock = threading.RLock()
     self._environment_cache: list[EnvironmentInfo] | None = None
+    self._task_cache: list[MjlabTaskInfo] | None = None
     self._checkpoint_index: dict[str, _CheckpointRecord] = {}
+    self._selected_task: MjlabTaskInfo | None = None
     self._selected_environment: EnvironmentInfo | None = None
     self._selected_checkpoint: _CheckpointRecord | None = None
+    self._training_draft = TrainingDraft()
+    self._training_readiness: TrainingReadiness | None = None
     self._simulation_status = "idle"
     self._latest_rollout: RolloutResult | None = self._load_latest_rollout()
-    scene_backend = os.getenv("WORKSHOP_SCENE_BACKEND", "memory" if self.backend == "demo" else "mujoco")
-    if scene_backend not in {"memory", "mujoco"}:
-      raise ToolError("WORKSHOP_SCENE_BACKEND must be 'memory' or 'mujoco'.")
-    self.scene = SceneRuntime(
-      mjlab_root=self.mjlab_root,
-      mjlab_python=self.mjlab_python,
-      backend=scene_backend,
-    )
-
   @property
   def mjlab_available(self) -> bool:
     return self.mjlab_root.is_dir() and self.mjlab_python.is_file()
@@ -141,17 +186,21 @@ class WorkshopRuntime:
         checkpoint_name=self._selected_checkpoint.info.name if self._selected_checkpoint else None,
         simulation_status=self._simulation_status,
         latest_rollout=self._latest_rollout,
-        scene=self.scene.state,
+        workspace=MjlabWorkspaceState(
+          task=self._selected_task,
+          training=self._training_draft,
+          readiness=self._training_readiness,
+        ),
       )
 
   def close(self) -> None:
-    self.scene.close()
+    pass
 
   def list_environments(self) -> list[EnvironmentInfo]:
     with self._lock:
       if self._environment_cache is not None:
         return self._environment_cache
-      ids = self._discover_mjlab_environments() if self.backend == "mjlab" else list(G1_ENVIRONMENTS)
+      ids = [task.id for task in self.list_mjlab_tasks()]
       self._environment_cache = [
         EnvironmentInfo(
           id=environment_id,
@@ -164,19 +213,128 @@ class WorkshopRuntime:
       ]
       return self._environment_cache
 
-  def load_environment(self, environment_id: str) -> EnvironmentInfo:
+  def list_mjlab_tasks(self) -> list[MjlabTaskInfo]:
     with self._lock:
-      environment = next((item for item in self.list_environments() if item.id == environment_id), None)
-      if environment is None:
-        matches = [item for item in self.list_environments() if environment_id.lower() in item.id.lower()]
+      if self._task_cache is not None:
+        return self._task_cache
+      self._task_cache = (
+        self._discover_mjlab_tasks()
+        if self.backend == "mjlab"
+        else [_demo_task(environment_id) for environment_id in G1_ENVIRONMENTS]
+      )
+      return self._task_cache
+
+  def select_mjlab_task(self, task_id: str) -> MjlabTaskInfo:
+    with self._lock:
+      task = next((item for item in self.list_mjlab_tasks() if item.id == task_id), None)
+      if task is None:
+        matches = [item for item in self.list_mjlab_tasks() if task_id.lower() in item.id.lower()]
         if len(matches) == 1:
-          environment = matches[0]
-      if environment is None:
-        raise ToolError(f"Unknown or unsupported G1 environment: {environment_id}")
-      self._selected_environment = environment
+          task = matches[0]
+      if task is None:
+        raise ToolError(f"Unknown or unsupported mjlab G1 task: {task_id}")
+      self._selected_task = task
+      self._selected_environment = EnvironmentInfo(
+        id=task.id,
+        label=task.label,
+        robot=task.robot,
+        family=task.family,
+        backend=task.backend,
+      )
       self._selected_checkpoint = None
       self._simulation_status = "ready"
-      return environment
+      self._training_draft = TrainingDraft(max_iterations=task.default_max_iterations)
+      self._training_readiness = None
+      return task
+
+  def inspect_mjlab_workspace(self) -> MjlabWorkspaceState:
+    with self._lock:
+      return MjlabWorkspaceState(
+        task=self._selected_task,
+        training=self._training_draft,
+        readiness=self._training_readiness,
+      )
+
+  def configure_training_draft(
+    self,
+    num_envs: int,
+    max_iterations: int,
+    learning_rate: float,
+    seed: int,
+    video: bool,
+    run_name: str,
+  ) -> TrainingDraft:
+    with self._lock:
+      if self._selected_task is None:
+        raise ToolError("Select an mjlab task before configuring training.")
+      if not 1 <= num_envs <= 16_384:
+        raise ToolError("num_envs must be between 1 and 16384.")
+      if not 1 <= max_iterations <= 1_000_000:
+        raise ToolError("max_iterations must be between 1 and 1000000.")
+      if not 1.0e-6 <= learning_rate <= 1.0:
+        raise ToolError("learning_rate must be between 0.000001 and 1.0.")
+      if not 0 <= seed <= 2_147_483_647:
+        raise ToolError("seed must be between 0 and 2147483647.")
+      clean_name = re.sub(r"[^a-zA-Z0-9._-]+", "-", run_name.strip()).strip("-._")
+      if not clean_name or len(clean_name) > 64:
+        raise ToolError("run_name must contain 1-64 letters, numbers, dots, dashes, or underscores.")
+      self._training_draft = TrainingDraft(
+        num_envs=num_envs,
+        max_iterations=max_iterations,
+        learning_rate=learning_rate,
+        seed=seed,
+        video=video,
+        run_name=clean_name,
+      )
+      self._training_readiness = None
+      return self._training_draft
+
+  def validate_training_draft(self) -> TrainingReadiness:
+    with self._lock:
+      if self._selected_task is None:
+        raise ToolError("Select an mjlab task before validating training.")
+      task = self._selected_task
+      draft = self._training_draft
+      checks = [
+        f"Registered task: {task.id}",
+        f"Manager graph: {sum(len(terms) for terms in task.managers.values())} configured terms",
+        f"Parallel worlds: {draft.num_envs}",
+        f"RSL-RL iterations: {draft.max_iterations}",
+      ]
+      warnings: list[str] = []
+      if task.category == "Tracking":
+        warnings.append("Motion tracking requires a registry name or local motion file at launch.")
+      if self.backend != "mjlab":
+        warnings.append("The demo backend can validate the plan but cannot launch real mjlab training.")
+      video_flag = " --video True" if draft.video else ""
+      command = (
+        f"uv run train {task.id} "
+        f"--env.scene.num-envs {draft.num_envs} "
+        f"--agent.max-iterations {draft.max_iterations} "
+        f"--agent.algorithm.learning-rate {draft.learning_rate:g} "
+        f"--agent.seed {draft.seed} "
+        f"--agent.run-name {draft.run_name}{video_flag}"
+      )
+      ready = self.backend == "mjlab" and task.training_supported
+      self._training_draft = draft.model_copy(update={"status": "validated"})
+      self._training_readiness = TrainingReadiness(
+        ready=ready,
+        task_id=task.id,
+        command=command,
+        checks=checks,
+        warnings=warnings,
+      )
+      return self._training_readiness
+
+  def load_environment(self, environment_id: str) -> EnvironmentInfo:
+    task = self.select_mjlab_task(environment_id)
+    return EnvironmentInfo(
+      id=task.id,
+      label=task.label,
+      robot=task.robot,
+      family=task.family,
+      backend=task.backend,
+    )
 
   def reset_environment(self, seed: int = 42) -> dict[str, Any]:
     with self._lock:
@@ -346,6 +504,32 @@ class WorkshopRuntime:
     if not path.is_file():
       raise ToolError(f"Video file for rollout {result.id} is missing.")
     return path
+
+  def _discover_mjlab_tasks(self) -> list[MjlabTaskInfo]:
+    output_path = self.data_dir / f"tasks-{uuid.uuid4().hex}.json"
+    command = [
+      str(self.mjlab_python),
+      str(Path(__file__).with_name("mjlab_worker.py")),
+      "describe-tasks",
+      "--output",
+      str(output_path),
+    ]
+    try:
+      process = subprocess.run(
+        command,
+        cwd=self.mjlab_root,
+        capture_output=True,
+        text=True,
+        timeout=90,
+        check=False,
+      )
+      if process.returncode != 0 or not output_path.is_file():
+        detail = (process.stderr or process.stdout).strip().splitlines()[-1:] or ["unknown error"]
+        raise ToolError(f"mjlab task discovery failed: {detail[0]}")
+      payload = json.loads(output_path.read_text())
+      return [MjlabTaskInfo.model_validate(item) for item in payload["tasks"]]
+    finally:
+      output_path.unlink(missing_ok=True)
 
   def _discover_mjlab_environments(self) -> list[str]:
     output_path = self.data_dir / f"envs-{uuid.uuid4().hex}.json"

@@ -14,6 +14,50 @@ class EnvironmentInfo(BaseModel):
   backend: str
 
 
+class MjlabTaskInfo(BaseModel):
+  id: str
+  label: str
+  category: str
+  terrain: str
+  robot: str = "Unitree G1"
+  family: str
+  backend: str
+  episode_length_s: float
+  physics_dt_s: float
+  decimation: int
+  policy_hz: float
+  managers: dict[str, list[str]] = Field(default_factory=dict)
+  experiment_name: str
+  default_max_iterations: int
+  default_num_steps_per_env: int
+  save_interval: int
+  training_supported: bool = True
+
+
+class TrainingDraft(BaseModel):
+  num_envs: int = 4096
+  max_iterations: int = 30_000
+  learning_rate: float = 1.0e-3
+  seed: int = 42
+  video: bool = True
+  run_name: str = "workshop"
+  status: Literal["draft", "validated"] = "draft"
+
+
+class TrainingReadiness(BaseModel):
+  ready: bool
+  task_id: str
+  command: str
+  checks: list[str] = Field(default_factory=list)
+  warnings: list[str] = Field(default_factory=list)
+
+
+class MjlabWorkspaceState(BaseModel):
+  task: MjlabTaskInfo | None = None
+  training: TrainingDraft = Field(default_factory=TrainingDraft)
+  readiness: TrainingReadiness | None = None
+
+
 class CheckpointInfo(BaseModel):
   id: str
   name: str
@@ -55,33 +99,10 @@ class RolloutResult(BaseModel):
   warnings: list[str] = Field(default_factory=list)
 
 
-class SceneObject(BaseModel):
-  id: str
-  name: str
-  kind: Literal["robot", "primitive", "stairs"]
-  position: list[float]
-  yaw_deg: float = 0.0
-  color: str | None = None
-  shape: str | None = None
-  dimensions: list[float] | None = None
-  dynamic: bool = False
-  details: dict[str, Any] = Field(default_factory=dict)
-
-
-class SceneState(BaseModel):
-  backend: Literal["mujoco", "memory"]
-  available: bool
-  viewer_running: bool = False
-  playing: bool = False
-  simulation_time_s: float = 0.0
-  revision: int = 0
-  objects: list[SceneObject] = Field(default_factory=list)
-  last_error: str | None = None
-
-
 class WorkshopState(BaseModel):
   backend: str
   mjlab_available: bool
+  workspace_mode: Literal["mjlab"] = "mjlab"
   agent_backend: str
   agent_model: str | None = None
   agent_configured: bool = False
@@ -90,7 +111,7 @@ class WorkshopState(BaseModel):
   checkpoint_name: str | None = None
   simulation_status: Literal["idle", "ready", "running"] = "idle"
   latest_rollout: RolloutResult | None = None
-  scene: SceneState | None = None
+  workspace: MjlabWorkspaceState = Field(default_factory=MjlabWorkspaceState)
 
 
 class ToolEvent(BaseModel):

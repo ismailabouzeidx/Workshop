@@ -27,6 +27,64 @@ def list_environments(output: str) -> None:
   _write_json(output, {"environments": list_tasks()})
 
 
+def _task_parts(task_id: str) -> tuple[str, str, str]:
+  parts = task_id.removeprefix("Mjlab-").split("-")
+  category = parts[0] if parts else "Task"
+  robot_start = next((index for index, part in enumerate(parts) if part == "Unitree"), len(parts))
+  terrain = " ".join(parts[1:robot_start]).replace("Bev", " BEV") or "Custom"
+  robot = " ".join(parts[robot_start:]) or "Unknown"
+  return category, terrain, robot
+
+
+def describe_tasks(output: str) -> None:
+  import mjlab.tasks  # noqa: F401 - import populates the task registry
+  from mjlab.tasks.registry import list_tasks, load_env_cfg, load_rl_cfg
+
+  tasks = []
+  manager_names = (
+    "observations",
+    "actions",
+    "rewards",
+    "terminations",
+    "events",
+    "commands",
+    "curriculum",
+    "metrics",
+  )
+  for task_id in list_tasks():
+    if "Unitree-G1" not in task_id:
+      continue
+    env_cfg = load_env_cfg(task_id)
+    rl_cfg = load_rl_cfg(task_id)
+    category, terrain, robot = _task_parts(task_id)
+    timestep = float(env_cfg.sim.mujoco.timestep)
+    policy_dt = timestep * int(env_cfg.decimation)
+    tasks.append(
+      {
+        "id": task_id,
+        "label": f"{category} · {terrain}",
+        "category": category,
+        "terrain": terrain,
+        "robot": robot,
+        "family": f"{terrain.lower()} {category.lower()}",
+        "backend": "mjlab",
+        "episode_length_s": float(env_cfg.episode_length_s),
+        "physics_dt_s": timestep,
+        "decimation": int(env_cfg.decimation),
+        "policy_hz": round(1.0 / policy_dt, 3),
+        "managers": {
+          name: list(getattr(env_cfg, name).keys()) for name in manager_names
+        },
+        "experiment_name": str(rl_cfg.experiment_name),
+        "default_max_iterations": int(rl_cfg.max_iterations),
+        "default_num_steps_per_env": int(rl_cfg.num_steps_per_env),
+        "save_interval": int(rl_cfg.save_interval),
+        "training_supported": True,
+      }
+    )
+  _write_json(output, {"tasks": tasks})
+
+
 def _mean(values: list[float]) -> float:
   return sum(values) / len(values) if values else 0.0
 
@@ -167,6 +225,9 @@ def build_parser() -> argparse.ArgumentParser:
   list_command = commands.add_parser("list-environments")
   list_command.add_argument("--output", required=True)
 
+  describe_command = commands.add_parser("describe-tasks")
+  describe_command.add_argument("--output", required=True)
+
   rollout = commands.add_parser("run-rollout")
   rollout.add_argument("--environment", required=True)
   rollout.add_argument("--checkpoint", required=True)
@@ -186,6 +247,8 @@ def main() -> None:
   args = build_parser().parse_args()
   if args.operation == "list-environments":
     list_environments(args.output)
+  elif args.operation == "describe-tasks":
+    describe_tasks(args.output)
   else:
     run_rollout(args)
 

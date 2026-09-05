@@ -1,24 +1,18 @@
 <p align="center">
-  <img
-    src="docs/assets/workshop-icon.png"
-    alt="Workshop icon — a robot repairing itself with a screwdriver"
-    width="220"
-  />
+  <img src="docs/assets/workshop-icon.png" alt="Workshop icon — a robot repairing itself with a screwdriver" width="220" />
 </p>
 
 <h1 align="center">Workshop</h1>
 
 <p align="center">
-  <strong>Describe a world. Let the agent build it. Watch it work.</strong>
-  <br />
-  An LLM-controlled MuJoCo workshop for embodied agents and the Unitree G1.
+  <strong>Build agents that learn by doing.</strong><br />
+  An LLM-controlled workspace for mjlab tasks, RSL-RL training preparation, and Unitree G1 policy evaluation.
 </p>
 
 <p align="center">
-  <img alt="MVP 0.3" src="https://img.shields.io/badge/MVP-0.3-4F6CFF?style=flat-square" />
-  <img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11+-1A1A1A?style=flat-square&logo=python&logoColor=F7F7F5" />
-  <img alt="Node.js 22.13+" src="https://img.shields.io/badge/Node.js-22.13+-1A1A1A?style=flat-square&logo=nodedotjs&logoColor=F7F7F5" />
-  <img alt="MuJoCo" src="https://img.shields.io/badge/Physics-MuJoCo-1A1A1A?style=flat-square" />
+  <img alt="MVP 0.4" src="https://img.shields.io/badge/MVP-0.4-4F6CFF?style=flat-square" />
+  <img alt="mjlab" src="https://img.shields.io/badge/Runtime-mjlab-1A1A1A?style=flat-square" />
+  <img alt="RSL-RL" src="https://img.shields.io/badge/Learning-RSL--RL-1A1A1A?style=flat-square" />
   <img alt="Unitree G1" src="https://img.shields.io/badge/Robot-Unitree_G1-1A1A1A?style=flat-square" />
 </p>
 
@@ -31,67 +25,88 @@
 
 ---
 
-## A robot that learns by doing
+## What Workshop is
 
-Workshop turns a natural-language goal into visible action inside a MuJoCo world. Ask for a G1, obstacles, or a staircase; the language model inspects the scene, selects tools, observes their results, and decides what to do next.
+Workshop turns a natural-language robotics goal into transparent, bounded action over **mjlab's registered task system**. The model can inspect available G1 tasks, choose the right environment, understand its manager graph, prepare an RSL-RL training draft, validate the configuration, and evaluate compatible policy checkpoints.
 
-The brand captures that idea directly: **a robot repairing itself with a screwdriver**. It is a symbol of hands-on intelligence—an agent that does not only answer, but acts, checks its work, and improves.
+The brand captures that idea directly: **a robot repairing itself with a screwdriver**—an agent that does not only answer, but acts, checks its work, and improves.
 
-> **There is no scripted production planner.** The LLM chooses the tools, their arguments, their order, and when to stop. Workshop supplies the safe tool boundary, execution budgets, and evidence.
+> **There is no scripted production planner.** The LLM chooses the tools, arguments, order, and stopping point. Workshop provides typed tools, runtime validation, execution budgets, and evidence.
+
+## Why mjlab-first
+
+The first Workshop prototype treated a free-form MuJoCo scene as the product's source of truth. That is useful for visual experiments, but it does not define the observations, actions, rewards, terminations, randomization, curriculum, or policy configuration needed for learning.
+
+MVP 0.4 moves the source of truth to mjlab:
+
+| Before | Now |
+|---|---|
+| Individual MuJoCo bodies and props | Registered mjlab tasks |
+| Scene-only state | Complete manager-based RL environments |
+| CPU scene stepping | GPU-parallel MuJoCo Warp worlds |
+| No path from scene to policy | RSL-RL configuration and checkpoints |
+| Visual layout as the environment | Scene + MDP + training configuration |
+
+The browser still provides an interactive 3D task preview, but the registered mjlab configuration—not the preview—is authoritative.
 
 ## What the MVP can do
 
-| | Capability | What it looks like |
-|---|---|---|
-| **Build** | Author a persistent MuJoCo scene | Spawn the real 29-DoF Unitree G1, primitives, obstacles, and parameterized stairs |
-| **Arrange** | Edit the world through stable object IDs | Move, rotate, recolor, or remove scene objects across chat turns |
-| **Simulate** | Control physics safely | Play, pause, step, reset, and apply bounded forces |
-| **See** | Mirror the live world in the browser | Orbit, pan, zoom, select objects, use camera presets, and inspect simulation state |
-| **Reason** | Expose the model's actions | Follow every selected tool, status, duration, and result in the activity panel |
-| **Evaluate** | Run bounded G1 policy rollouts | Load allowlisted environments and checkpoints, collect metrics, and render MP4 evidence |
-
-Try goals such as:
-
-```text
-Spawn a G1 at the origin and surround it with eight large cubes.
-
-Build a staircase two meters in front of the robot, then inspect the scene.
-
-Move the blue cube out of the robot's path and start physics.
-```
+- discover Unitree G1 tasks directly from the installed mjlab registry
+- inspect observations, actions, rewards, terminations, events, commands, curricula, and metrics
+- select one task as the shared workspace, evaluation, and future training context
+- visualize flat, rough, and stair task families in the browser
+- configure parallel-world count, iterations, learning rate, seed, video, and run name
+- validate a training draft and produce the exact supported mjlab CLI command
+- find checkpoints only inside configured allowlisted log roots
+- reject incompatible task/checkpoint combinations
+- run bounded RSL-RL policy rollouts through the isolated mjlab worker
+- collect reward, fall, velocity-tracking, stability, and survival evidence
+- expose every model-selected action in the UI
+- use free local Qwen inference or the OpenAI Responses API
 
 ## The agentic loop
 
 ```mermaid
 flowchart LR
-    U["Your goal"] --> L["LLM agent"]
-    L -->|chooses| T["Typed tools"]
-    T --> M["MuJoCo world"]
-    M -->|state + evidence| L
-    L -->|done| R["Result + action trace"]
+    U["Your robotics goal"] --> L["LLM agent"]
+    L -->|chooses| T["Typed mjlab tools"]
+    T --> R["Task registry"]
+    T --> D["Training draft"]
+    T --> E["Policy evaluation"]
+    R & D & E -->|state + evidence| L
+    L -->|done| O["Result + action trace"]
 
-    G["Runtime guardrails"] -. budgets + validation .-> T
+    G["Runtime guardrails"] -. validation + budgets .-> T
 ```
 
-The split is intentional:
+- **The model owns the plan.** It decides which task and action are useful next from the goal, schemas, and accumulated evidence.
+- **mjlab owns the environment.** A task bundles the physical scene and the complete manager graph used for learning.
+- **The runtime owns the fence.** It validates arguments, restricts filesystem access, enforces budgets, and isolates heavy workers.
+- **The UI owns observability.** The selected task, manager graph, training draft, and action trace remain visible.
 
-- **The model owns the plan.** It decides which action is useful next from the conversation, tool schemas, and accumulated results.
-- **The runtime owns the fence.** It validates typed arguments, limits model turns and tool calls, isolates MuJoCo workers, and restricts checkpoint access.
-- **The UI owns observability.** The world and the complete tool trace remain visible instead of hiding autonomy behind a chat response.
-
-Deterministic model doubles exist only in tests. If the selected model provider is unavailable, the application returns a clear configuration error rather than quietly switching to scripted behavior.
+Deterministic model doubles exist only in tests. If the configured model is unavailable, Workshop returns a configuration error instead of substituting scripted behavior.
 
 ## Interface
 
-Workshop combines a Codex-like assistant with a Unity-inspired simulation workspace:
+The studio combines a Codex-like assistant with a compact robotics workspace:
 
-- a browser-native 3D viewport backed by React Three Fiber
-- persistent scene objects synchronized from the MuJoCo scene service
-- assistant and activity views for natural-language goals and tool evidence
-- direct playback controls for inspection and debugging
-- an optional native MuJoCo viewer for diagnostics
+- **Environment** — choose a registered G1 task, inspect its manager graph, and preview its terrain
+- **Training** — edit and validate an RSL-RL draft without launching a job
+- **Runs** — inspect evidence from bounded policy evaluations
+- **Assistant** — describe the outcome you want and watch the LLM choose tools
+- **Activity** — audit direct UI actions and model-selected calls
 
-The browser viewport is a live representation of scene state; MuJoCo remains the physics source of truth.
+Try prompts such as:
+
+```text
+Choose the best mjlab task for teaching G1 to climb stairs.
+
+Inspect the rewards and curriculum for the selected task.
+
+Configure a 4,096-world training draft with a 3e-4 learning rate and validate it.
+
+Find a compatible checkpoint and evaluate it for ten seconds.
+```
 
 ## Quick start
 
@@ -100,8 +115,8 @@ The browser viewport is a live representation of scene state; MuJoCo remains the
 - Python 3.11+
 - Node.js 22.13+
 - a WebGL-capable browser
-- an mjlab source install and environment for real G1 rollouts
-- an NVIDIA GPU for the current Linux mjlab rollout setup
+- an mjlab source installation
+- an NVIDIA GPU for training and the current Linux rollout setup
 
 ### Install
 
@@ -120,35 +135,28 @@ npm install
 WORKSHOP_API_PYTHON=.venv/bin/python ./scripts/dev.sh
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The API runs at `http://127.0.0.1:8010`.
+Open [http://localhost:3000](http://localhost:3000). The control API runs at `http://127.0.0.1:8010`.
 
-For UI development without mjlab, use the explicitly labeled demo adapter:
+For frontend development without mjlab:
 
 ```bash
 WORKSHOP_BACKEND=demo ./scripts/dev.sh
 ```
 
-Demo results identify themselves as fixtures. Workshop never substitutes demo metrics for a failed real rollout.
+The demo backend identifies itself explicitly and never substitutes fixture metrics for a failed physical rollout.
 
 ## Model configuration
 
-### Free local model
-
-Workshop defaults to Qwen3-1.7B running locally through Transformers, so the core loop can be tested without an API key or per-token cost:
+Workshop defaults to a free local model:
 
 ```bash
 export WORKSHOP_AGENT_PROVIDER=local
 export WORKSHOP_LOCAL_MODEL=unsloth/Qwen3-1.7B-bnb-4bit
 export WORKSHOP_LOCAL_DEVICE=auto
 export WORKSHOP_LOCAL_MAX_NEW_TOKENS=384
-export WORKSHOP_AGENT_MAX_MODEL_TURNS=20
-export WORKSHOP_AGENT_MAX_TOOL_CALLS=24
-export WORKSHOP_AGENT_MAX_ROLLOUTS=3
 ```
 
-The model unloads before a rollout to release VRAM and reloads from the local cache for the next decision. The small model is useful for free smoke tests; longer, multi-tool goals are more reliable with the OpenAI provider.
-
-### OpenAI
+Use OpenAI for more reliable multi-tool planning:
 
 ```bash
 export WORKSHOP_AGENT_PROVIDER=openai
@@ -157,113 +165,78 @@ export WORKSHOP_OPENAI_MODEL=gpt-5.6-luna
 export WORKSHOP_OPENAI_REASONING_EFFORT=medium
 ```
 
-Both providers use the same model-directed tool loop. Never commit a real API key; `.env*` files are ignored except for `.env.example`.
+Both providers use the same tool-directed loop. Never commit a real API key; `.env*` files are ignored except for `.env.example`.
 
-## MuJoCo configuration
-
-Workshop auto-detects the local development layout used for this project. Override it for another machine:
+## mjlab configuration
 
 ```bash
 export WORKSHOP_MJLAB_ROOT=/path/to/mjlab
 export WORKSHOP_MJLAB_PYTHON=/path/to/mjlab/.venv/bin/python
-export WORKSHOP_CHECKPOINT_ROOTS=/path/to/allowed/logs
-export WORKSHOP_G1_XML=/path/to/unitree_g1/xmls/g1.xml
+export WORKSHOP_CHECKPOINT_ROOTS=/path/to/mjlab/logs/rsl_rl
+export WORKSHOP_MJLAB_DEVICE=cuda:0
 ```
 
-`WORKSHOP_CHECKPOINT_ROOTS` uses the platform path separator (`:` on Linux and macOS). Checkpoints outside those roots cannot be loaded through the tool API.
+`WORKSHOP_CHECKPOINT_ROOTS` uses the platform path separator (`:` on Linux and macOS). Checkpoints outside these roots cannot be selected through the agent.
 
 ## Architecture
 
 ```mermaid
 flowchart TB
     subgraph Client["Browser · vinext / React / Three.js"]
-        V["Interactive 3D viewport"]
-        C["Assistant + activity trace"]
-        P["Selection + playback controls"]
+        P["Task preview"]
+        M["Manager graph"]
+        C["Training + assistant"]
     end
 
     subgraph API["FastAPI control plane"]
         A["Workshop LLM agent"]
-        TR["Typed, bounded tool registry"]
+        TR["Typed mjlab tool registry"]
+        W["Workspace state"]
     end
 
-    subgraph Workers["Isolated workers"]
-        S["Persistent MuJoCo scene"]
-        E["G1 policy evaluation"]
+    subgraph MJ["Installed mjlab"]
+        RG["Registered tasks"]
+        MW["MuJoCo Warp environments"]
+        RL["RSL-RL policies"]
     end
 
     C -->|goal| A
     A -->|tool calls| TR
-    TR --> S
-    TR --> E
-    S -->|scene state| V
+    TR --> W
+    TR --> RG
+    TR --> MW
+    TR --> RL
+    RG --> P
+    RG --> M
     TR -->|evidence| A
-    A -->|answer + trace| C
 ```
 
-The API process stays lightweight: MuJoCo, CUDA, and MuJoCo Warp are imported only inside the workers that need them.
+The API remains lightweight. Task discovery, MuJoCo Warp, CUDA, and policy loading happen inside an isolated process using mjlab's own Python environment.
 
 <details>
-<summary><strong>Available tools</strong></summary>
-
-### Scene tools
+<summary><strong>Agent tool surface</strong></summary>
 
 ```text
-inspect_scene
-clear_scene
-spawn_robot
-spawn_primitive
-spawn_stairs
-set_scene_object_pose
-remove_scene_object
-open_scene_viewer
-close_scene_viewer
-play_scene
-pause_scene
-step_scene
-reset_scene
-apply_scene_force
-```
+list_mjlab_tasks
+select_mjlab_task
+inspect_mjlab_workspace
+configure_training_draft
+validate_training_draft
 
-### Evaluation tools
-
-```text
-list_environments
-load_environment
-reset_environment
-start_simulation
-stop_simulation
+list_policy_checkpoints
+load_policy_checkpoint
+reset_mjlab_environment
+start_mjlab_simulation
+stop_mjlab_simulation
 inspect_simulation_state
-list_checkpoints
-load_checkpoint
-run_rollout
+run_policy_rollout
 retrieve_rollout_result
 get_episode_statistics
 ```
 
-The live schemas are available at `GET /api/tools`. A tool can also be invoked directly for debugging:
-
-```bash
-curl -X POST http://127.0.0.1:8010/api/tools/spawn_robot \
-  -H 'Content-Type: application/json' \
-  -d '{"arguments":{"name":"g1","x":0,"y":0,"z":0,"yaw_deg":0}}'
-```
+The live schemas are available at `GET /api/tools`. Registered tasks are available at `GET /api/mjlab/tasks`.
 
 </details>
-
-## Project structure
-
-```text
-app/                            Studio UI and API proxy routes
-components/scene-viewport.tsx   Browser-native 3D scene
-backend/workshop/agent.py       Model-directed agent loop
-backend/workshop/tools.py       Typed tool registry and budgets
-backend/workshop/scene.py       Persistent scene service
-backend/workshop/scene_worker.py MuJoCo scene worker
-backend/workshop/mjlab_worker.py G1 evaluation worker
-backend/tests/                  Runtime and safety tests
-scripts/dev.sh                  Combined development launcher
-```
 
 ## Verification
 
@@ -272,34 +245,25 @@ make test
 npm run lint
 ```
 
-Or run the suites separately:
-
-```bash
-PYTHONPATH=backend python3 -m pytest
-npm test
-```
-
-The Python suite uses the explicit demo adapter and deterministic model doubles, validating tool sequences, persistence, and checkpoint allowlisting without CUDA or network calls.
+The backend suite uses an explicit demo adapter and deterministic model doubles to validate task selection, training-draft generation, compatibility checks, tool budgets, and rollout reporting without launching CUDA work.
 
 ## Current boundary
 
-Workshop v0.3 can author and control an interactive scene, choose evaluation actions, observe results, recover within its tool fence, and report what happened. It deliberately cannot yet:
+Workshop v0.4 can select and inspect real mjlab tasks, prepare a training configuration, validate the exact launch command, and evaluate existing policies. It deliberately does not yet:
 
-- launch or modify training
-- change rewards, curricula, PPO settings, environments, or domain randomization
-- write into mjlab or checkpoint roots
-- execute user-supplied shell commands or Python
+- launch, pause, resume, or terminate training jobs
+- edit reward functions or manager code
+- create and register new task packages
+- write into the mjlab source tree or checkpoint roots
+- execute user-provided shell commands or Python
 - run an open-ended self-improvement experiment loop
 
-Those capabilities should arrive as new, reviewable tools—not as hidden automation.
+The next milestone can add a reviewed training-job tool around `mjlab.scripts.train.launch_training`, with durable run state, log streaming, cancellation, GPU arbitration, and explicit user approval.
 
 ## Project context
 
-Workshop is being developed as an agentic systems class project at the American University of Beirut. The current MVP focuses on the central research and product question: **can an LLM turn an embodied goal into transparent, bounded action inside a real simulator?**
+Workshop is being developed as an agentic systems class project at the American University of Beirut. MVP 0.4 focuses on a precise question: **can an LLM turn an embodied learning goal into a transparent, valid mjlab task and training plan?**
 
 ---
 
-<p align="center">
-  <strong>Workshop</strong><br />
-  Build agents that learn by doing.
-</p>
+<p align="center"><strong>Workshop</strong><br />Build agents that learn by doing.</p>

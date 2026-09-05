@@ -29,8 +29,8 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
   title="Workshop API",
-  version="0.3.0",
-  description="Agent tools for persistent MuJoCo scenes and mjlab policy evaluation.",
+  version="0.4.0",
+  description="Agent tools for mjlab task design, training preparation, and policy evaluation.",
   lifespan=lifespan,
 )
 app.add_middleware(
@@ -50,13 +50,13 @@ app.add_middleware(
 def health() -> dict[str, Any]:
   return {
     "status": "ok",
-    "version": "0.3.0",
+    "version": "0.4.0",
+    "workspace_mode": "mjlab",
     "simulator_backend": runtime.backend,
     "mjlab_available": runtime.mjlab_available,
     "agent_backend": agent.backend_name,
     "agent_model": agent.model_name,
     "agent_configured": agent.configured,
-    "scene_available": runtime.scene.available,
   }
 
 
@@ -81,12 +81,17 @@ def list_tools() -> list[dict[str, Any]]:
   ]
 
 
-@app.get("/api/scene")
-def scene() -> dict[str, Any]:
+@app.get("/api/mjlab/tasks")
+def mjlab_tasks() -> list[dict[str, Any]]:
   try:
-    return runtime.scene.inspect_scene().model_dump(mode="json")
-  except Exception as error:
+    return [task.model_dump(mode="json") for task in runtime.list_mjlab_tasks()]
+  except ToolError as error:
     raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@app.get("/api/mjlab/workspace")
+def mjlab_workspace() -> dict[str, Any]:
+  return runtime.inspect_mjlab_workspace().model_dump(mode="json")
 
 
 @app.post("/api/tools/{tool_name}", response_model=ToolResponse)
@@ -114,7 +119,9 @@ async def chat(request: ChatRequest) -> ChatResponse:
       raise HTTPException(status_code=502, detail=f"Agent request failed: {error}") from error
     events = tool_registry.trace()
     next_state = runtime.state(agent.backend_name, agent.model_name, agent.configured)
-    ran_rollout = any(event.tool == "run_rollout" and event.status == "complete" for event in events)
+    ran_rollout = any(
+      event.tool == "run_policy_rollout" and event.status == "complete" for event in events
+    )
     return ChatResponse(
       message=message,
       tools=events,

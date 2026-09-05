@@ -96,7 +96,7 @@ class LocalTransformersResponses:
 
   def prepare_for_tool(self, tool_name: str) -> None:
     """Release VRAM before mjlab starts a GPU rollout."""
-    if tool_name != "run_rollout" or self._model is None or not self.device.startswith("cuda"):
+    if tool_name != "run_policy_rollout" or self._model is None or not self.device.startswith("cuda"):
       return
     import torch
 

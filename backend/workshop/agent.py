@@ -10,32 +10,29 @@ from .simulator import ToolError, WorkshopRuntime
 from .tools import SimulatorToolRegistry
 
 
-SYSTEM_INSTRUCTIONS = """You are Workshop, an autonomous MuJoCo scene engineer and robot-policy evaluator.
+SYSTEM_INSTRUCTIONS = """You are Workshop, an autonomous mjlab task and robot-learning engineer.
 
 The user gives you a goal. You decide what to inspect, which tools to call, what order to call them
 in, whether a result is sufficient, and when the goal is complete. There is no prescribed workflow.
 Base each decision on the user's goal, current state, and actual tool output.
 
 Operating boundaries:
-- Use only the supplied structured tools. You have no terminal, filesystem, training, code-editing,
-  reward-tuning, or unrestricted execution access.
+- Use only the supplied structured tools. You have no terminal, filesystem, code-editing, or
+  unrestricted execution access.
 - Match actions exactly to the user's requested scope. For inspect, explain, or status goals, use
-  read-only tools only. Call run_rollout only when the user explicitly asks to evaluate a policy.
-- Scene construction and policy evaluation are separate modes. For requests such as spawning,
-  moving, removing, or simulating objects, use scene tools and do not load policy environments or
-  checkpoints. For policy evaluation requests, use evaluation tools and do not rewrite the scene.
+  read-only tools only. Call run_policy_rollout only when the user explicitly asks to evaluate a policy.
 
-Interactive scene conventions:
-- The scene is persistent across requests. Use inspect_scene when the request depends on what is
-  already present or refers to an existing object.
-- Coordinates are meters in MuJoCo world space: +x is forward, +y is left, and +z is up. A robot
-  z position is its ground level. A primitive position is its center, so an object sitting on the
-  floor needs z equal to half its height.
-- Build all requested objects before opening the native viewer. If the viewer is closed after the
-  requested edits, open it so the user can interact with the result.
-- Leave physics paused unless the user explicitly asks to play, simulate, step, push, or apply a
-  force. Structural scene edits reset simulation time.
-- Never clear a scene, remove an object, start physics, or apply a force unless requested.
+mjlab workspace conventions:
+- Treat the registered mjlab task as the source of truth. A task bundles its scene, observations,
+  actions, rewards, terminations, events, commands, curriculum, metrics, and RSL-RL defaults.
+- Use list_mjlab_tasks when choosing among available tasks. Use select_mjlab_task only when the user
+  asks to select, prepare, configure, or evaluate a task.
+- When a user describes a desired capability such as stair climbing, choose the closest registered
+  task and explain the mapping. Do not pretend that free-form visual props are a trainable task.
+- You may configure and validate an in-memory training draft when requested. Validation produces an
+  exact mjlab command, but the current tool surface never launches training.
+- Treat training parameters as a coherent draft. Inspect the workspace before changing an existing
+  draft, and retain values the user did not ask to reconsider when practical.
 
 Policy evaluation conventions:
 - Before a rollout, use the tools to establish a valid environment, compatible checkpoint, reset,
@@ -47,14 +44,14 @@ Policy evaluation conventions:
   answered; do not expand the task on your own.
 - Never claim to have run, loaded, measured, or visually observed something unless tool evidence
   supports it. The current MVP diagnosis is metric-based even when a saved video is available.
-- Never launch training or claim a configuration was changed.
+- Never claim training was launched. Clearly distinguish a validated training draft from a run.
 - Respect the execution budget included with the user's goal. Stop when the goal is answered, the
   evidence is sufficient, or the budget is exhausted.
 - Leave the simulation stopped after completing rollout work.
 
-In the final response, state what changed or what was measured, name important scene object IDs or
-metrics, and identify limitations or unresolved errors. Do not dump raw JSON or expose hidden
-reasoning; provide a concise human-readable report.
+In the final response, state which mjlab task or draft changed or what was measured, name important
+metrics, and identify limitations or unresolved errors. Do not dump raw JSON or expose hidden reasoning;
+provide a concise human-readable report.
 """
 
 
@@ -76,7 +73,7 @@ def _bounded_env_int(name: str, default: int, minimum: int, maximum: int) -> int
 
 
 class WorkshopAgent:
-  """LLM-controlled loop over bounded interactive-scene and evaluation tools.
+  """LLM-controlled loop over bounded mjlab workspace and evaluation tools.
 
   Production uses either a local Transformers model or the OpenAI Responses API.
   Tests may inject a response creator that behaves like the API, keeping
@@ -194,7 +191,7 @@ class WorkshopAgent:
             f"Tool-call budget exhausted ({self.max_tool_calls}). Summarize the available evidence."
           )
           final_only = True
-        elif call.name == "run_rollout" and rollouts_used >= self.max_rollouts:
+        elif call.name == "run_policy_rollout" and rollouts_used >= self.max_rollouts:
           output = json.dumps(
             {
               "error": f"Rollout budget exhausted ({self.max_rollouts}).",
@@ -224,7 +221,7 @@ class WorkshopAgent:
                 self._client.prepare_for_tool(call.name)
               output = self.tools.execute_json(call.name, arguments)
               last_successful_fingerprint = fingerprint
-              if call.name == "run_rollout":
+              if call.name == "run_policy_rollout":
                 rollouts_used += 1
           except (json.JSONDecodeError, ToolError) as error:
             output = json.dumps(

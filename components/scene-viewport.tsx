@@ -38,6 +38,7 @@ type SceneViewportProps = {
   simulationTime: number;
   selectedId: string | null;
   onSelect: (objectId: string | null) => void;
+  modeLabel?: string;
 };
 
 const palette: Record<string, string> = {
@@ -250,7 +251,14 @@ function SceneObjectMesh({ object, selected, onSelect }: {
   return <PrimitiveObject object={object} selected={selected} onSelect={select} />;
 }
 
-export function SceneViewport({ objects, playing, simulationTime, selectedId, onSelect }: SceneViewportProps) {
+export function SceneViewport({
+  objects,
+  playing,
+  simulationTime,
+  selectedId,
+  onSelect,
+  modeLabel = "Browser viewport",
+}: SceneViewportProps) {
   const [cameraCommand, setCameraCommand] = useState<CameraCommand>({ name: "perspective", nonce: 0 });
   const selected = objects.find((object) => object.id === selectedId) ?? null;
   const focus = useMemo(() => worldPosition(selected?.position ?? [0, 0, 0.6]), [selected?.position]);
@@ -298,7 +306,7 @@ export function SceneViewport({ objects, playing, simulationTime, selectedId, on
 
       <div className="viewport-badge viewport-badge-left">
         <span className={`viewport-live-dot ${playing ? "playing" : ""}`} />
-        Browser viewport
+        {modeLabel}
       </div>
       <div className="viewport-badge viewport-badge-right">t {simulationTime.toFixed(3)} s</div>
       {!objects.length ? (

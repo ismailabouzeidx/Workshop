@@ -25,22 +25,22 @@ async function render() {
   );
 }
 
-test("server-renders the Workshop interactive scene interface", async () => {
+test("server-renders the Workshop mjlab workspace", async () => {
   const response = await render();
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /^text\/html\b/i);
 
   const html = await response.text();
-  assert.match(html, /<title>Workshop — Agentic MuJoCo Scene Lab<\/title>/i);
+  assert.match(html, /<title>Workshop — Agentic mjlab Studio<\/title>/i);
   assert.match(html, /Workshop/);
-  assert.match(html, /Navigation Environment/);
-  assert.match(html, /Navigation scene/);
-  assert.match(html, /Browser viewport/);
+  assert.match(html, /Loading mjlab registry/);
+  assert.match(html, /Manager graph/i);
+  assert.match(html, /Registered G1 tasks/i);
+  assert.match(html, /RSL-RL training/i);
   assert.match(html, /Assistant/);
-  assert.match(html, /Scene objects/i);
   assert.match(html, /Message Workshop/);
   assert.match(html, /LLM-directed/);
-  assert.doesNotMatch(html, /Native MuJoCo viewer/);
+  assert.doesNotMatch(html, /Spawn a G1 at the origin/);
   assert.doesNotMatch(html, /codex-preview|react-loading-skeleton|Building your site/i);
 });
 

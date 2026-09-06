@@ -10,9 +10,13 @@ import {
   GizmoViewport,
   Html,
   OrbitControls,
+  useGLTF,
 } from "@react-three/drei";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import type { Mesh } from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
+
+const UNITREE_G1_MODEL = "/models/unitree-g1/unitree-g1.glb";
 
 export type ViewportObject = {
   id: string;
@@ -92,9 +96,17 @@ function CameraRig({ command, focus }: { command: CameraCommand; focus: [number,
   );
 }
 
-function SelectionLabel({ name, kind }: { name: string; kind: string }) {
+function SelectionLabel({
+  name,
+  kind,
+  position = [0, 0.32, 0],
+}: {
+  name: string;
+  kind: string;
+  position?: [number, number, number];
+}) {
   return (
-    <Html position={[0, 0.32, 0]} center distanceFactor={7} style={{ pointerEvents: "none" }}>
+    <Html position={position} center distanceFactor={7} style={{ pointerEvents: "none" }}>
       <div className="viewport-label"><strong>{name}</strong><span>{kind}</span></div>
     </Html>
   );
@@ -129,34 +141,23 @@ function PrimitiveObject({ object, selected, onSelect }: {
   );
 }
 
-function RobotPart({ position, scale, color = "#d6dce1", rotation = [0, 0, 0] }: {
-  position: [number, number, number];
-  scale: [number, number, number];
-  color?: string;
-  rotation?: [number, number, number];
-}) {
-  return (
-    <mesh position={position} rotation={rotation} castShadow receiveShadow>
-      <boxGeometry args={scale} />
-      <meshStandardMaterial color={color} roughness={0.32} metalness={0.58} />
-    </mesh>
-  );
-}
-
-function Joint({ position, radius = 0.07 }: { position: [number, number, number]; radius?: number }) {
-  return (
-    <mesh position={position} castShadow>
-      <sphereGeometry args={[radius, 18, 12]} />
-      <meshStandardMaterial color="#222a30" roughness={0.38} metalness={0.72} />
-    </mesh>
-  );
-}
-
 function G1Robot({ object, selected, onSelect }: {
   object: ViewportObject;
   selected: boolean;
   onSelect: (event: ThreeEvent<MouseEvent>) => void;
 }) {
+  const { scene } = useGLTF(UNITREE_G1_MODEL);
+  const model = useMemo(() => scene.clone(true), [scene]);
+
+  useEffect(() => {
+    model.traverse((node) => {
+      const mesh = node as Mesh;
+      if (!mesh.isMesh) return;
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+    });
+  }, [model]);
+
   return (
     <group
       name={object.id}
@@ -164,43 +165,34 @@ function G1Robot({ object, selected, onSelect }: {
       rotation={[0, -object.yaw_deg * Math.PI / 180, 0]}
       onClick={onSelect}
     >
-      <group>
-        <RobotPart position={[0, 0.82, 0]} scale={[0.31, 0.16, 0.2]} color="#aeb8c0" />
-        <RobotPart position={[0, 1.00, 0]} scale={[0.33, 0.31, 0.18]} />
-        <RobotPart position={[0, 1.23, 0]} scale={[0.2, 0.14, 0.17]} color="#c9d0d5" />
-        <RobotPart position={[0.101, 1.24, -0.089]} scale={[0.012, 0.065, 0.012]} color="#11171b" />
-        <RobotPart position={[-0.101, 1.24, -0.089]} scale={[0.012, 0.065, 0.012]} color="#11171b" />
-        <RobotPart position={[0, 1.23, -0.09]} scale={[0.12, 0.05, 0.012]} color="#151b20" />
+      <primitive object={model} />
+      {selected ? (
+        <mesh position={[0.15, 0.66, 0]}>
+          <boxGeometry args={[0.55, 1.36, 0.48]} />
+          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+          <Edges color="#8994ff" lineWidth={1.5} />
+        </mesh>
+      ) : null}
+      {selected ? (
+        <SelectionLabel
+          name={object.name}
+          kind="Menagerie · 29 DoF"
+          position={[0.15, 1.47, 0]}
+        />
+      ) : null}
+    </group>
+  );
+}
 
-        <Joint position={[-0.22, 1.08, 0]} radius={0.075} />
-        <Joint position={[0.22, 1.08, 0]} radius={0.075} />
-        <RobotPart position={[-0.24, 0.91, 0]} scale={[0.09, 0.28, 0.09]} rotation={[0, 0, -0.07]} />
-        <RobotPart position={[0.24, 0.91, 0]} scale={[0.09, 0.28, 0.09]} rotation={[0, 0, 0.07]} />
-        <Joint position={[-0.255, 0.74, 0]} radius={0.055} />
-        <Joint position={[0.255, 0.74, 0]} radius={0.055} />
-        <RobotPart position={[-0.26, 0.59, 0]} scale={[0.075, 0.25, 0.075]} color="#87939c" />
-        <RobotPart position={[0.26, 0.59, 0]} scale={[0.075, 0.25, 0.075]} color="#87939c" />
-
-        <Joint position={[-0.105, 0.77, 0]} radius={0.078} />
-        <Joint position={[0.105, 0.77, 0]} radius={0.078} />
-        <RobotPart position={[-0.105, 0.56, 0]} scale={[0.12, 0.31, 0.13]} />
-        <RobotPart position={[0.105, 0.56, 0]} scale={[0.12, 0.31, 0.13]} />
-        <Joint position={[-0.105, 0.365, 0]} radius={0.065} />
-        <Joint position={[0.105, 0.365, 0]} radius={0.065} />
-        <RobotPart position={[-0.105, 0.20, 0]} scale={[0.095, 0.27, 0.095]} color="#8c98a0" />
-        <RobotPart position={[0.105, 0.20, 0]} scale={[0.095, 0.27, 0.095]} color="#8c98a0" />
-        <RobotPart position={[-0.105, 0.055, -0.035]} scale={[0.13, 0.075, 0.24]} color="#2a3136" />
-        <RobotPart position={[0.105, 0.055, -0.035]} scale={[0.13, 0.075, 0.24]} color="#2a3136" />
-
-        {selected ? (
-          <mesh position={[0, 0.66, 0]}>
-            <boxGeometry args={[0.62, 1.36, 0.48]} />
-            <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-            <Edges color="#8994ff" lineWidth={1.5} />
-          </mesh>
-        ) : null}
-        {selected ? <SelectionLabel name={object.name} kind="Unitree G1" /> : null}
-      </group>
+function G1Loading({ object }: { object: ViewportObject }) {
+  return (
+    <group position={worldPosition(object.position)}>
+      <Html position={[0, 0.72, 0]} center style={{ pointerEvents: "none" }}>
+        <div className="viewport-model-loading">
+          <span />
+          Loading Menagerie G1
+        </div>
+      </Html>
     </group>
   );
 }
@@ -246,7 +238,13 @@ function SceneObjectMesh({ object, selected, onSelect }: {
     event.stopPropagation();
     onSelect(object.id);
   };
-  if (object.kind === "robot") return <G1Robot object={object} selected={selected} onSelect={select} />;
+  if (object.kind === "robot") {
+    return (
+      <Suspense fallback={<G1Loading object={object} />}>
+        <G1Robot object={object} selected={selected} onSelect={select} />
+      </Suspense>
+    );
+  }
   if (object.kind === "stairs") return <StairsObject object={object} selected={selected} onSelect={select} />;
   return <PrimitiveObject object={object} selected={selected} onSelect={select} />;
 }
@@ -313,10 +311,12 @@ export function SceneViewport({
         <div className="viewport-empty">
           <span className="viewport-empty-mark">+</span>
           <strong>Empty world</strong>
-          <p>Ask Workshop to spawn a G1 or place an object.</p>
+          <p>Select an mjlab task to load its robot and terrain.</p>
         </div>
       ) : null}
       <div className="viewport-hint">LMB orbit · RMB pan · wheel zoom</div>
     </div>
   );
 }
+
+useGLTF.preload(UNITREE_G1_MODEL);

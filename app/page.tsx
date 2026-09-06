@@ -173,7 +173,11 @@ function taskPreview(task: MjlabTaskInfo | null): ViewportObject[] {
       position: [0, 0, 0],
       yaw_deg: 0,
       dynamic: true,
-      details: { source: "mjlab task registry" },
+      details: {
+        source: "Google DeepMind MuJoCo Menagerie",
+        model: "unitree_g1",
+        degrees_of_freedom: 29,
+      },
     },
   ];
   const terrain = task.terrain.toLowerCase();
@@ -491,7 +495,7 @@ export default function Home() {
                     simulationTime={state.latest_rollout?.stats.survived_s ?? 0}
                     selectedId={selectedObjectId}
                     onSelect={setSelectedObjectId}
-                    modeLabel="mjlab task preview"
+                    modeLabel="Menagerie G1 · mjlab task"
                   />
                   <div className="task-overlay">
                     <span>REGISTERED TASK</span>

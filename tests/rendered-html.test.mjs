@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { access } from "node:fs/promises";
+import { access, readFile, stat } from "node:fs/promises";
 import test from "node:test";
 
 const templateRoot = new URL("../", import.meta.url);
@@ -47,4 +47,20 @@ test("server-renders the Workshop mjlab workspace", async () => {
 test("starter preview assets are removed", async () => {
   await assert.rejects(access(new URL("app/_sites-preview", templateRoot)));
   await assert.rejects(access(new URL("public/_sites-preview", templateRoot)));
+});
+
+test("ships the real Menagerie Unitree G1 model", async () => {
+  const modelUrl = new URL("public/models/unitree-g1/unitree-g1.glb", templateRoot);
+  const modelStat = await stat(modelUrl);
+  const header = await readFile(modelUrl, { encoding: null, flag: "r" });
+  const viewportSource = await readFile(
+    new URL("components/scene-viewport.tsx", templateRoot),
+    "utf8",
+  );
+
+  assert.ok(modelStat.size > 7_000_000);
+  assert.equal(header.subarray(0, 4).toString("ascii"), "glTF");
+  assert.equal(header.readUInt32LE(4), 2);
+  assert.match(viewportSource, /useGLTF\(UNITREE_G1_MODEL\)/);
+  assert.doesNotMatch(viewportSource, /function RobotPart/);
 });

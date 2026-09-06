@@ -13,7 +13,7 @@
   <img alt="MVP 0.4" src="https://img.shields.io/badge/MVP-0.4-4F6CFF?style=flat-square" />
   <img alt="mjlab" src="https://img.shields.io/badge/Runtime-mjlab-1A1A1A?style=flat-square" />
   <img alt="RSL-RL" src="https://img.shields.io/badge/Learning-RSL--RL-1A1A1A?style=flat-square" />
-  <img alt="Unitree G1" src="https://img.shields.io/badge/Robot-Unitree_G1-1A1A1A?style=flat-square" />
+  <img alt="Unitree G1" src="https://img.shields.io/badge/Robot-Unitree_G1_29DoF-1A1A1A?style=flat-square" />
 </p>
 
 <p align="center">
@@ -47,14 +47,17 @@ MVP 0.4 moves the source of truth to mjlab:
 | No path from scene to policy | RSL-RL configuration and checkpoints |
 | Visual layout as the environment | Scene + MDP + training configuration |
 
-The browser still provides an interactive 3D task preview, but the registered mjlab configuration—not the preview—is authoritative.
+The browser renders the real 29-DoF Unitree G1 visual mesh from
+[MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie/tree/main/unitree_g1).
+The registered mjlab configuration—not the browser preview—remains authoritative
+for physics, observations, actions, rewards, and training.
 
 ## What the MVP can do
 
 - discover Unitree G1 tasks directly from the installed mjlab registry
 - inspect observations, actions, rewards, terminations, events, commands, curricula, and metrics
 - select one task as the shared workspace, evaluation, and future training context
-- visualize flat, rough, and stair task families in the browser
+- visualize flat, rough, and stair task families around the real Menagerie G1 mesh
 - configure parallel-world count, iterations, learning rate, seed, video, and run name
 - validate a training draft and produce the exact supported mjlab CLI command
 - find checkpoints only inside configured allowlisted log roots

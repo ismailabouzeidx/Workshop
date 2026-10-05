@@ -3,17 +3,19 @@
 import asyncio
 import os
 from contextlib import asynccontextmanager
-from typing import Literal
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
+from .contracts import Command
 from .scene import Snapshot
 from .session import SimulationSession
 
 
 class ControlRequest(BaseModel):
-    command: Literal["play", "pause", "reset", "step"]
+    model_config = ConfigDict(extra="forbid")
+
+    command: Command
 
 
 def create_app(session_factory=SimulationSession) -> FastAPI:

@@ -4,20 +4,26 @@ import queue
 import threading
 import time
 from concurrent.futures import Future
-from typing import Literal
+from enum import Enum, auto
 
+from .contracts import Command, EngineFactory, PhysicsEngine
 from .engine import MjlabEngine
 from .scene import Snapshot, drop_scene
 
-Command = Literal["play", "pause", "reset", "step"]
+
+class _InternalCommand(Enum):
+    TICK = auto()
+    CLOSE = auto()
 
 
 class SimulationSession:
-    def __init__(self, device: str = "cuda:0", engine_factory=MjlabEngine):
+    def __init__(self, device: str = "cuda:0", engine_factory: EngineFactory = MjlabEngine):
         self._factory = engine_factory
         self._snapshot = Snapshot(device=device, entities=drop_scene())
         self._lock = threading.Lock()
-        self._commands: queue.Queue[tuple[str, Future]] = queue.Queue()
+        self._commands: queue.Queue[tuple[Command | _InternalCommand, Future[Snapshot] | None]] = (
+            queue.Queue()
+        )
         self._thread = threading.Thread(target=self._run, name="workshop-physics", daemon=True)
         self._closed = False
         self._thread.start()
@@ -26,13 +32,18 @@ class SimulationSession:
         with self._lock:
             return self._snapshot
 
-    def submit(self, command: Command) -> Future:
-        future: Future = Future()
+    def submit(self, command: Command | str) -> Future[Snapshot]:
+        future: Future[Snapshot] = Future()
+        try:
+            validated = Command(command)
+        except ValueError:
+            future.set_exception(ValueError(f"Unknown simulation command: {command}"))
+            return future
         with self._lock:
             if self._closed:
                 future.set_exception(RuntimeError("Simulation session is closed."))
             else:
-                self._commands.put((command, future))
+                self._commands.put((validated, future))
         return future
 
     def _publish(self, **changes) -> Snapshot:
@@ -46,7 +57,7 @@ class SimulationSession:
             return self._snapshot
 
     def _run(self) -> None:
-        engine = None
+        engine: PhysicsEngine | None = None
         running = False
         steps = 0
         dt = self._snapshot.timestep
@@ -70,31 +81,34 @@ class SimulationSession:
                     try:
                         command, future = self._commands.get(timeout=timeout)
                     except queue.Empty:
-                        command = "tick"
+                        command = _InternalCommand.TICK
 
-                    if command == "close":
-                        future.set_result(None)
+                    if command == _InternalCommand.CLOSE:
                         break
-                    if command == "step" and running:
+                    # Skip work cancelled before execution. Once accepted by the owner,
+                    # a command runs to completion and cannot invalidate the engine.
+                    if future is not None and not future.set_running_or_notify_cancel():
+                        continue
+                    if command == Command.STEP and running:
                         future.set_exception(ValueError("Pause the simulation before stepping."))
                         continue
-                    if command in ("play", "step") and engine is None:
+                    if command in (Command.PLAY, Command.STEP) and engine is None:
                         self._publish(status="initializing", error=None)
                         engine = self._factory(drop_scene(), self._snapshot.device, dt)
-                    if command == "play":
+                    if command == Command.PLAY:
                         running = True
                         deadline = time.monotonic() + dt
-                    elif command == "pause":
+                    elif command == Command.PAUSE:
                         running = False
-                    elif command == "reset":
+                    elif command == Command.RESET:
                         running = False
                         steps = 0
                         if engine:
                             engine.reset()
-                    elif command == "step":
+                    elif command == Command.STEP:
                         engine.step()
                         steps += 1
-                    elif command == "tick":
+                    elif command == _InternalCommand.TICK:
                         engine.step()
                         steps += 1
                         deadline += dt
@@ -127,5 +141,5 @@ class SimulationSession:
             if self._closed:
                 return
             self._closed = True
-            self._commands.put(("close", Future()))
+            self._commands.put((_InternalCommand.CLOSE, None))
         self._thread.join(timeout=15)

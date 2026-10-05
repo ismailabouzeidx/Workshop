@@ -1,3 +1,4 @@
+import threading
 import time
 
 import pytest
@@ -84,6 +85,43 @@ def test_stepping_running_session_is_rejected_without_destroying_it(session):
     assert session.snapshot().status == "running"
 
 
+def test_direct_clients_cannot_submit_unknown_or_internal_commands(session):
+    initial = session.snapshot()
+    for command in ("spawn", "tick", "close"):
+        with pytest.raises(ValueError, match="Unknown simulation command"):
+            control(session, command)
+    assert session.snapshot() == initial
+    assert control(session, "step").steps == 1
+
+
+def test_cancelled_queued_command_does_not_reset_physics():
+    initializing = threading.Event()
+    release = threading.Event()
+
+    def factory(entities, device, timestep):
+        initializing.set()
+        assert release.wait(timeout=5)
+        return TestEngine(entities, device, timestep)
+
+    session = SimulationSession(engine_factory=factory)
+    try:
+        first = session.submit("step")
+        assert initializing.wait(timeout=5)
+        cancelled = session.submit("reset")
+        assert cancelled.cancel()
+        # The in-flight command has an owner and cannot be cancelled halfway through.
+        assert not first.cancel()
+        release.set()
+        assert first.result(timeout=5).steps == 1
+        after = control(session, "pause")
+        assert after.status == "paused"
+        assert after.steps == 1
+        assert after.error is None
+    finally:
+        release.set()
+        session.close()
+
+
 def test_initialization_failure_is_visible_and_can_be_retried():
     def unavailable(*args):
         raise RuntimeError("CUDA unavailable")
@@ -109,6 +147,13 @@ def test_http_controls_and_websocket_share_authoritative_state():
     with TestClient(create_app(factory)) as client:
         assert client.get("/api/simulation").json()["status"] == "paused"
         assert client.post("/api/simulation/control", json={"command": "spawn"}).status_code == 422
+        assert (
+            client.post(
+                "/api/simulation/control",
+                json={"command": "step", "force": True},
+            ).status_code
+            == 422
+        )
         with client.websocket_connect("/api/simulation/stream") as websocket:
             assert websocket.receive_json()["steps"] == 0
             response = client.post("/api/simulation/control", json={"command": "step"})

@@ -32,7 +32,7 @@ def compile_render_model(definition: SceneDefinition) -> RenderModel:
     )
     for entity in definition.entities:
         if entity.mass:
-            frame = spec.worldbody.add_frame(pos=entity.position, quat=entity.quaternion)
+            frame = spec.worldbody.add_frame()
             spec.attach(entity_spec(entity), prefix=f"{entity.id}/", frame=frame)
         else:
             add_geometry(spec.worldbody, entity, name=entity.id)

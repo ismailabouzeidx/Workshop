@@ -23,7 +23,7 @@ def test_catalog_reads_home_pose_and_rejects_arbitrary_files():
 @pytest.mark.skipif(
     os.getenv("WORKSHOP_TEST_PHYSICS") != "1", reason="Set WORKSHOP_TEST_PHYSICS=1 for real mjlab"
 )
-@pytest.mark.parametrize("count", [1, 2])
+@pytest.mark.parametrize("count", [1, 2, 4])
 def test_go2_preserves_model_falls_onto_feet_and_resets(count):
     definition = drop_scene()
     robots = tuple(

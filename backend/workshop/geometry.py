@@ -43,9 +43,11 @@ def entity_spec(entity: EntityDefinition) -> mujoco.MjSpec:
         # explicitly to the complete world (elliptic cone, impratio=100).
         spec.option.cone = mujoco.mjtCone.mjCONE_PYRAMIDAL
         spec.option.impratio = 1
+        spec.bodies[1].pos = entity.position
+        spec.bodies[1].quat = entity.quaternion
         return spec
     spec = mujoco.MjSpec()
-    body = spec.worldbody.add_body(name="body")
+    body = spec.worldbody.add_body(name="body", pos=entity.position, quat=entity.quaternion)
     body.add_freejoint(name="root")
     add_geometry(body, entity)
     return spec

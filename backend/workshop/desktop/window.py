@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from PySide6.QtCore import QSettings, QSize, Qt
+from PySide6.QtCore import QSettings, QSignalBlocker, QSize, Qt
 from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QComboBox,
@@ -54,7 +54,7 @@ class WorkshopWindow(QMainWindow):
         self._create_toolbar()
         self._create_status()
         self.outliner.selected.connect(self.select_entity)
-        self.view.selected.connect(self.outliner.select_entity)
+        self.view.selected.connect(self.select_entity)
         self.view.render_failed.connect(self._render_error)
         self.view.key_pressed.connect(self._viewport_key)
         self.view.model_changed.connect(self._render_model_changed)
@@ -266,7 +266,11 @@ class WorkshopWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.backend_label)
 
     def select_entity(self, entity_id: str) -> None:
+        if not any(entity.id == entity_id for entity in self.snapshot.scene.entities):
+            return
         self.selected_id = entity_id
+        with QSignalBlocker(self.outliner):
+            self.outliner.select_entity(entity_id)
         self.view.set_selection(entity_id)
         definition = next(
             (entity for entity in self.snapshot.scene.entities if entity.id == entity_id), None

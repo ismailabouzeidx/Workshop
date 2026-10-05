@@ -178,7 +178,9 @@ def test_native_controls_drive_mjlab_and_capture_the_window(qt_app):
     os.getenv("WORKSHOP_TEST_PHYSICS") != "1", reason="Set WORKSHOP_TEST_PHYSICS=1 for mjlab"
 )
 def test_native_spawn_articulation_contacts_and_remove(qt_app):
-    from PySide6.QtCore import Qt
+    import mujoco
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtGui import QImage
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QToolButton
     from workshop.desktop.window import WorkshopWindow
@@ -202,6 +204,44 @@ def test_native_spawn_articulation_contacts_and_remove(qt_app):
             body_id = window.view.model.body(f"{robot.id}/{pose.name}").id
             np.testing.assert_allclose(window.view.data.xpos[body_id], pose.position, atol=3e-5)
             np.testing.assert_allclose(window.view.data.xquat[body_id], pose.quaternion, atol=3e-5)
+
+    def click_visible_body(part):
+        view = window.view
+        point = np.zeros(3)
+        geom, flex, skin = (np.array([-1], dtype=np.int32) for _ in range(3))
+        for y in range(view.height() // 4, view.height() * 3 // 4, 8):
+            for x in range(view.width() // 4, view.width() * 3 // 4, 8):
+                body = mujoco.mjv_select(
+                    view.model,
+                    view.data,
+                    view.options,
+                    view.width() / view.height(),
+                    x / view.width(),
+                    1 - y / view.height(),
+                    view.scene,
+                    point,
+                    geom,
+                    flex,
+                    skin,
+                )
+                if body >= 0 and view.model.body(body).name.endswith(part):
+                    QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=QPoint(x, y))
+                    assert window.selected_id == view.selected_id == "go2_1"
+                    assert (
+                        window.outliner.currentItem().data(0, Qt.ItemDataRole.UserRole) == "go2_1"
+                    )
+                    assert window.properties.joints.topLevelItemCount() == 12
+                    return
+        pytest.fail(f"No visible Go2 {part} was pickable")
+
+    def orange_pixels():
+        QTest.qWait(50)
+        image = window.view.grabFramebuffer().convertToFormat(QImage.Format.Format_RGB888)
+        rows = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(image.height(), -1)
+        pixels = rows[:, : image.width() * 3].reshape(-1, 3)
+        return np.count_nonzero(
+            (pixels[:, 0] > 220) & (pixels[:, 1] > 100) & (pixels[:, 1] < 170) & (pixels[:, 2] < 90)
+        )
 
     try:
         window.show()
@@ -238,6 +278,13 @@ def test_native_spawn_articulation_contacts_and_remove(qt_app):
         window.view.update()
         wait_for(lambda: time.monotonic() - shown > 8.5, timeout=10)
         QTest.qWait(150)
+        window.outliner.select_entity("ground")
+        assert orange_pixels() == 0
+        click_visible_body("/base")
+        assert orange_pixels() > 100  # A visible mesh border, not just Outliner selection.
+        window.outliner.select_entity("ground")
+        click_visible_body("_calf")  # A leg selects the whole articulated instance too.
+        assert orange_pixels() > 100
         assert not window.view._failed
         output = Path(os.getenv("WORKSHOP_SCREENSHOT_DIR", "artifacts"))
         output.mkdir(parents=True, exist_ok=True)

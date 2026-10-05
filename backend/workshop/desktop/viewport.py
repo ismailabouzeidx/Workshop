@@ -10,6 +10,7 @@ from PySide6.QtOpenGL import QOpenGLWindow
 
 from ..scene import Snapshot
 from .render_model import RenderModel, compile_render_model
+from .selection import MeshOutline
 
 
 class SceneView(QOpenGLWindow):
@@ -34,6 +35,7 @@ class SceneView(QOpenGLWindow):
         self.options.geomgroup[3] = 0  # Hide collision proxies, retain visual meshes.
         self.camera = mujoco.MjvCamera()
         self._renderer = None
+        self._mesh_outline = None
         self._failed = False
         self.entities = snapshot.scene.entities
         self.states = snapshot.entities
@@ -158,6 +160,7 @@ class SceneView(QOpenGLWindow):
     def initializeGL(self) -> None:
         try:
             self._renderer = mujoco.MjrContext(self.model, mujoco.mjtFontScale.mjFONTSCALE_100)
+            self._mesh_outline = MeshOutline()
             self.context().aboutToBeDestroyed.connect(self.release)
         except Exception as error:
             self._failed = True
@@ -185,6 +188,15 @@ class SceneView(QOpenGLWindow):
             scale = self.devicePixelRatio()
             rect = mujoco.MjrRect(0, 0, int(self.width() * scale), int(self.height() * scale))
             mujoco.mjr_render(rect, self.scene, self._renderer)
+            if any(item.id == self.selected_id and item.shape == "robot" for item in self.entities):
+                self._mesh_outline.draw(
+                    self.scene,
+                    self._renderer,
+                    self._built.geom_entities,
+                    self.selected_id,
+                    rect,
+                    scale,
+                )
         except Exception as error:
             self._failed = True
             self.render_failed.emit(str(error))
@@ -304,6 +316,7 @@ class SceneView(QOpenGLWindow):
     def release(self) -> None:
         self._closing = True
         self._executor.shutdown(wait=False, cancel_futures=True)
+        self._mesh_outline = None
         if self._renderer is not None:
             self.makeCurrent()
             self._renderer.free()

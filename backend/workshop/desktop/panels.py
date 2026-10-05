@@ -2,10 +2,9 @@
 
 import math
 
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
-    QFormLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -30,14 +29,12 @@ class Outliner(QTreeWidget):
         self.setUniformRowHeights(True)
         self.setAccessibleName("Scene outliner")
         self._items: dict[str, QTreeWidgetItem] = {}
-        collection = QTreeWidgetItem(self, ["Scene Collection"])
+        collection = QTreeWidgetItem(self, ["Drop Test"])
         collection.setIcon(0, icon("scene"))
-        scene = QTreeWidgetItem(collection, ["Drop Test"])
-        scene.setIcon(0, icon("scene"))
         for entity in entities:
-            item = QTreeWidgetItem(scene, [entity.name])
+            item = QTreeWidgetItem(collection, [entity.name])
             item.setData(0, Qt.ItemDataRole.UserRole, entity.id)
-            item.setIcon(0, icon("cube" if entity.shape == "box" else entity.shape, "#c8a36e"))
+            item.setIcon(0, icon("cube" if entity.shape == "box" else entity.shape))
             self._items[entity.id] = item
         self.expandAll()
         self.currentItemChanged.connect(self._selected)
@@ -61,9 +58,10 @@ class Properties(QScrollArea):
         content = QWidget()
         self.setWidget(content)
         layout = QVBoxLayout(content)
-        layout.setContentsMargins(10, 8, 10, 8)
-        layout.setSpacing(4)
+        layout.setContentsMargins(16, 16, 16, 12)
+        layout.setSpacing(5)
         self.name = QLabel()
+        self.name.setObjectName("objectName")
         layout.addWidget(self.name)
         self.kind = QLabel()
         self.kind.setObjectName("muted")
@@ -72,49 +70,52 @@ class Properties(QScrollArea):
 
         def group(title, rows):
             box = QGroupBox(title)
-            form = QFormLayout(box)
-            form.setContentsMargins(8, 10, 8, 8)
+            form = QVBoxLayout(box)
+            form.setContentsMargins(0, 8, 0, 8)
             form.setSpacing(6)
-            for label, keys in rows:
+            for label, keys, axes in rows:
+                caption = QLabel(label)
+                caption.setObjectName("muted")
+                form.addWidget(caption)
                 row = QWidget()
                 row_layout = QHBoxLayout(row)
                 row_layout.setContentsMargins(0, 0, 0, 0)
-                row_layout.setSpacing(3)
-                for key in keys:
+                row_layout.setSpacing(5)
+                for key, axis in zip(keys, axes, strict=True):
+                    cell = QWidget()
+                    cell.setObjectName("valueCell")
+                    cell_layout = QHBoxLayout(cell)
+                    cell_layout.setContentsMargins(0, 0, 0, 0)
+                    cell_layout.setSpacing(3)
+                    axis_label = QLabel(axis)
+                    axis_label.setObjectName("axis")
+                    cell_layout.addWidget(axis_label)
                     field = QLabel("0.000")
-                    field.setObjectName("field")
+                    field.setObjectName("value")
                     field.setAlignment(Qt.AlignmentFlag.AlignRight)
-                    field.setMinimumWidth(40)
+                    field.setMinimumWidth(35)
                     self.fields[key] = field
-                    row_layout.addWidget(field)
-                form.addRow(label, row)
+                    cell_layout.addWidget(field, 1)
+                    row_layout.addWidget(cell, 1)
+                form.addWidget(row)
             layout.addWidget(box)
 
         group(
             "Transform",
             [
-                ("Location X", ["x"]),
-                ("Y", ["y"]),
-                ("Z", ["z"]),
-                ("Rotation W", ["qw"]),
-                ("X", ["qx"]),
-                ("Y", ["qy"]),
-                ("Z", ["qz"]),
+                ("Position · m", ["x", "y", "z"], ["X", "Y", "Z"]),
+                ("Rotation · quaternion", ["qw", "qx", "qy", "qz"], ["W", "X", "Y", "Z"]),
             ],
         )
-        group("Geometry", [("Size X / Y / Z", ["sx", "sy", "sz"])])
+        group("Geometry", [("Dimensions · m", ["sx", "sy", "sz"], ["X", "Y", "Z"])])
         group(
             "Rigid Body",
             [
-                ("Mass (kg)", ["mass"]),
-                ("Velocity X", ["vx"]),
-                ("Y", ["vy"]),
-                ("Z", ["vz"]),
+                ("Mass", ["mass"], ["kg"]),
+                ("Velocity · m/s", ["vx", "vy", "vz"], ["X", "Y", "Z"]),
             ],
         )
-        units = QLabel(
-            "Location: m   ·   Velocity: m/s\nRotation: quaternion (WXYZ)\nSphere size: radius"
-        )
+        units = QLabel("Live values · read only")
         units.setObjectName("muted")
         units.setWordWrap(True)
         layout.addWidget(units)
@@ -125,10 +126,11 @@ class Properties(QScrollArea):
         self.kind.setText(
             f"{entity.shape.capitalize()}  ·  {'Dynamic' if entity.mass else 'Static'}"
         )
+        dimensions = (entity.size[0] * 2,) * 3 if entity.shape == "sphere" else entity.size
         values = {
             **dict(zip(("x", "y", "z"), entity.position, strict=True)),
             **dict(zip(("qw", "qx", "qy", "qz"), entity.quaternion, strict=True)),
-            **dict(zip(("sx", "sy", "sz"), entity.size, strict=True)),
+            **dict(zip(("sx", "sy", "sz"), dimensions, strict=True)),
             **dict(zip(("vx", "vy", "vz"), entity.velocity, strict=True)),
             "mass": entity.mass,
         }
@@ -142,7 +144,7 @@ class TimeRuler(QWidget):
     def __init__(self):
         super().__init__()
         self.time = 0.0
-        self.setMinimumHeight(54)
+        self.setMinimumHeight(58)
         self.setToolTip("Simulation time in seconds. Playback history is not recorded yet.")
 
     def set_time(self, seconds: float) -> None:
@@ -151,22 +153,25 @@ class TimeRuler(QWidget):
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#252525"))
-        painter.setPen(QPen(QColor("#393939"), 1))
+        painter.fillRect(self.rect(), QColor("#171c23"))
+        painter.setPen(QPen(QColor("#29313b"), 1))
         start = math.floor(self.time / 10) * 10
         width = max(self.width() - 32, 1)
         for index in range(21):
             x = 16 + index / 20 * width
-            painter.drawLine(int(x), 23, int(x), self.height())
+            painter.drawLine(int(x), 28, int(x), 34 if index % 2 else self.height())
             if index % 2 == 0:
-                painter.setPen(QColor("#a3a3a3"))
+                painter.setPen(QColor("#8594a7"))
                 painter.drawText(
                     QRectF(x - 20, 1, 40, 20),
                     Qt.AlignmentFlag.AlignCenter,
                     f"{start + index / 2:g}",
                 )
-                painter.setPen(QColor("#393939"))
+                painter.setPen(QColor("#29313b"))
         x = 16 + (self.time - start) / 10 * width
-        painter.setPen(QPen(QColor("#6e9bd7"), 2))
-        painter.drawLine(int(x), 21, int(x), self.height())
+        painter.setPen(QPen(QColor("#6aa7ee"), 1))
+        painter.drawLine(int(x), 28, int(x), self.height())
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#6aa7ee"))
+        painter.drawPolygon(QPolygonF([QPointF(x - 4, 24), QPointF(x + 4, 24), QPointF(x, 30)]))
         painter.end()

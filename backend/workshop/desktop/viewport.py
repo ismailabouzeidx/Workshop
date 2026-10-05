@@ -26,7 +26,7 @@ class SceneView(QOpenGLWindow):
             name="background",
             type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,
             builtin=mujoco.mjtBuiltin.mjBUILTIN_FLAT,
-            rgb1=[0.24, 0.24, 0.24],
+            rgb1=[0.16, 0.18, 0.21],
             width=64,
             height=384,
         )
@@ -45,7 +45,7 @@ class SceneView(QOpenGLWindow):
         # keeps the grid legible. Physics uses the original scene material.
         for entity in entities:
             if entity.shape == "plane":
-                self.model.geom_rgba[self.model.geom(entity.id).id] = (0.24, 0.24, 0.24, 1)
+                self.model.geom_rgba[self.model.geom(entity.id).id] = (0.16, 0.18, 0.21, 1)
         self.data = mujoco.MjData(self.model)
         for entity in entities:
             if entity.mass:
@@ -132,18 +132,6 @@ class SceneView(QOpenGLWindow):
             scale = self.devicePixelRatio()
             rect = mujoco.MjrRect(0, 0, int(self.width() * scale), int(self.height() * scale))
             mujoco.mjr_render(rect, self.scene, self._renderer)
-            selected = next(
-                (entity.name for entity in self.entities if entity.id == self.selected_id), ""
-            )
-            projection = "Orthographic" if self.camera.orthographic else "Perspective"
-            mujoco.mjr_overlay(
-                mujoco.mjtFont.mjFONT_NORMAL,
-                mujoco.mjtGridPos.mjGRID_TOPLEFT,
-                rect,
-                f"User {projection}\n{selected}",
-                "",
-                self._renderer,
-            )
         except Exception as error:
             self._failed = True
             self.render_failed.emit(str(error))
@@ -171,11 +159,11 @@ class SceneView(QOpenGLWindow):
     def _grid(self) -> None:
         for index in range(-20, 21):
             value = index / 2
-            color = (0.34, 0.34, 0.34) if index % 2 else (0.39, 0.39, 0.39)
+            color = (0.2, 0.22, 0.25) if index % 2 else (0.25, 0.27, 0.3)
             self._line((-10, value, 0.02), (10, value, 0.02), color)
             self._line((value, -10, 0.02), (value, 10, 0.02), color)
-        self._line((-10, 0, 0.025), (10, 0, 0.025), (0.58, 0.22, 0.22), 1.5)
-        self._line((0, -10, 0.025), (0, 10, 0.025), (0.3, 0.5, 0.28), 1.5)
+        self._line((-10, 0, 0.025), (10, 0, 0.025), (0.43, 0.24, 0.26), 1.2)
+        self._line((0, -10, 0.025), (0, 10, 0.025), (0.27, 0.4, 0.34), 1.2)
 
     def _selection_outline(self) -> None:
         entity = next((item for item in self.entities if item.id == self.selected_id), None)

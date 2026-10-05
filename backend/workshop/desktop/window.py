@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMessageBox,
+    QSizePolicy,
     QTextEdit,
     QToolBar,
     QToolButton,
@@ -26,13 +27,15 @@ from .icons import icon
 from .panels import Outliner, Properties, TimeRuler
 from .viewport import SceneView
 
+NAVIGATION_HINT = "MMB orbit · Shift+MMB pan · Wheel zoom · F frame"
+
 
 class WorkshopWindow(QMainWindow):
     def __init__(self, session: SimulationSession, *, remember_layout: bool = True):
         super().__init__()
         self.setWindowTitle("Workshop — Drop Test")
         self.setWindowIcon(icon("viewport", "#e28b3a"))
-        self.resize(1280, 820)
+        self.resize(1360, 860)
         self.setMinimumSize(800, 550)
         self.setDockNestingEnabled(True)
         self._remember_layout = remember_layout
@@ -89,7 +92,7 @@ class WorkshopWindow(QMainWindow):
         self._action(
             "focus", "Frame Selected", self.view.frame_selection, shortcut="F", image="focus"
         )
-        self._action("camera", "Reset View", self.view.reset_camera, shortcut="Home")
+        self._action("camera", "Reset View", self.view.reset_camera, shortcut="Home", image="reset")
         grid = self._action("grid", "Floor Grid", self.view.set_grid, image="grid", checkable=True)
         grid.setChecked(True)
         self._action("quit", "Quit", self.close, shortcut="Ctrl+Q")
@@ -104,9 +107,12 @@ class WorkshopWindow(QMainWindow):
         header = QWidget()
         header.setObjectName("viewportHeader")
         row = QHBoxLayout(header)
-        row.setContentsMargins(6, 0, 6, 0)
-        row.setSpacing(3)
-        label = QLabel("3D Viewport")
+        row.setContentsMargins(10, 4, 10, 4)
+        row.setSpacing(6)
+        view_icon = QLabel()
+        view_icon.setPixmap(icon("viewport").pixmap(16, 16))
+        row.addWidget(view_icon)
+        label = QLabel("Viewport")
         label.setObjectName("headerLabel")
         row.addWidget(label)
         row.addStretch()
@@ -118,17 +124,17 @@ class WorkshopWindow(QMainWindow):
         for key in ("grid", "focus", "camera"):
             button = QToolButton()
             button.setDefaultAction(self.actions[key])
+            button.setIconSize(QSize(16, 16))
             row.addWidget(button)
         layout.addWidget(header)
         self.view_container = QWidget.createWindowContainer(self.view)
         self.view_container.setMinimumSize(400, 250)
         self.view_container.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         layout.addWidget(self.view_container, 1)
-        self.viewport_message = QLabel(
-            "MMB / RMB orbit     Shift + drag pan     Wheel zoom     F frame selected"
-        )
+        self.viewport_message = QLabel(NAVIGATION_HINT)
         self.viewport_message.setObjectName("muted")
-        self.viewport_message.setContentsMargins(8, 2, 8, 3)
+        self.viewport_message.setWordWrap(True)
+        self.viewport_message.setContentsMargins(14, 6, 14, 6)
         layout.addWidget(self.viewport_message)
         self.setCentralWidget(workspace)
 
@@ -150,9 +156,9 @@ class WorkshopWindow(QMainWindow):
             "properties", "Properties", self.properties, right, "properties"
         )
         self.splitDockWidget(self.outliner_dock, self.properties_dock, Qt.Orientation.Vertical)
-        self.resizeDocks([self.outliner_dock], [300], Qt.Orientation.Horizontal)
+        self.resizeDocks([self.outliner_dock], [340], Qt.Orientation.Horizontal)
         self.resizeDocks(
-            [self.outliner_dock, self.properties_dock], [190, 510], Qt.Orientation.Vertical
+            [self.outliner_dock, self.properties_dock], [170, 550], Qt.Orientation.Vertical
         )
         self.console = QTextEdit()
         self.console.setReadOnly(True)
@@ -167,21 +173,14 @@ class WorkshopWindow(QMainWindow):
         header = QWidget()
         header.setObjectName("transportHeader")
         row = QHBoxLayout(header)
-        row.setContentsMargins(6, 0, 8, 0)
-        row.setSpacing(2)
-        row.addWidget(QLabel("Simulation"))
-        row.addStretch()
-        for key in ("reset", "play", "step"):
-            button = QToolButton()
-            button.setDefaultAction(self.actions[key])
-            button.setIconSize(QSize(16, 16))
-            button.setToolTip(
-                f"{self.actions[key].text()} ({self.actions[key].shortcut().toString()})"
-            )
-            row.addWidget(button)
+        row.setContentsMargins(14, 5, 14, 5)
+        row.setSpacing(8)
+        label = QLabel("Simulation time")
+        label.setObjectName("headerLabel")
+        row.addWidget(label)
         row.addStretch()
         self.clock = QLabel("0.000 s")
-        self.clock.setObjectName("field")
+        self.clock.setObjectName("muted")
         self.clock.setMinimumWidth(88)
         self.clock.setAlignment(Qt.AlignmentFlag.AlignRight)
         row.addWidget(self.clock)
@@ -191,7 +190,7 @@ class WorkshopWindow(QMainWindow):
         self.transport_dock = self._dock("simulation", "Simulation Time", transport, bottom, "play")
         self.transport_dock.setTitleBarWidget(QWidget())
         self.transport_dock.setFeatures(QDockWidget.DockWidgetFeature.NoDockWidgetFeatures)
-        self.transport_dock.setMaximumHeight(90)
+        self.transport_dock.setMaximumHeight(102)
         self.setCorner(Qt.Corner.BottomRightCorner, right)
 
     def _create_menus(self) -> None:
@@ -216,16 +215,28 @@ class WorkshopWindow(QMainWindow):
         toolbar = QToolBar("Workspace", self)
         toolbar.setObjectName("workspace")
         toolbar.setMovable(False)
-        toolbar.setIconSize(QSize(14, 14))
-        toolbar.addAction(icon("viewport", "#e28b3a"), "Workshop").setEnabled(False)
-        tab = QToolButton()
-        tab.setObjectName("workspaceTab")
-        tab.setText("Layout")
-        toolbar.addWidget(tab)
+        toolbar.setIconSize(QSize(18, 18))
+        mark = QLabel()
+        mark.setPixmap(icon("viewport", "#b8c9df").pixmap(20, 20))
+        toolbar.addWidget(mark)
+        brand = QLabel("Workshop")
+        brand.setObjectName("brandLabel")
+        toolbar.addWidget(brand)
+        toolbar.addSeparator()
+        scene = QLabel("Drop Test")
+        scene.setObjectName("sceneLabel")
+        toolbar.addWidget(scene)
         spacer = QWidget()
-        spacer.setMinimumWidth(12)
+        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         toolbar.addWidget(spacer)
-        toolbar.addWidget(QLabel("Drop Test"))
+        for key in ("play", "step", "reset"):
+            button = QToolButton()
+            button.setDefaultAction(self.actions[key])
+            button.setIconSize(QSize(16, 16))
+            if key == "play":
+                button.setObjectName("playButton")
+                button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            toolbar.addWidget(button)
         self.addToolBar(toolbar)
 
     def _create_status(self) -> None:
@@ -278,9 +289,7 @@ class WorkshopWindow(QMainWindow):
                 "Initializing mjlab. The first run may compile physics kernels."
             )
         else:
-            self.viewport_message.setText(
-                "MMB / RMB orbit     Shift + drag pan     Wheel zoom     F frame selected"
-            )
+            self.viewport_message.setText(NAVIGATION_HINT)
             self.viewport_message.setStyleSheet("")
         self._update_controls()
 
@@ -290,7 +299,7 @@ class WorkshopWindow(QMainWindow):
         for key in ("play", "step", "reset"):
             self.actions[key].setEnabled(not disabled and (key != "step" or not running))
         self.actions["play"].setText("Pause" if running else "Play")
-        self.actions["play"].setIcon(icon("pause" if running else "play"))
+        self.actions["play"].setIcon(icon("pause" if running else "play", "#f7fbff"))
 
     def _log(self, message: str, error: bool) -> None:
         from html import escape
@@ -316,9 +325,9 @@ class WorkshopWindow(QMainWindow):
         self.console_dock.setFloating(False)
         self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.console_dock)
         self.console_dock.hide()
-        self.resizeDocks([self.outliner_dock], [300], Qt.Orientation.Horizontal)
+        self.resizeDocks([self.outliner_dock], [340], Qt.Orientation.Horizontal)
         self.resizeDocks(
-            [self.outliner_dock, self.properties_dock], [190, 510], Qt.Orientation.Vertical
+            [self.outliner_dock, self.properties_dock], [170, 550], Qt.Orientation.Vertical
         )
 
     def _shortcuts(self) -> None:

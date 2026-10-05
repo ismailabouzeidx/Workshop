@@ -8,7 +8,7 @@ from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtOpenGL import QOpenGLWindow
 
 from ..geometry import add_geometry
-from ..scene import Entity, Snapshot
+from ..scene import Snapshot
 
 
 class SceneView(QOpenGLWindow):
@@ -16,8 +16,9 @@ class SceneView(QOpenGLWindow):
     render_failed = Signal(str)
     key_pressed = Signal(int)
 
-    def __init__(self, entities: tuple[Entity, ...]):
+    def __init__(self, snapshot: Snapshot):
         super().__init__()
+        entities = snapshot.scene.entities
         spec = mujoco.MjSpec()
         spec.visual.global_.fovy = 45
         spec.visual.headlight.ambient = [0.45, 0.45, 0.45]
@@ -58,6 +59,7 @@ class SceneView(QOpenGLWindow):
         self._renderer = None
         self._failed = False
         self.entities = entities
+        self.states = snapshot.entities
         self.selected_id = "cube"
         self.show_grid = True
         self._last_mouse = QPointF()
@@ -66,7 +68,7 @@ class SceneView(QOpenGLWindow):
         mujoco.mj_kinematics(self.model, self.data)
 
     def apply_snapshot(self, snapshot: Snapshot) -> None:
-        self.entities = snapshot.entities
+        self.states = snapshot.entities
         self.data.time = snapshot.time
         for entity in snapshot.entities:
             address = self._addresses.get(entity.id)
@@ -89,8 +91,9 @@ class SceneView(QOpenGLWindow):
 
     def frame_selection(self) -> None:
         entity = next((item for item in self.entities if item.id == self.selected_id), None)
-        if entity is not None:
-            self.camera.lookat[:] = entity.position
+        state = next((item for item in self.states if item.id == self.selected_id), None)
+        if entity is not None and state is not None:
+            self.camera.lookat[:] = state.position
             self.camera.distance = 5 if entity.shape == "plane" else max(entity.size) * 5
             self.update()
 
@@ -167,18 +170,19 @@ class SceneView(QOpenGLWindow):
 
     def _selection_outline(self) -> None:
         entity = next((item for item in self.entities if item.id == self.selected_id), None)
-        if entity is None or entity.shape == "plane":
+        state = next((item for item in self.states if item.id == self.selected_id), None)
+        if entity is None or state is None or entity.shape == "plane":
             return
         half = np.array(entity.size) * (1.04 if entity.shape == "sphere" else 0.52)
         rotation = np.zeros(9)
-        mujoco.mju_quat2Mat(rotation, np.array(entity.quaternion))
+        mujoco.mju_quat2Mat(rotation, np.array(state.quaternion))
         rotation = rotation.reshape(3, 3)
         corners = list(product((-1, 1), repeat=3))
         for index, left in enumerate(corners):
             for right in corners[index + 1 :]:
                 if sum(a != b for a, b in zip(left, right, strict=True)) == 1:
-                    start = rotation @ (np.array(left) * half) + entity.position
-                    end = rotation @ (np.array(right) * half) + entity.position
+                    start = rotation @ (np.array(left) * half) + state.position
+                    end = rotation @ (np.array(right) * half) + state.position
                     self._line(start, end, (1, 0.52, 0.13), 1.7)
 
     def mousePressEvent(self, event) -> None:

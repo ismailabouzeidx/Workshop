@@ -1,17 +1,18 @@
 """The mjlab adapter; GPU tensors and physical state stay inside this module."""
 
-from .scene import Entity
+from .scene import EntityState, SceneDefinition
 
 
 class MjlabEngine:
-    def __init__(self, entities: tuple[Entity, ...], device: str, timestep: float):
+    def __init__(self, definition: SceneDefinition, device: str, timestep: float):
         from mjlab.entity import EntityCfg
         from mjlab.scene import Scene, SceneCfg
         from mjlab.sim import MujocoCfg, Simulation, SimulationCfg
 
         from .geometry import add_geometry, entity_spec
 
-        self.entities = entities
+        self.entities = definition.entities
+        entities = definition.entities
         self.device = device
         configs = {}
         for entity in entities:
@@ -54,25 +55,27 @@ class MjlabEngine:
             entity.write_root_state_to_sim(entity.data.default_root_state)
         self.sim.forward()
 
-    def snapshot(self) -> tuple[Entity, ...]:
+    def snapshot(self) -> tuple[EntityState, ...]:
         # MJWarp's step leaves derived body transforms stale; forward refreshes them.
         self.sim.forward()
         result = []
         for definition in self.entities:
             if not definition.mass:
-                result.append(definition)
+                result.append(EntityState(id=definition.id, position=definition.position))
                 continue
             data = self.scene[definition.id].data
             result.append(
-                definition.model_copy(
-                    update={
-                        "position": tuple(data.root_link_pos_w[0].detach().cpu().tolist()),
-                        "quaternion": tuple(data.root_link_quat_w[0].detach().cpu().tolist()),
-                        "velocity": tuple(data.root_link_lin_vel_w[0].detach().cpu().tolist()),
-                    }
+                EntityState(
+                    id=definition.id,
+                    position=tuple(data.root_link_pos_w[0].detach().cpu().tolist()),
+                    quaternion=tuple(data.root_link_quat_w[0].detach().cpu().tolist()),
+                    velocity=tuple(data.root_link_lin_vel_w[0].detach().cpu().tolist()),
                 )
             )
         return tuple(result)
+
+    def contacts(self) -> int:
+        return int(self.sim.data.nacon[0].item())
 
     def close(self) -> None:
         self.scene = None

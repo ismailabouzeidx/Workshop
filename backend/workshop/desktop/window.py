@@ -43,7 +43,7 @@ class WorkshopWindow(QMainWindow):
         self.snapshot = session.snapshot()
         self.selected_id = "cube"
         self.bridge = SessionBridge(session, self)
-        self.view = SceneView(self.snapshot.entities)
+        self.view = SceneView(self.snapshot)
         self.actions: dict[str, QAction] = {}
         self._create_actions()
         self._create_viewport()
@@ -149,7 +149,7 @@ class WorkshopWindow(QMainWindow):
     def _create_docks(self) -> None:
         right = Qt.DockWidgetArea.RightDockWidgetArea
         bottom = Qt.DockWidgetArea.BottomDockWidgetArea
-        self.outliner = Outliner(self.snapshot.entities)
+        self.outliner = Outliner(self.snapshot.scene.entities)
         self.properties = Properties()
         self.outliner_dock = self._dock("outliner", "Outliner", self.outliner, right, "scene")
         self.properties_dock = self._dock(
@@ -248,11 +248,12 @@ class WorkshopWindow(QMainWindow):
     def select_entity(self, entity_id: str) -> None:
         self.selected_id = entity_id
         self.view.set_selection(entity_id)
-        selected = next(
-            (entity for entity in self.snapshot.entities if entity.id == entity_id), None
+        definition = next(
+            (entity for entity in self.snapshot.scene.entities if entity.id == entity_id), None
         )
-        if selected is not None:
-            self.properties.update_entity(selected)
+        state = next((entity for entity in self.snapshot.entities if entity.id == entity_id), None)
+        if definition is not None and state is not None:
+            self.properties.update_entity(definition, state)
 
     def _toggle_play(self) -> None:
         self.bridge.submit(Command.PAUSE if self.snapshot.status == "running" else Command.PLAY)

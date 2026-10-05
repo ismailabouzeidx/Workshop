@@ -19,7 +19,8 @@ class _InternalCommand(Enum):
 class SimulationSession:
     def __init__(self, device: str = "cuda:0", engine_factory: EngineFactory = MjlabEngine):
         self._factory = engine_factory
-        self._snapshot = Snapshot(device=device, entities=drop_scene())
+        scene = drop_scene()
+        self._snapshot = Snapshot(device=device, scene=scene, entities=scene.initial_states())
         self._lock = threading.Lock()
         self._commands: queue.Queue[tuple[Command | _InternalCommand, Future[Snapshot] | None]] = (
             queue.Queue()
@@ -70,7 +71,8 @@ class SimulationSession:
                 error=error,
                 steps=steps,
                 time=steps * dt,
-                entities=engine.snapshot() if engine else drop_scene(),
+                entities=engine.snapshot() if engine else self._snapshot.scene.initial_states(),
+                contacts=engine.contacts() if engine else 0,
             )
 
         try:
@@ -94,7 +96,7 @@ class SimulationSession:
                         continue
                     if command in (Command.PLAY, Command.STEP) and engine is None:
                         self._publish(status="initializing", error=None)
-                        engine = self._factory(drop_scene(), self._snapshot.device, dt)
+                        engine = self._factory(self._snapshot.scene, self._snapshot.device, dt)
                     if command == Command.PLAY:
                         running = True
                         deadline = time.monotonic() + dt
@@ -103,6 +105,7 @@ class SimulationSession:
                     elif command == Command.RESET:
                         running = False
                         steps = 0
+                        self._publish(episode=self._snapshot.episode + 1)
                         if engine:
                             engine.reset()
                     elif command == Command.STEP:

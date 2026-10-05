@@ -5,10 +5,10 @@ This module builds model descriptions only. It never advances physical state.
 
 import mujoco
 
-from .scene import Entity
+from .scene import EntityDefinition
 
 
-def add_geometry(body, entity: Entity, name: str = "visual") -> None:
+def add_geometry(body, entity: EntityDefinition, name: str = "visual") -> None:
     kinds = {
         "box": mujoco.mjtGeom.mjGEOM_BOX,
         "sphere": mujoco.mjtGeom.mjGEOM_SPHERE,
@@ -30,7 +30,7 @@ def add_geometry(body, entity: Entity, name: str = "visual") -> None:
     )
 
 
-def entity_spec(entity: Entity) -> mujoco.MjSpec:
+def entity_spec(entity: EntityDefinition) -> mujoco.MjSpec:
     spec = mujoco.MjSpec()
     body = spec.worldbody.add_body(name="body")
     body.add_freejoint(name="root")

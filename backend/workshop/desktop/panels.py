@@ -15,14 +15,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..scene import Entity
+from ..scene import EntityDefinition, EntityState
 from .icons import icon
 
 
 class Outliner(QTreeWidget):
     selected = Signal(str)
 
-    def __init__(self, entities: tuple[Entity, ...]):
+    def __init__(self, entities: tuple[EntityDefinition, ...]):
         super().__init__()
         self.setHeaderHidden(True)
         self.setIndentation(16)
@@ -121,17 +121,17 @@ class Properties(QScrollArea):
         layout.addWidget(units)
         layout.addStretch()
 
-    def update_entity(self, entity: Entity) -> None:
+    def update_entity(self, entity: EntityDefinition, state: EntityState) -> None:
         self.name.setText(entity.name)
         self.kind.setText(
             f"{entity.shape.capitalize()}  ·  {'Dynamic' if entity.mass else 'Static'}"
         )
         dimensions = (entity.size[0] * 2,) * 3 if entity.shape == "sphere" else entity.size
         values = {
-            **dict(zip(("x", "y", "z"), entity.position, strict=True)),
-            **dict(zip(("qw", "qx", "qy", "qz"), entity.quaternion, strict=True)),
+            **dict(zip(("x", "y", "z"), state.position, strict=True)),
+            **dict(zip(("qw", "qx", "qy", "qz"), state.quaternion, strict=True)),
             **dict(zip(("sx", "sy", "sz"), dimensions, strict=True)),
-            **dict(zip(("vx", "vy", "vz"), entity.velocity, strict=True)),
+            **dict(zip(("vx", "vy", "vz"), state.velocity, strict=True)),
             "mass": entity.mass,
         }
         for key, value in values.items():

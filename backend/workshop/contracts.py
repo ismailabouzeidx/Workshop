@@ -4,7 +4,7 @@ from collections.abc import Callable
 from enum import StrEnum
 from typing import Protocol
 
-from .scene import Entity
+from .scene import EntityState, SceneDefinition
 
 
 class Command(StrEnum):
@@ -25,9 +25,11 @@ class PhysicsEngine(Protocol):
 
     def reset(self) -> None: ...
 
-    def snapshot(self) -> tuple[Entity, ...]: ...
+    def snapshot(self) -> tuple[EntityState, ...]: ...
+
+    def contacts(self) -> int: ...
 
     def close(self) -> None: ...
 
 
-EngineFactory = Callable[[tuple[Entity, ...], str, float], PhysicsEngine]
+EngineFactory = Callable[[SceneDefinition, str, float], PhysicsEngine]

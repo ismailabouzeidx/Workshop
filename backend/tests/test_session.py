@@ -12,9 +12,10 @@ class TestEngine:
 
     __test__ = False
 
-    def __init__(self, entities, device, timestep):
-        self.initial = entities
-        self.entities = entities
+    def __init__(self, scene, device, timestep):
+        self.initial = scene.initial_states()
+        self.entities = self.initial
+        self.dynamic_ids = {entity.id for entity in scene.entities if entity.mass}
         self.dt = timestep
 
     def step(self):
@@ -28,7 +29,7 @@ class TestEngine:
                     ),
                 }
             )
-            if entity.mass
+            if entity.id in self.dynamic_ids
             else entity
             for entity in self.entities
         )
@@ -38,6 +39,9 @@ class TestEngine:
 
     def snapshot(self):
         return self.entities
+
+    def contacts(self):
+        return 0
 
     def close(self):
         pass

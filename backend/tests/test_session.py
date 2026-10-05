@@ -4,6 +4,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 from workshop.app import create_app
+from workshop.contracts import RemoveRobot, SpawnRobot
 from workshop.session import SimulationSession
 
 
@@ -144,6 +145,90 @@ def test_initialization_failure_is_visible_and_can_be_retried():
         control(session, "play")
 
 
+def test_scene_edits_have_stable_identity_version_and_episode(session):
+    initial = session.snapshot()
+    spawned = control(session, SpawnRobot(asset_id="unitree_go2", scene_version=0))
+    robot = spawned.scene.entities[-1]
+    assert robot.shape == "robot" and len(robot.initial_joints) == 12
+    assert spawned.scene.id == initial.scene.id
+    assert spawned.scene.version == 1 and spawned.episode == 1
+    assert spawned.steps == 0 and spawned.status == "paused"
+    with pytest.raises(ValueError, match="version"):
+        control(session, RemoveRobot(entity_id=robot.id, scene_version=0))
+    control(session, "play")
+    with pytest.raises(ValueError, match="Pause"):
+        control(session, SpawnRobot(asset_id="unitree_go2", scene_version=1))
+    control(session, "pause")
+    removed = control(session, RemoveRobot(entity_id=robot.id, scene_version=1))
+    assert removed.scene.entities == initial.scene.entities
+    assert removed.scene.version == 2 and removed.episode == 2
+    respawned = control(session, SpawnRobot(asset_id="unitree_go2", scene_version=2))
+    assert respawned.scene.entities[-1].id != robot.id
+
+
+def test_rejected_edits_and_failed_rebuild_preserve_the_old_world(session):
+    before = control(session, "step")
+    for operation in (
+        SpawnRobot(asset_id="unknown", scene_version=0),
+        RemoveRobot(entity_id="cube", scene_version=0),
+        SpawnRobot(asset_id="unitree_go2", scene_version=99),
+    ):
+        with pytest.raises(ValueError):
+            control(session, operation)
+        assert session.snapshot() == before
+
+    def unavailable(*args):
+        raise RuntimeError("GPU allocation failed")
+
+    session._factory = unavailable
+    with pytest.raises(RuntimeError, match="Scene rebuild failed"):
+        control(session, SpawnRobot(asset_id="unitree_go2", scene_version=0))
+    after = session.snapshot()
+    assert after.scene == before.scene and after.entities == before.entities
+    assert after.steps == before.steps and after.time == before.time
+    assert after.status == "paused" and after.error is None
+    assert control(session, "step").steps == 2  # The original engine survived.
+
+
+def test_robot_capacity_is_bounded_and_removal_releases_a_bay(session):
+    for version in range(4):
+        control(session, SpawnRobot(asset_id="unitree_go2", scene_version=version))
+    before = session.snapshot()
+    with pytest.raises(ValueError, match="at most 4"):
+        control(session, SpawnRobot(asset_id="unitree_go2", scene_version=4))
+    assert session.snapshot() == before
+    first_robot = before.scene.entities[3]
+    control(session, RemoveRobot(entity_id=first_robot.id, scene_version=4))
+    after = control(session, SpawnRobot(asset_id="unitree_go2", scene_version=5))
+    assert after.scene.entities[-1].position == first_robot.position
+
+
+def test_runtime_fault_preserves_evidence_and_requires_reset():
+    class FaultEngine(TestEngine):
+        def step(self):
+            if self.entities != self.initial:
+                raise RuntimeError("Physical state became invalid")
+            super().step()
+
+    session = SimulationSession(engine_factory=FaultEngine)
+    try:
+        before = control(session, "step")
+        with pytest.raises(RuntimeError, match="Physical state"):
+            control(session, "step")
+        failed = session.snapshot()
+        assert failed.status == "error" and failed.steps == before.steps
+        assert failed.time == before.time and failed.entities == before.entities
+        with pytest.raises(ValueError, match="Reset after"):
+            control(session, "play")
+        assert session.snapshot() == failed
+        reset = control(session, "reset")
+        assert reset.steps == 0 and reset.episode == 1
+        assert reset.entities == reset.scene.initial_states()
+        assert control(session, "step").steps == 1
+    finally:
+        session.close()
+
+
 def test_http_controls_and_websocket_share_authoritative_state():
     def factory(device):
         return SimulationSession(device=device, engine_factory=TestEngine)
@@ -167,3 +252,23 @@ def test_http_controls_and_websocket_share_authoritative_state():
                 if frame.get("steps") == 1:
                     break
             assert frame == response.json()
+
+
+def test_http_robot_operations_use_the_same_validated_scene_boundary():
+    def factory(device):
+        return SimulationSession(device=device, engine_factory=TestEngine)
+
+    with TestClient(create_app(factory)) as client:
+        assert client.get("/api/robots").json()[0]["id"] == "unitree_go2"
+        payload = {"asset_id": "unitree_go2", "scene_version": 0}
+        assert client.post("/api/scene/spawn", json={**payload, "force": True}).status_code == 422
+        response = client.post("/api/scene/spawn", json=payload)
+        assert response.status_code == 200
+        assert response.json() == client.get("/api/simulation").json()
+        entity_id = response.json()["scene"]["entities"][-1]["id"]
+        assert client.post("/api/scene/spawn", json=payload).status_code == 400
+        removed = client.post(
+            "/api/scene/remove", json={"entity_id": entity_id, "scene_version": 1}
+        )
+        assert removed.status_code == 200
+        assert len(removed.json()["scene"]["entities"]) == 3

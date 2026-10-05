@@ -7,7 +7,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict
 
-from .contracts import Command
+from .contracts import Command, Operation, RemoveRobot, SpawnRobot
+from .robots import RobotAsset, robot_catalog
 from .scene import Snapshot
 from .session import SimulationSession
 
@@ -37,14 +38,27 @@ def create_app(session_factory=SimulationSession) -> FastAPI:
     def simulation():
         return app.state.session.snapshot()
 
-    @app.post("/api/simulation/control", response_model=Snapshot)
-    async def control(request: ControlRequest):
+    async def execute(operation: Operation):
         try:
-            return await asyncio.shield(
-                asyncio.wrap_future(app.state.session.submit(request.command))
-            )
+            return await asyncio.shield(asyncio.wrap_future(app.state.session.submit(operation)))
         except (ValueError, RuntimeError) as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @app.post("/api/simulation/control", response_model=Snapshot)
+    async def control(request: ControlRequest):
+        return await execute(request.command)
+
+    @app.get("/api/robots", response_model=tuple[RobotAsset, ...])
+    def catalog():
+        return robot_catalog()
+
+    @app.post("/api/scene/spawn", response_model=Snapshot)
+    async def spawn(request: SpawnRobot):
+        return await execute(request)
+
+    @app.post("/api/scene/remove", response_model=Snapshot)
+    async def remove(request: RemoveRobot):
+        return await execute(request)
 
     @app.websocket("/api/simulation/stream")
     async def stream(websocket: WebSocket):

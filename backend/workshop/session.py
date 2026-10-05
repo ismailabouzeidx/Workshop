@@ -1,4 +1,4 @@
-"""One simulation owner, a command queue, and immutable published snapshots."""
+"""One simulation owner, validated operations, and immutable published state."""
 
 import queue
 import threading
@@ -6,9 +6,13 @@ import time
 from concurrent.futures import Future
 from enum import Enum, auto
 
-from .contracts import Command, EngineFactory, PhysicsEngine
+from .contracts import Command, EngineFactory, Operation, PhysicsEngine, RemoveRobot, SpawnRobot
 from .engine import MjlabEngine
-from .scene import Snapshot, drop_scene
+from .robots import robot_definition
+from .scene import SceneDefinition, Snapshot, drop_scene
+
+# Separated spawn bays avoid the primitive drop test and one another.
+SPAWN_BAYS = ((-1.25, 1.5, 0.55), (1.25, 1.5, 0.55), (-1.25, 3.5, 0.55), (1.25, 3.5, 0.55))
 
 
 class _InternalCommand(Enum):
@@ -22,23 +26,28 @@ class SimulationSession:
         scene = drop_scene()
         self._snapshot = Snapshot(device=device, scene=scene, entities=scene.initial_states())
         self._lock = threading.Lock()
-        self._commands: queue.Queue[tuple[Command | _InternalCommand, Future[Snapshot] | None]] = (
-            queue.Queue()
-        )
+        self._commands: queue.Queue[
+            tuple[Operation | _InternalCommand, Future[Snapshot] | None]
+        ] = queue.Queue()
         self._thread = threading.Thread(target=self._run, name="workshop-physics", daemon=True)
         self._closed = False
+        self._next_robot = 1
         self._thread.start()
 
     def snapshot(self) -> Snapshot:
         with self._lock:
             return self._snapshot
 
-    def submit(self, command: Command | str) -> Future[Snapshot]:
+    def submit(self, operation: Operation | str) -> Future[Snapshot]:
         future: Future[Snapshot] = Future()
         try:
-            validated = Command(command)
-        except ValueError:
-            future.set_exception(ValueError(f"Unknown simulation command: {command}"))
+            validated = (
+                operation
+                if isinstance(operation, (SpawnRobot, RemoveRobot))
+                else Command(operation)
+            )
+        except (ValueError, TypeError):
+            future.set_exception(ValueError(f"Unknown simulation command: {operation}"))
             return future
         with self._lock:
             if self._closed:
@@ -50,16 +59,34 @@ class SimulationSession:
     def _publish(self, **changes) -> Snapshot:
         with self._lock:
             self._snapshot = self._snapshot.model_copy(
-                update={
-                    **changes,
-                    "revision": self._snapshot.revision + 1,
-                }
+                update={**changes, "revision": self._snapshot.revision + 1}
             )
             return self._snapshot
+
+    def _edited_scene(self, operation: SpawnRobot | RemoveRobot, running: bool) -> SceneDefinition:
+        scene = self._snapshot.scene
+        if running:
+            raise ValueError("Pause the simulation before changing the scene.")
+        if operation.scene_version != scene.version:
+            raise ValueError("Scene version changed. Refresh before editing.")
+        if isinstance(operation, SpawnRobot):
+            occupied = {entity.position for entity in scene.entities if entity.shape == "robot"}
+            bay = next((position for position in SPAWN_BAYS if position not in occupied), None)
+            if bay is None:
+                raise ValueError(f"This scene supports at most {len(SPAWN_BAYS)} robots.")
+            entity = robot_definition(operation.asset_id, f"go2_{self._next_robot}", bay)
+            entities = (*scene.entities, entity)
+        else:
+            entity = next((item for item in scene.entities if item.id == operation.entity_id), None)
+            if entity is None or entity.shape != "robot":
+                raise ValueError("Select an existing robot to remove.")
+            entities = tuple(item for item in scene.entities if item.id != entity.id)
+        return scene.model_copy(update={"version": scene.version + 1, "entities": entities})
 
     def _run(self) -> None:
         engine: PhysicsEngine | None = None
         running = False
+        faulted = False
         steps = 0
         dt = self._snapshot.timestep
         deadline = time.monotonic()
@@ -84,15 +111,57 @@ class SimulationSession:
                         command, future = self._commands.get(timeout=timeout)
                     except queue.Empty:
                         command = _InternalCommand.TICK
-
                     if command == _InternalCommand.CLOSE:
                         break
-                    # Skip work cancelled before execution. Once accepted by the owner,
-                    # a command runs to completion and cannot invalidate the engine.
                     if future is not None and not future.set_running_or_notify_cancel():
                         continue
+                    # Invalid requests never enter the engine-failure path.
                     if command == Command.STEP and running:
                         future.set_exception(ValueError("Pause the simulation before stepping."))
+                        continue
+                    if faulted and command != Command.RESET:
+                        if future:
+                            future.set_exception(
+                                ValueError("Reset after a physics fault before continuing.")
+                            )
+                        continue
+                    if isinstance(command, (SpawnRobot, RemoveRobot)):
+                        try:
+                            candidate = self._edited_scene(command, running)
+                        except ValueError as error:
+                            future.set_exception(error)
+                            continue
+                        previous = self._snapshot
+                        self._publish(status="initializing", error=None)
+                        replacement = None
+                        try:
+                            replacement = self._factory(candidate, self._snapshot.device, dt)
+                            states = replacement.snapshot()
+                            contacts = replacement.contacts()
+                        except Exception as error:
+                            if replacement:
+                                replacement.close()
+                            # Keep the old engine, scene, clock and evidence intact.
+                            self._publish(status=previous.status, error=previous.error)
+                            future.set_exception(RuntimeError(f"Scene rebuild failed: {error}"))
+                            continue
+                        old_engine, engine = engine, replacement
+                        if old_engine:
+                            old_engine.close()
+                        steps = 0
+                        if isinstance(command, SpawnRobot):
+                            self._next_robot += 1
+                        snapshot = self._publish(
+                            scene=candidate,
+                            entities=states,
+                            contacts=contacts,
+                            status="paused",
+                            error=None,
+                            steps=0,
+                            time=0,
+                            episode=previous.episode + 1,
+                        )
+                        future.set_result(snapshot)
                         continue
                     if command in (Command.PLAY, Command.STEP) and engine is None:
                         self._publish(status="initializing", error=None)
@@ -105,9 +174,10 @@ class SimulationSession:
                     elif command == Command.RESET:
                         running = False
                         steps = 0
-                        self._publish(episode=self._snapshot.episode + 1)
                         if engine:
                             engine.reset()
+                        faulted = False
+                        self._publish(episode=self._snapshot.episode + 1)
                     elif command == Command.STEP:
                         engine.step()
                         steps += 1
@@ -115,10 +185,8 @@ class SimulationSession:
                         engine.step()
                         steps += 1
                         deadline += dt
-                        # Bound catch-up work when the device cannot keep up.
                         if time.monotonic() - deadline > 8 * dt:
                             deadline = time.monotonic() + dt
-
                     now = time.monotonic()
                     if future or now >= next_frame:
                         snapshot = publish("running" if running else "paused")
@@ -127,12 +195,12 @@ class SimulationSession:
                             future.set_result(snapshot)
                 except Exception as error:
                     running = False
-                    # A failed engine is discarded; a later play can retry initialization.
                     if engine:
+                        faulted = True
                         engine.close()
                         engine = None
-                    steps = 0
-                    snapshot = publish("error", str(error))
+                    # Preserve the last published physical state and clock on fault.
+                    snapshot = self._publish(status="error", error=str(error))
                     if future and not future.done():
                         future.set_exception(RuntimeError(snapshot.error))
         finally:

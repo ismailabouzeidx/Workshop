@@ -4,6 +4,8 @@ from collections.abc import Callable
 from enum import StrEnum
 from typing import Protocol
 
+from pydantic import BaseModel, ConfigDict, Field
+
 from .scene import EntityState, SceneDefinition
 
 
@@ -14,11 +16,28 @@ class Command(StrEnum):
     STEP = "step"
 
 
+class SceneOperation(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    scene_version: int = Field(ge=0)
+
+
+class SpawnRobot(SceneOperation):
+    asset_id: str
+
+
+class RemoveRobot(SceneOperation):
+    entity_id: str
+
+
+Operation = Command | SpawnRobot | RemoveRobot
+
+
 class PhysicsEngine(Protocol):
     """Called only by the simulation owner thread.
 
-    This is the current passive-physics contract. Robot control and observations
-    will extend it when an articulated robot and controller are implemented.
+    Controllers apply actuator commands inside this adapter. Clients only
+    submit operations and read state; they never touch physics tensors.
     """
 
     def step(self) -> None: ...

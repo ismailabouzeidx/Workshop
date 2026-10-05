@@ -85,6 +85,12 @@ OpenGL context current. Results for superseded scene versions are discarded.
 Collision group 3 is hidden in rendering and retained in physics. Picking maps
 mesh geometry to its owning entity. Grid, selection outlines, camera, and editor
 layout are local presentation state.
+The viewport is a `QOpenGLWidget`, allowing ordinary Qt playback buttons to
+float over the scene. It binds Qt's current framebuffer before MuJoCo renders
+and again after MuJoCo restores its own target. The robot selection outline
+uses the rendered mesh transforms and stencil/depth tests to draw a two-pixel
+border around visible articulated surfaces. It changes neither model geometry
+nor physics state. Viewport and Outliner clicks share one selection handler.
 Viewport errors remain separate from physics faults. Reset View (Home) retries
 the renderer/model without changing the physical world. The editor camera is
 not a robot sensor camera.

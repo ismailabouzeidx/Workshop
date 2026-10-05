@@ -4,15 +4,17 @@ A native desktop editor for robot simulation and learning. Built with Python,
 Qt (PySide6), MuJoCo OpenGL rendering, and mjlab physics.
 
 The initial workspace follows Blender's editor layout: a large 3D viewport,
-dockable Outliner and Properties panels, compact simulation controls, and a
-console. Panels resize, close, and float; the layout persists across launches.
+dockable Outliner and Properties panels on the left, floating playback controls
+inside the viewport, and a console. Panels resize, close, and float; the layout
+persists across launches. Play/Pause, Step, and Reset stay centered above the view.
 The drop scene demonstrates gravity and collisions. The robot picker spawns
 Google DeepMind Menagerie's Unitree Go2 with its original articulated model.
 
 ![Workshop native editor with a simulated Unitree Go2](docs/images/workshop-go2.png)
 
-Go2 after two seconds of mjlab physics, paused on its four feet with a bounded
-home-pose torque controller. The viewport shows the actual joint configuration.
+Selected Go2 after two seconds of mjlab physics, paused on its four feet with a
+bounded home-pose torque controller. Its orange outline follows the live meshes;
+clicking the torso or any visible leg selects the whole robot and its properties.
 
 ## Build and run from a fresh checkout
 
@@ -123,7 +125,10 @@ For a manual smoke check, click **Play** and confirm the cube and sphere fall.
 Pause, select **Unitree Go2**, click **Spawn**, then **Play** again. The robot
 should fall onto its feet, settle, and show live joint values. Pause should
 freeze the clock; **Step** should advance it once; **Reset** should restore the
-saved starting poses. Spawn/Remove begins a new episode and resets the scene.
+saved starting poses. Click the torso or a leg to check the orange selection
+outline and left-side properties. Spawn/Remove begins a new episode and resets
+the scene. **View → Reset Editor Layout** restores the left-side panels; saved
+layouts from the earlier right-side arrangement migrate to this default once.
 
 ### Setup troubleshooting
 

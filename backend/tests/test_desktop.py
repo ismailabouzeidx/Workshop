@@ -82,6 +82,43 @@ def test_editor_stays_responsive_during_engine_initialization(qt_app):
         assert not session._thread.is_alive()
 
 
+def test_failed_viewport_rebuild_can_be_retried_without_replacing_physics(qt_app, monkeypatch):
+    from test_session import TestEngine
+    from workshop.desktop import viewport
+    from workshop.desktop.window import WorkshopWindow
+    from workshop.session import SimulationSession
+
+    compile_model = viewport.compile_render_model
+    failed_once = False
+
+    def transient_failure(definition):
+        nonlocal failed_once
+        if definition.version == 1 and not failed_once:
+            failed_once = True
+            raise RuntimeError("Render model temporarily unavailable")
+        return compile_model(definition)
+
+    monkeypatch.setattr(viewport, "compile_render_model", transient_failure)
+    session = SimulationSession(engine_factory=TestEngine)
+    window = WorkshopWindow(session, remember_layout=False)
+    try:
+        window.show()
+        wait_for(lambda: window.view.isValid())
+        window.actions["spawn"].trigger()
+        wait_for(lambda: window.view._failed and not window.bridge.busy)
+        before = session.snapshot()
+        assert before.scene.version == 1 and before.status == "paused"
+        assert "Home" in window.viewport_message.text()
+        window.actions["camera"].trigger()
+        wait_for(lambda: not window.view.loading and not window.view._failed)
+        assert session.snapshot() == before
+        assert window.actions["play"].isEnabled()
+        assert "unavailable" not in window.viewport_message.text()
+        assert window.view._renderer is not None
+    finally:
+        window.close()
+
+
 @pytest.mark.skipif(
     os.getenv("WORKSHOP_TEST_PHYSICS") != "1", reason="Set WORKSHOP_TEST_PHYSICS=1 for mjlab"
 )

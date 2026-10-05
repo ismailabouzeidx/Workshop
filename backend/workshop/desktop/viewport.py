@@ -17,7 +17,7 @@ class SceneView(QOpenGLWindow):
     render_failed = Signal(str)
     key_pressed = Signal(int)
     model_changed = Signal()
-    _model_ready = Signal(object, str)
+    _model_ready = Signal(object, str, int)
 
     def __init__(self, snapshot: Snapshot):
         super().__init__()
@@ -61,7 +61,7 @@ class SceneView(QOpenGLWindow):
                     except Exception as exception:
                         built, error = None, str(exception)
                     if not self._closing:
-                        self._model_ready.emit(built, error)
+                        self._model_ready.emit(built, error, snapshot.scene.version)
 
                 future.add_done_callback(completed)
             return
@@ -79,23 +79,25 @@ class SceneView(QOpenGLWindow):
         mujoco.mj_kinematics(self.model, self.data)
         self.update()
 
-    def _accept_model(self, built: RenderModel | None, error: str) -> None:
+    def _accept_model(self, built: RenderModel | None, error: str, version: int) -> None:
+        if version != self._latest.scene.version:
+            return  # A newer scene arrived while this one compiled.
         if error:
             self._failed = True
             self.render_failed.emit(error)
             return
-        if built.definition.version != self._latest.scene.version:
-            return  # A newer scene arrived while this one compiled.
-        had_renderer = self._renderer is not None
-        if had_renderer:
+        has_context = self.isValid()
+        if has_context:
             self.makeCurrent()
+        if self._renderer is not None:
             self._renderer.free()
+            self._renderer = None
         self._built = built
         self.model = built.model
         self.data = mujoco.MjData(self.model)
         self.scene = mujoco.MjvScene(self.model, maxgeom=1024)
         try:
-            if had_renderer:
+            if has_context:
                 self._renderer = mujoco.MjrContext(self.model, mujoco.mjtFontScale.mjFONTSCALE_100)
             self._failed = False
         except Exception as exception:
@@ -103,7 +105,7 @@ class SceneView(QOpenGLWindow):
             self._failed = True
             self.render_failed.emit(str(exception))
         finally:
-            if had_renderer:
+            if has_context:
                 self.doneCurrent()
         self.apply_snapshot(self._latest)
         self.model_changed.emit()
@@ -117,6 +119,20 @@ class SceneView(QOpenGLWindow):
         self.camera.distance = 7
         self.camera.azimuth = 120
         self.camera.elevation = -24
+        if self._failed:
+            self._failed = False
+            if self.loading:
+                self._loading_version = None
+                self.apply_snapshot(self._latest)
+            elif self.isValid():
+                self.makeCurrent()
+                if self._renderer is not None:
+                    self._renderer.free()
+                    self._renderer = None
+                self.initializeGL()
+                self.doneCurrent()
+                if not self._failed:
+                    self.model_changed.emit()
         self.update()
 
     def frame_selection(self) -> None:

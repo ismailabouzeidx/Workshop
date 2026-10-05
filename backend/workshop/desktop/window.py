@@ -40,6 +40,7 @@ class WorkshopWindow(QMainWindow):
         self.setMinimumSize(800, 550)
         self.setDockNestingEnabled(True)
         self._remember_layout = remember_layout
+        self._viewport_error: str | None = None
         self._settings = QSettings("Workshop", "Workshop")
         self.snapshot = session.snapshot()
         self.selected_id = "cube"
@@ -288,6 +289,9 @@ class WorkshopWindow(QMainWindow):
         )
 
     def _render_model_changed(self) -> None:
+        self._viewport_error = None
+        self.viewport_message.setText(NAVIGATION_HINT)
+        self.viewport_message.setStyleSheet("")
         self.view.set_selection(self.selected_id)
         if any(
             entity.id == self.selected_id and entity.shape == "robot"
@@ -341,6 +345,9 @@ class WorkshopWindow(QMainWindow):
             self.viewport_message.setText(snapshot.error)
             self.viewport_message.setStyleSheet("color: #e49a8a")
             self.console_dock.show()
+        elif self._viewport_error:
+            self.viewport_message.setText(self._viewport_error)
+            self.viewport_message.setStyleSheet("color: #e49a8a")
         elif snapshot.status == "initializing":
             self.viewport_message.setText(
                 "Initializing mjlab. The first run may compile physics kernels."
@@ -376,7 +383,9 @@ class WorkshopWindow(QMainWindow):
         )
 
     def _render_error(self, error: str) -> None:
-        self.viewport_message.setText(f"OpenGL: {error}")
+        self._viewport_error = f"Viewport: {error}. Use Reset View (Home) to retry."
+        self.viewport_message.setText(self._viewport_error)
+        self.viewport_message.setStyleSheet("color: #e49a8a")
         self._log(error, True)
         self.console_dock.show()
 

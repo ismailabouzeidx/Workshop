@@ -1,15 +1,15 @@
 WORKSHOP_PYTHON ?= .venv/bin/python
 
-.PHONY: dev test lint build
-dev:
-	./scripts/dev.sh
+.PHONY: dev run install-desktop test lint
+dev run:
+	./workshop
+
+install-desktop:
+	$(WORKSHOP_PYTHON) scripts/install-desktop.py
 
 test:
 	$(WORKSHOP_PYTHON) -m pytest -q
 
 lint:
-	$(WORKSHOP_PYTHON) -m ruff check backend
-	npm run lint
-
-build:
-	npm run build
+	$(WORKSHOP_PYTHON) -m ruff check backend scripts
+	$(WORKSHOP_PYTHON) -m ruff format --check backend scripts

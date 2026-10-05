@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+
+if [[ -f .env ]]; then
+  set -a
+  source .env
+  set +a
+fi
+WORKSHOP_RUNTIME_PYTHON="${WORKSHOP_PYTHON:-.venv/bin/python}"
+if [[ ! -x "$WORKSHOP_RUNTIME_PYTHON" ]] && ! command -v "$WORKSHOP_RUNTIME_PYTHON" >/dev/null; then
+  echo "Install requirements.txt into .venv or set WORKSHOP_PYTHON to your Python environment." >&2
+  exit 1
+fi
+export PYTHONPATH="$PWD/backend${PYTHONPATH:+:$PYTHONPATH}"
+exec "$WORKSHOP_RUNTIME_PYTHON" -m workshop.desktop "$@"

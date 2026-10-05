@@ -14,32 +14,131 @@ Google DeepMind Menagerie's Unitree Go2 with its original articulated model.
 Go2 after two seconds of mjlab physics, paused on its four feet with a bounded
 home-pose torque controller. The viewport shows the actual joint configuration.
 
-## Run the application
+## Build and run from a fresh checkout
 
-Requires Python 3.11–3.13, a desktop with OpenGL, and an NVIDIA GPU for CUDA
-simulation. Set `WORKSHOP_DEVICE=cpu` for slower CPU execution.
+Workshop runs directly from the Python source checkout; installing its
+requirements is the build step. There is no separate frontend build or Qt SDK
+installation. Use Linux for the current MVP; Windows and macOS packaging has
+not been verified.
+
+### 1. Prepare the machine
+
+- **OS:** Ubuntu 24.04 on x86_64 is the verified desktop environment.
+- **Python:** 3.11–3.13. Ubuntu 24.04's Python 3.12 is suitable; the checks have
+  also been run on Python 3.13.
+- **Graphics:** a working desktop session with compatibility OpenGL 2.1 or
+  newer. A terminal-only SSH session is insufficient for the editor.
+- **Simulation:** an NVIDIA GPU and working NVIDIA driver for `cuda:0`.
+  Verification used an RTX 3060 Laptop GPU (6 GB) with driver 580.173.02.
+  `WORKSHOP_DEVICE=cpu` selects slower CPU execution.
+- **Storage/network:** the initial PyTorch, CUDA, and Qt downloads are large;
+  allow several GB of disk space and an internet connection for installation.
+
+On Ubuntu 24.04, install Python tooling and the runtime libraries used by Qt's
+X11 backend and OpenGL:
 
 ```bash
+sudo apt-get update
+sudo apt-get install -y git make python3 python3-venv python3-pip \
+  libgl1 libegl1 libopengl0 libx11-xcb1 libxkbcommon-x11-0 \
+  libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
+  libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1
+```
+
+The Python wheels provide Qt itself. Other distributions use different package
+names; see [Qt's Linux runtime dependencies](https://doc.qt.io/qt-6/linux-requirements.html).
+For GPU use, install the NVIDIA driver through your OS, then check that
+`nvidia-smi` lists the GPU before proceeding.
+
+### 2. Clone and install
+
+Run these commands in Bash. If the repository is private, authenticate to
+GitHub first or use its SSH clone URL.
+
+```bash
+git clone https://github.com/ismailabouzeidx/Workshop.git
+cd Workshop
 python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements-dev.txt
+.venv/bin/python -m pip install --upgrade pip
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/python -m pip check
+```
+
+`requirements-dev.txt` includes `requirements.txt`, plus pytest, HTTP test
+support, and lint/format tools. To only run the application, install
+`requirements.txt` instead. The core physics versions and PySide6 are pinned;
+upgrade the physics packages together and rerun the physics/desktop checks.
+The remaining dependency ranges are not a complete transitive lockfile.
+
+Menagerie meshes, licenses, icons, and the editor font are already in this
+repository. No separate Menagerie clone or asset download is needed.
+
+### 3. Configure and launch
+
+```bash
+cp .env.example .env
 ./workshop
 ```
 
-`make dev` and `make run` open the same native application. No Node.js, browser,
-or development server is needed. An existing Python environment can be selected
-with `WORKSHOP_PYTHON`; it must contain the dependencies in `requirements.txt`.
-Copy `.env.example` to `.env` for persistent local settings.
+The default `.env` uses `.venv/bin/python` and `WORKSHOP_DEVICE=cuda:0`.
+For a machine without an NVIDIA GPU, edit `.env` to set
+`WORKSHOP_DEVICE=cpu`. For an existing Python environment, set
+`WORKSHOP_PYTHON` to its executable; install this repo's requirements into it.
+The launcher sources `.env`, so its values override previously exported values.
 
-On Linux, register the checkout in the application launcher:
+`make dev` and `make run` open the same native application. No Node.js, browser,
+or development server is needed. Play or Spawn initializes physics; the first
+run may spend extra time compiling Warp kernels while the editor remains usable.
+
+Optional Linux application-menu registration:
 
 ```bash
 make install-desktop
 ```
 
-Then open **Workshop** from the desktop's application menu. This installs a
-launcher pointing to this checkout and its Python environment. A distributable
-installer with a bundled Python/CUDA runtime is a later packaging task.
+Open **Workshop** from the desktop's application menu afterward. The launcher
+points to this checkout and its Python environment; rerun registration after
+moving the checkout. A bundled executable/installer is a later packaging task.
+
+### 4. Verify your setup
+
+Run from the repository root:
+
+```bash
+make lint
+make test
+WORKSHOP_TEST_PHYSICS=1 make test
+WORKSHOP_TEST_DESKTOP=1 WORKSHOP_TEST_PHYSICS=1 make test
+```
+
+The default tests skip real physics and desktop integration. The final command
+requires a working display and, with the default device, an NVIDIA GPU. It
+checks actual Go2 physics and native controls. CPU physics checks can be run
+with `WORKSHOP_DEVICE=cpu WORKSHOP_TEST_PHYSICS=1 make test`; expect slower
+execution. Unlike `./workshop`, Make's test/lint targets do not
+source `.env`. With another Python environment, use
+`make WORKSHOP_PYTHON=/absolute/path/to/python test` (or `lint`).
+
+For a manual smoke check, click **Play** and confirm the cube and sphere fall.
+Pause, select **Unitree Go2**, click **Spawn**, then **Play** again. The robot
+should fall onto its feet, settle, and show live joint values. Pause should
+freeze the clock; **Step** should advance it once; **Reset** should restore the
+saved starting poses. Spawn/Remove begins a new episode and resets the scene.
+
+### Setup troubleshooting
+
+| Symptom | What to check |
+|---|---|
+| Launcher says to install requirements | Run the install commands above; check `WORKSHOP_PYTHON` in `.env`. |
+| `venv` or `ensurepip` is unavailable | Install `python3-venv` for the Python version you selected. |
+| CUDA initialization fails or no GPU is visible | Check `nvidia-smi` and run `.venv/bin/python -c "import torch; print(torch.cuda.is_available())"`. Check the selected device or switch `.env` to `cpu`. |
+| Qt reports that `xcb` or `libxcb-cursor.so.0` cannot load | Install the Ubuntu runtime libraries above. Use `QT_DEBUG_PLUGINS=1 ./workshop` to identify a missing library. |
+| Qt cannot connect to a display | Start from a graphical desktop terminal and check `DISPLAY` / `WAYLAND_DISPLAY`. |
+| Viewport fails to initialize | Check OpenGL support and the graphics driver. On a Wayland desktop with XWayland, try `QT_QPA_PLATFORM=xcb ./workshop`. Reset View (**Home**) retries the viewport. |
+| First Play/Spawn takes time | Warp compiles and caches kernels on the first run. Check the Console for an actual initialization error. |
+
+For simulator-specific setup details, see the
+[mjlab 1.3.0 installation guide](https://github.com/mujocolab/mjlab/blob/v1.3.0/docs/source/installation.rst).
 
 ## Controls
 
@@ -88,8 +187,8 @@ The vendored MJCF and meshes are unmodified and work offline. See
 
 Physics advances on one dedicated thread. The editor enqueues commands and reads
 immutable snapshots at 30 Hz. The viewport owns a separate render model and data;
-it copies root and joint poses and computes kinematics, never steps physics. Both rendering and
-physics use meters, Z-up, and MuJoCo's WXYZ quaternion order.
+it copies root and joint poses and computes kinematics, never steps physics.
+Both rendering and physics use meters, Z-up, and MuJoCo's WXYZ quaternion order.
 
 The optional API can run separately:
 
@@ -118,8 +217,8 @@ WORKSHOP_TEST_DESKTOP=1 WORKSHOP_TEST_PHYSICS=1 make test
 Fast tests check command validation, scene versions, failed rebuild rollback,
 fault recovery, and transport with a test-only engine. Physics tests verify actual
 mjlab gravity, collisions, articulated reset, four-foot contact, bounded torques,
-and preservation of Menagerie masses, inertias, friction, and joint/motor limits. Desktop tests require
-a working display and OpenGL context; they check initialization responsiveness,
+and preservation of Menagerie masses, inertias, friction, and joint/motor limits.
+Desktop tests require a working display and OpenGL context; they check initialization responsiveness,
 native controls, Spawn/Remove, all 13 robot link transforms, rendering, and
 shutdown. The combined run writes `artifacts/native-preview.png`,
 `artifacts/workshop-go2.png`, and its exact physics snapshot JSON.

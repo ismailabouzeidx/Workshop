@@ -73,6 +73,7 @@ class WorkshopWindow(QMainWindow):
             action.setIcon(icon(image))
         if shortcut:
             action.setShortcut(QKeySequence(shortcut))
+            action.setAutoRepeat(False)
         action.triggered.connect(callback)
         self.actions[key] = action
         return action

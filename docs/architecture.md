@@ -149,8 +149,7 @@ teleport a robot to demonstrate a successful movement.
 ## Record demonstrations at the execution boundary
 
 The 30 Hz viewport feed (or optional WebSocket) is for viewing. It can omit
-intermediate steps and cannot
-serve as the authoritative demo dataset.
+intermediate steps and cannot serve as the authoritative demo dataset.
 
 The recorder observes the actions actually applied and the corresponding
 observations at control time. Each sample has an unambiguous relationship:

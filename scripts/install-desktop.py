@@ -20,7 +20,7 @@ def main() -> None:
         f'Exec="{executable}"\n'
         f"Icon={root / 'resources/workshop.svg'}\n"
         "Terminal=false\n"
-        "Categories=Development;Science;\n"
+        "Categories=Science;\n"
         "StartupNotify=true\n"
         "StartupWMClass=Workshop\n"
     )

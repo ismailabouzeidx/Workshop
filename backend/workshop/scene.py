@@ -1,7 +1,7 @@
 """Scene definitions and the wire format consumed by the viewport.
 
 Positions use meters and Z-up. Quaternions use MuJoCo's (w, x, y, z) order.
-The browser converts coordinates at its rendering boundary.
+The native viewport uses the same coordinate frame directly.
 """
 
 from typing import Literal
@@ -49,7 +49,7 @@ def drop_scene() -> tuple[Entity, ...]:
             shape="plane",
             size=(20, 20, 0),
             position=(0, 0, 0),
-            color="#20252c",
+            color="#444444",
         ),
         Entity(
             id="cube",
@@ -58,7 +58,7 @@ def drop_scene() -> tuple[Entity, ...]:
             size=(0.6, 0.6, 0.6),
             position=(-0.65, 0, 2.4),
             quaternion=(0.981, 0.13, 0.08, 0.12),
-            color="#a5b4fc",
+            color="#aaaaaa",
             mass=1,
         ),
         Entity(
@@ -67,7 +67,7 @@ def drop_scene() -> tuple[Entity, ...]:
             shape="sphere",
             size=(0.28, 0.28, 0.28),
             position=(0.65, 0.1, 1.7),
-            color="#e9b87a",
+            color="#999999",
             mass=0.5,
         ),
     )

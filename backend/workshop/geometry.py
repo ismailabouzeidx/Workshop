@@ -15,9 +15,7 @@ def add_geometry(body, entity: Entity, name: str = "visual") -> None:
         "plane": mujoco.mjtGeom.mjGEOM_PLANE,
     }
     size = (
-        [entity.size[0], 0, 0]
-        if entity.shape == "sphere"
-        else [value / 2 for value in entity.size]
+        [entity.size[0], 0, 0] if entity.shape == "sphere" else [value / 2 for value in entity.size]
     )
     if entity.shape == "plane":
         size[2] = 0.1

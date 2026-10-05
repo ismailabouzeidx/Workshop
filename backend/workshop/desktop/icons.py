@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from PySide6.QtCore import QByteArray
+from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
@@ -24,16 +24,15 @@ PATHS = {
 
 
 @lru_cache(maxsize=32)
-def icon(name: str, color: str = "#cccccc") -> QIcon:
+def icon(name: str, color: str = "#b8c2cf") -> QIcon:
     svg = (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" '
         f'viewBox="0 0 16 16" fill="none" stroke="{color}" color="{color}" '
-        f'stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round">'
+        f'stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">'
         f"{PATHS[name]}</svg>"
     )
     pixmap = QPixmap(32, 32)
-    pixmap.fill()
-    pixmap.fill(0)
+    pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
     QSvgRenderer(QByteArray(svg.encode())).render(painter)
     painter.end()

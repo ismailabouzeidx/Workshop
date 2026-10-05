@@ -1,60 +1,97 @@
-"""Flat editor chrome, using ordinary Qt widgets and resizable docks."""
+"""A restrained contemporary editor theme for native Qt widgets."""
 
-from PySide6.QtGui import QColor, QFont, QPalette
+from pathlib import Path
+
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QPalette
 from PySide6.QtWidgets import QApplication
 
 STYLESHEET = """
-QMainWindow, QWidget { background: #303030; color: #d0d0d0; }
-QMenuBar { background: #252525; padding: 2px; }
-QMenuBar::item { padding: 4px 9px; }
-QMenuBar::item:selected, QMenu::item:selected { background: #4772b3; }
-QMenu { background: #282828; border: 1px solid #161616; padding: 4px; }
-QMenu::item { padding: 5px 26px 5px 12px; }
-QToolBar { background: #303030; border: 0; border-bottom: 1px solid #1c1c1c; spacing: 3px; }
-QToolButton, QPushButton { border: 1px solid transparent; border-radius: 2px; padding: 4px; }
-QToolButton:hover, QPushButton:hover { background: #454545; border-color: #525252; }
-QToolButton:checked { background: #4772b3; border-color: #6d8fc2; }
-QToolButton:disabled, QLabel:disabled { color: #777777; }
-QToolButton#workspaceTab { background: #3e3e3e; padding: 5px 18px; border-radius: 0; }
-QWidget#viewportHeader, QWidget#transportHeader { background: #303030; }
-QLabel#headerLabel { padding: 4px 6px; }
-QLabel#muted { color: #999999; }
-QDockWidget::title { background: #303030; padding: 6px; border-bottom: 1px solid #1c1c1c; }
-QMainWindow::separator { background: #202020; width: 5px; height: 5px; }
-QMainWindow::separator:hover { background: #4772b3; }
-QTreeWidget { background: #282828; border: 0; outline: 0; padding: 3px 0; }
-QTreeWidget::item { height: 23px; }
-QTreeWidget::item:selected { background: #4772b3; }
-QTreeWidget::item:hover:!selected { background: #373737; }
+QMainWindow, QWidget { background: #1c2128; color: #cbd3de; }
+QLabel { background: transparent; }
+QMenuBar { background: #161a20; padding: 3px 8px; border-bottom: 1px solid #282e38; }
+QMenuBar::item { padding: 5px 10px; border-radius: 4px; }
+QMenuBar::item:selected, QMenu::item:selected { background: #293b53; color: #eef3fa; }
+QMenu { background: #20262f; border: 1px solid #343d49; padding: 5px; }
+QMenu::item { padding: 7px 28px 7px 12px; border-radius: 3px; }
+QMenu::separator { height: 1px; background: #333b46; margin: 5px 8px; }
+QToolBar { background: #1b2027; border: 0; border-bottom: 1px solid #303742;
+  spacing: 5px; padding: 6px 12px; }
+QToolBar::separator { width: 1px; background: #343b46; margin: 5px 10px; }
+QToolButton, QPushButton { background: transparent; border: 1px solid transparent;
+  border-radius: 4px; padding: 6px; }
+QToolButton:hover, QPushButton:hover { background: #303844; }
+QToolButton:pressed, QPushButton:pressed { background: #263343; }
+QToolButton:checked { background: #263b54; color: #8ab9f6; }
+QToolButton:disabled, QLabel:disabled { color: #647080; }
+QToolButton#playButton { background: #3477c9; color: #ffffff; padding: 6px 14px; }
+QToolButton#playButton:hover { background: #4288dd; }
+QToolButton#playButton:disabled { background: #293749; color: #8190a2; }
+QLabel#brandLabel { font-size: 14px; font-weight: 600; padding: 0 12px 0 6px; }
+QLabel#sceneLabel { color: #dce4ef; padding: 0 12px; }
+QWidget#viewportHeader, QWidget#transportHeader { background: #20262e; }
+QLabel#headerLabel { color: #dce4ef; font-weight: 500; padding: 5px 6px; }
+QLabel#muted { color: #8795a6; }
+QLabel#objectName { color: #eef3fa; font-size: 15px; font-weight: 600; padding-bottom: 3px; }
+QDockWidget { font-weight: 500; }
+QDockWidget::title { background: #20262e; color: #d6dfeb; padding: 9px 12px;
+  border-bottom: 1px solid #303742; }
+QDockWidget::close-button, QDockWidget::float-button { border: none;
+  border-radius: 3px; padding: 0; }
+QDockWidget::close-button:hover, QDockWidget::float-button:hover { background: #343d49; }
+QMainWindow::separator { background: #12161c; width: 4px; height: 4px; }
+QMainWindow::separator:hover { background: #3e6fa6; }
+QTreeWidget { background: #1b2027; border: 0; outline: 0; padding: 8px 3px; }
+QTreeWidget::item { height: 28px; padding-left: 3px; border-radius: 3px; }
+QTreeWidget::item:selected { background: #273c56; color: #eef4fc; }
+QTreeWidget::item:hover:!selected { background: #252d37; }
 QTreeWidget::branch { background: transparent; }
-QGroupBox { border: 0; border-top: 1px solid #202020; margin-top: 20px; padding-top: 9px; }
-QGroupBox::title { subcontrol-origin: margin; left: 9px; padding: 0 3px; }
-QLabel#field { background: #252525; border: 1px solid #202020; border-radius: 2px;
-  padding: 3px 6px; font-family: monospace; }
+QGroupBox { border: 0; border-top: 1px solid #303742; margin-top: 20px; padding-top: 0; }
+QGroupBox::title { subcontrol-origin: margin; left: 0; color: #e0e7f1;
+  padding: 0 3px; font-weight: 500; }
+QWidget#valueCell { background: #171c23; border: 1px solid #303845; border-radius: 4px; }
+QLabel#value { background: transparent; color: #dce5f1; padding: 6px 5px 6px 0; }
+QLabel#axis { background: transparent; color: #8899ad; padding: 6px 0 6px 6px; font-size: 11px; }
+QLabel#field { background: #171c23; border: 1px solid #303845; border-radius: 4px;
+  color: #dce5f1; padding: 5px 10px; }
 QScrollArea { border: 0; }
-QTextEdit { background: #252525; border: 0; font-family: monospace; font-size: 11px; }
-QStatusBar { background: #252525; border-top: 1px solid #1c1c1c; }
+QScrollBar:vertical { background: transparent; width: 8px; margin: 2px; }
+QScrollBar::handle:vertical { background: #414c5a; border-radius: 3px; min-height: 24px; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
+QTextEdit { background: #171c23; border: 0; font-family: monospace; font-size: 11px; padding: 8px; }
+QStatusBar { background: #161a20; border-top: 1px solid #303742; padding: 2px 8px; }
+QStatusBar QLabel { color: #8795a6; font-size: 11px; }
 QStatusBar::item { border: 0; }
-QComboBox { background: #252525; border: 1px solid #1c1c1c; border-radius: 2px; padding: 3px 7px; }
-QComboBox QAbstractItemView { background: #282828; selection-background-color: #4772b3; }
-QToolTip { background: #202020; color: #dddddd; border: 1px solid #555555; padding: 4px; }
+QComboBox { background: #20262e; border: 1px solid #343e4b; border-radius: 4px;
+  padding: 5px 9px; min-width: 105px; }
+QComboBox::drop-down { border: 0; width: 18px; }
+QComboBox QAbstractItemView { background: #20262e; border: 1px solid #343e4b;
+  selection-background-color: #293e58; }
+QToolTip { background: #242d38; color: #e0e9f5; border: 1px solid #414d5d;
+  padding: 7px; }
 QMessageBox QLabel { min-width: 300px; }
 """
 
 
 def apply_theme(app: QApplication) -> None:
     app.setStyle("Fusion")
-    app.setFont(QFont("DejaVu Sans", 9))
+    font_path = Path(__file__).resolve().parents[3] / "resources/fonts/InterVariable.ttf"
+    font_id = QFontDatabase.addApplicationFont(str(font_path))
+    families = QFontDatabase.applicationFontFamilies(font_id)
+    font = QFont(families[0] if families else "Sans Serif")
+    font.setPixelSize(13)
+    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    app.setFont(font)
     palette = QPalette()
     for role, color in (
-        (QPalette.ColorRole.Window, "#303030"),
-        (QPalette.ColorRole.Base, "#282828"),
-        (QPalette.ColorRole.Button, "#303030"),
-        (QPalette.ColorRole.Text, "#d0d0d0"),
-        (QPalette.ColorRole.WindowText, "#d0d0d0"),
-        (QPalette.ColorRole.ButtonText, "#d0d0d0"),
-        (QPalette.ColorRole.Highlight, "#4772b3"),
-        (QPalette.ColorRole.HighlightedText, "#ffffff"),
+        (QPalette.ColorRole.Window, "#1c2128"),
+        (QPalette.ColorRole.Base, "#1b2027"),
+        (QPalette.ColorRole.Button, "#20262e"),
+        (QPalette.ColorRole.Text, "#cbd3de"),
+        (QPalette.ColorRole.WindowText, "#cbd3de"),
+        (QPalette.ColorRole.ButtonText, "#cbd3de"),
+        (QPalette.ColorRole.Highlight, "#273c56"),
+        (QPalette.ColorRole.HighlightedText, "#eef4fc"),
     ):
         palette.setColor(role, QColor(color))
     app.setPalette(palette)

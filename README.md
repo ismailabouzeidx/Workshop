@@ -8,7 +8,7 @@ gravity and collisions visible before robot assets are added.
 
 ## Development
 
-Requires Python 3.11–3.13, Node.js 22+, and an NVIDIA GPU for CUDA simulation.
+Requires Python 3.11–3.13, Node.js 20.19+ (or 22.12+), and an NVIDIA GPU for CUDA simulation.
 Use `WORKSHOP_DEVICE=cpu` for slower CPU execution.
 
 ```bash

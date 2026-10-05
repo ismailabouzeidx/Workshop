@@ -30,6 +30,7 @@ Open http://localhost:3000. The API runs at http://127.0.0.1:8010.
 ## Architecture
 
 - `backend/workshop/scene.py`: scene definitions shared by physics and rendering.
+- `backend/workshop/contracts.py`: shared commands and the physics adapter contract.
 - `backend/workshop/engine.py`: the mjlab adapter; owns physical state.
 - `backend/workshop/session.py`: simulation lifecycle and fixed-step clock.
 - `backend/workshop/app.py`: HTTP controls and WebSocket snapshots.
@@ -39,21 +40,30 @@ Physics advances on one dedicated thread. HTTP requests enqueue commands, and
 the browser receives the latest authoritative snapshot at 30 Hz. A disconnected
 browser reconnects to the existing session. The viewport never advances physics.
 
+The [architecture design](docs/architecture.md) defines how robot actions,
+observations, motion planning, demo recording, and agents will extend this
+foundation. Future clients use the same validated execution boundary as the UI.
+
 ## Roadmap
 
 1. **Simulation foundation** — clean studio, live physics, transport controls.
 2. **Robot library and spawning** — Google DeepMind MuJoCo Menagerie assets,
    model metadata and licenses, robot selection, and spawn/remove operations.
    Scene changes rebuild mjlab's compiled world while paused.
-3. **Learning environments** — mjlab task definitions, observations, actions,
-   rewards, and reproducible environment settings.
-4. **Training and evaluation** — run lifecycle, checkpoints, metrics, policy
-   playback, and experiment history.
-5. **Agent workflows** — typed tools operating on the same simulation and
-   training services used by the UI.
+3. **Robot actions and observations** — verified controllers, joint commands,
+   sensor observations, and bounded action execution.
+4. **Motion planning and demonstrations** — planned movements, execution,
+   synchronized recording, and replay through the same action path.
+5. **Agent integration** — typed tools around proven capabilities, then VLA or
+   policy adapters for tasks that require them.
+6. **Learning and evaluation** — mjlab learning tasks, training runs, checkpoints,
+   metrics, policy playback, and reproducible experiment history.
 
 Ship and verify one milestone at a time. Keep transport, simulation, assets, and
 UI separate. Add abstractions when a real second implementation needs them.
+
+See the [commit-by-commit roadmap](docs/roadmap.md) for completion gates. The
+current scope remains the simulator and viewport; later phases are planned.
 
 ## Checks
 

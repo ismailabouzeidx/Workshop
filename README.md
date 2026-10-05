@@ -1,85 +1,101 @@
 # Workshop
 
-A simulation studio for robot learning, built from a fresh foundation.
+A native desktop editor for robot simulation and learning. Built with Python,
+Qt (PySide6), MuJoCo OpenGL rendering, and mjlab physics.
 
-The first milestone is a focused 3D workspace backed by live mjlab physics. Play,
-pause, single-step, and reset control the simulation. A simple drop scene makes
-gravity and collisions visible before robot assets are added.
+The initial workspace follows Blender's editor layout: a large 3D viewport,
+dockable Outliner and Properties panels, compact simulation controls, and a
+console. Panels resize, close, and float; the layout persists across launches.
+The drop scene demonstrates gravity and collisions before robots are added.
 
-## Development
+## Run the application
 
-Requires Python 3.11–3.13, Node.js 20.19+ (or 22.12+), and an NVIDIA GPU for CUDA simulation.
-Use `WORKSHOP_DEVICE=cpu` for slower CPU execution.
+Requires Python 3.11–3.13, a desktop with OpenGL, and an NVIDIA GPU for CUDA
+simulation. Set `WORKSHOP_DEVICE=cpu` for slower CPU execution.
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
-npm ci
-make dev
+./workshop
 ```
 
-You can reuse an existing Python environment with mjlab installed:
+`make dev` and `make run` open the same native application. No Node.js, browser,
+or development server is needed. An existing Python environment can be selected
+with `WORKSHOP_PYTHON`; it must contain the dependencies in `requirements.txt`.
+Copy `.env.example` to `.env` for persistent local settings.
+
+On Linux, register the checkout in the application launcher:
 
 ```bash
-WORKSHOP_PYTHON=/path/to/mjlab/.venv/bin/python make dev
+make install-desktop
 ```
 
-Open http://localhost:3000. The API runs at http://127.0.0.1:8010.
+Then open **Workshop** from the desktop's application menu. This installs a
+launcher pointing to this checkout and its Python environment. A distributable
+installer with a bundled Python/CUDA runtime is a later packaging task.
+
+## Controls
+
+| Action | Shortcut |
+|---|---|
+| Play / pause | Space |
+| Advance one physics step while paused | . |
+| Reset the simulation | R |
+| Frame the selected object | F |
+| Reset the editor camera | Home |
+| Select an object | Left click in the viewport or Outliner |
+| Orbit / pan / zoom | Middle or right drag / Shift + drag / wheel |
+
+Properties and the time ruler show authoritative simulation state. They are
+read-only until editing and replay have their own validated operations.
 
 ## Architecture
 
-- `backend/workshop/scene.py`: scene definitions shared by physics and rendering.
-- `backend/workshop/contracts.py`: shared commands and the physics adapter contract.
-- `backend/workshop/engine.py`: the mjlab adapter; owns physical state.
-- `backend/workshop/session.py`: simulation lifecycle and fixed-step clock.
-- `backend/workshop/app.py`: HTTP controls and WebSocket snapshots.
-- `frontend/src/`: studio UI and Three.js viewport; displays server state.
+- `backend/workshop/scene.py`: primitive definitions and immutable snapshots.
+- `backend/workshop/geometry.py`: common geometry construction.
+- `backend/workshop/contracts.py`: commands and the physics adapter contract.
+- `backend/workshop/engine.py`: mjlab adapter; owns physical state and GPU tensors.
+- `backend/workshop/session.py`: one physics owner, command queue, fixed-step clock.
+- `backend/workshop/desktop/bridge.py`: asynchronous Qt client of the session.
+- `backend/workshop/desktop/viewport.py`: native OpenGL view of published poses.
+- `backend/workshop/desktop/window.py`: editor layout, selection, and controls.
+- `backend/workshop/app.py`: optional headless HTTP/WebSocket adapter.
 
-Physics advances on one dedicated thread. HTTP requests enqueue commands, and
-the browser receives the latest authoritative snapshot at 30 Hz. A disconnected
-browser reconnects to the existing session. The viewport never advances physics.
+Physics advances on one dedicated thread. The editor enqueues commands and reads
+immutable snapshots at 30 Hz. The viewport owns a separate render model and data;
+it copies poses and computes kinematics, never steps physics. Both rendering and
+physics use meters, Z-up, and MuJoCo's WXYZ quaternion order.
 
-The [architecture design](docs/architecture.md) defines how robot actions,
-observations, motion planning, demo recording, and agents will extend this
-foundation. Future clients use the same validated execution boundary as the UI.
+The optional API can run separately:
 
-## Roadmap
+```bash
+PYTHONPATH=backend .venv/bin/python -m uvicorn workshop.app:app --host 127.0.0.1 --port 8010
+```
 
-1. **Simulation foundation** — clean studio, live physics, transport controls.
-2. **Robot library and spawning** — Google DeepMind MuJoCo Menagerie assets,
-   model metadata and licenses, robot selection, and spawn/remove operations.
-   Scene changes rebuild mjlab's compiled world while paused.
-3. **Robot actions and observations** — verified controllers, joint commands,
-   sensor observations, and bounded action execution.
-4. **Motion planning and demonstrations** — planned movements, execution,
-   synchronized recording, and replay through the same action path.
-5. **Agent integration** — typed tools around proven capabilities, then VLA or
-   policy adapters for tasks that require them.
-6. **Learning and evaluation** — mjlab learning tasks, training runs, checkpoints,
-   metrics, policy playback, and reproducible experiment history.
+It creates its own headless session; it does not control an already running
+editor. A future agent service must be injected with the editor's existing
+session to share its world.
 
-Ship and verify one milestone at a time. Keep transport, simulation, assets, and
-UI separate. Add abstractions when a real second implementation needs them.
-
-See the [commit-by-commit roadmap](docs/roadmap.md) for completion gates. The
-current scope remains the simulator and viewport; later phases are planned.
+The [architecture design](docs/architecture.md) sets boundaries for robot
+actions, observations, motion planning, demo recording, and agents. The
+[roadmap](docs/roadmap.md) keeps these behind verified physics and robot control.
+Menagerie and agents remain later phases.
 
 ## Checks
 
 ```bash
 make test
 make lint
-npm run build
+WORKSHOP_TEST_PHYSICS=1 make test
+WORKSHOP_TEST_DESKTOP=1 WORKSHOP_TEST_PHYSICS=1 make test
 ```
 
-The fast tests use a test-only engine to verify lifecycle behavior. The physics
-integration test uses real mjlab when `WORKSHOP_TEST_PHYSICS=1` is set:
+Fast tests check the session and transport with a test-only engine. Physics
+tests verify actual mjlab gravity, collisions, and reset. Desktop tests require
+a working display and OpenGL context; they check initialization responsiveness,
+native controls, rendering, and shutdown. The combined run writes a screenshot
+to `artifacts/native-preview.png`.
 
-```bash
-WORKSHOP_TEST_PHYSICS=1 WORKSHOP_PYTHON=/path/to/python make test
-```
-
-See [mjlab](https://github.com/mujocolab/mjlab) for the simulation framework and
-[MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) for the
-planned robot library.
+See [mjlab](https://github.com/mujocolab/mjlab) and the planned
+[MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie) robot library.

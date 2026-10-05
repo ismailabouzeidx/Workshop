@@ -41,10 +41,12 @@ with unchecked arguments.
 | Physics | `backend/workshop/engine.py` | mjlab construction, stepping, reset, physical transforms |
 | Session | `backend/workshop/session.py` | One owner thread, serialized commands, fixed timestep, publication |
 | Transport | `backend/workshop/app.py` | HTTP validation and WebSocket delivery |
-| Browser client | `frontend/src/simulation/` | Commands, reconnection, latest snapshot, session activity |
-| Rendering | `frontend/src/viewport/` | Three.js rendering, camera, selection |
+| Native client | `backend/workshop/desktop/bridge.py` | Nonblocking commands, latest snapshot, session activity |
+| Rendering | `backend/workshop/desktop/viewport.py` | MuJoCo OpenGL rendering, camera, selection |
+| Desktop shell | `backend/workshop/desktop/window.py` | Native Qt menus, docks, properties, controls |
+| Geometry | `backend/workshop/geometry.py` | Shared primitive model construction |
 
-The engine is called only from its owner thread. The browser does not contain
+The engine is called only from its owner thread. The editor does not contain
 physics logic. API validation and direct Python clients share the same command
 enum. Unknown commands and extra HTTP arguments are rejected.
 
@@ -54,7 +56,33 @@ skipped; an accepted command completes. Cancelling a request is distinct from
 cancelling a future robot movement.
 
 Coordinates are meters in a Z-up world. Quaternions use `(w, x, y, z)`. The
-viewport performs the coordinate conversion at its rendering boundary.
+native viewport uses these conventions without coordinate conversion.
+
+## Desktop ownership and rendering
+
+The application is a native Qt process, with menus and dock widgets around a
+MuJoCo OpenGL window. There is no browser, embedded web engine, Node.js, or
+required HTTP server. Qt owns the graphics context and GUI thread; the
+simulation session owns its existing physics thread and clock.
+
+`SessionBridge` submits commands without waiting on the GUI thread. Completion
+crosses a queued Qt signal, and a 30 Hz timer reads the latest immutable
+snapshot. Engine initialization and stepping cannot block the editor event loop.
+Closing the window stops the bridge, closes the session, and releases OpenGL
+resources with the graphics context current.
+
+The viewport owns a separate CPU MuJoCo model/data for visualization. Shared
+primitive construction keeps shapes and physical dimensions aligned. Published
+poses update the render data; `mj_kinematics` refreshes derived transforms. The
+viewport never calls `mj_step`, reads GPU buffers, or mutates the engine's data.
+Grid, selection outlines, camera, and editor layout are local presentation state.
+The editor camera is not a robot sensor camera.
+
+The existing HTTP/WebSocket adapter remains optional for headless clients. Its
+standalone launcher creates a separate session. Before an external agent controls
+the open editor, the service must receive that same session through dependency
+injection, with explicit service lifetime and access control. Do not accidentally
+start a second world and present its state as the editor's world.
 
 ## Keep simulator controls separate from robot actions
 
@@ -120,7 +148,8 @@ teleport a robot to demonstrate a successful movement.
 
 ## Record demonstrations at the execution boundary
 
-The 30 Hz WebSocket is for viewing. It can omit intermediate steps and cannot
+The 30 Hz viewport feed (or optional WebSocket) is for viewing. It can omit
+intermediate steps and cannot
 serve as the authoritative demo dataset.
 
 The recorder observes the actions actually applied and the corresponding
@@ -151,7 +180,7 @@ has not yet been identified in this chat or repository.
 Root transforms are sufficient for the current viewport, but insufficient for
 robot control or a VLA. Define observations deliberately when the robot task
 exists: joint state, proprioception, task state, contacts, camera data, and
-their timestamps/frame conventions. The browser's Three.js camera is an editor
+their timestamps/frame conventions. The native viewport camera is an editor
 camera; robot sensor observations must come from a calibrated simulation sensor
 pipeline.
 
@@ -164,7 +193,7 @@ capability be verified with a human or scripted client before a model uses it.
 
 Headless training uses mjlab task environments with explicit observations,
 actions, rewards, resets, and termination conditions. It must not depend on an
-open browser or the interactive session's wall-clock pacing.
+open editor or the interactive session's wall-clock pacing.
 
 Reuse scene assets, action conventions, controllers, and task definitions where
 appropriate. An interactive session and a vectorized training environment have

@@ -6,9 +6,11 @@ design direction, not features already implemented.
 
 ## Phase 1 — Simulator and viewport
 
-Implemented: a real mjlab drop scene, fixed-step owner thread, streamed physical
-state, play/pause/step/reset, hierarchy, inspector, command validation, and request
-cancellation isolation.
+Implemented: a real mjlab drop scene, fixed-step owner thread, immutable physical
+state, play/pause/step/reset, a native Qt/OpenGL editor with dockable Outliner and
+Properties panels, command validation, request cancellation isolation, and a
+Linux application launcher. Desktop integration checks exercise actual GPU
+physics through the editor's controls.
 
 Next foundation increments:
 
@@ -18,6 +20,8 @@ Next foundation increments:
    the existing drop scene as a regression test.
 3. Introduce scene/episode identity and reproducible settings before editing
    or loading new worlds.
+4. Package the native application with a reproducible Python runtime after
+   selecting supported platforms and the CUDA distribution strategy.
 
 Gate: real physics and collisions work; pause/resume preserves state; reset is
 reproducible; failures and disconnected clients cannot silently corrupt the

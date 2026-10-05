@@ -72,7 +72,7 @@ def test_editor_stays_responsive_during_engine_initialization(qt_app):
         assert session.snapshot() == paused
         for entity in paused.entities:
             if entity.id != "ground":
-                body_id = window.view.model.body(entity.id).id
+                body_id = window.view.model.body(f"{entity.id}/body").id
                 assert window.view.data.xpos[body_id] == pytest.approx(entity.position)
         assert window.view._renderer is not None
         assert not window.view._failed

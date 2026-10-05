@@ -1,5 +1,6 @@
 """Native MuJoCo OpenGL view of snapshots; this model is never stepped."""
 
+from concurrent.futures import ThreadPoolExecutor
 from itertools import product
 
 import mujoco
@@ -7,76 +8,105 @@ import numpy as np
 from PySide6.QtCore import QPointF, Qt, Signal
 from PySide6.QtOpenGL import QOpenGLWindow
 
-from ..geometry import add_geometry
 from ..scene import Snapshot
+from .render_model import RenderModel, compile_render_model
 
 
 class SceneView(QOpenGLWindow):
     selected = Signal(str)
     render_failed = Signal(str)
     key_pressed = Signal(int)
+    model_changed = Signal()
+    _model_ready = Signal(object, str)
 
     def __init__(self, snapshot: Snapshot):
         super().__init__()
-        entities = snapshot.scene.entities
-        spec = mujoco.MjSpec()
-        spec.visual.global_.fovy = 45
-        spec.visual.headlight.ambient = [0.45, 0.45, 0.45]
-        spec.visual.headlight.diffuse = [0.6, 0.6, 0.6]
-        spec.add_texture(
-            name="background",
-            type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,
-            builtin=mujoco.mjtBuiltin.mjBUILTIN_FLAT,
-            rgb1=[0.16, 0.18, 0.21],
-            width=64,
-            height=384,
-        )
-        self._addresses: dict[str, int] = {}
-        for entity in entities:
-            if entity.mass:
-                body = spec.worldbody.add_body(
-                    name=entity.id, pos=entity.position, quat=entity.quaternion
-                )
-                body.add_freejoint(name=f"{entity.id}/root")
-                add_geometry(body, entity, name=entity.id)
-            else:
-                add_geometry(spec.worldbody, entity, name=entity.id)
-        self.model = spec.compile()
-        # Neutral, opaque ground prevents desktop-compositor transparency and
-        # keeps the grid legible. Physics uses the original scene material.
-        for entity in entities:
-            if entity.shape == "plane":
-                self.model.geom_rgba[self.model.geom(entity.id).id] = (0.16, 0.18, 0.21, 1)
+        self._latest = snapshot
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workshop-render")
+        self._closing = False
+        self._loading_version = None
+        self._model_ready.connect(self._accept_model)
+        self._built = compile_render_model(snapshot.scene)
+        self.model = self._built.model
         self.data = mujoco.MjData(self.model)
-        for entity in entities:
-            if entity.mass:
-                self._addresses[entity.id] = int(
-                    self.model.jnt_qposadr[self.model.joint(f"{entity.id}/root").id]
-                )
-        self.scene = mujoco.MjvScene(self.model, maxgeom=512)
+        self.scene = mujoco.MjvScene(self.model, maxgeom=1024)
         self.options = mujoco.MjvOption()
+        self.options.geomgroup[3] = 0  # Hide collision proxies, retain visual meshes.
         self.camera = mujoco.MjvCamera()
         self._renderer = None
         self._failed = False
-        self.entities = entities
+        self.entities = snapshot.scene.entities
         self.states = snapshot.entities
         self.selected_id = "cube"
         self.show_grid = True
         self._last_mouse = QPointF()
         self._press_mouse = QPointF()
         self.reset_camera()
-        mujoco.mj_kinematics(self.model, self.data)
+        self.apply_snapshot(snapshot)
+
+    @property
+    def loading(self) -> bool:
+        return self._built.definition.version != self._latest.scene.version
 
     def apply_snapshot(self, snapshot: Snapshot) -> None:
+        self._latest = snapshot
+        if snapshot.scene.version != self._built.definition.version:
+            if self._loading_version != snapshot.scene.version:
+                self._loading_version = snapshot.scene.version
+                future = self._executor.submit(compile_render_model, snapshot.scene)
+
+                def completed(result):
+                    try:
+                        built, error = result.result(), ""
+                    except Exception as exception:
+                        built, error = None, str(exception)
+                    if not self._closing:
+                        self._model_ready.emit(built, error)
+
+                future.add_done_callback(completed)
+            return
+        self.entities = snapshot.scene.entities
         self.states = snapshot.entities
         self.data.time = snapshot.time
         for entity in snapshot.entities:
-            address = self._addresses.get(entity.id)
+            address = self._built.roots.get(entity.id)
             if address is not None:
                 self.data.qpos[address : address + 7] = (*entity.position, *entity.quaternion)
                 mujoco.mju_normalize4(self.data.qpos[address + 3 : address + 7])
+                addresses = self._built.joints[entity.id]
+                for joint in entity.joints:
+                    self.data.qpos[addresses[joint.name]] = joint.position
         mujoco.mj_kinematics(self.model, self.data)
         self.update()
+
+    def _accept_model(self, built: RenderModel | None, error: str) -> None:
+        if error:
+            self._failed = True
+            self.render_failed.emit(error)
+            return
+        if built.definition.version != self._latest.scene.version:
+            return  # A newer scene arrived while this one compiled.
+        had_renderer = self._renderer is not None
+        if had_renderer:
+            self.makeCurrent()
+            self._renderer.free()
+        self._built = built
+        self.model = built.model
+        self.data = mujoco.MjData(self.model)
+        self.scene = mujoco.MjvScene(self.model, maxgeom=1024)
+        try:
+            if had_renderer:
+                self._renderer = mujoco.MjrContext(self.model, mujoco.mjtFontScale.mjFONTSCALE_100)
+            self._failed = False
+        except Exception as exception:
+            self._renderer = None
+            self._failed = True
+            self.render_failed.emit(str(exception))
+        finally:
+            if had_renderer:
+                self.doneCurrent()
+        self.apply_snapshot(self._latest)
+        self.model_changed.emit()
 
     def set_selection(self, entity_id: str) -> None:
         self.selected_id = entity_id
@@ -94,7 +124,11 @@ class SceneView(QOpenGLWindow):
         state = next((item for item in self.states if item.id == self.selected_id), None)
         if entity is not None and state is not None:
             self.camera.lookat[:] = state.position
-            self.camera.distance = 5 if entity.shape == "plane" else max(entity.size) * 5
+            self.camera.distance = (
+                5
+                if entity.shape == "plane"
+                else max(entity.size) * (3 if entity.shape == "robot" else 5)
+            )
             self.update()
 
     def set_orthographic(self, enabled: bool) -> None:
@@ -171,7 +205,7 @@ class SceneView(QOpenGLWindow):
     def _selection_outline(self) -> None:
         entity = next((item for item in self.entities if item.id == self.selected_id), None)
         state = next((item for item in self.states if item.id == self.selected_id), None)
-        if entity is None or state is None or entity.shape == "plane":
+        if entity is None or state is None or entity.shape in ("plane", "robot"):
             return
         half = np.array(entity.size) * (1.04 if entity.shape == "sphere" else 0.52)
         rotation = np.zeros(9)
@@ -230,7 +264,9 @@ class SceneView(QOpenGLWindow):
             skin,
         )
         if geom[0] >= 0:
-            self.selected.emit(self.model.geom(int(geom[0])).name)
+            entity_id = self._built.geom_entities.get(int(geom[0]))
+            if entity_id:
+                self.selected.emit(entity_id)
 
     def wheelEvent(self, event) -> None:
         mujoco.mjv_moveCamera(
@@ -250,6 +286,8 @@ class SceneView(QOpenGLWindow):
             super().keyPressEvent(event)
 
     def release(self) -> None:
+        self._closing = True
+        self._executor.shutdown(wait=False, cancel_futures=True)
         if self._renderer is not None:
             self.makeCurrent()
             self._renderer.free()

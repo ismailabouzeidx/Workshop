@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMessageBox,
-    QSizePolicy,
     QTextEdit,
     QToolBar,
     QToolButton,
@@ -24,11 +23,13 @@ from ..robots import robot_catalog
 from ..scene import Snapshot
 from ..session import SimulationSession
 from .bridge import SessionBridge
+from .controls import ViewportTransport
 from .icons import icon
 from .panels import Outliner, Properties, TimeRuler
 from .viewport import SceneView
 
 NAVIGATION_HINT = "MMB orbit · Shift+MMB pan · Wheel zoom · F frame"
+LAYOUT_VERSION = 1
 
 
 class WorkshopWindow(QMainWindow):
@@ -70,7 +71,7 @@ class WorkshopWindow(QMainWindow):
             if geometry is not None:
                 self.restoreGeometry(geometry)
             if state is not None:
-                self.restoreState(state)
+                self.restoreState(state, LAYOUT_VERSION)
 
     def _action(self, key, text, callback, *, shortcut=None, image=None, checkable=False):
         action = QAction(text, self)
@@ -132,10 +133,8 @@ class WorkshopWindow(QMainWindow):
             button.setIconSize(QSize(16, 16))
             row.addWidget(button)
         layout.addWidget(header)
-        self.view_container = QWidget.createWindowContainer(self.view)
-        self.view_container.setMinimumSize(400, 250)
-        self.view_container.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        layout.addWidget(self.view_container, 1)
+        layout.addWidget(self.view, 1)
+        self.playback = ViewportTransport(self.view, self.actions)
         self.viewport_message = QLabel(NAVIGATION_HINT)
         self.viewport_message.setObjectName("muted")
         self.viewport_message.setWordWrap(True)
@@ -152,13 +151,13 @@ class WorkshopWindow(QMainWindow):
         return dock
 
     def _create_docks(self) -> None:
-        right = Qt.DockWidgetArea.RightDockWidgetArea
+        left = Qt.DockWidgetArea.LeftDockWidgetArea
         bottom = Qt.DockWidgetArea.BottomDockWidgetArea
         self.outliner = Outliner(self.snapshot.scene.entities)
         self.properties = Properties()
-        self.outliner_dock = self._dock("outliner", "Outliner", self.outliner, right, "scene")
+        self.outliner_dock = self._dock("outliner", "Outliner", self.outliner, left, "scene")
         self.properties_dock = self._dock(
-            "properties", "Properties", self.properties, right, "properties"
+            "properties", "Properties", self.properties, left, "properties"
         )
         self.splitDockWidget(self.outliner_dock, self.properties_dock, Qt.Orientation.Vertical)
         self.resizeDocks([self.outliner_dock], [340], Qt.Orientation.Horizontal)
@@ -196,7 +195,7 @@ class WorkshopWindow(QMainWindow):
         self.transport_dock.setTitleBarWidget(QWidget())
         self.transport_dock.setFeatures(QDockWidget.DockWidgetFeature.NoDockWidgetFeatures)
         self.transport_dock.setMaximumHeight(102)
-        self.setCorner(Qt.Corner.BottomRightCorner, right)
+        self.setCorner(Qt.Corner.BottomLeftCorner, left)
 
     def _create_menus(self) -> None:
         file_menu = self.menuBar().addMenu("File")
@@ -244,17 +243,6 @@ class WorkshopWindow(QMainWindow):
             button = QToolButton()
             button.setDefaultAction(self.actions[key])
             if key == "spawn":
-                button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-            toolbar.addWidget(button)
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        toolbar.addWidget(spacer)
-        for key in ("play", "step", "reset"):
-            button = QToolButton()
-            button.setDefaultAction(self.actions[key])
-            button.setIconSize(QSize(16, 16))
-            if key == "play":
-                button.setObjectName("playButton")
                 button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
             toolbar.addWidget(button)
         self.addToolBar(toolbar)
@@ -394,8 +382,8 @@ class WorkshopWindow(QMainWindow):
         self.console_dock.show()
 
     def _reset_layout(self) -> None:
-        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.outliner_dock)
-        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.properties_dock)
+        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.outliner_dock)
+        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.properties_dock)
         self.splitDockWidget(self.outliner_dock, self.properties_dock, Qt.Orientation.Vertical)
         for dock in (self.outliner_dock, self.properties_dock):
             dock.setFloating(False)
@@ -422,7 +410,7 @@ class WorkshopWindow(QMainWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._remember_layout:
             self._settings.setValue("geometry", self.saveGeometry())
-            self._settings.setValue("docks", self.saveState())
+            self._settings.setValue("docks", self.saveState(LAYOUT_VERSION))
         self.bridge.close()
         self.view.release()
         event.accept()

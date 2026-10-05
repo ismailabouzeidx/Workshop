@@ -119,6 +119,76 @@ def test_failed_viewport_rebuild_can_be_retried_without_replacing_physics(qt_app
         window.close()
 
 
+def test_floating_controls_and_left_layout_migrate_and_resize(qt_app, monkeypatch, tmp_path):
+    from PySide6.QtCore import QSettings, Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QToolButton
+    from test_session import TestEngine
+    from workshop.desktop import window as desktop
+    from workshop.session import SimulationSession
+
+    settings = QSettings(str(tmp_path / "layout.ini"), QSettings.Format.IniFormat)
+    monkeypatch.setattr(desktop, "QSettings", lambda *args: settings)
+
+    # A layout from the previous release should not hide the new left-side default.
+    old = desktop.WorkshopWindow(
+        SimulationSession(engine_factory=TestEngine), remember_layout=False
+    )
+    old.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, old.outliner_dock)
+    old.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, old.properties_dock)
+    settings.setValue("docks", old.saveState())
+    old.close()
+
+    window = desktop.WorkshopWindow(SimulationSession(engine_factory=TestEngine))
+    try:
+        window.show()
+        wait_for(lambda: window.view.isValid())
+        for dock in (window.outliner_dock, window.properties_dock):
+            assert window.dockWidgetArea(dock) == Qt.DockWidgetArea.LeftDockWidgetArea
+        assert window.playback.parentWidget() is window.view
+        buttons = {
+            key: next(
+                button
+                for button in window.playback.findChildren(QToolButton)
+                if button.defaultAction() is window.actions[key]
+            )
+            for key in ("play", "step", "reset")
+        }
+        QTest.mouseClick(buttons["play"], Qt.MouseButton.LeftButton)
+        wait_for(lambda: window.snapshot.status == "running" and not window.bridge.busy)
+        QTest.mouseClick(buttons["play"], Qt.MouseButton.LeftButton)
+        wait_for(lambda: window.snapshot.status == "paused" and not window.bridge.busy)
+        paused_steps = window.snapshot.steps
+        QTest.mouseClick(buttons["step"], Qt.MouseButton.LeftButton)
+        wait_for(lambda: window.snapshot.steps == paused_steps + 1 and not window.bridge.busy)
+        QTest.mouseClick(buttons["reset"], Qt.MouseButton.LeftButton)
+        wait_for(lambda: window.snapshot.steps == 0 and not window.bridge.busy)
+        for size in ((800, 550), (1360, 860)):
+            window.resize(*size)
+            QTest.qWait(50)
+            assert window.view.rect().contains(window.playback.geometry())
+            assert (
+                abs(window.playback.geometry().center().x() - window.view.rect().center().x()) <= 1
+            )
+        # Later custom layouts still persist; Reset Editor Layout returns panels left.
+        window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, window.properties_dock)
+    finally:
+        window.close()
+    restored = desktop.WorkshopWindow(SimulationSession(engine_factory=TestEngine))
+    try:
+        assert (
+            restored.dockWidgetArea(restored.properties_dock)
+            == Qt.DockWidgetArea.RightDockWidgetArea
+        )
+        restored.actions["layout"].trigger()
+        assert (
+            restored.dockWidgetArea(restored.properties_dock)
+            == Qt.DockWidgetArea.LeftDockWidgetArea
+        )
+    finally:
+        restored.close()
+
+
 @pytest.mark.skipif(
     os.getenv("WORKSHOP_TEST_PHYSICS") != "1", reason="Set WORKSHOP_TEST_PHYSICS=1 for mjlab"
 )
@@ -144,7 +214,7 @@ def test_native_controls_drive_mjlab_and_capture_the_window(qt_app):
         window.show()
         wait_for(lambda: window.view.isValid())
         initial = session.snapshot()
-        # Check the actual shortcut when focus is inside the native GL window.
+        # Check the actual shortcut when focus is inside the native GL widget.
         QTest.keyClick(window.view, Qt.Key.Key_Space)
         wait_for(lambda: window.snapshot.status == "running" and window.snapshot.steps >= 240)
         assert window.snapshot.entities[1].position[2] < initial.entities[1].position[2] - 0.2

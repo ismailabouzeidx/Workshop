@@ -6,14 +6,14 @@ from itertools import product
 import mujoco
 import numpy as np
 from PySide6.QtCore import QPointF, Qt, Signal
-from PySide6.QtOpenGL import QOpenGLWindow
+from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from ..scene import Snapshot
 from .render_model import RenderModel, compile_render_model
 from .selection import MeshOutline
 
 
-class SceneView(QOpenGLWindow):
+class SceneView(QOpenGLWidget):
     selected = Signal(str)
     render_failed = Signal(str)
     key_pressed = Signal(int)
@@ -22,6 +22,8 @@ class SceneView(QOpenGLWindow):
 
     def __init__(self, snapshot: Snapshot):
         super().__init__()
+        self.setMinimumSize(400, 250)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._latest = snapshot
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workshop-render")
         self._closing = False
@@ -187,7 +189,13 @@ class SceneView(QOpenGLWindow):
             self._selection_outline()
             scale = self.devicePixelRatio()
             rect = mujoco.MjrRect(0, 0, int(self.width() * scale), int(self.height() * scale))
+            # MjrContext creation can bind framebuffer 0. Qt owns this widget's
+            # framebuffer and replaces it on resize, so bind its current ID.
+            self.context().functions().glBindFramebuffer(0x8D40, self.defaultFramebufferObject())
             mujoco.mjr_render(rect, self.scene, self._renderer)
+            # MuJoCo restores its window framebuffer on return. The outline
+            # and Qt composition must continue in the widget's framebuffer.
+            self.context().functions().glBindFramebuffer(0x8D40, self.defaultFramebufferObject())
             if any(item.id == self.selected_id and item.shape == "robot" for item in self.entities):
                 self._mesh_outline.draw(
                     self.scene,
@@ -248,6 +256,7 @@ class SceneView(QOpenGLWindow):
                     self._line(start, end, (1, 0.52, 0.13), 1.7)
 
     def mousePressEvent(self, event) -> None:
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
         self._last_mouse = event.position()
         self._press_mouse = event.position()
 

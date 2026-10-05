@@ -79,8 +79,10 @@ class MeshOutline:
         for geom in meshes:
             transform = np.eye(4, dtype=np.float32)
             transform[:3, :3] = geom.mat.reshape(3, 3)
-            transform[:3, 3] = geom.pos
             gl.glPushMatrix()
+            # Match MuJoCo's transform operations exactly so the stencil pass
+            # has the same depth as the visible mesh, including rounding.
+            gl.glTranslatef(*geom.pos)
             gl.glMultMatrixf(transform.T.ravel())
             gl.glCallList(renderer.baseMesh + geom.dataid)
             gl.glPopMatrix()

@@ -29,6 +29,8 @@ QToolButton#playButton:disabled { background: #293749; color: #8190a2; }
 QLabel#brandLabel { font-size: 14px; font-weight: 600; padding: 0 12px 0 6px; }
 QLabel#sceneLabel { color: #dce4ef; padding: 0 12px; }
 QWidget#viewportHeader, QWidget#transportHeader { background: #20262e; }
+QFrame#viewportTransport { background: #20262e; border: 1px solid #424c5a;
+  border-radius: 9px; }
 QLabel#headerLabel { color: #dce4ef; font-weight: 500; padding: 5px 6px; }
 QLabel#muted { color: #8795a6; }
 QLabel#objectName { color: #eef3fa; font-size: 15px; font-weight: 600; padding-bottom: 3px; }

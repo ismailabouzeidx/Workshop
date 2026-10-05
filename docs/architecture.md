@@ -1,8 +1,9 @@
 # Workshop architecture
 
-Status: simulator foundation implemented; robot control, planning, recording,
-and agents are planned extensions. This document sets their boundaries rather
-than introducing unfinished implementations.
+Status: native simulator, Go2 spawning/removal, and a bounded home-pose hold
+implemented; robot action tools, planning, recording, and agents are planned
+extensions. This document sets their boundaries rather than introducing
+unfinished implementations.
 
 ## The central decision
 
@@ -10,8 +11,8 @@ The simulation owns the world. The viewport, human operator, planner, policy,
 and agent are clients of that world. They submit validated operations and read
 observations; they do not mutate physics objects or advance a second clock.
 
-The current drop scene establishes this boundary. It is a passive physics demo,
-not yet a robot environment or a VLA action interface.
+The drop scene and articulated Go2 establish this boundary. The home-pose hold
+is a fixed controller; a robot action space and VLA interface are still future work.
 
 ```mermaid
 flowchart TD
@@ -37,23 +38,27 @@ with unchecked arguments.
 | Boundary | Owner | Responsibility |
 |---|---|---|
 | Contracts | `backend/workshop/contracts.py` | Shared command vocabulary and structural physics interface |
-| Initial scene | `backend/workshop/scene.py` | Drop-scene configuration and viewport snapshot schema |
+| Scene/state | `backend/workshop/scene.py` | Saved definitions, scene/episode identity, live joint and body state |
 | Physics | `backend/workshop/engine.py` | mjlab construction, stepping, reset, physical transforms |
 | Session | `backend/workshop/session.py` | One owner thread, serialized commands, fixed timestep, publication |
 | Transport | `backend/workshop/app.py` | HTTP validation and WebSocket delivery |
 | Native client | `backend/workshop/desktop/bridge.py` | Nonblocking commands, latest snapshot, session activity |
 | Rendering | `backend/workshop/desktop/viewport.py` | MuJoCo OpenGL rendering, camera, selection |
 | Desktop shell | `backend/workshop/desktop/window.py` | Native Qt menus, docks, properties, controls |
-| Geometry | `backend/workshop/geometry.py` | Shared primitive model construction |
+| Models | `backend/workshop/geometry.py`, `robots.py` | Shared primitive/Menagerie specs, catalog and source metadata |
+| Controller | `backend/workshop/controller.py` | Home targets converted into source-limited joint torques |
+| Render model | `backend/workshop/desktop/render_model.py` | Model compilation and stable body/joint/geometry mappings |
 
 The engine is called only from its owner thread. The editor does not contain
 physics logic. API validation and direct Python clients share the same command
-enum. Unknown commands and extra HTTP arguments are rejected.
+types. Unknown commands/assets and extra HTTP arguments are rejected.
 
 Pause preserves state. Step advances one physics timestep while paused. Reset
 restores the initial scene. A request cancelled before the owner accepts it is
 skipped; an accepted command completes. Cancelling a request is distinct from
-cancelling a future robot movement.
+cancelling a future robot movement. Reset starts a new episode. On a runtime
+physics fault, the last published physical state and clock remain visible;
+Reset is required before continuing. Initialization failures can be retried.
 
 Coordinates are meters in a Z-up world. Quaternions use `(w, x, y, z)`. The
 native viewport uses these conventions without coordinate conversion.
@@ -72,11 +77,17 @@ Closing the window stops the bridge, closes the session, and releases OpenGL
 resources with the graphics context current.
 
 The viewport owns a separate CPU MuJoCo model/data for visualization. Shared
-primitive construction keeps shapes and physical dimensions aligned. Published
-poses update the render data; `mj_kinematics` refreshes derived transforms. The
-viewport never calls `mj_step`, reads GPU buffers, or mutates the engine's data.
-Grid, selection outlines, camera, and editor layout are local presentation state.
-The editor camera is not a robot sensor camera.
+primitive/Menagerie construction keeps shapes, body hierarchy, and joint identity
+aligned. Published root and joint poses update the render data; `mj_kinematics`
+refreshes derived transforms. The viewport never calls `mj_step`, reads GPU buffers, or mutates the engine's data.
+Render-model rebuilds compile on a separate worker, then install with the Qt
+OpenGL context current. Results for superseded scene versions are discarded.
+Collision group 3 is hidden in rendering and retained in physics. Picking maps
+mesh geometry to its owning entity. Grid, selection outlines, camera, and editor
+layout are local presentation state.
+Viewport errors remain separate from physics faults. Reset View (Home) retries
+the renderer/model without changing the physical world. The editor camera is
+not a robot sensor camera.
 
 The existing HTTP/WebSocket adapter remains optional for headless clients. Its
 standalone launcher creates a separate session. Before an external agent controls
@@ -89,7 +100,7 @@ start a second world and present its state as the editor's world.
 `play`, `pause`, `step`, and `reset` control the simulation lifecycle. They are
 not an action space for a robot.
 
-Before robot control is added, define a robot-specific action schema: target
+Before a robot action interface is added, define a robot-specific action schema: target
 robot, control mode, joint ordering or end-effector frame, units, limits, and
 control interval. A floating humanoid and a fixed robot arm can expose different
 capabilities. A generic `move` method without those definitions is insufficient.
@@ -106,27 +117,41 @@ reports execution evidence, not just that a request was received. Define
 cancellation, timeouts, ownership, and resource limits before exposing these
 operations to an agent.
 
-## Scene configuration and live state must separate before spawning
+## Scene configuration, live state, and rendering
 
-The current `Entity` payload combines primitive metadata and body state for the
-small drop scene. Split those roles before importing the first robot:
+- **Scene definition:** a stable session scene ID, monotonic version, asset
+  references, entity IDs, saved initial root/joint poses, and controller choice.
+- **Simulation state:** root/joint/link poses, velocities, detected contact count,
+  step/time, episode counter, and errors. Snapshots are immutable; the scene ID
+  plus episode counter identifies an episode.
+- **Render description:** shared MJCF specs and a compiled mapping of root and
+  joint addresses, body names, and geometry ownership. The viewport computes
+  kinematics only; integration tests compare every Go2 link against physics.
 
-- **Scene definition:** asset references, stable entity IDs, initial poses,
-  physical settings, and robot/controller configuration.
-- **Simulation state:** body and joint poses, velocities, contacts, simulation
-  steps, episode identity, and errors.
-- **Render description:** geometry/material references and a mapping from
-  physics bodies to visual nodes. Robot motion requires articulated body poses,
-  not only a root transform.
+The catalog allowlists a pinned Go2 asset, preserving the source MJCF, meshes,
+masses, inertias, collision shapes, friction, joint limits, motors, and license.
+No arbitrary file paths are accepted by Spawn. Source home angles become saved
+joint targets; they are not interpreted as raw motor torques. The fixed PD hold
+runs inside the physics adapter on every timestep, with torques clamped to the
+original motor limits. The base is floating and the rubber feet are compliant.
+Menagerie's cone/impratio options apply to the combined world. Unsupported
+MJWarp CCD modes are disabled so the original collision margins can remain.
 
-Physics determines motion and collisions; render assets determine appearance.
-Menagerie MJCF and mesh assets must retain their model metadata and licenses.
-The asset loader belongs outside the session clock and outside the viewport.
+Typed `SpawnRobot` and `RemoveRobot` operations carry the current scene version
+and are accepted only while paused. The owner builds and checks a replacement
+engine before swapping. Failed rebuilds preserve the old engine, scene, clock,
+and observations. Cancelled queued edits are skipped like lifecycle controls.
 
-Spawn/remove operations run while paused and rebuild the compiled world. The
-scene gets a new version. Plans, observations, and action requests carry that
-version so operations for a previous world cannot act on a replaced robot.
-Snapshot revisions are publication counters, not scene versions.
+Successful edits increment scene version and episode, reset time, and restore
+**all objects to their saved initial poses**. Four separated bays bound capacity.
+Removed IDs are not reused. A future state-preserving editing mode needs its own
+explicit state transfer contract. Snapshot revisions count publications; they
+are distinct from scene versions. Future plans/actions must validate scene and
+robot identity before execution.
+
+The optional headless API exposes `GET /api/robots`, `POST /api/scene/spawn`, and
+`POST /api/scene/remove` through these same operation types. It still requires
+injection of the existing editor session before it can control that editor.
 
 ## Planning produces movements; controllers execute them
 
@@ -176,10 +201,10 @@ has not yet been identified in this chat or repository.
 
 ## Observations for agents differ from viewport state
 
-Root transforms are sufficient for the current viewport, but insufficient for
-robot control or a VLA. Define observations deliberately when the robot task
-exists: joint state, proprioception, task state, contacts, camera data, and
-their timestamps/frame conventions. The native viewport camera is an editor
+The current feed includes articulated joint/link state and a world contact
+count. It is a viewport observation, not a complete robot or VLA interface.
+Define task observations deliberately: joint state, proprioception, task state,
+contacts, camera data, and their timestamps/frame conventions. The native viewport camera is an editor
 camera; robot sensor observations must come from a calibrated simulation sensor
 pipeline.
 

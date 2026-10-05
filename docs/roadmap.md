@@ -12,16 +12,13 @@ Properties panels, command validation, request cancellation isolation, and a
 Linux application launcher. Desktop integration checks exercise actual GPU
 physics through the editor's controls.
 
-Next foundation increments:
+Also implemented: separate saved scene/live state contracts, scene/episode
+identity, preservation of last valid evidence on runtime faults, and explicit
+reset/retry behavior.
 
-1. Preserve the last valid state and execution evidence on a runtime fault;
-   define explicit reset/retry behavior.
-2. Separate scene definitions from live state and render metadata, retaining
-   the existing drop scene as a regression test.
-3. Introduce scene/episode identity and reproducible settings before editing
-   or loading new worlds.
-4. Package the native application with a reproducible Python runtime after
-   selecting supported platforms and the CUDA distribution strategy.
+Remaining foundation increment: package the native application with a
+reproducible Python runtime after selecting supported platforms and the CUDA
+distribution strategy.
 
 Gate: real physics and collisions work; pause/resume preserves state; reset is
 reproducible; failures and disconnected clients cannot silently corrupt the
@@ -29,13 +26,18 @@ session. Viewport and physics agree on units, frames, and object identity.
 
 ## Phase 2 — Menagerie and robot spawning
 
-1. Import one Google DeepMind MuJoCo Menagerie robot with its metadata/license.
-2. Map all its physical bodies to render nodes and verify articulated poses.
-3. Add a paused spawn operation with stable identity and a compiled-world rebuild.
-4. Add removal and invalidate operations tied to a previous scene version.
+Implemented in separate commits: pinned original Go2 MJCF/meshes with license,
+full articulated body rendering, versioned paused Spawn/Remove through a
+transactional compiled-world rebuild, stable entity IDs, and a torque-limited
+home-pose hold. Successful edits reset the episode to saved poses.
 
-Gate: one robot spawns, renders, collides, resets, and can be removed through the
-same validated service boundary. Prove one model before growing a robot catalog.
+Verified: gravity, four-foot contact, joint/motor limits, preserved source
+physical properties, articulated reset, multiple instances, native Spawn/Remove,
+and agreement between every physical link and the rendered model. A native
+screenshot with the settled robot is included in the README.
+
+Gate passed for Go2. Grow the catalog one verified model/controller at a time.
+The fixed home hold is not yet an agent-callable robot action space.
 
 ## Phase 3 — Robot actions and observations
 

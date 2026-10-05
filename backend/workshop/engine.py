@@ -1,11 +1,12 @@
 """The mjlab adapter; GPU tensors and physical state stay inside this module."""
 
-from .scene import EntityState, SceneDefinition
+from .scene import BodyPose, EntityState, JointPose, SceneDefinition
 
 
 class MjlabEngine:
     def __init__(self, definition: SceneDefinition, device: str, timestep: float):
-        from mjlab.entity import EntityCfg
+        from mjlab.actuator import XmlActuatorCfg
+        from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
         from mjlab.scene import Scene, SceneCfg
         from mjlab.sim import MujocoCfg, Simulation, SimulationCfg
 
@@ -14,6 +15,8 @@ class MjlabEngine:
         self.entities = definition.entities
         entities = definition.entities
         self.device = device
+        self.timestep = timestep
+        robot_count = sum(entity.shape == "robot" for entity in entities)
         configs = {}
         for entity in entities:
             if not entity.mass:
@@ -23,7 +26,13 @@ class MjlabEngine:
                 init_state=EntityCfg.InitialStateCfg(
                     pos=entity.position,
                     rot=entity.quaternion,
+                    joint_pos={joint.name: joint.position for joint in entity.initial_joints},
                 ),
+                articulation=EntityArticulationInfoCfg(
+                    actuators=(XmlActuatorCfg(target_names_expr=(".*_joint",)),)
+                )
+                if entity.shape == "robot"
+                else None,
             )
 
         def add_ground(spec):
@@ -37,46 +46,104 @@ class MjlabEngine:
             device=device,
             model=self.scene.compile(),
             cfg=SimulationCfg(
-                njmax=64,
-                nconmax=32,
-                mujoco=MujocoCfg(timestep=timestep, iterations=20, ls_iterations=10),
+                njmax=64 + 256 * robot_count,
+                nconmax=32 + 64 * robot_count,
+                mujoco=MujocoCfg(
+                    timestep=timestep,
+                    iterations=50 if robot_count else 20,
+                    ls_iterations=10,
+                    cone="elliptic" if robot_count else "pyramidal",
+                    impratio=100 if robot_count else 1,
+                    # Preserve Go2 margins using MJWarp's supported legacy CCD.
+                    disableflags=("multiccd", "nativeccd") if robot_count else (),
+                ),
             ),
         )
         self.scene.initialize(self.sim.mj_model, self.sim.model, self.sim.data)
+        from .controller import HomeHoldController
+
+        self.controllers = {
+            entity.id: HomeHoldController(self.scene[entity.id], self.sim.mj_model)
+            for entity in entities
+            if entity.controller == "home_hold"
+        }
         self.reset()
 
     def step(self) -> None:
+        for definition in self.entities:
+            if definition.shape != "robot":
+                continue
+            controller = self.controllers.get(definition.id)
+            if controller:
+                controller.apply()
+            else:
+                entity = self.scene[definition.id]
+                entity.set_joint_effort_target(entity.data.default_joint_pos * 0)
+        self.scene.write_data_to_sim()
         self.sim.step()
+        self.scene.update(self.timestep)
 
     def reset(self) -> None:
         self.sim.reset()
         self.scene.reset()
         for entity in self.scene.entities.values():
             entity.write_root_state_to_sim(entity.data.default_root_state)
+            if entity.num_joints:
+                entity.write_joint_state_to_sim(
+                    entity.data.default_joint_pos, entity.data.default_joint_vel
+                )
         self.sim.forward()
 
     def snapshot(self) -> tuple[EntityState, ...]:
+        import torch
+
         # MJWarp's step leaves derived body transforms stale; forward refreshes them.
         self.sim.forward()
+        if (
+            not torch.isfinite(self.sim.data.qpos).all()
+            or not torch.isfinite(self.sim.data.qvel).all()
+        ):
+            raise RuntimeError("Physics produced non-finite state. Reset before continuing.")
         result = []
         for definition in self.entities:
             if not definition.mass:
                 result.append(EntityState(id=definition.id, position=definition.position))
                 continue
-            data = self.scene[definition.id].data
+            entity = self.scene[definition.id]
+            data = entity.data
+            joint_pos = data.joint_pos[0].detach().cpu().tolist()
+            joint_vel = data.joint_vel[0].detach().cpu().tolist()
+            body_pos = data.body_link_pos_w[0].detach().cpu().tolist()
+            body_quat = data.body_link_quat_w[0].detach().cpu().tolist()
             result.append(
                 EntityState(
                     id=definition.id,
                     position=tuple(data.root_link_pos_w[0].detach().cpu().tolist()),
                     quaternion=tuple(data.root_link_quat_w[0].detach().cpu().tolist()),
                     velocity=tuple(data.root_link_lin_vel_w[0].detach().cpu().tolist()),
+                    joints=tuple(
+                        JointPose(name=name, position=position, velocity=velocity)
+                        for name, position, velocity in zip(
+                            entity.joint_names, joint_pos, joint_vel, strict=True
+                        )
+                    ),
+                    bodies=tuple(
+                        BodyPose(name=name, position=position, quaternion=quaternion)
+                        for name, position, quaternion in zip(
+                            entity.body_names, body_pos, body_quat, strict=True
+                        )
+                    ),
                 )
             )
         return tuple(result)
 
     def contacts(self) -> int:
-        return int(self.sim.data.nacon[0].item())
+        count = int(self.sim.data.nacon[0].item())
+        if count >= self.sim.data.naconmax or int(self.sim.data.nefc.max()) >= self.sim.data.njmax:
+            raise RuntimeError("Physics contact/constraint capacity exhausted.")
+        return count
 
     def close(self) -> None:
+        self.controllers.clear()
         self.scene = None
         self.sim = None

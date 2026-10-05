@@ -31,6 +31,19 @@ def add_geometry(body, entity: EntityDefinition, name: str = "visual") -> None:
 
 
 def entity_spec(entity: EntityDefinition) -> mujoco.MjSpec:
+    if entity.shape == "robot":
+        from .robots import robot_spec
+
+        spec = robot_spec(entity.asset_id)
+        # Home joint positions are saved in the scene definition. The XML's
+        # angle-like home ctrl values are not valid hold torques for its motors.
+        for key in list(spec.keys):
+            spec.delete(key)
+        # Attachment drops child options; the physics adapter applies these
+        # explicitly to the complete world (elliptic cone, impratio=100).
+        spec.option.cone = mujoco.mjtCone.mjCONE_PYRAMIDAL
+        spec.option.impratio = 1
+        return spec
     spec = mujoco.MjSpec()
     body = spec.worldbody.add_body(name="body")
     body.add_freejoint(name="root")

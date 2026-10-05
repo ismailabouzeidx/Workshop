@@ -29,7 +29,14 @@ class Outliner(QTreeWidget):
         self.setUniformRowHeights(True)
         self.setAccessibleName("Scene outliner")
         self._items: dict[str, QTreeWidgetItem] = {}
-        collection = QTreeWidgetItem(self, ["Drop Test"])
+        self.set_entities(entities)
+        self.currentItemChanged.connect(self._selected)
+
+    def set_entities(self, entities: tuple[EntityDefinition, ...]) -> None:
+        self.blockSignals(True)
+        self.clear()
+        self._items.clear()
+        collection = QTreeWidgetItem(self, ["Scene"])
         collection.setIcon(0, icon("scene"))
         for entity in entities:
             item = QTreeWidgetItem(collection, [entity.name])
@@ -37,7 +44,7 @@ class Outliner(QTreeWidget):
             item.setIcon(0, icon("cube" if entity.shape == "box" else entity.shape))
             self._items[entity.id] = item
         self.expandAll()
-        self.currentItemChanged.connect(self._selected)
+        self.blockSignals(False)
 
     def _selected(self, item: QTreeWidgetItem | None, previous) -> None:
         if item is not None:
@@ -66,6 +73,10 @@ class Properties(QScrollArea):
         self.kind = QLabel()
         self.kind.setObjectName("muted")
         layout.addWidget(self.kind)
+        self.robot_info = QLabel()
+        self.robot_info.setObjectName("muted")
+        self.robot_info.setWordWrap(True)
+        layout.addWidget(self.robot_info)
         self.fields: dict[str, QLabel] = {}
 
         def group(title, rows):
@@ -99,6 +110,7 @@ class Properties(QScrollArea):
                     row_layout.addWidget(cell, 1)
                 form.addWidget(row)
             layout.addWidget(box)
+            return box
 
         group(
             "Transform",
@@ -107,7 +119,9 @@ class Properties(QScrollArea):
                 ("Rotation · quaternion", ["qw", "qx", "qy", "qz"], ["W", "X", "Y", "Z"]),
             ],
         )
-        group("Geometry", [("Dimensions · m", ["sx", "sy", "sz"], ["X", "Y", "Z"])])
+        self.geometry_group = group(
+            "Geometry", [("Dimensions · m", ["sx", "sy", "sz"], ["X", "Y", "Z"])]
+        )
         group(
             "Rigid Body",
             [
@@ -115,6 +129,14 @@ class Properties(QScrollArea):
                 ("Velocity · m/s", ["vx", "vy", "vz"], ["X", "Y", "Z"]),
             ],
         )
+        self.joints = QTreeWidget()
+        self.joints.setHeaderLabels(["Joint · rad", "Position", "Velocity"])
+        self.joints.setRootIsDecorated(False)
+        self.joints.setMinimumHeight(260)
+        self.joints.setColumnWidth(0, 128)
+        self.joints.setColumnWidth(1, 64)
+        self.joints.setColumnWidth(2, 64)
+        layout.addWidget(self.joints)
         units = QLabel("Live values · read only")
         units.setObjectName("muted")
         units.setWordWrap(True)
@@ -126,6 +148,23 @@ class Properties(QScrollArea):
         self.kind.setText(
             f"{entity.shape.capitalize()}  ·  {'Dynamic' if entity.mass else 'Static'}"
         )
+        robot = entity.shape == "robot"
+        self.geometry_group.setVisible(not robot)
+        self.robot_info.setVisible(robot)
+        self.joints.setVisible(robot)
+        if robot:
+            self.robot_info.setText(
+                f"Menagerie · {len(state.joints)} joints · {len(state.bodies)} links\n"
+                f"{entity.asset_id} · Home hold (torque PD)"
+            )
+            if self.joints.topLevelItemCount() != len(state.joints):
+                self.joints.clear()
+                for joint in state.joints:
+                    QTreeWidgetItem(self.joints, [joint.name, "", ""])
+            for index, joint in enumerate(state.joints):
+                item = self.joints.topLevelItem(index)
+                item.setText(1, f"{joint.position:.3f}")
+                item.setText(2, f"{joint.velocity:.3f}")
         dimensions = (entity.size[0] * 2,) * 3 if entity.shape == "sphere" else entity.size
         values = {
             **dict(zip(("x", "y", "z"), state.position, strict=True)),

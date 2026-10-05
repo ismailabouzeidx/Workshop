@@ -7,6 +7,10 @@ from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 PATHS = {
+    "robot": '<path d="M3 5h10v8H3ZM8 2v3M1 7v4m14-4v4M5 13v2m6-2v2"/>'
+    '<circle cx="5.5" cy="8" r=".5"/><circle cx="10.5" cy="8" r=".5"/><path d="M6 11h4"/>',
+    "add": '<path d="M8 2v12M2 8h12"/>',
+    "remove": '<path d="M4 4h8v10H4ZM2 4h12M6 2h4m-4 5v4m4-4v4"/>',
     "viewport": '<path d="m8 1 6 3.5v7L8 15l-6-3.5v-7Zm0 0v7m6-3.5L8 8 2 4.5M8 8v7"/>',
     "cube": '<path d="m8 1 6 3.5v7L8 15l-6-3.5v-7Zm0 7 6-3.5M8 8 2 4.5M8 8v7"/>',
     "sphere": '<circle cx="8" cy="8" r="6"/><ellipse cx="8" cy="8" rx="3" ry="6"/>',

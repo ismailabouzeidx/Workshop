@@ -4,7 +4,7 @@ from concurrent.futures import Future
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
-from ..contracts import Command
+from ..contracts import Command, Operation, SpawnRobot
 from ..scene import Snapshot
 from ..session import SimulationSession
 
@@ -34,12 +34,17 @@ class SessionBridge(QObject):
             self._revision = snapshot.revision
             self.snapshot_changed.emit(snapshot)
 
-    def submit(self, command: Command) -> None:
+    def submit(self, command: Operation) -> None:
         if self.busy or self._closing:
             return
         self.busy = True
         self.busy_changed.emit(True)
         future = self.session.submit(command)
+        label = (
+            command.value
+            if isinstance(command, Command)
+            else ("Spawn robot" if isinstance(command, SpawnRobot) else "Remove robot")
+        )
 
         def completed(result: Future[Snapshot]) -> None:
             try:
@@ -47,7 +52,7 @@ class SessionBridge(QObject):
             except Exception as exception:
                 snapshot, error = None, str(exception)
             if not self._closing:
-                self._completed.emit(snapshot, command.value, error)
+                self._completed.emit(snapshot, label, error)
 
         future.add_done_callback(completed)
 

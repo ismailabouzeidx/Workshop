@@ -135,3 +135,90 @@ def test_native_controls_drive_mjlab_and_capture_the_window(qt_app):
     finally:
         window.close()
         assert not session._thread.is_alive()
+
+
+@pytest.mark.skipif(
+    os.getenv("WORKSHOP_TEST_PHYSICS") != "1", reason="Set WORKSHOP_TEST_PHYSICS=1 for mjlab"
+)
+def test_native_spawn_articulation_contacts_and_remove(qt_app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QToolButton
+    from workshop.desktop.window import WorkshopWindow
+    from workshop.session import SimulationSession
+
+    session = SimulationSession(device=os.getenv("WORKSHOP_DEVICE", "cuda:0"))
+    window = WorkshopWindow(session, remember_layout=False)
+
+    def click(key):
+        button = next(
+            button
+            for button in window.findChildren(QToolButton)
+            if button.defaultAction() is window.actions[key]
+        )
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+
+    def assert_articulation_matches():
+        robot = window.snapshot.entities[-1]
+        assert len(robot.bodies) == 13 and len(robot.joints) == 12
+        for pose in robot.bodies:
+            body_id = window.view.model.body(f"{robot.id}/{pose.name}").id
+            np.testing.assert_allclose(window.view.data.xpos[body_id], pose.position, atol=3e-5)
+            np.testing.assert_allclose(window.view.data.xquat[body_id], pose.quaternion, atol=3e-5)
+
+    try:
+        window.show()
+        shown = time.monotonic()
+        wait_for(lambda: window.view.isValid())
+        assert window.robot_choice.currentData() == "unitree_go2"
+        click("spawn")
+        wait_for(
+            lambda: (
+                window.snapshot.scene.version == 1
+                and not window.bridge.busy
+                and not window.view.loading
+            ),
+            timeout=120,
+        )
+        assert window.selected_id == "go2_1"
+        assert window.properties.joints.topLevelItemCount() == 12
+        assert window.view.options.geomgroup[3] == 0
+        assert_articulation_matches()
+        click("play")
+        wait_for(lambda: window.snapshot.steps >= 480, timeout=120)
+        assert not window.actions["spawn"].isEnabled()
+        assert not window.actions["remove"].isEnabled()
+        click("play")
+        wait_for(lambda: window.snapshot.status == "paused" and not window.bridge.busy)
+        assert_articulation_matches()
+        state = window.snapshot.entities[-1]
+        assert 0.23 < state.position[2] < 0.32
+        assert np.linalg.norm(state.velocity) < 0.02
+        assert window.snapshot.contacts >= 4
+        window.actions["focus"].trigger()
+        window.view.camera.azimuth = -45
+        window.view.camera.elevation = -18
+        window.view.update()
+        wait_for(lambda: time.monotonic() - shown > 8.5, timeout=10)
+        QTest.qWait(150)
+        assert not window.view._failed
+        output = Path(os.getenv("WORKSHOP_SCREENSHOT_DIR", "artifacts"))
+        output.mkdir(parents=True, exist_ok=True)
+        assert window.screen().grabWindow(window.winId()).save(str(output / "workshop-go2.png"))
+        # Keep the screenshot's exact physics evidence alongside test artifacts.
+        (output / "workshop-go2-state.json").write_text(window.snapshot.model_dump_json(indent=2))
+        click("remove")
+        wait_for(
+            lambda: (
+                window.snapshot.scene.version == 2
+                and not window.bridge.busy
+                and not window.view.loading
+            ),
+            timeout=120,
+        )
+        assert len(window.snapshot.scene.entities) == 3
+        assert window.selected_id == "cube" and window.snapshot.steps == 0
+        assert not window.view._failed
+    finally:
+        window.close()
+        assert not session._thread.is_alive()

@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..contracts import Command
+from ..contracts import Command, RemoveRobot, SpawnRobot
+from ..robots import robot_catalog
 from ..scene import Snapshot
 from ..session import SimulationSession
 from .bridge import SessionBridge
@@ -33,7 +34,7 @@ NAVIGATION_HINT = "MMB orbit · Shift+MMB pan · Wheel zoom · F frame"
 class WorkshopWindow(QMainWindow):
     def __init__(self, session: SimulationSession, *, remember_layout: bool = True):
         super().__init__()
-        self.setWindowTitle("Workshop — Drop Test")
+        self.setWindowTitle("Workshop — Scene")
         self.setWindowIcon(icon("viewport", "#e28b3a"))
         self.resize(1360, 860)
         self.setMinimumSize(800, 550)
@@ -55,6 +56,7 @@ class WorkshopWindow(QMainWindow):
         self.view.selected.connect(self.outliner.select_entity)
         self.view.render_failed.connect(self._render_error)
         self.view.key_pressed.connect(self._viewport_key)
+        self.view.model_changed.connect(self._render_model_changed)
         self.bridge.snapshot_changed.connect(self._apply_snapshot)
         self.bridge.busy_changed.connect(lambda busy: self._update_controls())
         self.bridge.activity.connect(self._log)
@@ -98,6 +100,8 @@ class WorkshopWindow(QMainWindow):
         self._action("quit", "Quit", self.close, shortcut="Ctrl+Q")
         self._action("shortcuts", "Keyboard and Mouse", self._shortcuts, shortcut="F1")
         self._action("layout", "Reset Editor Layout", self._reset_layout)
+        self._action("spawn", "Spawn", self._spawn_robot, image="add")
+        self._action("remove", "Remove Robot", self._remove_robot, image="remove")
 
     def _create_viewport(self) -> None:
         workspace = QWidget()
@@ -209,6 +213,9 @@ class WorkshopWindow(QMainWindow):
         simulation_menu = self.menuBar().addMenu("Simulation")
         for key in ("play", "step", "reset"):
             simulation_menu.addAction(self.actions[key])
+        scene_menu = self.menuBar().addMenu("Scene")
+        scene_menu.addAction(self.actions["spawn"])
+        scene_menu.addAction(self.actions["remove"])
         self.menuBar().addMenu("Help").addAction(self.actions["shortcuts"])
 
     def _create_toolbar(self) -> None:
@@ -223,9 +230,21 @@ class WorkshopWindow(QMainWindow):
         brand.setObjectName("brandLabel")
         toolbar.addWidget(brand)
         toolbar.addSeparator()
-        scene = QLabel("Drop Test")
+        scene = QLabel("Scene")
         scene.setObjectName("sceneLabel")
         toolbar.addWidget(scene)
+        toolbar.addSeparator()
+        self.robot_choice = QComboBox()
+        self.robot_choice.setAccessibleName("Robot asset")
+        for asset in robot_catalog():
+            self.robot_choice.addItem(icon("robot"), asset.name, asset.id)
+        toolbar.addWidget(self.robot_choice)
+        for key in ("spawn", "remove"):
+            button = QToolButton()
+            button.setDefaultAction(self.actions[key])
+            if key == "spawn":
+                button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            toolbar.addWidget(button)
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         toolbar.addWidget(spacer)
@@ -254,6 +273,30 @@ class WorkshopWindow(QMainWindow):
         state = next((entity for entity in self.snapshot.entities if entity.id == entity_id), None)
         if definition is not None and state is not None:
             self.properties.update_entity(definition, state)
+        self._update_controls()
+
+    def _spawn_robot(self) -> None:
+        self.bridge.submit(
+            SpawnRobot(
+                asset_id=self.robot_choice.currentData(), scene_version=self.snapshot.scene.version
+            )
+        )
+
+    def _remove_robot(self) -> None:
+        self.bridge.submit(
+            RemoveRobot(entity_id=self.selected_id, scene_version=self.snapshot.scene.version)
+        )
+
+    def _render_model_changed(self) -> None:
+        self.view.set_selection(self.selected_id)
+        if any(
+            entity.id == self.selected_id and entity.shape == "robot"
+            for entity in self.snapshot.scene.entities
+        ):
+            self.view.camera.azimuth = -45
+            self.view.camera.elevation = -18
+        self.view.frame_selection()
+        self._update_controls()
 
     def _toggle_play(self) -> None:
         self.bridge.submit(Command.PAUSE if self.snapshot.status == "running" else Command.PLAY)
@@ -272,14 +315,27 @@ class WorkshopWindow(QMainWindow):
             action.trigger()
 
     def _apply_snapshot(self, snapshot: Snapshot) -> None:
+        previous_ids = {entity.id for entity in self.snapshot.scene.entities}
+        changed = snapshot.scene.version != self.snapshot.scene.version
         self.snapshot = snapshot
+        if changed:
+            self.outliner.set_entities(snapshot.scene.entities)
+            added = [
+                entity.id for entity in snapshot.scene.entities if entity.id not in previous_ids
+            ]
+            current_ids = {entity.id for entity in snapshot.scene.entities}
+            if added:
+                self.selected_id = added[-1]
+            elif self.selected_id not in current_ids:
+                self.selected_id = "cube"
+            self.outliner.select_entity(self.selected_id)
         self.view.apply_snapshot(snapshot)
         self.select_entity(self.selected_id)
         self.clock.setText(f"{snapshot.time:.3f} s")
         self.ruler.set_time(snapshot.time)
         self.state_label.setText(
             f"{snapshot.status.capitalize()}  |  {snapshot.steps:,} steps  |  "
-            f"{1 / snapshot.timestep:g} Hz"
+            f"{1 / snapshot.timestep:g} Hz  |  {snapshot.contacts} contacts"
         )
         if snapshot.error:
             self.viewport_message.setText(snapshot.error)
@@ -295,8 +351,16 @@ class WorkshopWindow(QMainWindow):
         self._update_controls()
 
     def _update_controls(self) -> None:
-        disabled = self.bridge.busy or self.snapshot.status == "initializing"
+        disabled = self.bridge.busy or self.snapshot.status == "initializing" or self.view.loading
         running = self.snapshot.status == "running"
+        robot = any(
+            entity.id == self.selected_id and entity.shape == "robot"
+            for entity in self.snapshot.scene.entities
+        )
+        editable = not disabled and not running and self.snapshot.status != "error"
+        self.actions["spawn"].setEnabled(editable)
+        self.actions["remove"].setEnabled(editable and robot)
+        self.robot_choice.setEnabled(editable)
         for key in ("play", "step", "reset"):
             self.actions[key].setEnabled(not disabled and (key != "step" or not running))
         self.actions["play"].setText("Pause" if running else "Play")

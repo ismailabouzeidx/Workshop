@@ -41,12 +41,11 @@ class SceneView(QOpenGLWindow):
             else:
                 add_geometry(spec.worldbody, entity, name=entity.id)
         self.model = spec.compile()
-        # Keep the editor grid unobstructed, like Blender's solid viewport. The
-        # ground still exists in the render model for picking and in mjlab for
-        # collisions; only its appearance in this view is transparent.
+        # Neutral, opaque ground prevents desktop-compositor transparency and
+        # keeps the grid legible. Physics uses the original scene material.
         for entity in entities:
             if entity.shape == "plane":
-                self.model.geom_rgba[self.model.geom(entity.id).id, 3] = 0
+                self.model.geom_rgba[self.model.geom(entity.id).id] = (0.24, 0.24, 0.24, 1)
         self.data = mujoco.MjData(self.model)
         for entity in entities:
             if entity.mass:
@@ -173,10 +172,10 @@ class SceneView(QOpenGLWindow):
         for index in range(-20, 21):
             value = index / 2
             color = (0.34, 0.34, 0.34) if index % 2 else (0.39, 0.39, 0.39)
-            self._line((-10, value, 0.003), (10, value, 0.003), color)
-            self._line((value, -10, 0.003), (value, 10, 0.003), color)
-        self._line((-10, 0, 0.006), (10, 0, 0.006), (0.58, 0.22, 0.22), 1.5)
-        self._line((0, -10, 0.006), (0, 10, 0.006), (0.3, 0.5, 0.28), 1.5)
+            self._line((-10, value, 0.02), (10, value, 0.02), color)
+            self._line((value, -10, 0.02), (value, 10, 0.02), color)
+        self._line((-10, 0, 0.025), (10, 0, 0.025), (0.58, 0.22, 0.22), 1.5)
+        self._line((0, -10, 0.025), (0, 10, 0.025), (0.3, 0.5, 0.28), 1.5)
 
     def _selection_outline(self) -> None:
         entity = next((item for item in self.entities if item.id == self.selected_id), None)

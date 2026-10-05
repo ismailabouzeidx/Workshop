@@ -1,0 +1,67 @@
+"""Small HTTP and WebSocket boundary around the shared simulation session."""
+
+import asyncio
+import os
+from contextlib import asynccontextmanager
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel
+
+from .scene import Snapshot
+from .session import SimulationSession
+
+
+class ControlRequest(BaseModel):
+    command: Literal["play", "pause", "reset", "step"]
+
+
+def create_app(session_factory=SimulationSession) -> FastAPI:
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        app.state.session = session_factory(device=os.getenv("WORKSHOP_DEVICE", "cuda:0"))
+        try:
+            yield
+        finally:
+            await asyncio.to_thread(app.state.session.close)
+
+    app = FastAPI(title="Workshop", version="0.1.0", lifespan=lifespan)
+
+    @app.get("/api/health")
+    def health():
+        return {"status": "ok", "backend": "mjlab"}
+
+    @app.get("/api/simulation", response_model=Snapshot)
+    def simulation():
+        return app.state.session.snapshot()
+
+    @app.post("/api/simulation/control", response_model=Snapshot)
+    async def control(request: ControlRequest):
+        try:
+            return await asyncio.shield(
+                asyncio.wrap_future(app.state.session.submit(request.command))
+            )
+        except (ValueError, RuntimeError) as error:
+            raise HTTPException(status_code=400, detail=str(error)) from error
+
+    @app.websocket("/api/simulation/stream")
+    async def stream(websocket: WebSocket):
+        await websocket.accept()
+        revision = -1
+        try:
+            while True:
+                snapshot = app.state.session.snapshot()
+                if snapshot.revision != revision:
+                    await websocket.send_json(snapshot.model_dump(mode="json"))
+                    revision = snapshot.revision
+                # Heartbeats also detect clients that disconnect while paused.
+                else:
+                    await websocket.send_json({"type": "heartbeat"})
+                await asyncio.sleep(1 / 30)
+        except WebSocketDisconnect:
+            pass
+
+    return app
+
+
+app = create_app()

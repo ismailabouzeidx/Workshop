@@ -54,6 +54,8 @@ QLabel#sceneLabel { color: #dce4ef; padding: 0 12px; }
 QWidget#viewportHeader, QWidget#transportHeader { background: #20262e; }
 QFrame#viewportTransport { background: #20262e; border: 1px solid #424c5a;
   border-radius: 9px; }
+QProgressBar#preparationProgress { background: #20262e; border: 0; }
+QProgressBar#preparationProgress::chunk { background: #3477c9; }
 QLabel#headerLabel { color: #dce4ef; font-weight: 500; padding: 5px 6px; }
 QLabel#muted { color: #8795a6; }
 QLabel#objectName { color: #eef3fa; font-size: 15px; font-weight: 600; padding-bottom: 3px; }

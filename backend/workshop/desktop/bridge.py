@@ -19,6 +19,7 @@ class SessionBridge(QObject):
         super().__init__(parent)
         self.session = session
         self.busy = False
+        self.preparing = False
         self._closing = False
         self._revision = -1
         self._completed.connect(self._finish)
@@ -38,6 +39,7 @@ class SessionBridge(QObject):
         if self.busy or self._closing:
             return
         self.busy = True
+        self.preparing = command == Command.PREPARE
         self.busy_changed.emit(True)
         future = self.session.submit(command)
         label = (
@@ -58,13 +60,20 @@ class SessionBridge(QObject):
 
     @Slot(object, str, str)
     def _finish(self, snapshot: Snapshot | None, command: str, error: str) -> None:
-        if snapshot is not None:
-            self.refresh()
+        self.refresh()
         self.busy = False
+        self.preparing = False
         self.busy_changed.emit(False)
-        self.activity.emit(error or f"{command.capitalize()} completed", bool(error))
+        message = (
+            "Simulation ready"
+            if command == Command.PREPARE
+            else f"{command.capitalize()} completed"
+        )
+        self.activity.emit(error or message, bool(error))
 
     def close(self) -> None:
         self._closing = True
         self._timer.stop()
-        self.session.close()
+        # Compilation cannot be interrupted safely. The project hub retires
+        # that owner in the background before allowing another world to open.
+        self.session.close(wait=not self.preparing)

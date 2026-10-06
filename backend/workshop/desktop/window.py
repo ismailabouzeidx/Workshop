@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMessageBox,
+    QProgressBar,
     QTextEdit,
     QToolBar,
     QToolButton,
@@ -80,7 +81,12 @@ class WorkshopWindow(QMainWindow):
         self.bridge.activity.connect(self._log)
         self.outliner.select_entity(self.selected_id)
         self._apply_snapshot(self.snapshot)
-        self._log("Session ready. Play or Step initializes mjlab.", False)
+        self._log(
+            "Project opened. Preparing simulation."
+            if project is not None
+            else "Session opened. Play or Step prepares simulation.",
+            False,
+        )
         if remember_layout:
             geometry = self._settings.value("geometry")
             state = self._settings.value("docks")
@@ -167,6 +173,14 @@ class WorkshopWindow(QMainWindow):
         layout.addWidget(header)
         layout.addWidget(self.view, 1)
         self.playback = ViewportTransport(self.view, self.actions)
+        self.preparation_progress = QProgressBar()
+        self.preparation_progress.setObjectName("preparationProgress")
+        self.preparation_progress.setAccessibleName("Preparing simulation")
+        self.preparation_progress.setRange(0, 0)
+        self.preparation_progress.setTextVisible(False)
+        self.preparation_progress.setFixedHeight(3)
+        self.preparation_progress.hide()
+        layout.addWidget(self.preparation_progress)
         self.viewport_message = QLabel(NAVIGATION_HINT)
         self.viewport_message.setObjectName("muted")
         self.viewport_message.setWordWrap(True)
@@ -343,8 +357,7 @@ class WorkshopWindow(QMainWindow):
 
     def _render_model_changed(self) -> None:
         self._viewport_error = None
-        self.viewport_message.setText(NAVIGATION_HINT)
-        self.viewport_message.setStyleSheet("")
+        self._apply_snapshot(self.snapshot)
         self.view.set_selection(self.selected_id)
         if any(
             entity.id == self.selected_id and entity.shape == "robot"
@@ -356,7 +369,10 @@ class WorkshopWindow(QMainWindow):
         self._update_controls()
 
     def _toggle_play(self) -> None:
-        self.bridge.submit(Command.PAUSE if self.snapshot.status == "running" else Command.PLAY)
+        if self.project is not None and not self.snapshot.ready:
+            self.bridge.submit(Command.PREPARE)
+        else:
+            self.bridge.submit(Command.PAUSE if self.snapshot.status == "running" else Command.PLAY)
 
     def _viewport_key(self, key: int) -> None:
         actions = {
@@ -404,8 +420,11 @@ class WorkshopWindow(QMainWindow):
             self.viewport_message.setStyleSheet("color: #e49a8a")
         elif snapshot.status == "initializing":
             self.viewport_message.setText(
-                "Initializing mjlab. The first run may compile physics kernels."
+                "Preparing playback…"
+                if snapshot.preparation == "warming"
+                else "Preparing simulation… You can look around while this finishes."
             )
+            self.viewport_message.setStyleSheet("")
         else:
             self.viewport_message.setText(NAVIGATION_HINT)
             self.viewport_message.setStyleSheet("")
@@ -413,6 +432,8 @@ class WorkshopWindow(QMainWindow):
 
     def _update_controls(self) -> None:
         disabled = self.bridge.busy or self.snapshot.status == "initializing" or self.view.loading
+        preparing = self.bridge.preparing or self.snapshot.status == "initializing"
+        self.preparation_progress.setVisible(preparing)
         running = self.snapshot.status == "running"
         robot = any(
             entity.id == self.selected_id and entity.shape == "robot"
@@ -424,10 +445,22 @@ class WorkshopWindow(QMainWindow):
         self.robot_choice.setEnabled(editable)
         if self.project is not None:
             for key in ("new_project", "open_project", "save_project", "close_project"):
-                self.actions[key].setEnabled(not disabled)
+                self.actions[key].setEnabled(
+                    not disabled or (key == "close_project" and self.bridge.preparing)
+                )
         for key in ("play", "step", "reset"):
             self.actions[key].setEnabled(not disabled and (key != "step" or not running))
-        self.actions["play"].setText("Pause" if running else "Play")
+        unprepared = self.project is not None and not self.snapshot.ready
+        self.actions["step"].setEnabled(not disabled and not running and not unprepared)
+        if preparing:
+            play_text = "Preparing…"
+        elif running:
+            play_text = "Pause"
+        elif unprepared:
+            play_text = "Retry" if self.snapshot.error else "Prepare"
+        else:
+            play_text = "Play"
+        self.actions["play"].setText(play_text)
         self.actions["play"].setIcon(icon("pause" if running else "play", "#f7fbff"))
 
     def _log(self, message: str, error: bool) -> None:
@@ -473,8 +506,10 @@ class WorkshopWindow(QMainWindow):
         )
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if self.project is not None and (
-            self.bridge.busy or self.snapshot.status == "initializing"
+        if (
+            self.project is not None
+            and (self.bridge.busy or self.snapshot.status == "initializing")
+            and not self.bridge.preparing
         ):
             self.statusBar().showMessage(
                 "Wait for the current operation before closing the project.", 4000

@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from PySide6.QtCore import QObject, Qt, QTimer
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 
+from ..contracts import Command
 from ..projects import Project, open_project
 from ..session import SimulationSession
 from .recent import RecentProjects
@@ -83,6 +84,7 @@ class DesktopWorkspace(QObject):
         editor.quit_requested.connect(self.quit)
         editor.project_closed.connect(lambda: self._editor_closed(session))
         editor.show()
+        editor.bridge.submit(Command.PREPARE)
         self.welcome.recent.opened(project)
         self.welcome.search.clear()
         self.welcome.refresh()

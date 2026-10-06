@@ -230,6 +230,7 @@ def test_welcome_creates_saves_and_reopens_projects(qt_app, monkeypatch, tmp_pat
         editor = workspace.editor
         assert editor is not None and not workspace.welcome.isVisible()
         wait_for(lambda: editor.view.isValid())
+        wait_for(lambda: editor.snapshot.ready and not editor.bridge.busy)
         assert editor.selected_id == "ground" and not editor.project_dirty
         editor.actions["step"].trigger()
         wait_for(lambda: editor.snapshot.steps == 1 and not editor.bridge.busy)
@@ -263,6 +264,7 @@ def test_welcome_creates_saves_and_reopens_projects(qt_app, monkeypatch, tmp_pat
             workspace.welcome.projects.viewport(), Qt.MouseButton.LeftButton, pos=rect.center()
         )
         reopened = workspace.editor
+        wait_for(lambda: reopened.snapshot.ready and not reopened.bridge.busy)
         assert reopened is not None and reopened.snapshot.steps == 0
         assert reopened.snapshot.scene == open_project(file).document.scene
         assert reopened.snapshot.entities == reopened.snapshot.scene.initial_states()
@@ -306,6 +308,7 @@ def test_project_close_cancellation_save_failure_and_invalid_open(qt_app, monkey
     workspace.open_project(str(project.file))
     editor = workspace.editor
     try:
+        wait_for(lambda: editor.snapshot.ready and not editor.bridge.busy)
         editor.actions["spawn"].trigger()
         wait_for(
             lambda: editor.project_dirty and not editor.bridge.busy and not editor.view.loading
@@ -337,6 +340,117 @@ def test_project_close_cancellation_save_failure_and_invalid_open(qt_app, monkey
         assert project.file.read_bytes() == initial_file
         recent.remove(str(project.file))
         assert not recent.entries() and project.file.exists()
+    finally:
+        workspace.close()
+        workspace.welcome.close()
+
+
+def test_project_prepares_in_background_and_closes_without_waiting(qt_app, tmp_path):
+    from PySide6.QtCore import QSettings
+    from test_session import TestEngine
+    from workshop.desktop.recent import RecentProjects
+    from workshop.desktop.workspace import DesktopWorkspace
+    from workshop.projects import create_project
+    from workshop.session import SimulationSession
+
+    entered, release = threading.Event(), threading.Event()
+    sessions, engines = [], []
+
+    def engine_factory(*args):
+        if not engines:
+            entered.set()
+            assert release.wait(10)
+        engine = TestEngine(*args)
+        engines.append(engine)
+        return engine
+
+    def session_factory(**kwargs):
+        assert all(session.closed for session in sessions)
+        session = SimulationSession(engine_factory=engine_factory, **kwargs)
+        sessions.append(session)
+        return session
+
+    project = create_project(tmp_path, "Preparing")
+    next_project = create_project(tmp_path, "Next")
+    recent = RecentProjects(QSettings(str(tmp_path / "recent.ini"), QSettings.Format.IniFormat))
+    workspace = DesktopWorkspace(
+        qt_app, session_factory=session_factory, recent=recent, remember_layout=False
+    )
+    workspace.show()
+    try:
+        workspace.open_project(str(project.file))
+        editor = workspace.editor
+        wait_for(entered.is_set)
+        wait_for(lambda: editor.snapshot.status == "initializing" and editor.view.isValid())
+        assert editor.bridge.preparing and not editor.actions["play"].isEnabled()
+        assert editor.preparation_progress.isVisible()
+        assert "Preparing simulation" in editor.viewport_message.text()
+        assert editor.snapshot.steps == editor.snapshot.time == 0 and not editor.project_dirty
+        editor.outliner.select_entity("sphere")
+        assert editor.properties.name.text() == "Sphere"
+        assert editor.actions["close_project"].isEnabled()
+        output = Path(os.getenv("WORKSHOP_SCREENSHOT_DIR", "artifacts"))
+        output.mkdir(parents=True, exist_ok=True)
+        editor.grab().save(str(output / "workshop-preparing.png"))
+        started = time.monotonic()
+        assert editor.close()
+        assert time.monotonic() - started < 1
+        assert workspace.editor is None and workspace.welcome.isVisible()
+        assert not sessions[0].closed
+        workspace.open_project(str(next_project.file))
+        assert len(sessions) == 1 and workspace.editor is None
+        release.set()
+        wait_for(lambda: workspace.editor is not None)
+        next_editor = workspace.editor
+        wait_for(lambda: next_editor.snapshot.ready and not next_editor.bridge.busy)
+        assert len(sessions) == 2 and sessions[0].closed
+        assert next_editor.project.name == "Next" and next_editor.snapshot.steps == 0
+        assert next_editor.actions["play"].text() == "Play"
+        assert not next_editor.preparation_progress.isVisible()
+        assert next_editor.close()
+    finally:
+        release.set()
+        workspace.close()
+        workspace.welcome.close()
+
+
+def test_project_preparation_failure_offers_retry_without_playing(qt_app, tmp_path):
+    from PySide6.QtCore import QSettings
+    from test_session import TestEngine
+    from workshop.desktop.recent import RecentProjects
+    from workshop.desktop.workspace import DesktopWorkspace
+    from workshop.projects import create_project
+    from workshop.session import SimulationSession
+
+    def unavailable(*args):
+        raise RuntimeError("Physics unavailable")
+
+    recent = RecentProjects(QSettings(str(tmp_path / "recent.ini"), QSettings.Format.IniFormat))
+    workspace = DesktopWorkspace(
+        qt_app,
+        recent=recent,
+        remember_layout=False,
+        session_factory=lambda **kwargs: SimulationSession(engine_factory=unavailable, **kwargs),
+    )
+    project = create_project(tmp_path, "Retry")
+    workspace.show()
+    try:
+        workspace.open_project(str(project.file))
+        editor = workspace.editor
+        wait_for(lambda: editor.snapshot.status == "error" and not editor.bridge.busy)
+        wait_for(lambda: not editor.view.loading)
+        assert editor.actions["play"].text() == "Retry"
+        assert not editor.actions["step"].isEnabled()
+        assert "Physics unavailable" in editor.viewport_message.text()
+        assert not editor.preparation_progress.isVisible() and not editor.project_dirty
+        editor.bridge.session._factory = TestEngine
+        editor.actions["play"].trigger()
+        wait_for(lambda: editor.snapshot.ready and not editor.bridge.busy)
+        assert editor.snapshot.status == "paused" and editor.snapshot.time == 0
+        assert editor.actions["play"].text() == "Play"
+        editor.actions["step"].trigger()
+        wait_for(lambda: editor.snapshot.steps == 1 and not editor.bridge.busy)
+        assert editor.close()
     finally:
         workspace.close()
         workspace.welcome.close()
@@ -436,10 +550,14 @@ def test_saved_go2_project_opens_into_real_native_physics(qt_app, tmp_path):
         workspace.open_project(str(project.file))
         editor = workspace.editor
         wait_for(lambda: editor.view.isValid())
+        wait_for(lambda: editor.snapshot.ready and not editor.bridge.busy, timeout=120)
         assert editor.snapshot.scene == scene
+        assert editor.snapshot.steps == editor.snapshot.time == editor.snapshot.episode == 0
+        assert editor.snapshot.entities[-1].position == pytest.approx(SPAWN_BAYS[0])
         editor.outliner.select_entity("go2_1")
         editor.actions["focus"].trigger()
         editor.actions["play"].trigger()
+        wait_for(lambda: editor.snapshot.status == "running" and not editor.bridge.busy, timeout=2)
         wait_for(lambda: editor.snapshot.steps >= 480, timeout=120)
         editor.actions["play"].trigger()
         wait_for(lambda: editor.snapshot.status == "paused" and not editor.bridge.busy)
@@ -456,8 +574,9 @@ def test_saved_go2_project_opens_into_real_native_physics(qt_app, tmp_path):
         assert session.closed and workspace.welcome.isVisible()
         workspace.open_project(str(project.file))
         restored = workspace.editor
+        wait_for(lambda: restored.snapshot.ready and not restored.bridge.busy, timeout=120)
         assert restored.snapshot.steps == 0 and restored.snapshot.scene == scene
-        assert restored.snapshot.entities[-1].position == SPAWN_BAYS[0]
+        assert restored.snapshot.entities[-1].position == pytest.approx(SPAWN_BAYS[0])
         restored.actions["step"].trigger()
         wait_for(lambda: restored.snapshot.steps == 1 and not restored.bridge.busy, timeout=120)
         for pose in restored.snapshot.entities[-1].bodies:

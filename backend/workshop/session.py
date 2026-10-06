@@ -6,8 +6,12 @@ import time
 from concurrent.futures import Future
 from enum import Enum, auto
 
+from pydantic import ValidationError
+
+from .actions import ActionRejected, CancelAction, MoveJoints
 from .contracts import Command, EngineFactory, Operation, PhysicsEngine, RemoveRobot, SpawnRobot
 from .engine import MjlabEngine
+from .execution import ActionRunner
 from .robots import robot_definition
 from .scene import SceneDefinition, Snapshot, drop_scene
 
@@ -52,10 +56,13 @@ class SimulationSession:
         future: Future[Snapshot] = Future()
         try:
             validated = (
-                operation
-                if isinstance(operation, (SpawnRobot, RemoveRobot))
+                type(operation).model_validate(operation.model_dump())
+                if isinstance(operation, (SpawnRobot, RemoveRobot, MoveJoints, CancelAction))
                 else Command(operation)
             )
+        except ValidationError as error:
+            future.set_exception(ValueError(error.errors()[0]["msg"]))
+            return future
         except (ValueError, TypeError):
             future.set_exception(ValueError(f"Unknown simulation command: {operation}"))
             return future
@@ -103,6 +110,7 @@ class SimulationSession:
         engine: PhysicsEngine | None = None
         running = False
         faulted = False
+        actions = ActionRunner()
         steps = 0
         dt = self._snapshot.timestep
         deadline = time.monotonic()
@@ -113,12 +121,20 @@ class SimulationSession:
                 status=status,
                 ready=engine is not None,
                 preparation=None,
+                action=actions.record,
                 error=error,
                 steps=steps,
                 time=steps * dt,
                 entities=engine.snapshot() if engine else self._snapshot.scene.initial_states(),
                 contacts=engine.contacts() if engine else 0,
             )
+
+        def step():
+            nonlocal steps
+            actions.before_step(engine, steps + 1, dt)
+            engine.step()
+            steps += 1
+            actions.after_step(engine, steps, dt)
 
         def build(scene):
             self._publish(status="initializing", ready=False, preparation="building", error=None)
@@ -145,6 +161,8 @@ class SimulationSession:
                     except queue.Empty:
                         command = _InternalCommand.TICK
                     if command == _InternalCommand.CLOSE:
+                        actions.finish("cancelled", steps, "Simulation closed.")
+                        self._publish(action=actions.record)
                         break
                     if future is not None and not future.set_running_or_notify_cancel():
                         continue
@@ -162,8 +180,29 @@ class SimulationSession:
                                 ValueError("Reset after a physics fault before continuing.")
                             )
                         continue
+                    if isinstance(command, (MoveJoints, CancelAction)):
+                        try:
+                            if engine is None:
+                                raise ActionRejected(
+                                    "Prepare the simulation before commanding a robot."
+                                )
+                            if isinstance(command, MoveJoints):
+                                actions.start(command, self._snapshot, engine.snapshot(), steps)
+                                engine.start_joint_action(
+                                    command.entity_id,
+                                    tuple(target.name for target in command.targets),
+                                )
+                            else:
+                                actions.cancel(command, engine, steps, dt)
+                        except ActionRejected as error:
+                            future.set_exception(error)
+                            continue
+                        future.set_result(publish("running" if running else "paused"))
+                        continue
                     if isinstance(command, (SpawnRobot, RemoveRobot)):
                         try:
+                            if actions.active:
+                                raise ValueError("Cancel robot movement before changing the scene.")
                             candidate = self._edited_scene(command, running)
                         except ValueError as error:
                             future.set_exception(error)
@@ -208,17 +247,16 @@ class SimulationSession:
                         running = False
                     elif command == Command.RESET:
                         running = False
+                        actions.finish("cancelled", steps, "Simulation reset.")
                         steps = 0
                         if engine:
                             engine.reset()
                         faulted = False
                         self._publish(episode=self._snapshot.episode + 1)
                     elif command == Command.STEP:
-                        engine.step()
-                        steps += 1
+                        step()
                     elif command == _InternalCommand.TICK:
-                        engine.step()
-                        steps += 1
+                        step()
                         deadline += dt
                         if time.monotonic() - deadline > 8 * dt:
                             deadline = time.monotonic() + dt
@@ -230,13 +268,18 @@ class SimulationSession:
                             future.set_result(snapshot)
                 except Exception as error:
                     running = False
+                    actions.finish("failed", self._snapshot.steps, str(error))
                     if engine:
                         faulted = True
                         engine.close()
                         engine = None
                     # Preserve the last published physical state and clock on fault.
                     snapshot = self._publish(
-                        status="error", ready=False, preparation=None, error=str(error)
+                        status="error",
+                        ready=False,
+                        preparation=None,
+                        error=str(error),
+                        action=actions.record,
                     )
                     if future and not future.done():
                         future.set_exception(RuntimeError(snapshot.error))

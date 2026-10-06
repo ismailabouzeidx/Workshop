@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, ConfigDict
 
+from .actions import CancelAction, MoveJoints
 from .contracts import Command, Operation, RemoveRobot, SpawnRobot
 from .robots import RobotAsset, robot_catalog
 from .scene import Snapshot
@@ -51,6 +52,14 @@ def create_app(session_factory=SimulationSession) -> FastAPI:
     @app.get("/api/robots", response_model=tuple[RobotAsset, ...])
     def catalog():
         return robot_catalog()
+
+    @app.post("/api/actions/joints", response_model=Snapshot)
+    async def move_joints(request: MoveJoints):
+        return await execute(request)
+
+    @app.post("/api/actions/cancel", response_model=Snapshot)
+    async def cancel_action(request: CancelAction):
+        return await execute(request)
 
     @app.post("/api/scene/spawn", response_model=Snapshot)
     async def spawn(request: SpawnRobot):

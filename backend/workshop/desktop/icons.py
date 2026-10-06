@@ -7,6 +7,9 @@ from PySide6.QtGui import QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 PATHS = {
+    "folder": '<path d="M2 4h5l2 2h5v8H2ZM2 4V2h5l2 2"/>',
+    "search": '<circle cx="6.5" cy="6.5" r="4.5"/><path d="m10 10 4 4"/>',
+    "save": '<path d="M2 2h10l2 2v10H2ZM5 2v4h6V2M5 14V9h6v5"/>',
     "robot": '<path d="M3 5h10v8H3ZM8 2v3M1 7v4m14-4v4M5 13v2m6-2v2"/>'
     '<circle cx="5.5" cy="8" r=".5"/><circle cx="10.5" cy="8" r=".5"/><path d="M6 11h4"/>',
     "add": '<path d="M8 2v12M2 8h12"/>',

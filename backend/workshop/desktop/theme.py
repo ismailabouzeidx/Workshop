@@ -26,6 +26,29 @@ QToolButton:disabled, QLabel:disabled { color: #647080; }
 QToolButton#playButton { background: #3477c9; color: #ffffff; padding: 6px 14px; }
 QToolButton#playButton:hover { background: #4288dd; }
 QToolButton#playButton:disabled { background: #293749; color: #8190a2; }
+QPushButton#primaryButton { background: #3477c9; color: #ffffff;
+  padding: 9px 14px; border: 1px solid #3477c9; }
+QPushButton#primaryButton:hover { background: #4288dd; }
+QPushButton#primaryButton:disabled { background: #293749; border-color: #293749;
+  color: #8190a2; }
+QPushButton#hubButton { background: #242c37; border: 1px solid #394453;
+  padding: 9px 12px; }
+QPushButton#hubButton:hover { background: #303b49; }
+QLineEdit { background: #171c23; border: 1px solid #343e4b; border-radius: 5px;
+  padding: 8px 10px; selection-background-color: #293e58; }
+QLineEdit:focus { border-color: #4b86ce; }
+QFrame#hubSidebar { background: #161a20; border-right: 1px solid #303742; }
+QFrame#hubNavigation { background: #24364b; border-radius: 5px; }
+QFrame#hubNavigation QLabel { color: #b9d1ee; }
+QLabel#hubBrand { font-size: 17px; font-weight: 600; }
+QLabel#hubHeading { font-size: 28px; font-weight: 600; color: #edf2f9; }
+QLabel#dialogHeading { font-size: 20px; font-weight: 600; color: #edf2f9; }
+QLabel#emptyHeading { font-size: 18px; font-weight: 500; padding: 10px 0 4px; }
+QLabel#errorMessage { color: #e49a8a; }
+QTreeWidget#projectList { background: #1c2128; padding: 0; }
+QTreeWidget#projectList::item { height: 54px; padding: 4px 10px; }
+QTreeWidget#projectList QHeaderView::section { background: #1c2128; color: #8795a6;
+  border: 0; border-bottom: 1px solid #303742; padding: 10px; font-size: 11px; }
 QLabel#brandLabel { font-size: 14px; font-weight: 600; padding: 0 12px 0 6px; }
 QLabel#sceneLabel { color: #dce4ef; padding: 0 12px; }
 QWidget#viewportHeader, QWidget#transportHeader { background: #20262e; }

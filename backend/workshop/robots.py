@@ -22,7 +22,16 @@ class RobotAsset(BaseModel):
     mass: float
     size: Vector3
     home_joints: tuple[JointPose, ...]
+    joint_limits: tuple["JointLimit", ...]
     bodies: int
+
+
+class JointLimit(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    name: str
+    lower: float
+    upper: float
 
 
 def robot_spec(asset_id: str) -> mujoco.MjSpec:
@@ -60,6 +69,15 @@ def robot_asset(asset_id: str) -> RobotAsset:
         home_joints=tuple(
             JointPose(name=model.joint(index).name, position=float(data.qpos[address]))
             for index, address in enumerate(model.jnt_qposadr)
+            if model.jnt_type[index] != mujoco.mjtJoint.mjJNT_FREE
+        ),
+        joint_limits=tuple(
+            JointLimit(
+                name=model.joint(index).name,
+                lower=float(model.jnt_range[index, 0]),
+                upper=float(model.jnt_range[index, 1]),
+            )
+            for index in range(model.njnt)
             if model.jnt_type[index] != mujoco.mjtJoint.mjJNT_FREE
         ),
         bodies=model.nbody - 1,

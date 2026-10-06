@@ -5,6 +5,20 @@ from dataclasses import dataclass
 import torch
 from mjlab.actuator import IdealPdActuator, IdealPdActuatorCfg
 
+# Software servo gains; motor limits always come from the source model.
+POSITION_STIFFNESS = 150.0
+POSITION_DAMPING = 5.0
+
+
+def enable_position_control(entity, joint_names):
+    for actuator in entity.actuators:
+        stiffness, damping = actuator.stiffness.clone(), actuator.damping.clone()
+        for index, name in enumerate(actuator.target_names):
+            if name in joint_names:
+                stiffness[:, index] = POSITION_STIFFNESS
+                damping[:, index] = POSITION_DAMPING
+        actuator.set_gains(slice(None), stiffness, damping)
+
 
 def reset_position_control(entity):
     for actuator in entity.actuators:

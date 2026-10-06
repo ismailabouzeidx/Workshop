@@ -6,6 +6,7 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .actions import CancelAction, MoveJoints
 from .scene import EntityState, SceneDefinition
 
 
@@ -31,7 +32,7 @@ class RemoveRobot(SceneOperation):
     entity_id: str
 
 
-Operation = Command | SpawnRobot | RemoveRobot
+Operation = Command | SpawnRobot | RemoveRobot | MoveJoints | CancelAction
 
 
 class PhysicsEngine(Protocol):
@@ -48,6 +49,16 @@ class PhysicsEngine(Protocol):
     def step(self) -> None: ...
 
     def reset(self) -> None: ...
+
+    def start_joint_action(self, entity_id: str, joint_names: tuple[str, ...]) -> None: ...
+
+    def set_joint_targets(
+        self,
+        entity_id: str,
+        names: tuple[str, ...],
+        positions: tuple[float, ...],
+        velocities: tuple[float, ...],
+    ) -> None: ...
 
     def snapshot(self) -> tuple[EntityState, ...]: ...
 

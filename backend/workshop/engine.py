@@ -100,6 +100,24 @@ class MjlabEngine:
                 reset_position_control(self.scene[definition.id])
         self.sim.forward()
 
+    def start_joint_action(self, entity_id, joint_names) -> None:
+        from .controller import enable_position_control
+
+        enable_position_control(self.scene[entity_id], joint_names)
+
+    def set_joint_targets(self, entity_id, names, positions, velocities) -> None:
+        import torch
+
+        entity = self.scene[entity_id]
+        targets = dict(zip(names, zip(positions, velocities, strict=True), strict=True))
+        positions, velocities = zip(*(targets[name] for name in entity.joint_names), strict=True)
+        entity.set_joint_position_target(
+            torch.tensor([positions], device=self.device, dtype=entity.data.joint_pos_target.dtype)
+        )
+        entity.set_joint_velocity_target(
+            torch.tensor([velocities], device=self.device, dtype=entity.data.joint_vel_target.dtype)
+        )
+
     def snapshot(self) -> tuple[EntityState, ...]:
         import torch
 
@@ -119,6 +137,8 @@ class MjlabEngine:
             data = entity.data
             joint_pos = data.joint_pos[0].detach().cpu().tolist()
             joint_vel = data.joint_vel[0].detach().cpu().tolist()
+            target_pos = data.joint_pos_target[0].detach().cpu().tolist()
+            target_vel = data.joint_vel_target[0].detach().cpu().tolist()
             body_pos = data.body_link_pos_w[0].detach().cpu().tolist()
             body_quat = data.body_link_quat_w[0].detach().cpu().tolist()
             result.append(
@@ -133,6 +153,14 @@ class MjlabEngine:
                             entity.joint_names, joint_pos, joint_vel, strict=True
                         )
                     ),
+                    targets=tuple(
+                        JointPose(name=name, position=position, velocity=velocity)
+                        for name, position, velocity in zip(
+                            entity.joint_names, target_pos, target_vel, strict=True
+                        )
+                    )
+                    if definition.controller == "home_hold"
+                    else (),
                     bodies=tuple(
                         BodyPose(name=name, position=position, quaternion=quaternion)
                         for name, position, quaternion in zip(

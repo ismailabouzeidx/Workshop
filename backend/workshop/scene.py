@@ -5,6 +5,8 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .actions import ActionExecution
+
 Vector3 = tuple[float, float, float]
 Quaternion = tuple[float, float, float, float]
 Status = Literal["paused", "initializing", "running", "error"]
@@ -52,6 +54,7 @@ class EntityState(BaseModel):
     quaternion: Quaternion = (1, 0, 0, 0)
     velocity: Vector3 = (0, 0, 0)
     joints: tuple[JointPose, ...] = ()
+    targets: tuple[JointPose, ...] = ()
     bodies: tuple[BodyPose, ...] = ()
 
 
@@ -70,6 +73,7 @@ class SceneDefinition(BaseModel):
                 position=entity.position,
                 quaternion=entity.quaternion,
                 joints=entity.initial_joints,
+                targets=entity.initial_joints if entity.controller == "home_hold" else (),
             )
             for entity in self.entities
         )
@@ -90,6 +94,7 @@ class Snapshot(BaseModel):
     device: str
     error: str | None = None
     contacts: int = 0
+    action: ActionExecution | None = None
     scene: SceneDefinition
     entities: tuple[EntityState, ...]
 

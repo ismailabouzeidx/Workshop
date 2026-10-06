@@ -5,6 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from workshop.app import create_app
 from workshop.contracts import RemoveRobot, SpawnRobot
+from workshop.scene import JointPose
 from workshop.session import SimulationSession
 
 
@@ -28,6 +29,11 @@ class TestEngine:
                         entity.position[1],
                         entity.position[2] - self.dt,
                     ),
+                    "joints": tuple(
+                        joint.model_copy(update={"velocity": 0}) for joint in entity.targets
+                    )
+                    if entity.targets
+                    else entity.joints,
                 }
             )
             if entity.id in self.dynamic_ids
@@ -41,6 +47,29 @@ class TestEngine:
 
     def reset(self):
         self.entities = self.initial
+
+    def set_joint_targets(self, entity_id, names, positions, velocities):
+        targets = dict(zip(names, zip(positions, velocities, strict=True), strict=True))
+        self.entities = tuple(
+            entity.model_copy(
+                update={
+                    "targets": tuple(
+                        JointPose(
+                            name=joint.name,
+                            position=targets[joint.name][0],
+                            velocity=targets[joint.name][1],
+                        )
+                        for joint in entity.targets
+                    )
+                }
+            )
+            if entity.id == entity_id
+            else entity
+            for entity in self.entities
+        )
+
+    def start_joint_action(self, entity_id, joint_names):
+        pass
 
     def snapshot(self):
         return self.entities

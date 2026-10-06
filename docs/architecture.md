@@ -62,6 +62,17 @@ cancelling a future robot movement. Reset starts a new episode. On a runtime
 physics fault, the last published physical state and clock remain visible;
 Reset is required before continuing. Initialization failures can be retried.
 
+Prepare constructs and warms the physical world on the same owner thread.
+Snapshots publish `ready=false`, `status=initializing`, and a `preparation` stage
+of `building` or `warming`. The adapter exercises a real controller/physics
+step, validates it, then resets to the saved starting state. Warmup never enters
+the published step/time/episode counters or changes the saved scene. A world is
+ready only after its restored state passes validation. Prepare is idempotent
+for an existing world, preserving running state as well as paused state.
+Play/Step retain lazy preparation for headless callers. Scene rebuilds also
+prepare and validate their replacement before swapping; a preparation failure
+closes the replacement and preserves the old world.
+
 Coordinates are meters in a Z-up world. Quaternions use `(w, x, y, z)`. The
 native viewport uses these conventions without coordinate conversion.
 
@@ -71,10 +82,17 @@ The application starts at a native project hub. No simulation owner or GPU
 world is created while browsing projects. Creating a project writes a versioned
 `project.workshop` document inside a new directory. Opening validates it before
 closing an existing project, then injects its saved scene into a new session.
+The editor submits Prepare immediately after showing, keeping compilation and
+controller warmup off the GUI thread. Indeterminate progress and preparation
+messages explain the wait, with Play disabled until readiness. Warp's normal
+machine-local kernel cache persists across projects and application launches;
+compiled runtime objects are never serialized into project documents.
 The editor asks about unsaved scene edits before closing; failed saves and
-Cancel preserve the open world. Pending operations finish before closing. If a
-shutdown takes longer than the session's bounded join, the project hub waits
-for that owner to stop before opening the next world.
+Cancel preserve the open world. Pending scene edits finish before closing.
+Closing during project preparation requests shutdown without joining on the GUI
+thread; the project hub waits for that owner to stop before opening the next
+world. GPU compilation already in progress cannot be interrupted safely.
+Other shutdowns use a bounded join and retire the owner in the hub if necessary.
 
 Project storage is independent of Qt and the physics adapter. It stores scene
 definitions and the next robot ID, preserving removed IDs across reopen. Saves

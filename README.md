@@ -93,8 +93,11 @@ The launcher sources `.env`, so its values override previously exported values.
 
 `make dev` and `make run` open the same native application. No Node.js, browser,
 or development server is needed. The welcome screen opens first; browsing
-projects does not create a simulation. Play or Spawn initializes physics; the first
-run may spend extra time compiling Warp kernels while the editor remains usable.
+projects does not create a simulation. Creating or opening a project prepares
+physics in the background, including compilation and a playback warmup. The
+viewport stays usable while **Preparing…** is shown; Play becomes available
+when preparation finishes. The project remains paused at time zero. Warp keeps
+compiled kernels in its machine-local cache for later openings.
 
 Choose **New Project**, enter a name and parent location, and select a starting
 scene. **Physics playground** includes a ground plane, drop cube, and sphere;
@@ -150,7 +153,7 @@ layouts from the earlier right-side arrangement migrate to this default once.
 | Qt reports that `xcb` or `libxcb-cursor.so.0` cannot load | Install the Ubuntu runtime libraries above. Use `QT_DEBUG_PLUGINS=1 ./workshop` to identify a missing library. |
 | Qt cannot connect to a display | Start from a graphical desktop terminal and check `DISPLAY` / `WAYLAND_DISPLAY`. |
 | Viewport fails to initialize | Check OpenGL support and the graphics driver. On a Wayland desktop with XWayland, try `QT_QPA_PLATFORM=xcb ./workshop`. Reset View (**Home**) retries the viewport. |
-| First Play/Spawn takes time | Warp compiles and caches kernels on the first run. Check the Console for an actual initialization error. |
+| Project preparation or Spawn takes time | The first use of a scene compiles and caches physics kernels. Preparation runs before Play is enabled; spawning prepares the rebuilt world before completing. Check the Console for an error and use Retry if project preparation failed. |
 
 For simulator-specific setup details, see the
 [mjlab 1.3.0 installation guide](https://github.com/mujocolab/mjlab/blob/v1.3.0/docs/source/installation.rst).
@@ -176,6 +179,10 @@ edits offer Save, Discard, or Cancel; a failed save keeps the project open. A
 pending scene operation must finish before closing. Only one editor and physical
 world are active at a time. Recent-project preferences keep the last 12 projects;
 **Remove from Recent** removes the shortcut without deleting files.
+
+An opening project can be closed during preparation. The welcome screen waits
+for that physics owner to stop before opening another project. Compiled kernels
+are a local runtime cache; they are not stored in the portable project file.
 
 To open a project directly, pass its file or folder to the launcher:
 
@@ -246,6 +253,11 @@ PYTHONPATH=backend .venv/bin/python -m uvicorn workshop.app:app --host 127.0.0.1
 It creates its own headless session; it does not control an already running
 editor. A future agent service must be injected with the editor's existing
 session to share its world.
+
+Headless clients can send `{"command": "prepare"}` to
+`POST /api/simulation/control` before playback. Snapshots expose `ready` and
+`preparation` (`building`, `warming`, or `null`). Preparing an already ready
+session preserves its state and clock, including when it is running.
 
 The [architecture design](docs/architecture.md) sets boundaries for robot
 actions, observations, motion planning, demo recording, and agents. The

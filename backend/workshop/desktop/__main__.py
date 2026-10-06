@@ -1,22 +1,21 @@
 """Start the native editor: python -m workshop.desktop."""
 
-import os
 import sys
 
-from ..session import SimulationSession
 from .application import create_application
-from .window import WorkshopWindow
+from .workspace import DesktopWorkspace
 
 
 def main() -> int:
     app = create_application(sys.argv)
-    session = SimulationSession(device=os.getenv("WORKSHOP_DEVICE", "cuda:0"))
+    workspace = DesktopWorkspace(app)
     try:
-        window = WorkshopWindow(session)
-        window.show()
+        workspace.show()
+        if len(sys.argv) > 1:
+            workspace.open_project(sys.argv[1])
         return app.exec()
     finally:
-        session.close()
+        workspace.close()
 
 
 if __name__ == "__main__":

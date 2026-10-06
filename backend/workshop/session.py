@@ -43,6 +43,11 @@ class SimulationSession:
         with self._lock:
             return self._snapshot
 
+    @property
+    def closed(self) -> bool:
+        """True once the owner has finished releasing its physical world."""
+        return self._closed and not self._thread.is_alive()
+
     def submit(self, operation: Operation | str) -> Future[Snapshot]:
         future: Future[Snapshot] = Future()
         try:

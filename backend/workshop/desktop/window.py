@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from PySide6.QtCore import QSettings, QSignalBlocker, QSize, Qt
+from PySide6.QtCore import QSettings, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QComboBox,
@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..contracts import Command, RemoveRobot, SpawnRobot
+from ..projects import Project, save_project
 from ..robots import robot_catalog
 from ..scene import Snapshot
 from ..session import SimulationSession
@@ -33,9 +34,24 @@ LAYOUT_VERSION = 1
 
 
 class WorkshopWindow(QMainWindow):
-    def __init__(self, session: SimulationSession, *, remember_layout: bool = True):
+    project_closed = Signal()
+    new_project_requested = Signal()
+    open_project_requested = Signal()
+    quit_requested = Signal()
+
+    def __init__(
+        self,
+        session: SimulationSession,
+        *,
+        project: Project | None = None,
+        remember_layout: bool = True,
+    ):
         super().__init__()
         self.setWindowTitle("Workshop — Scene")
+        self.project = project
+        if project is not None:
+            self.setWindowTitle(f"{project.name}[*] — Workshop")
+            self.setWindowFilePath(str(project.file))
         self.setWindowIcon(icon("viewport", "#e28b3a"))
         self.resize(1360, 860)
         self.setMinimumSize(800, 550)
@@ -44,7 +60,7 @@ class WorkshopWindow(QMainWindow):
         self._viewport_error: str | None = None
         self._settings = QSettings("Workshop", "Workshop")
         self.snapshot = session.snapshot()
-        self.selected_id = "cube"
+        self.selected_id = self._initial_selection()
         self.bridge = SessionBridge(session, self)
         self.view = SceneView(self.snapshot)
         self.actions: dict[str, QAction] = {}
@@ -86,6 +102,17 @@ class WorkshopWindow(QMainWindow):
         return action
 
     def _create_actions(self) -> None:
+        if self.project is not None:
+            self._action(
+                "new_project", "New Project…", self.new_project_requested.emit, shortcut="Ctrl+N"
+            )
+            self._action(
+                "open_project", "Open Project…", self.open_project_requested.emit, shortcut="Ctrl+O"
+            )
+            self._action(
+                "save_project", "Save Project", self.save_project, shortcut="Ctrl+S", image="save"
+            )
+            self._action("close_project", "Close Project", self.close, shortcut="Ctrl+Shift+W")
         self._action("play", "Play", self._toggle_play, shortcut="Space", image="play")
         self._action(
             "step", "Step", lambda: self.bridge.submit(Command.STEP), shortcut=".", image="step"
@@ -99,7 +126,12 @@ class WorkshopWindow(QMainWindow):
         self._action("camera", "Reset View", self.view.reset_camera, shortcut="Home", image="reset")
         grid = self._action("grid", "Floor Grid", self.view.set_grid, image="grid", checkable=True)
         grid.setChecked(True)
-        self._action("quit", "Quit", self.close, shortcut="Ctrl+Q")
+        self._action(
+            "quit",
+            "Quit",
+            self.quit_requested.emit if self.project is not None else self.close,
+            shortcut="Ctrl+Q",
+        )
         self._action("shortcuts", "Keyboard and Mouse", self._shortcuts, shortcut="F1")
         self._action("layout", "Reset Editor Layout", self._reset_layout)
         self._action("spawn", "Spawn", self._spawn_robot, image="add")
@@ -199,6 +231,10 @@ class WorkshopWindow(QMainWindow):
 
     def _create_menus(self) -> None:
         file_menu = self.menuBar().addMenu("File")
+        if self.project is not None:
+            for key in ("new_project", "open_project", "save_project", "close_project"):
+                file_menu.addAction(self.actions[key])
+            file_menu.addSeparator()
         file_menu.addAction(self.actions["reset"])
         file_menu.addSeparator()
         file_menu.addAction(self.actions["quit"])
@@ -268,6 +304,31 @@ class WorkshopWindow(QMainWindow):
             self.properties.update_entity(definition, state)
         self._update_controls()
 
+    def _initial_selection(self) -> str:
+        return next(
+            (entity.id for entity in self.snapshot.scene.entities if entity.id == "cube"),
+            self.snapshot.scene.entities[0].id if self.snapshot.scene.entities else "",
+        )
+
+    @property
+    def project_dirty(self) -> bool:
+        return self.project is not None and self.snapshot.scene != self.project.document.scene
+
+    def save_project(self) -> bool:
+        if self.project is None:
+            return False
+        # Read the owner's latest definition, including edits not yet delivered
+        # by the viewport timer. Physical motion is never a scene edit.
+        scene = self.bridge.session.snapshot().scene
+        try:
+            self.project = save_project(self.project, scene)
+        except (OSError, ValueError) as error:
+            QMessageBox.critical(self, "Could not save project", str(error))
+            return False
+        self.setWindowModified(False)
+        self._log("Project saved.", False)
+        return True
+
     def _spawn_robot(self) -> None:
         self.bridge.submit(
             SpawnRobot(
@@ -323,10 +384,11 @@ class WorkshopWindow(QMainWindow):
             if added:
                 self.selected_id = added[-1]
             elif self.selected_id not in current_ids:
-                self.selected_id = "cube"
+                self.selected_id = self._initial_selection()
             self.outliner.select_entity(self.selected_id)
         self.view.apply_snapshot(snapshot)
         self.select_entity(self.selected_id)
+        self.setWindowModified(self.project_dirty)
         self.clock.setText(f"{snapshot.time:.3f} s")
         self.ruler.set_time(snapshot.time)
         self.state_label.setText(
@@ -360,6 +422,9 @@ class WorkshopWindow(QMainWindow):
         self.actions["spawn"].setEnabled(editable)
         self.actions["remove"].setEnabled(editable and robot)
         self.robot_choice.setEnabled(editable)
+        if self.project is not None:
+            for key in ("new_project", "open_project", "save_project", "close_project"):
+                self.actions[key].setEnabled(not disabled)
         for key in ("play", "step", "reset"):
             self.actions[key].setEnabled(not disabled and (key != "step" or not running))
         self.actions["play"].setText("Pause" if running else "Play")
@@ -408,9 +473,35 @@ class WorkshopWindow(QMainWindow):
         )
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self.project is not None and (
+            self.bridge.busy or self.snapshot.status == "initializing"
+        ):
+            self.statusBar().showMessage(
+                "Wait for the current operation before closing the project.", 4000
+            )
+            event.ignore()
+            return
+        if self.project is not None:
+            self._apply_snapshot(self.bridge.session.snapshot())
+        if self.project_dirty:
+            answer = QMessageBox.question(
+                self,
+                "Save project changes?",
+                f"Save changes to {self.project.name}?",
+                QMessageBox.StandardButton.Save
+                | QMessageBox.StandardButton.Discard
+                | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Save,
+            )
+            if answer == QMessageBox.StandardButton.Cancel or (
+                answer == QMessageBox.StandardButton.Save and not self.save_project()
+            ):
+                event.ignore()
+                return
         if self._remember_layout:
             self._settings.setValue("geometry", self.saveGeometry())
             self._settings.setValue("docks", self.saveState(LAYOUT_VERSION))
         self.bridge.close()
         self.view.release()
         event.accept()
+        self.project_closed.emit()

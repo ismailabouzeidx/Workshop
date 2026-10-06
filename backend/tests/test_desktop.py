@@ -189,6 +189,287 @@ def test_floating_controls_and_left_layout_migrate_and_resize(qt_app, monkeypatc
         restored.close()
 
 
+def test_welcome_creates_saves_and_reopens_projects(qt_app, monkeypatch, tmp_path):
+    from PySide6.QtCore import QSettings, Qt, QTimer
+    from PySide6.QtTest import QTest
+    from test_session import TestEngine
+    from workshop.desktop.recent import RecentProjects
+    from workshop.desktop.welcome import NewProjectDialog
+    from workshop.desktop.workspace import DesktopWorkspace
+    from workshop.projects import open_project
+    from workshop.session import SimulationSession
+
+    sessions = []
+
+    def factory(**kwargs):
+        session = SimulationSession(engine_factory=TestEngine, **kwargs)
+        sessions.append(session)
+        return session
+
+    preferences = QSettings(str(tmp_path / "recent.ini"), QSettings.Format.IniFormat)
+    recent = RecentProjects(preferences)
+    workspace = DesktopWorkspace(
+        qt_app, session_factory=factory, recent=recent, remember_layout=False
+    )
+    workspace.show()
+    try:
+        assert workspace.welcome.isVisible()
+        assert not sessions  # Browsing projects must not allocate a physical world.
+        assert workspace.welcome.pages.currentIndex() == 1
+
+        def fill_dialog():
+            dialog = qt_app.activeModalWidget()
+            assert isinstance(dialog, NewProjectDialog)
+            dialog.name.setText("Native project")
+            dialog.location.setText(str(tmp_path))
+            dialog.template.setCurrentIndex(1)
+            QTest.mouseClick(dialog.create_button, Qt.MouseButton.LeftButton)
+
+        QTimer.singleShot(0, fill_dialog)
+        QTest.mouseClick(workspace.welcome.new_button, Qt.MouseButton.LeftButton)
+        editor = workspace.editor
+        assert editor is not None and not workspace.welcome.isVisible()
+        wait_for(lambda: editor.view.isValid())
+        assert editor.selected_id == "ground" and not editor.project_dirty
+        editor.actions["step"].trigger()
+        wait_for(lambda: editor.snapshot.steps == 1 and not editor.bridge.busy)
+        assert not editor.project_dirty  # Playing/stepping is not a saved scene edit.
+        editor.actions["spawn"].trigger()
+        wait_for(
+            lambda: (
+                editor.snapshot.scene.version == 1
+                and not editor.bridge.busy
+                and not editor.view.loading
+            )
+        )
+        assert editor.project_dirty and editor.isWindowModified()
+        editor.actions["save_project"].trigger()
+        file = editor.project.file
+        assert not editor.project_dirty and not editor.isWindowModified()
+        assert open_project(file).document.scene == editor.snapshot.scene
+        editor.actions["close_project"].trigger()
+        assert workspace.editor is None and sessions[0].closed
+        assert workspace.welcome.isVisible()
+        assert workspace.welcome.projects.topLevelItemCount() == 1
+        workspace.welcome.search.setText("missing search")
+        assert workspace.welcome.pages.currentIndex() == 1
+        workspace.welcome.search.clear()
+        item = workspace.welcome.projects.topLevelItem(0)
+        rect = workspace.welcome.projects.visualItemRect(item)
+        QTest.mouseClick(
+            workspace.welcome.projects.viewport(), Qt.MouseButton.LeftButton, pos=rect.center()
+        )
+        QTest.mouseDClick(
+            workspace.welcome.projects.viewport(), Qt.MouseButton.LeftButton, pos=rect.center()
+        )
+        reopened = workspace.editor
+        assert reopened is not None and reopened.snapshot.steps == 0
+        assert reopened.snapshot.scene == open_project(file).document.scene
+        assert reopened.snapshot.entities == reopened.snapshot.scene.initial_states()
+        assert len(recent.entries()) == 1  # Reopening updates, rather than duplicates, the row.
+        reopened.actions["close_project"].trigger()
+        assert all(session.closed for session in sessions)
+        assert RecentProjects(preferences).entries() == recent.entries()
+
+        # Cancelling a picker preserves the welcome screen and does not make a world.
+        monkeypatch.setattr(
+            "workshop.desktop.workspace.QFileDialog.getOpenFileName", lambda *args: ("", "")
+        )
+        QTest.mouseClick(workspace.welcome.open_button, Qt.MouseButton.LeftButton)
+        assert workspace.editor is None and len(sessions) == 2
+    finally:
+        workspace.close()
+        workspace.welcome.close()
+
+
+def test_project_close_cancellation_save_failure_and_invalid_open(qt_app, monkeypatch, tmp_path):
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QMessageBox
+    from test_session import TestEngine
+    from workshop import projects
+    from workshop.desktop.recent import RecentProjects
+    from workshop.desktop.workspace import DesktopWorkspace
+    from workshop.session import SimulationSession
+
+    project = projects.create_project(tmp_path, "Unsaved")
+    initial_file = project.file.read_bytes()
+    recent = RecentProjects(QSettings(str(tmp_path / "recent.ini"), QSettings.Format.IniFormat))
+    workspace = DesktopWorkspace(
+        qt_app,
+        recent=recent,
+        remember_layout=False,
+        session_factory=lambda **kwargs: SimulationSession(engine_factory=TestEngine, **kwargs),
+    )
+    errors = []
+    monkeypatch.setattr(QMessageBox, "critical", lambda *args: errors.append(args[-1]))
+    workspace.show()
+    workspace.open_project(str(project.file))
+    editor = workspace.editor
+    try:
+        editor.actions["spawn"].trigger()
+        wait_for(
+            lambda: editor.project_dirty and not editor.bridge.busy and not editor.view.loading
+        )
+        session = editor.bridge.session
+        monkeypatch.setattr(
+            QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Cancel
+        )
+        assert not editor.close()
+        assert workspace.editor is editor and not session.closed
+        assert project.file.read_bytes() == initial_file
+        workspace.open_project(str(tmp_path / "missing.workshop"))
+        assert errors and workspace.editor is editor
+        assert len(recent.entries()) == 1
+
+        def disk_failure(*args):
+            raise OSError("Disk unavailable")
+
+        monkeypatch.setattr(projects.os, "replace", disk_failure)
+        monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Save)
+        assert not editor.close()
+        assert editor.project_dirty and project.file.read_bytes() == initial_file
+        assert errors[-1] == "Disk unavailable"
+        monkeypatch.setattr(
+            QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Discard
+        )
+        assert editor.close()
+        assert workspace.editor is None and session.closed
+        assert project.file.read_bytes() == initial_file
+        recent.remove(str(project.file))
+        assert not recent.entries() and project.file.exists()
+    finally:
+        workspace.close()
+        workspace.welcome.close()
+
+
+def test_busy_project_cannot_close_before_scene_edit_finishes(qt_app, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QMessageBox
+    from test_session import TestEngine
+    from workshop.desktop.window import WorkshopWindow
+    from workshop.projects import create_project
+    from workshop.session import SimulationSession
+
+    entered, release = threading.Event(), threading.Event()
+
+    def factory(scene, device, timestep):
+        entered.set()
+        assert release.wait(5)
+        return TestEngine(scene, device, timestep)
+
+    project = create_project(tmp_path, "Pending")
+    session = SimulationSession(scene=project.document.scene, engine_factory=factory)
+    editor = WorkshopWindow(session, project=project, remember_layout=False)
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.Discard)
+    try:
+        editor.show()
+        editor.actions["spawn"].trigger()
+        wait_for(entered.is_set)
+        assert not editor.close() and not session.closed
+        release.set()
+        wait_for(
+            lambda: editor.project_dirty and not editor.bridge.busy and not editor.view.loading
+        )
+        assert editor.close() and session.closed
+    finally:
+        release.set()
+        editor.close()
+
+
+def test_welcome_and_creation_dialog_render(qt_app, tmp_path):
+    from PySide6.QtCore import QSettings
+    from PySide6.QtTest import QTest
+    from workshop.desktop.recent import RecentProjects
+    from workshop.desktop.welcome import NewProjectDialog, WelcomeWindow
+    from workshop.projects import create_project
+
+    recent = RecentProjects(QSettings(str(tmp_path / "recent.ini"), QSettings.Format.IniFormat))
+    window = WelcomeWindow(recent)
+    dialog = NewProjectDialog(tmp_path, window)
+    output = Path(os.getenv("WORKSHOP_SCREENSHOT_DIR", "artifacts"))
+    output.mkdir(parents=True, exist_ok=True)
+    try:
+        window.show()
+        QTest.qWait(50)
+        assert window.grab().save(str(output / "workshop-welcome-empty.png"))
+        for name, template in (("Go2 playground", "playground"), ("Motion studies", "empty")):
+            project = create_project(tmp_path, name, template)
+            recent.opened(project)
+        window.refresh()
+        QTest.qWait(50)
+        assert window.grab().save(str(output / "workshop-projects.png"))
+        window.resize(840, 520)
+        QTest.qWait(50)
+        assert window.grab().save(str(output / "workshop-projects-compact.png"))
+        dialog.show()
+        QTest.qWait(50)
+        assert dialog.grab().save(str(output / "workshop-new-project.png"))
+    finally:
+        dialog.close()
+        window.close()
+
+
+@pytest.mark.skipif(
+    os.getenv("WORKSHOP_TEST_PHYSICS") != "1", reason="Set WORKSHOP_TEST_PHYSICS=1 for mjlab"
+)
+def test_saved_go2_project_opens_into_real_native_physics(qt_app, tmp_path):
+    from PySide6.QtCore import QSettings
+    from workshop.desktop.recent import RecentProjects
+    from workshop.desktop.workspace import DesktopWorkspace
+    from workshop.projects import create_project, open_project, save_project
+    from workshop.robots import robot_definition
+    from workshop.session import SPAWN_BAYS
+
+    project = create_project(tmp_path, "Go2 physics", "empty")
+    robot = robot_definition("unitree_go2", "go2_1", SPAWN_BAYS[0])
+    scene = project.document.scene.model_copy(
+        update={
+            "version": 1,
+            "next_robot": 2,
+            "entities": (*project.document.scene.entities, robot),
+        }
+    )
+    project = save_project(project, scene)
+    recent = RecentProjects(QSettings(str(tmp_path / "recent.ini"), QSettings.Format.IniFormat))
+    workspace = DesktopWorkspace(qt_app, recent=recent, remember_layout=False)
+    workspace.show()
+    try:
+        workspace.open_project(str(project.file))
+        editor = workspace.editor
+        wait_for(lambda: editor.view.isValid())
+        assert editor.snapshot.scene == scene
+        editor.outliner.select_entity("go2_1")
+        editor.actions["focus"].trigger()
+        editor.actions["play"].trigger()
+        wait_for(lambda: editor.snapshot.steps >= 480, timeout=120)
+        editor.actions["play"].trigger()
+        wait_for(lambda: editor.snapshot.status == "paused" and not editor.bridge.busy)
+        live = editor.snapshot.entities[-1]
+        assert 0.23 < live.position[2] < 0.32
+        assert np.linalg.norm(live.velocity) < 0.02
+        assert editor.snapshot.contacts >= 4
+        assert len(live.bodies) == 13 and len(live.joints) == 12
+        assert not editor.project_dirty
+        editor.actions["save_project"].trigger()
+        assert open_project(project.file).document.scene.entities[-1].position == SPAWN_BAYS[0]
+        session = editor.bridge.session
+        editor.actions["close_project"].trigger()
+        assert session.closed and workspace.welcome.isVisible()
+        workspace.open_project(str(project.file))
+        restored = workspace.editor
+        assert restored.snapshot.steps == 0 and restored.snapshot.scene == scene
+        assert restored.snapshot.entities[-1].position == SPAWN_BAYS[0]
+        restored.actions["step"].trigger()
+        wait_for(lambda: restored.snapshot.steps == 1 and not restored.bridge.busy, timeout=120)
+        for pose in restored.snapshot.entities[-1].bodies:
+            body = restored.view.model.body(f"go2_1/{pose.name}").id
+            np.testing.assert_allclose(restored.view.data.xpos[body], pose.position, atol=3e-5)
+        assert not restored.view._failed
+        restored.actions["close_project"].trigger()
+    finally:
+        workspace.close()
+        workspace.welcome.close()
+
+
 @pytest.mark.skipif(
     os.getenv("WORKSHOP_TEST_PHYSICS") != "1", reason="Set WORKSHOP_TEST_PHYSICS=1 for mjlab"
 )

@@ -1,30 +1,36 @@
-"""A home-pose hold, applied as bounded torques; the base remains floating."""
+"""Bind mjlab's PD implementation to unmodified Menagerie motor actuators."""
 
 from dataclasses import dataclass
 
-
-@dataclass(frozen=True)
-class HomeHoldSettings:
-    stiffness: float = 45.0  # N m / rad
-    damping: float = 3.0  # N m s / rad
+import torch
+from mjlab.actuator import IdealPdActuator, IdealPdActuatorCfg
 
 
-class HomeHoldController:
-    def __init__(self, entity, model, settings: HomeHoldSettings = HomeHoldSettings()):
-        import torch
+def reset_position_control(entity):
+    for actuator in entity.actuators:
+        actuator.set_gains(slice(None), actuator.default_stiffness, actuator.default_damping)
 
-        self.entity = entity
-        self.settings = settings
-        self.target = entity.data.default_joint_pos.clone()
-        ctrl_ids = entity.indexing.ctrl_ids.cpu().numpy()
-        limits = model.actuator_ctrlrange[ctrl_ids]
-        self.lower = torch.as_tensor(limits[:, 0], device=self.target.device)
-        self.upper = torch.as_tensor(limits[:, 1], device=self.target.device)
 
-    def apply(self) -> None:
-        data = self.entity.data
-        torque = (
-            self.settings.stiffness * (self.target - data.joint_pos)
-            - self.settings.damping * data.joint_vel
+@dataclass(kw_only=True)
+class MenageriePdActuatorCfg(IdealPdActuatorCfg):
+    def build(self, entity, target_ids, target_names):
+        return MenageriePdActuator(self, entity, target_ids, target_names)
+
+
+class MenageriePdActuator(IdealPdActuator):
+    def edit_spec(self, spec, target_names):
+        # The actuator extension hook normally creates new motors. Bind the
+        # source motors instead, preserving their gears and limits.
+        motors = {actuator.target: actuator for actuator in spec.actuators}
+        self._mjs_actuators = [motors[name] for name in target_names]
+
+    def initialize(self, mj_model, model, data, device):
+        super().initialize(mj_model, model, data, device)
+        ids = self.global_ctrl_ids.cpu().numpy()
+        limits = torch.as_tensor(
+            mj_model.actuator_ctrlrange[ids], device=device, dtype=self.stiffness.dtype
         )
-        self.entity.set_joint_effort_target(torque.clamp(self.lower, self.upper).float())
+        if not torch.allclose(limits[:, 0], -limits[:, 1]) or not (limits[:, 1] > 0).all():
+            raise ValueError("This PD adapter requires symmetric, bounded source motors.")
+        self.force_limit = limits[:, 1].expand_as(self.stiffness).clone()
+        self.default_force_limit = self.force_limit.clone()

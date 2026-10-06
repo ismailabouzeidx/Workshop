@@ -10,6 +10,7 @@ class MjlabEngine:
         from mjlab.scene import Scene, SceneCfg
         from mjlab.sim import MujocoCfg, Simulation, SimulationCfg
 
+        from .controller import MenageriePdActuatorCfg
         from .geometry import add_geometry, entity_spec
 
         self.entities = definition.entities
@@ -29,7 +30,13 @@ class MjlabEngine:
                     joint_pos={joint.name: joint.position for joint in entity.initial_joints},
                 ),
                 articulation=EntityArticulationInfoCfg(
-                    actuators=(XmlActuatorCfg(target_names_expr=(".*_joint",)),)
+                    actuators=(
+                        MenageriePdActuatorCfg(
+                            target_names_expr=(".*_joint",), stiffness=45.0, damping=3.0
+                        )
+                        if entity.controller == "home_hold"
+                        else XmlActuatorCfg(target_names_expr=(".*_joint",)),
+                    )
                 )
                 if entity.shape == "robot"
                 else None,
@@ -60,13 +67,6 @@ class MjlabEngine:
             ),
         )
         self.scene.initialize(self.sim.mj_model, self.sim.model, self.sim.data)
-        from .controller import HomeHoldController
-
-        self.controllers = {
-            entity.id: HomeHoldController(self.scene[entity.id], self.sim.mj_model)
-            for entity in entities
-            if entity.controller == "home_hold"
-        }
         self.reset()
 
     def warmup(self) -> None:
@@ -79,20 +79,13 @@ class MjlabEngine:
         self.reset()
 
     def step(self) -> None:
-        for definition in self.entities:
-            if definition.shape != "robot":
-                continue
-            controller = self.controllers.get(definition.id)
-            if controller:
-                controller.apply()
-            else:
-                entity = self.scene[definition.id]
-                entity.set_joint_effort_target(entity.data.default_joint_pos * 0)
         self.scene.write_data_to_sim()
         self.sim.step()
         self.scene.update(self.timestep)
 
     def reset(self) -> None:
+        from .controller import reset_position_control
+
         self.sim.reset()
         self.scene.reset()
         for entity in self.scene.entities.values():
@@ -101,6 +94,10 @@ class MjlabEngine:
                 entity.write_joint_state_to_sim(
                     entity.data.default_joint_pos, entity.data.default_joint_vel
                 )
+                entity.set_joint_position_target(entity.data.default_joint_pos)
+        for definition in self.entities:
+            if definition.controller == "home_hold":
+                reset_position_control(self.scene[definition.id])
         self.sim.forward()
 
     def snapshot(self) -> tuple[EntityState, ...]:
@@ -153,6 +150,5 @@ class MjlabEngine:
         return count
 
     def close(self) -> None:
-        self.controllers.clear()
         self.scene = None
         self.sim = None

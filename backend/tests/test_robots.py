@@ -60,6 +60,20 @@ def test_go2_preserves_model_falls_onto_feet_and_resets(count):
             np.testing.assert_allclose(
                 model.actuator_ctrlrange[ctrl_ids], source.actuator_ctrlrange
             )
+            for attribute in (
+                "actuator_gear",
+                "actuator_gainprm",
+                "actuator_biasprm",
+                "actuator_dyntype",
+                "actuator_gaintype",
+                "actuator_biastype",
+                "actuator_forcelimited",
+                "actuator_forcerange",
+                "actuator_ctrllimited",
+            ):
+                np.testing.assert_array_equal(
+                    getattr(model, attribute)[ctrl_ids], getattr(source, attribute)
+                )
 
         initial = engine.snapshot()
         for _ in range(24):

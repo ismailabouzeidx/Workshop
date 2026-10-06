@@ -166,6 +166,23 @@ def test_scene_edits_have_stable_identity_version_and_episode(session):
     assert respawned.scene.entities[-1].id != robot.id
 
 
+def test_saved_scene_restores_initial_poses_and_robot_id_allocator(session):
+    spawned = control(session, SpawnRobot(asset_id="unitree_go2", scene_version=0))
+    removed = control(session, RemoveRobot(entity_id="go2_1", scene_version=1))
+    scene = removed.scene
+    restored = SimulationSession(device="cpu", engine_factory=TestEngine, scene=scene)
+    try:
+        assert restored.snapshot().scene == scene
+        assert restored.snapshot().entities == scene.initial_states()
+        assert restored.snapshot().steps == 0
+        respawned = control(restored, SpawnRobot(asset_id="unitree_go2", scene_version=2))
+        assert respawned.scene.entities[-1].id == "go2_2"
+        assert respawned.scene.next_robot == 3
+        assert spawned.scene.entities[-1].id != respawned.scene.entities[-1].id
+    finally:
+        restored.close()
+
+
 def test_rejected_edits_and_failed_rebuild_preserve_the_old_world(session):
     before = control(session, "step")
     for operation in (

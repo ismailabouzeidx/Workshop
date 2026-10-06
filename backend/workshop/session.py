@@ -21,9 +21,15 @@ class _InternalCommand(Enum):
 
 
 class SimulationSession:
-    def __init__(self, device: str = "cuda:0", engine_factory: EngineFactory = MjlabEngine):
+    def __init__(
+        self,
+        device: str = "cuda:0",
+        engine_factory: EngineFactory = MjlabEngine,
+        *,
+        scene: SceneDefinition | None = None,
+    ):
         self._factory = engine_factory
-        scene = drop_scene()
+        scene = scene if scene is not None else drop_scene()
         self._snapshot = Snapshot(device=device, scene=scene, entities=scene.initial_states())
         self._lock = threading.Lock()
         self._commands: queue.Queue[
@@ -31,7 +37,6 @@ class SimulationSession:
         ] = queue.Queue()
         self._thread = threading.Thread(target=self._run, name="workshop-physics", daemon=True)
         self._closed = False
-        self._next_robot = 1
         self._thread.start()
 
     def snapshot(self) -> Snapshot:
@@ -74,14 +79,20 @@ class SimulationSession:
             bay = next((position for position in SPAWN_BAYS if position not in occupied), None)
             if bay is None:
                 raise ValueError(f"This scene supports at most {len(SPAWN_BAYS)} robots.")
-            entity = robot_definition(operation.asset_id, f"go2_{self._next_robot}", bay)
+            entity = robot_definition(operation.asset_id, f"go2_{scene.next_robot}", bay)
             entities = (*scene.entities, entity)
         else:
             entity = next((item for item in scene.entities if item.id == operation.entity_id), None)
             if entity is None or entity.shape != "robot":
                 raise ValueError("Select an existing robot to remove.")
             entities = tuple(item for item in scene.entities if item.id != entity.id)
-        return scene.model_copy(update={"version": scene.version + 1, "entities": entities})
+        return scene.model_copy(
+            update={
+                "version": scene.version + 1,
+                "entities": entities,
+                "next_robot": scene.next_robot + isinstance(operation, SpawnRobot),
+            }
+        )
 
     def _run(self) -> None:
         engine: PhysicsEngine | None = None
@@ -149,8 +160,6 @@ class SimulationSession:
                         if old_engine:
                             old_engine.close()
                         steps = 0
-                        if isinstance(command, SpawnRobot):
-                            self._next_robot += 1
                         snapshot = self._publish(
                             scene=candidate,
                             entities=states,

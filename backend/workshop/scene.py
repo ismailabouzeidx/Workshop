@@ -60,6 +60,7 @@ class SceneDefinition(BaseModel):
 
     id: str = Field(default_factory=lambda: str(uuid4()))
     version: int = 0
+    next_robot: int = Field(default=1, ge=1)
     entities: tuple[EntityDefinition, ...]
 
     def initial_states(self) -> tuple[EntityState, ...]:

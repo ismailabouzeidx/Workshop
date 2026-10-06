@@ -58,6 +58,7 @@ QProgressBar#preparationProgress { background: #20262e; border: 0; }
 QProgressBar#preparationProgress::chunk { background: #3477c9; }
 QLabel#headerLabel { color: #dce4ef; font-weight: 500; padding: 5px 6px; }
 QLabel#muted { color: #8795a6; }
+QLabel#viewportMessage { background: #1c2128; color: #8795a6; }
 QLabel#objectName { color: #eef3fa; font-size: 15px; font-weight: 600; padding-bottom: 3px; }
 QDockWidget { font-weight: 500; }
 QDockWidget::title { background: #20262e; color: #d6dfeb; padding: 9px 12px;

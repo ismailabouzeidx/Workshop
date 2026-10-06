@@ -184,7 +184,7 @@ class WorkshopWindow(QMainWindow):
         self.preparation_progress.hide()
         layout.addWidget(self.preparation_progress)
         self.viewport_message = QLabel(NAVIGATION_HINT)
-        self.viewport_message.setObjectName("muted")
+        self.viewport_message.setObjectName("viewportMessage")
         self.viewport_message.setWordWrap(True)
         self.viewport_message.setContentsMargins(14, 6, 14, 6)
         layout.addWidget(self.viewport_message)

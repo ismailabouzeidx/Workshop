@@ -657,7 +657,11 @@ def test_native_joint_controls_move_cancel_and_reset_real_go2(qt_app, tmp_path):
         editor.actions["focus"].trigger()
         editor.properties.verticalScrollBar().setValue(0)
         QTest.qWait(60)
-        editor.grab().save(str(output / "workshop-joint-control.png"))
+        assert (
+            editor.screen()
+            .grabWindow(editor.winId())
+            .save(str(output / "workshop-joint-control.png"))
+        )
         panel.target.setValue(0)
         QTest.mouseClick(panel.apply, Qt.MouseButton.LeftButton)
         wait_for(lambda: editor.snapshot.action.active and not editor.bridge.busy)

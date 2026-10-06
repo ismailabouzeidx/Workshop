@@ -4,6 +4,7 @@ from concurrent.futures import Future
 
 from PySide6.QtCore import QObject, QTimer, Signal, Slot
 
+from ..actions import CancelAction, MoveJoints
 from ..contracts import Command, Operation, SpawnRobot
 from ..scene import Snapshot
 from ..session import SimulationSession
@@ -42,11 +43,14 @@ class SessionBridge(QObject):
         self.preparing = command == Command.PREPARE
         self.busy_changed.emit(True)
         future = self.session.submit(command)
-        label = (
-            command.value
-            if isinstance(command, Command)
-            else ("Spawn robot" if isinstance(command, SpawnRobot) else "Remove robot")
-        )
+        if isinstance(command, Command):
+            label = command.value
+        elif isinstance(command, MoveJoints):
+            label = "Queue joint movement"
+        elif isinstance(command, CancelAction):
+            label = "Cancel movement"
+        else:
+            label = "Spawn robot" if isinstance(command, SpawnRobot) else "Remove robot"
 
         def completed(result: Future[Snapshot]) -> None:
             try:

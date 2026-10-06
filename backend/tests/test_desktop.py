@@ -592,6 +592,90 @@ def test_saved_go2_project_opens_into_real_native_physics(qt_app, tmp_path):
 @pytest.mark.skipif(
     os.getenv("WORKSHOP_TEST_PHYSICS") != "1", reason="Set WORKSHOP_TEST_PHYSICS=1 for mjlab"
 )
+def test_native_joint_controls_move_cancel_and_reset_real_go2(qt_app, tmp_path):
+    from PySide6.QtCore import QSettings, Qt
+    from PySide6.QtTest import QTest
+    from workshop.desktop.recent import RecentProjects
+    from workshop.desktop.workspace import DesktopWorkspace
+    from workshop.projects import create_project, save_project
+    from workshop.robots import robot_definition
+    from workshop.session import SPAWN_BAYS
+
+    project = create_project(tmp_path, "Joint control", "empty")
+    scene = project.document.scene.model_copy(
+        update={
+            "version": 1,
+            "next_robot": 2,
+            "entities": (
+                *project.document.scene.entities,
+                robot_definition("unitree_go2", "go2_1", SPAWN_BAYS[0]),
+            ),
+        }
+    )
+    project = save_project(project, scene)
+    original_file = project.file.read_bytes()
+    recent = RecentProjects(QSettings(str(tmp_path / "recent.ini"), QSettings.Format.IniFormat))
+    workspace = DesktopWorkspace(qt_app, recent=recent, remember_layout=False)
+    try:
+        workspace.open_project(str(project.file))
+        editor = workspace.editor
+        wait_for(lambda: editor.snapshot.ready and not editor.bridge.busy, timeout=120)
+        editor.outliner.select_entity("go2_1")
+        editor.actions["play"].trigger()
+        wait_for(lambda: editor.snapshot.steps >= 480, timeout=120)
+        editor.actions["play"].trigger()
+        wait_for(lambda: editor.snapshot.status == "paused" and not editor.bridge.busy)
+        panel = editor.properties.control
+        assert panel.isVisible() and panel.joint.count() == 12
+        panel.joint.setCurrentIndex(panel.joint.findText("FR_hip_joint"))
+        panel.target.setValue(0.08)
+        panel.duration.setValue(1)
+        panel.timeout.setValue(0.5)
+        QTest.mouseClick(panel.apply, Qt.MouseButton.LeftButton)
+        assert "Timeout" in panel.status.text() and editor.snapshot.action is None
+        panel.timeout.setValue(5)
+        paused_steps = editor.snapshot.steps
+        QTest.mouseClick(panel.apply, Qt.MouseButton.LeftButton)
+        wait_for(lambda: editor.snapshot.action is not None and not editor.bridge.busy)
+        assert editor.snapshot.action.status == "queued" and editor.snapshot.steps == paused_steps
+        assert not panel.apply.isEnabled() and panel.cancel.isEnabled()
+        assert not editor.actions["spawn"].isEnabled() and not editor.project_dirty
+        editor.actions["play"].trigger()
+        wait_for(lambda: not editor.snapshot.action.active, timeout=120)
+        editor.actions["play"].trigger()
+        wait_for(lambda: editor.snapshot.status == "paused" and not editor.bridge.busy)
+        assert editor.snapshot.action.status == "succeeded", editor.snapshot.action.message
+        actual = next(
+            joint for joint in editor.snapshot.entities[-1].joints if joint.name == "FR_hip_joint"
+        )
+        assert actual.position == pytest.approx(0.08, abs=0.03)
+        assert editor.snapshot.contacts >= 4 and not editor.project_dirty
+        assert project.file.read_bytes() == original_file
+        assert "rad" in panel.actual.text()
+        output = Path(os.getenv("WORKSHOP_SCREENSHOT_DIR", "artifacts"))
+        output.mkdir(parents=True, exist_ok=True)
+        editor.actions["focus"].trigger()
+        editor.properties.verticalScrollBar().setValue(0)
+        QTest.qWait(60)
+        editor.grab().save(str(output / "workshop-joint-control.png"))
+        panel.target.setValue(0)
+        QTest.mouseClick(panel.apply, Qt.MouseButton.LeftButton)
+        wait_for(lambda: editor.snapshot.action.active and not editor.bridge.busy)
+        QTest.mouseClick(panel.cancel, Qt.MouseButton.LeftButton)
+        wait_for(lambda: editor.snapshot.action.status == "cancelled" and not editor.bridge.busy)
+        editor.actions["reset"].trigger()
+        wait_for(lambda: editor.snapshot.steps == 0 and not editor.bridge.busy)
+        assert panel.target.value() == pytest.approx(0)
+        assert all(target.velocity == 0 for target in editor.snapshot.entities[-1].targets)
+        assert editor.actions["close_project"].isEnabled() and editor.close()
+    finally:
+        workspace.close()
+        workspace.welcome.close()
+
+
+@pytest.mark.skipif(
+    os.getenv("WORKSHOP_TEST_PHYSICS") != "1", reason="Set WORKSHOP_TEST_PHYSICS=1 for mjlab"
+)
 def test_native_controls_drive_mjlab_and_capture_the_window(qt_app):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest

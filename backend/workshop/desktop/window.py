@@ -79,6 +79,8 @@ class WorkshopWindow(QMainWindow):
         self.bridge.snapshot_changed.connect(self._apply_snapshot)
         self.bridge.busy_changed.connect(lambda busy: self._update_controls())
         self.bridge.activity.connect(self._log)
+        self.properties.control.requested.connect(self.bridge.submit)
+        self.bridge.activity.connect(self.properties.control.activity)
         self.outliner.select_entity(self.selected_id)
         self._apply_snapshot(self.snapshot)
         self._log(
@@ -316,6 +318,7 @@ class WorkshopWindow(QMainWindow):
         state = next((entity for entity in self.snapshot.entities if entity.id == entity_id), None)
         if definition is not None and state is not None:
             self.properties.update_entity(definition, state)
+            self.properties.control.update_state(definition, state, self.snapshot)
         self._update_controls()
 
     def _initial_selection(self) -> str:
@@ -439,7 +442,11 @@ class WorkshopWindow(QMainWindow):
             entity.id == self.selected_id and entity.shape == "robot"
             for entity in self.snapshot.scene.entities
         )
-        editable = not disabled and not running and self.snapshot.status != "error"
+        active = self.snapshot.action is not None and self.snapshot.action.active
+        editable = not disabled and not running and self.snapshot.status != "error" and not active
+        self.properties.control.set_available(
+            not disabled and self.snapshot.ready and self.snapshot.status != "error", active
+        )
         self.actions["spawn"].setEnabled(editable)
         self.actions["remove"].setEnabled(editable and robot)
         self.robot_choice.setEnabled(editable)

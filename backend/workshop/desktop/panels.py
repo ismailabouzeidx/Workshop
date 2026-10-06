@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from ..scene import EntityDefinition, EntityState
 from .icons import icon
+from .robot_controls import RobotControls
 
 
 class Outliner(QTreeWidget):
@@ -77,6 +78,8 @@ class Properties(QScrollArea):
         self.robot_info.setObjectName("muted")
         self.robot_info.setWordWrap(True)
         layout.addWidget(self.robot_info)
+        self.control = RobotControls()
+        layout.addWidget(self.control)
         self.fields: dict[str, QLabel] = {}
 
         def group(title, rows):
@@ -130,7 +133,7 @@ class Properties(QScrollArea):
             ],
         )
         self.joints = QTreeWidget()
-        self.joints.setHeaderLabels(["Joint · rad", "Position", "Velocity"])
+        self.joints.setHeaderLabels(["Joint · rad", "Actual", "Target", "rad/s"])
         self.joints.setRootIsDecorated(False)
         self.joints.setMinimumHeight(260)
         self.joints.setColumnWidth(0, 128)
@@ -155,16 +158,18 @@ class Properties(QScrollArea):
         if robot:
             self.robot_info.setText(
                 f"Menagerie · {len(state.joints)} joints · {len(state.bodies)} links\n"
-                f"{entity.asset_id} · Home hold (torque PD)"
+                f"{entity.asset_id} · mjlab position PD"
             )
             if self.joints.topLevelItemCount() != len(state.joints):
                 self.joints.clear()
                 for joint in state.joints:
-                    QTreeWidgetItem(self.joints, [joint.name, "", ""])
+                    QTreeWidgetItem(self.joints, [joint.name, "", "", ""])
+            targets = {joint.name: joint.position for joint in state.targets}
             for index, joint in enumerate(state.joints):
                 item = self.joints.topLevelItem(index)
                 item.setText(1, f"{joint.position:.3f}")
-                item.setText(2, f"{joint.velocity:.3f}")
+                item.setText(2, f"{targets[joint.name]:.3f}" if joint.name in targets else "—")
+                item.setText(3, f"{joint.velocity:.3f}")
         dimensions = (entity.size[0] * 2,) * 3 if entity.shape == "sphere" else entity.size
         values = {
             **dict(zip(("x", "y", "z"), state.position, strict=True)),

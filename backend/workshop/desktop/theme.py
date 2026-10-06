@@ -22,7 +22,7 @@ QToolButton, QPushButton { background: transparent; border: 1px solid transparen
 QToolButton:hover, QPushButton:hover { background: #303844; }
 QToolButton:pressed, QPushButton:pressed { background: #263343; }
 QToolButton:checked { background: #263b54; color: #8ab9f6; }
-QToolButton:disabled, QLabel:disabled { color: #647080; }
+QToolButton:disabled, QPushButton:disabled, QLabel:disabled { color: #647080; }
 QToolButton#playButton { background: #3477c9; color: #ffffff; padding: 6px 14px; }
 QToolButton#playButton:hover { background: #4288dd; }
 QToolButton#playButton:disabled { background: #293749; color: #8190a2; }
@@ -94,6 +94,9 @@ QComboBox { background: #20262e; border: 1px solid #343e4b; border-radius: 4px;
 QComboBox::drop-down { border: 0; width: 18px; }
 QComboBox QAbstractItemView { background: #20262e; border: 1px solid #343e4b;
   selection-background-color: #293e58; }
+QDoubleSpinBox { background: #171c23; border: 1px solid #343e4b; border-radius: 4px;
+  padding: 5px 6px; selection-background-color: #293e58; }
+QDoubleSpinBox:disabled { color: #647080; }
 QToolTip { background: #242d38; color: #e0e9f5; border: 1px solid #414d5d;
   padding: 7px; }
 QMessageBox QLabel { min-width: 300px; }

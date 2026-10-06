@@ -3,6 +3,9 @@
 A native desktop editor for robot simulation and learning. Built with Python,
 Qt (PySide6), MuJoCo OpenGL rendering, and mjlab physics.
 
+Start in a native project hub with New Project, Open Project, and searchable
+recent projects. Each project is a local folder with a versioned saved scene.
+
 The initial workspace follows Blender's editor layout: a large 3D viewport,
 dockable Outliner and Properties panels on the left, floating playback controls
 inside the viewport, and a console. Panels resize, close, and float; the layout
@@ -89,8 +92,14 @@ For a machine without an NVIDIA GPU, edit `.env` to set
 The launcher sources `.env`, so its values override previously exported values.
 
 `make dev` and `make run` open the same native application. No Node.js, browser,
-or development server is needed. Play or Spawn initializes physics; the first
+or development server is needed. The welcome screen opens first; browsing
+projects does not create a simulation. Play or Spawn initializes physics; the first
 run may spend extra time compiling Warp kernels while the editor remains usable.
+
+Choose **New Project**, enter a name and parent location, and select a starting
+scene. **Physics playground** includes a ground plane, drop cube, and sphere;
+**Empty scene** includes the ground plane. **Open Project** selects an existing
+`project.workshop` file. Double-click a recent project to reopen it.
 
 Optional Linux application-menu registration:
 
@@ -121,7 +130,8 @@ execution. Unlike `./workshop`, Make's test/lint targets do not
 source `.env`. With another Python environment, use
 `make WORKSHOP_PYTHON=/absolute/path/to/python test` (or `lint`).
 
-For a manual smoke check, click **Play** and confirm the cube and sphere fall.
+For a manual smoke check, create a **Physics playground** project, then click
+**Play** and confirm the cube and sphere fall.
 Pause, select **Unitree Go2**, click **Spawn**, then **Play** again. The robot
 should fall onto its feet, settle, and show live joint values. Pause should
 freeze the clock; **Step** should advance it once; **Reset** should restore the
@@ -145,10 +155,40 @@ layouts from the earlier right-side arrangement migrate to this default once.
 For simulator-specific setup details, see the
 [mjlab 1.3.0 installation guide](https://github.com/mujocolab/mjlab/blob/v1.3.0/docs/source/installation.rst).
 
+## Projects
+
+![Workshop project hub](docs/images/workshop-projects.png)
+
+Creating a project makes `<location>/<name>/project.workshop`. This JSON file
+stores the project identity, format version, scene definitions, starting poses,
+robot references, and robot ID allocator. The bundled Menagerie assets are
+referenced by catalog ID, so copying or moving a project folder within the same
+Workshop installation keeps it usable.
+
+**Save Project** (**Ctrl+S**) writes scene edits such as Spawn and Remove.
+Simulation motion does not mark a project as modified. Reopening starts paused
+at time zero with the saved starting poses; this is not a runtime checkpoint.
+Saves replace the file atomically, and unsupported or invalid files are rejected.
+Creating a project never overwrites an existing directory.
+
+**Close Project** (**Ctrl+Shift+W**) returns to the welcome screen. Unsaved scene
+edits offer Save, Discard, or Cancel; a failed save keeps the project open. A
+pending scene operation must finish before closing. Only one editor and physical
+world are active at a time. Recent-project preferences keep the last 12 projects;
+**Remove from Recent** removes the shortcut without deleting files.
+
+To open a project directly, pass its file or folder to the launcher:
+
+```bash
+./workshop /absolute/path/to/MyProject/project.workshop
+```
+
 ## Controls
 
 | Action | Shortcut |
 |---|---|
+| New / open project | Ctrl+N / Ctrl+O |
+| Save / close project | Ctrl+S / Ctrl+Shift+W |
 | Play / pause | Space |
 | Advance one physics step while paused | . |
 | Reset the simulation | R |
@@ -178,6 +218,8 @@ The vendored MJCF and meshes are unmodified and work offline. See
 ## Architecture
 
 - `backend/workshop/scene.py`: saved scene definitions, live joint/body state, and immutable snapshots.
+- `backend/workshop/projects.py`: versioned project files, scene validation, and atomic saves.
+- `backend/workshop/desktop/workspace.py`: project hub and single-editor lifecycle.
 - `backend/workshop/geometry.py`: common geometry construction.
 - `backend/workshop/robots.py`: allowlisted Menagerie asset metadata and loading.
 - `backend/workshop/controller.py`: bounded home-pose PD torques.

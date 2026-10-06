@@ -39,6 +39,8 @@ with unchecked arguments.
 |---|---|---|
 | Contracts | `backend/workshop/contracts.py` | Shared command vocabulary and structural physics interface |
 | Scene/state | `backend/workshop/scene.py` | Saved definitions, scene/episode identity, live joint and body state |
+| Project files | `backend/workshop/projects.py` | Versioned documents, supported scene validation, atomic writes |
+| Project lifecycle | `backend/workshop/desktop/workspace.py` | Welcome screen, project opening, one editor/session at a time |
 | Physics | `backend/workshop/engine.py` | mjlab construction, stepping, reset, physical transforms |
 | Session | `backend/workshop/session.py` | One owner thread, serialized commands, fixed timestep, publication |
 | Transport | `backend/workshop/app.py` | HTTP validation and WebSocket delivery |
@@ -65,8 +67,27 @@ native viewport uses these conventions without coordinate conversion.
 
 ## Desktop ownership and rendering
 
+The application starts at a native project hub. No simulation owner or GPU
+world is created while browsing projects. Creating a project writes a versioned
+`project.workshop` document inside a new directory. Opening validates it before
+closing an existing project, then injects its saved scene into a new session.
+The editor asks about unsaved scene edits before closing; failed saves and
+Cancel preserve the open world. Pending operations finish before closing. If a
+shutdown takes longer than the session's bounded join, the project hub waits
+for that owner to stop before opening the next world.
+
+Project storage is independent of Qt and the physics adapter. It stores scene
+definitions and the next robot ID, preserving removed IDs across reopen. Saves
+use a temporary file and atomic replacement. Runtime joint/body state, GPU
+buffers, clocks, and editor layout are not serialized into the project file.
+Each opening starts a fresh session at saved poses. Episode counters are local
+to that session; future demonstration datasets need their own run/session IDs.
+Recent-project paths and dock layouts are user preferences, independent of the
+project directory. The current file format references bundled catalog assets;
+project-specific assets and format migration are later extensions.
+
 The application is a native Qt process, with menus and dock widgets around a
-MuJoCo OpenGL window. There is no browser, embedded web engine, Node.js, or
+MuJoCo OpenGL widget. There is no browser, embedded web engine, Node.js, or
 required HTTP server. Qt owns the graphics context and GUI thread; the
 simulation session owns its existing physics thread and clock.
 

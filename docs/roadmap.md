@@ -16,6 +16,12 @@ Also implemented: separate saved scene/live state contracts, scene/episode
 identity, preservation of last valid evidence on runtime faults, and explicit
 reset/retry behavior.
 
+Also implemented: a native project hub with Create/Open/Recent flows, versioned
+project files, atomic scene saves, unsaved-edit prompts, and restoration of
+saved scenes and the robot ID allocator. Opening a project creates one fresh
+session; browsing the hub does not allocate physics. Reopened Go2 projects are
+verified against real native rendering and mjlab contact/settling behavior.
+
 Remaining foundation increment: package the native application with a
 reproducible Python runtime after selecting supported platforms and the CUDA
 distribution strategy.

@@ -43,14 +43,21 @@ and agreement between every physical link and the rendered model. A native
 screenshot with the settled robot is included in the README.
 
 Gate passed for Go2. Grow the catalog one verified model/controller at a time.
-The fixed home hold is not yet an agent-callable robot action space.
+The fixed home hold now uses mjlab's PD actuator through a source-motor adapter.
 
 ## Phase 3 — Robot actions and observations
 
-1. Define the first robot's joint ordering, limits, units, and control mode.
-2. Apply one bounded joint command through a controller and the physics owner.
-3. Expose required robot/sensor observations with explicit timing and frames.
-4. Add action execution status and explicit cancellation/timeouts.
+Implemented: named Go2 joint-position goals in radians, scene/episode identity
+validation, source joint/motor limits, Ruckig reference trajectories, mjlab PD
+execution, and native joint controls. The shared session/API reports measured
+joint state, reference targets, operation IDs and lifecycle, cancellation, and
+simulation-time deadlines. Pausing freezes actions; reset restores home gains
+and poses. Invalid and conflicting requests preserve the world.
+
+Verified: a loaded Go2 hip moves through real physics, reaches its target within
+tolerance, and resets. Native controls and scripted clients use the same path.
+Robot cameras, task observations, and other robot/control modes are still future
+increments selected against a concrete task.
 
 Gate: a human or scripted client can command and observe a repeatable physical
 movement. Invalid targets or parameters fail without corrupting the world.
@@ -67,6 +74,8 @@ No model is needed to establish this behavior.
 Gate: a physical movement can be planned, executed, recorded, and replayed;
 recordings reveal failures and dropped samples. Select a planner and dataset
 format against actual requirements, including the user's VLA paper.
+Ruckig already supplies joint reference trajectories; collision-aware planning
+must use a suitable established planner, not a bespoke solver.
 
 ## Phase 5 — Agent integration
 
@@ -88,3 +97,5 @@ happened. The model does not need a separate physics or movement implementation.
 
 Gate: results are tied to their task, scene, policy, seed, and configuration.
 Training progresses independently of the UI while the studio can inspect it.
+
+Every phase follows the [library-first policy](../.cursor/rules/library-first.mdc).

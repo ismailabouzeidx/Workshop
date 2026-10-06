@@ -1,7 +1,7 @@
 # Workshop architecture
 
-Status: native simulator, Go2 spawning/removal, and a bounded home-pose hold
-implemented; robot action tools, planning, recording, and agents are planned
+Status: native simulator, Go2 spawning/removal, library-backed joint actions,
+and bounded home-pose hold implemented; task planning, recording, and agents are planned
 extensions. This document sets their boundaries rather than introducing
 unfinished implementations.
 
@@ -11,8 +11,8 @@ The simulation owns the world. The viewport, human operator, planner, policy,
 and agent are clients of that world. They submit validated operations and read
 observations; they do not mutate physics objects or advance a second clock.
 
-The drop scene and articulated Go2 establish this boundary. The home-pose hold
-is a fixed controller; a robot action space and VLA interface are still future work.
+The drop scene, articulated Go2, and bounded joint commands establish this
+boundary. Task-level actions and a VLA interface remain future work.
 
 ```mermaid
 flowchart TD
@@ -48,7 +48,9 @@ with unchecked arguments.
 | Rendering | `backend/workshop/desktop/viewport.py` | MuJoCo OpenGL rendering, camera, selection |
 | Desktop shell | `backend/workshop/desktop/window.py` | Native Qt menus, docks, properties, controls |
 | Models | `backend/workshop/geometry.py`, `robots.py` | Shared primitive/Menagerie specs, catalog and source metadata |
-| Controller | `backend/workshop/controller.py` | Home targets converted into source-limited joint torques |
+| Controller | `backend/workshop/controller.py` | mjlab PD bound to preserved source motors |
+| Robot actions | `backend/workshop/actions.py`, `execution.py` | Typed goals, execution IDs, convergence, cancellation, timeouts |
+| Reference trajectory | `backend/workshop/motion.py` | Bounded joint trajectories delegated to Ruckig |
 | Render model | `backend/workshop/desktop/render_model.py` | Model compilation and stable body/joint/geometry mappings |
 
 The engine is called only from its owner thread. The editor does not contain
@@ -145,10 +147,38 @@ start a second world and present its state as the editor's world.
 `play`, `pause`, `step`, and `reset` control the simulation lifecycle. They are
 not an action space for a robot.
 
-Before a robot action interface is added, define a robot-specific action schema: target
-robot, control mode, joint ordering or end-effector frame, units, limits, and
-control interval. A floating humanoid and a fixed robot arm can expose different
-capabilities. A generic `move` method without those definitions is insufficient.
+Go2's first action is `MoveJoints`: an entity ID, scene UUID/version, episode,
+named absolute joint targets in radians, minimum duration, timeout, and position
+tolerance. Source joint limits validate goals. Ruckig generates a local
+point-to-point reference with bounds of 0.5 rad/s, 2 rad/s², and 10 rad/s³;
+trajectory extrema are also checked against source joint limits. Unspecified
+joints preserve their held targets. Names map explicitly to the engine's joint
+ordering. This is reference generation, not a collision-aware motion planner.
+
+mjlab's `IdealPdActuator` computes and clips torques. The adapter binds its spec
+hook to existing Menagerie motors rather than replacing XML actuators. Home
+gains are 45 N·m/rad and 3 N·m·s/rad. Requested joints switch through mjlab's
+gain API to 150 and 5 for position control; other joints retain their gains.
+These gains persist when holding a completed/cancelled target and reset to home
+gains with the saved pose. Original motor parameters and force limits remain
+unchanged. Controllers and reference targets update every 1/240 s physics tick.
+
+One movement is active per session, with one bounded latest execution record.
+An accepted goal is `queued` while paused and becomes `running` on the next
+physics step. Completion checks measured target error and joint velocity
+(at most 0.1 rad/s) at 30 Hz of simulation time, including at the deadline.
+Finishing the reference alone never reports success. Pause freezes its clock;
+Step advances it once. Cancel holds the last reference with zero target velocity.
+Timeout reports failure without faulting physics. Reset, closure, or a physical
+fault terminates an active action explicitly. Scene edits require cancellation
+first. Physical faults preserve the last published observation and require Reset.
+Action state and commanded targets are runtime data, never saved scene edits.
+
+`POST /api/actions/joints` accepts the same request used by the native panel;
+its response acknowledges acceptance. `snapshot.action` and the state stream
+report execution evidence and start/finish steps. `POST /api/actions/cancel`
+addresses the active operation by ID. Robot cameras and task-specific
+observations remain additions for a concrete task.
 
 A high-level agent might request a grasp, a planned end-effector movement, or a
 bounded policy rollout. A VLA policy might produce continuous action chunks.
@@ -176,7 +206,7 @@ operations to an agent.
 The catalog allowlists a pinned Go2 asset, preserving the source MJCF, meshes,
 masses, inertias, collision shapes, friction, joint limits, motors, and license.
 No arbitrary file paths are accepted by Spawn. Source home angles become saved
-joint targets; they are not interpreted as raw motor torques. The fixed PD hold
+joint targets; they are not interpreted as raw motor torques. mjlab's PD control
 runs inside the physics adapter on every timestep, with torques clamped to the
 original motor limits. The base is floating and the rubber feet are compliant.
 Menagerie's cone/impratio options apply to the combined world. Unsupported
@@ -276,5 +306,13 @@ Implement and verify one capability at a time. Preserve the command/physics
 boundary in every commit. Extend contracts when a real robot, sensor, planner,
 or recorder needs them; do not create empty plugin systems or pretend agent
 features ahead of working physics.
+
+Delegate algorithms and infrastructure to established libraries, following
+[the library-first policy](../.cursor/rules/library-first.mdc). Workshop supplies
+domain contracts, validation, lifetime coordination, native UI, and thin adapters.
+Use mjlab's PD implementation and Ruckig's motion generation; choose IK/planning,
+recording, training, and agent libraries against concrete later requirements.
+Pin and verify compatibility and licensing rather than writing replacement
+controllers, solvers, trajectory math, or dataset formats.
 
 See [the roadmap](roadmap.md) for commit-sized increments and completion gates.

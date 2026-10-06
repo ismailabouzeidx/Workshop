@@ -205,7 +205,7 @@ To open a project directly, pass its file or folder to the launcher:
 | Orbit / pan / zoom | Middle or right drag / Shift + drag / wheel |
 
 Properties and the time ruler show authoritative simulation state. They are
-read-only until editing and replay have their own validated operations.
+read-only; selected robots also expose a separate Joint Control panel.
 
 ## Spawn a robot
 
@@ -222,6 +222,31 @@ their own controller and physics checks.
 The vendored MJCF and meshes are unmodified and work offline. See
 [asset provenance and licensing](assets/menagerie/PROVENANCE.md).
 
+## Control a robot
+
+Select Go2, let it settle with **Play**, then pause. In **Properties → Joint
+Control**, select `FR_hip_joint`, set **Target** to `0.080 rad`, and click
+**Apply**. The movement is queued while paused; **Play** or **Step** advances it.
+The panel shows the measured joint position and execution status.
+
+**Minimum time** bounds the reference trajectory's duration from below;
+**Timeout** bounds how long execution may wait for the measured target. Both use
+simulation seconds and stop advancing while paused. A movement succeeds only
+after the trajectory finishes and requested joints reach their tolerance with
+low velocity. An obstructed or overloaded movement can time out. **Cancel**
+holds the last commanded position; **Reset** restores saved poses and home gains.
+Cancel an active movement before spawning/removing robots or starting another.
+Runtime movements never change the saved project scene.
+
+The control math comes from [mjlab's PD actuator](https://github.com/mujocolab/mjlab/blob/v1.3.0/src/mjlab/actuator/pd_actuator.py).
+Smooth reference trajectories come from [Ruckig](https://github.com/pantor/ruckig),
+using velocity, acceleration, and jerk bounds. Its MIT-licensed Python package
+is pinned to 0.19.4 alongside mjlab 1.3.0. This first capability controls
+joint positions; collision-aware planning, walking policies, recording, and VLA
+integration remain later phases.
+
+![Native Go2 joint controls](docs/images/workshop-joint-control.png)
+
 ## Architecture
 
 - `backend/workshop/scene.py`: saved scene definitions, live joint/body state, and immutable snapshots.
@@ -229,7 +254,10 @@ The vendored MJCF and meshes are unmodified and work offline. See
 - `backend/workshop/desktop/workspace.py`: project hub and single-editor lifecycle.
 - `backend/workshop/geometry.py`: common geometry construction.
 - `backend/workshop/robots.py`: allowlisted Menagerie asset metadata and loading.
-- `backend/workshop/controller.py`: bounded home-pose PD torques.
+- `backend/workshop/controller.py`: source-motor adapter for mjlab's PD actuator.
+- `backend/workshop/actions.py`: named joint goals and execution records.
+- `backend/workshop/motion.py`: bounded Ruckig reference trajectories.
+- `backend/workshop/execution.py`: action validation, status, cancellation, and deadlines.
 - `backend/workshop/contracts.py`: lifecycle controls, versioned scene edits, and engine contract.
 - `backend/workshop/engine.py`: mjlab adapter; owns physical state and GPU tensors.
 - `backend/workshop/session.py`: one physics owner, command queue, fixed-step clock.
@@ -254,6 +282,28 @@ It creates its own headless session; it does not control an already running
 editor. A future agent service must be injected with the editor's existing
 session to share its world.
 
+Headless clients submit named joint goals to `POST /api/actions/joints`:
+
+```json
+{
+  "entity_id": "go2_1",
+  "scene_id": "<scene.id from the latest snapshot>",
+  "scene_version": 1,
+  "episode": 1,
+  "targets": [{"name": "FR_hip_joint", "position": 0.08}],
+  "minimum_duration": 1.0,
+  "timeout": 5.0,
+  "tolerance": 0.03
+}
+```
+
+Use the current snapshot's scene ID/version and episode. The response accepts
+the action; `snapshot.action` reports its ID, lifecycle, trajectory duration,
+start/finish steps, and failure reason. Poll `/api/simulation` or use its stream
+for completion. `POST /api/actions/cancel` accepts `{"action_id": "<action.id>"}`.
+Each robot's catalog metadata supplies named joint limits. Snapshot entities
+expose measured `joints` and commanded `targets`, in radians and radians/second.
+
 Headless clients can send `{"command": "prepare"}` to
 `POST /api/simulation/control` before playback. Snapshots expose `ready` and
 `preparation` (`building`, `warming`, or `null`). Preparing an already ready
@@ -262,7 +312,9 @@ session preserves its state and clock, including when it is running.
 The [architecture design](docs/architecture.md) sets boundaries for robot
 actions, observations, motion planning, demo recording, and agents. The
 [roadmap](docs/roadmap.md) keeps these behind verified physics and robot control.
-Planning, demo recording, robot action tools, and agents remain later phases.
+Collision-aware planning, demo recording, task-level agent tools, and robot
+sensors remain later phases. Follow the repository's
+[library-first policy](.cursor/rules/library-first.mdc).
 
 ## Checks
 

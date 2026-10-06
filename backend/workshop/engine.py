@@ -69,6 +69,15 @@ class MjlabEngine:
         }
         self.reset()
 
+    def warmup(self) -> None:
+        # CUDA graph capture happens during construction. Exercise controller
+        # writes and the real step/readback path too, including on CPU where
+        # there is no graph capture. None of this advances the session clock.
+        self.step()
+        self.snapshot()
+        self.contacts()
+        self.reset()
+
     def step(self) -> None:
         for definition in self.entities:
             if definition.shape != "robot":

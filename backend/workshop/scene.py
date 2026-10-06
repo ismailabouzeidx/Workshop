@@ -80,6 +80,8 @@ class Snapshot(BaseModel):
 
     revision: int = 0
     status: Status = "paused"
+    ready: bool = False
+    preparation: Literal["building", "warming"] | None = None
     time: float = 0
     steps: int = 0
     episode: int = 0

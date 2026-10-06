@@ -13,6 +13,11 @@ def test_mjlab_gravity_contact_and_reset():
     engine = MjlabEngine(drop_scene(), os.getenv("WORKSHOP_DEVICE", "cuda:0"), 1 / 240)
     try:
         initial = engine.snapshot()
+        engine.warmup()
+        for before, after in zip(initial, engine.snapshot(), strict=True):
+            assert after.position == pytest.approx(before.position)
+            assert after.quaternion == pytest.approx(before.quaternion)
+            assert after.velocity == pytest.approx(before.velocity)
         for _ in range(24):
             engine.step()
         falling = engine.snapshot()

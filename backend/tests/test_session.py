@@ -35,6 +35,10 @@ class TestEngine:
             for entity in self.entities
         )
 
+    def warmup(self):
+        self.step()
+        self.reset()
+
     def reset(self):
         self.entities = self.initial
 
@@ -57,6 +61,82 @@ def session():
 
 def control(session, command):
     return session.submit(command).result(timeout=5)
+
+
+def test_preparation_warms_on_owner_without_advancing_or_rebuilding():
+    entered, release = threading.Event(), threading.Event()
+    engines = []
+
+    class WarmEngine(TestEngine):
+        def __init__(self, *args):
+            super().__init__(*args)
+            self.warmups = 0
+            engines.append(self)
+
+        def warmup(self):
+            assert threading.current_thread().name == "workshop-physics"
+            self.warmups += 1
+            self.step()
+            entered.set()
+            assert release.wait(timeout=5)
+            self.reset()
+
+    session = SimulationSession(engine_factory=WarmEngine)
+    initial = session.snapshot()
+    try:
+        preparing = session.submit("prepare")
+        assert entered.wait(timeout=5)
+        busy = session.snapshot()
+        assert busy.status == "initializing" and busy.preparation == "warming"
+        assert not busy.ready and busy.entities == initial.entities and busy.steps == 0
+        release.set()
+        ready = preparing.result(timeout=5)
+        assert ready.ready and ready.status == "paused" and ready.preparation is None
+        assert ready.entities == initial.entities and ready.scene == initial.scene
+        assert ready.time == ready.steps == ready.episode == 0
+        assert control(session, "prepare") == ready
+        assert control(session, "play").status == "running"
+        control(session, "prepare")  # An already prepared, running world stays running.
+        assert session.snapshot().status == "running"
+        control(session, "pause")
+        assert len(engines) == engines[0].warmups == 1
+    finally:
+        release.set()
+        session.close()
+
+
+def test_failed_warmup_is_retryable_and_rebuild_preserves_prepared_world():
+    closed = []
+
+    class BrokenWarmup(TestEngine):
+        def warmup(self):
+            self.step()
+            raise RuntimeError("Playback preparation failed")
+
+        def close(self):
+            closed.append(self)
+
+    session = SimulationSession(engine_factory=BrokenWarmup)
+    initial = session.snapshot()
+    try:
+        with pytest.raises(RuntimeError, match="Playback preparation failed"):
+            control(session, "prepare")
+        failed = session.snapshot()
+        assert failed.status == "error" and not failed.ready and failed.preparation is None
+        assert failed.entities == initial.entities and failed.time == failed.episode == 0
+        assert len(closed) == 1
+        session._factory = TestEngine
+        assert control(session, "prepare").ready
+        before = control(session, "step")
+        session._factory = BrokenWarmup
+        with pytest.raises(RuntimeError, match="Scene rebuild failed"):
+            control(session, SpawnRobot(asset_id="unitree_go2", scene_version=0))
+        after = session.snapshot()
+        assert after.model_copy(update={"revision": before.revision}) == before
+        assert len(closed) == 2
+        assert control(session, "step").steps == 2
+    finally:
+        session.close()
 
 
 def test_pause_freezes_time_and_resume_preserves_state(session):

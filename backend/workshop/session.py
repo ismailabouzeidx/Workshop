@@ -111,12 +111,29 @@ class SimulationSession:
         def publish(status="paused", error=None):
             return self._publish(
                 status=status,
+                ready=engine is not None,
+                preparation=None,
                 error=error,
                 steps=steps,
                 time=steps * dt,
                 entities=engine.snapshot() if engine else self._snapshot.scene.initial_states(),
                 contacts=engine.contacts() if engine else 0,
             )
+
+        def build(scene):
+            self._publish(status="initializing", ready=False, preparation="building", error=None)
+            replacement = self._factory(scene, self._snapshot.device, dt)
+            try:
+                if self._closed:
+                    raise RuntimeError("Simulation session is closed.")
+                self._publish(preparation="warming")
+                replacement.warmup()
+                # Validate the restored starting state before installing a world.
+                states, contacts = replacement.snapshot(), replacement.contacts()
+                return replacement, states, contacts
+            except Exception:
+                replacement.close()
+                raise
 
         try:
             while True:
@@ -135,6 +152,10 @@ class SimulationSession:
                     if command == Command.STEP and running:
                         future.set_exception(ValueError("Pause the simulation before stepping."))
                         continue
+                    if command == Command.PREPARE and engine is not None:
+                        # Preparation never resets, pauses or advances an existing world.
+                        future.set_result(self._snapshot)
+                        continue
                     if faulted and command != Command.RESET:
                         if future:
                             future.set_exception(
@@ -148,17 +169,16 @@ class SimulationSession:
                             future.set_exception(error)
                             continue
                         previous = self._snapshot
-                        self._publish(status="initializing", error=None)
-                        replacement = None
                         try:
-                            replacement = self._factory(candidate, self._snapshot.device, dt)
-                            states = replacement.snapshot()
-                            contacts = replacement.contacts()
+                            replacement, states, contacts = build(candidate)
                         except Exception as error:
-                            if replacement:
-                                replacement.close()
                             # Keep the old engine, scene, clock and evidence intact.
-                            self._publish(status=previous.status, error=previous.error)
+                            self._publish(
+                                status=previous.status,
+                                ready=previous.ready,
+                                preparation=previous.preparation,
+                                error=previous.error,
+                            )
                             future.set_exception(RuntimeError(f"Scene rebuild failed: {error}"))
                             continue
                         old_engine, engine = engine, replacement
@@ -170,6 +190,8 @@ class SimulationSession:
                             entities=states,
                             contacts=contacts,
                             status="paused",
+                            ready=True,
+                            preparation=None,
                             error=None,
                             steps=0,
                             time=0,
@@ -177,9 +199,8 @@ class SimulationSession:
                         )
                         future.set_result(snapshot)
                         continue
-                    if command in (Command.PLAY, Command.STEP) and engine is None:
-                        self._publish(status="initializing", error=None)
-                        engine = self._factory(self._snapshot.scene, self._snapshot.device, dt)
+                    if command in (Command.PREPARE, Command.PLAY, Command.STEP) and engine is None:
+                        engine, _, _ = build(self._snapshot.scene)
                     if command == Command.PLAY:
                         running = True
                         deadline = time.monotonic() + dt
@@ -214,17 +235,19 @@ class SimulationSession:
                         engine.close()
                         engine = None
                     # Preserve the last published physical state and clock on fault.
-                    snapshot = self._publish(status="error", error=str(error))
+                    snapshot = self._publish(
+                        status="error", ready=False, preparation=None, error=str(error)
+                    )
                     if future and not future.done():
                         future.set_exception(RuntimeError(snapshot.error))
         finally:
             if engine:
                 engine.close()
 
-    def close(self) -> None:
+    def close(self, *, wait: bool = True) -> None:
         with self._lock:
-            if self._closed:
-                return
-            self._closed = True
-            self._commands.put((_InternalCommand.CLOSE, None))
-        self._thread.join(timeout=15)
+            if not self._closed:
+                self._closed = True
+                self._commands.put((_InternalCommand.CLOSE, None))
+        if wait:
+            self._thread.join(timeout=15)

@@ -10,6 +10,7 @@ from .scene import EntityState, SceneDefinition
 
 
 class Command(StrEnum):
+    PREPARE = "prepare"
     PLAY = "play"
     PAUSE = "pause"
     RESET = "reset"
@@ -39,6 +40,10 @@ class PhysicsEngine(Protocol):
     Controllers apply actuator commands inside this adapter. Clients only
     submit operations and read state; they never touch physics tensors.
     """
+
+    def warmup(self) -> None:
+        """Exercise playback and restore starting state before publishing readiness."""
+        ...
 
     def step(self) -> None: ...
 

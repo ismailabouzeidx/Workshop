@@ -1,0 +1,86 @@
+import json
+
+import pytest
+from test_session import TestEngine
+from workshop.contracts import RemoveRobot, SpawnRobot
+from workshop.projects import create_project, open_project, save_project
+from workshop.session import SimulationSession
+
+
+def test_create_save_and_reopen_scene_without_runtime_state(tmp_path):
+    project = create_project(tmp_path, "Robot lab")
+    session = SimulationSession(
+        device="cpu", engine_factory=TestEngine, scene=project.document.scene
+    )
+    try:
+        spawned = session.submit(SpawnRobot(asset_id="unitree_go2", scene_version=0)).result(5)
+        session.submit("step").result(5)
+        saved = save_project(project, session.snapshot().scene)
+        assert open_project(saved.file.parent) == saved
+        assert open_project(saved.file).document.scene == spawned.scene
+        restored = SimulationSession(
+            device="cpu", engine_factory=TestEngine, scene=saved.document.scene
+        )
+        try:
+            assert restored.snapshot().steps == 0
+            assert restored.snapshot().entities == spawned.scene.initial_states()
+            removed = restored.submit(RemoveRobot(entity_id="go2_1", scene_version=1)).result(5)
+            save_project(saved, removed.scene)
+            reopened = open_project(saved.file)
+            assert reopened.document.scene.next_robot == 2
+        finally:
+            restored.close()
+    finally:
+        session.close()
+
+
+def test_create_never_replaces_existing_project_and_rejects_path_names(tmp_path):
+    project = create_project(tmp_path, "Robot lab", "empty")
+    before = project.file.read_bytes()
+    assert len(project.document.scene.entities) == 1
+    with pytest.raises(FileExistsError):
+        create_project(tmp_path, "Robot lab")
+    assert project.file.read_bytes() == before
+    for name in ("../escape", "", ".", ".."):
+        with pytest.raises(ValueError):
+            create_project(tmp_path, name)
+
+
+@pytest.mark.parametrize(
+    "mutation", ["version", "missing_format", "missing_schema", "duplicate", "asset", "nonfinite"]
+)
+def test_open_rejects_unsupported_or_invalid_scenes(tmp_path, mutation):
+    project = create_project(tmp_path, "Invalid")
+    payload = json.loads(project.file.read_text())
+    if mutation == "version":
+        payload["schema_version"] = 99
+    elif mutation == "missing_format":
+        del payload["format"]
+    elif mutation == "missing_schema":
+        del payload["schema_version"]
+    elif mutation == "duplicate":
+        payload["scene"]["entities"].append(payload["scene"]["entities"][0])
+    elif mutation == "asset":
+        payload["scene"]["entities"][1]["asset_id"] = "unknown"
+    else:
+        payload["scene"]["entities"][1]["position"][2] = float("nan")
+    project.file.write_text(json.dumps(payload))
+    with pytest.raises(ValueError):
+        open_project(project.file)
+
+
+def test_failed_atomic_save_preserves_the_previous_file(tmp_path, monkeypatch):
+    from workshop import projects
+
+    project = create_project(tmp_path, "Atomic")
+    before = project.file.read_bytes()
+
+    def unavailable(*args):
+        raise OSError("Disk unavailable")
+
+    monkeypatch.setattr(projects.os, "replace", unavailable)
+    scene = project.document.scene.model_copy(update={"version": 1})
+    with pytest.raises(OSError, match="Disk unavailable"):
+        save_project(project, scene)
+    assert project.file.read_bytes() == before
+    assert not list(project.file.parent.glob("*.tmp"))

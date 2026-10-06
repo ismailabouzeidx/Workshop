@@ -1,0 +1,166 @@
+"""Versioned project files containing saved scenes, independent of the desktop."""
+
+import math
+import os
+import re
+import tempfile
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Literal
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from .scene import SceneDefinition, drop_scene
+
+PROJECT_FILENAME = "project.workshop"
+MAX_PROJECT_BYTES = 1024 * 1024
+Template = Literal["playground", "empty"]
+
+
+class ProjectDocument(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
+
+    format: Literal["workshop-project"]
+    schema_version: Literal[1]
+    id: UUID = Field(default_factory=uuid4)
+    name: str = Field(min_length=1, max_length=80)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    scene: SceneDefinition
+
+    @field_validator("scene")
+    @classmethod
+    def supported_scene(cls, scene: SceneDefinition) -> SceneDefinition:
+        if scene.version < 0 or not 1 <= len(scene.entities) <= 64:
+            raise ValueError("The project needs a scene with 1–64 entities and a valid version.")
+        ids = [entity.id for entity in scene.entities]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Scene entity IDs must be unique.")
+        robots = [entity for entity in scene.entities if entity.shape == "robot"]
+        if len(robots) > 4:
+            raise ValueError("This editor supports up to four robots per scene.")
+        for entity in scene.entities:
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,63}", entity.id):
+                raise ValueError("Invalid scene entity ID.")
+            values = (*entity.size, *entity.position, *entity.quaternion, entity.mass)
+            if not all(math.isfinite(value) for value in values):
+                raise ValueError("Scene transforms and masses must be finite.")
+            if sum(value * value for value in entity.quaternion) < 1e-12:
+                raise ValueError("Scene rotations need a nonzero quaternion.")
+            if not re.fullmatch(r"#[0-9a-fA-F]{6}", entity.color):
+                raise ValueError("Entity colors must be six-digit hex colors.")
+            if entity.shape == "plane":
+                if min(entity.size[:2]) <= 0:
+                    raise ValueError("Ground planes need positive dimensions.")
+                if entity.mass or entity.position != (0, 0, 0) or entity.quaternion != (1, 0, 0, 0):
+                    raise ValueError("Ground planes must be static and at the world origin.")
+            elif entity.mass <= 0 or min(entity.size) <= 0:
+                raise ValueError("Movable entities need positive dimensions and mass.")
+            if entity.shape != "robot":
+                if entity.id.startswith("go2_"):
+                    raise ValueError("Go2 entity IDs are reserved for robot instances.")
+                if entity.asset_id or entity.initial_joints or entity.controller != "passive":
+                    raise ValueError("Primitive entities cannot reference robot assets or joints.")
+                continue
+            from .robots import robot_asset, robot_spec
+
+            match = re.fullmatch(r"go2_([1-9][0-9]*)", entity.id)
+            if not match or int(match[1]) >= scene.next_robot:
+                raise ValueError("Robot IDs must precede the scene's next robot ID.")
+            asset = robot_asset(entity.asset_id)
+            if not math.isclose(entity.mass, asset.mass) or entity.size != asset.size:
+                raise ValueError("Robot physical metadata must match its catalog asset.")
+            model = robot_spec(entity.asset_id).compile()
+            names = [joint.name for joint in entity.initial_joints]
+            if len(names) != len(set(names)) or set(names) != {j.name for j in asset.home_joints}:
+                raise ValueError("The robot's saved joints must match its catalog asset.")
+            for joint in entity.initial_joints:
+                low, high = model.jnt_range[model.joint(joint.name).id]
+                if not math.isfinite(joint.position) or not low <= joint.position <= high:
+                    raise ValueError(f"Saved joint target outside limits: {joint.name}.")
+                if joint.velocity != 0:
+                    raise ValueError("Saved starting joint velocities must be zero.")
+        return scene
+
+
+@dataclass(frozen=True)
+class Project:
+    file: Path
+    document: ProjectDocument
+
+    @property
+    def name(self) -> str:
+        return self.document.name
+
+
+def create_project(parent: Path, name: str, template: Template = "playground") -> Project:
+    name = name.strip()
+    if (
+        not name
+        or len(name) > 80
+        or name in (".", "..")
+        or re.search(r'[\x00-\x1f/\\<>:"|?*]', name)
+    ):
+        raise ValueError("Use a project name of 1–80 characters without path separators.")
+    if name.endswith((".", " ")):
+        raise ValueError("Project names cannot end with a dot or space.")
+    scene = drop_scene()
+    if template == "empty":
+        scene = scene.model_copy(update={"entities": scene.entities[:1]})
+    elif template != "playground":
+        raise ValueError("Unknown project template.")
+    document = ProjectDocument(format="workshop-project", schema_version=1, name=name, scene=scene)
+    parent = parent.expanduser().resolve()
+    parent.mkdir(parents=True, exist_ok=True)
+    folder = parent / name
+    folder.mkdir()  # Never replace an existing folder or project.
+    project = Project(folder / PROJECT_FILENAME, document)
+    try:
+        _write(project)
+    except OSError:
+        folder.rmdir()
+        raise
+    return project
+
+
+def open_project(path: Path) -> Project:
+    path = path.expanduser().resolve()
+    if path.is_dir():
+        path = path / PROJECT_FILENAME
+    if path.suffix != ".workshop":
+        raise ValueError("Choose a .workshop project file or its containing folder.")
+    with path.open("rb") as stream:
+        contents = stream.read(MAX_PROJECT_BYTES + 1)
+    if len(contents) > MAX_PROJECT_BYTES:
+        raise ValueError("The project file exceeds the supported size of 1 MiB.")
+    document = ProjectDocument.model_validate_json(contents)
+    return Project(path, document)
+
+
+def save_project(project: Project, scene: SceneDefinition) -> Project:
+    document = ProjectDocument.model_validate({**project.document.model_dump(), "scene": scene})
+    saved = Project(project.file, document)
+    _write(saved)
+    return saved
+
+
+def _write(project: Project) -> None:
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=project.file.parent,
+            prefix=".project-",
+            suffix=".tmp",
+            delete=False,
+        ) as stream:
+            temporary = Path(stream.name)
+            stream.write(project.document.model_dump_json(indent=2) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, project.file)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)

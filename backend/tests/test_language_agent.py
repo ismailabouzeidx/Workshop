@@ -213,7 +213,7 @@ def test_invalid_model_tool_arguments_preserve_world(world, arguments, reason):
         runtime.close()
 
 
-def test_unadvertised_and_parallel_model_calls_never_execute(world):
+def test_unadvertised_model_calls_never_execute(world):
     class ObserveOnly(SessionEnvironment):
         def capabilities(self, entity_id):
             return super().capabilities(entity_id).model_copy(update={"tools": ("observe",)})
@@ -232,6 +232,26 @@ def test_unadvertised_and_parallel_model_calls_never_execute(world):
         assert world.snapshot() == before
     finally:
         runtime.close()
+
+
+def test_extra_model_arguments_cannot_redirect_an_observation_to_physics(world):
+    model = ToolModel(
+        responses=[call("discover_tools"), call("observe", {"_name": "simulate", "seconds": 0.1})]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    before = world.snapshot()
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert record.status == "failed" and "Extra inputs" in record.message
+        assert record.stages[-1].title == "observe" and world.snapshot() == before
+    finally:
+        runtime.close()
+
+
+def test_parallel_model_calls_never_execute(world):
+    before = world.snapshot()
     parallel = AIMessage(
         content="",
         tool_calls=[

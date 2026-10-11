@@ -159,24 +159,21 @@ class LanguageTools:
         return snapshot.model_dump(mode="json")
 
     def bindings(self):
-        bindings = []
-        for contract in (*LANGUAGE_CONTRACTS, *TOOL_CONTRACTS):
+        return [self._binding(contract) for contract in (*LANGUAGE_CONTRACTS, *TOOL_CONTRACTS)]
 
-            async def call(_name=contract.name, **arguments):
-                return await self.invoke(_name, arguments)
+    def _binding(self, contract):
+        async def call(**arguments):
+            return await self.invoke(contract.name, arguments)
 
-            description = contract.description
-            if contract.name == "move_joints":
-                description += " This language adapter waits for physical completion and pauses."
-            bindings.append(
-                StructuredTool.from_function(
-                    coroutine=call,
-                    name=contract.name,
-                    description=description,
-                    args_schema=contract.input_schema(),
-                )
-            )
-        return bindings
+        description = contract.description
+        if contract.name == "move_joints":
+            description += " This language adapter waits for physical completion and pauses."
+        return StructuredTool.from_function(
+            coroutine=call,
+            name=contract.name,
+            description=description,
+            args_schema=contract.input_schema(),
+        )
 
 
 class CapabilityGate(AgentMiddleware):

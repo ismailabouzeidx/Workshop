@@ -10,8 +10,8 @@ from pathlib import Path
 from uuid import UUID
 
 from ..scene import Snapshot
-from .models import TrainingJob, TrainingRequest
-from .worker import write_json
+from .files import write_json
+from .models import TrainingJob, TrainingPreview, TrainingRequest
 
 
 def learning_progress(events):
@@ -70,6 +70,20 @@ class TrainingService:
             self._jobs[job.id] = job
             write_json(Path(job.directory) / "job.json", job.model_dump(mode="json"))
             return job
+
+    def preview(self, job_id: UUID | str) -> TrainingPreview | None:
+        job = self.get(job_id)
+        try:
+            with (Path(job.directory) / "preview.json").open("rb") as source:
+                data = source.read(65537)
+        except FileNotFoundError:
+            return None
+        if len(data) > 65536:
+            raise ValueError("Training preview exceeds its viewing limit.")
+        sample = TrainingPreview.model_validate_json(data)
+        if sample.job_id != job.id:
+            raise ValueError("Training preview belongs to another job.")
+        return sample
 
     def start(
         self,

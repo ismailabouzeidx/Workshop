@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..scene import BodyPose, JointPose, Quaternion, Vector3
 from .task import TASK_ID
 
 
@@ -34,6 +35,34 @@ class Evaluation(BaseModel):
     foot_lift_fraction: float
     mean_body_height: float
     passed: bool
+
+
+class PreviewJointPose(JointPose):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+
+class PreviewBodyPose(BodyPose):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+
+class TrainingPreview(BaseModel):
+    """Latest sampled physical pose of training environment zero; not a rollout."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    schema_version: Literal[1] = 1
+    job_id: UUID
+    environment: Literal[0] = 0
+    published_at: float = Field(gt=0)
+    step: int = Field(ge=1)
+    iteration: int = Field(ge=1)
+    episode: int = Field(ge=0)
+    time: float = Field(ge=0)
+    position: Vector3
+    quaternion: Quaternion
+    joints: tuple[PreviewJointPose, ...] = Field(min_length=12, max_length=12)
+    bodies: tuple[PreviewBodyPose, ...] = Field(min_length=13, max_length=13)
+    forward_velocity: float
+    foot_contacts: tuple[bool, bool, bool, bool]
 
 
 class TrainingJob(BaseModel):

@@ -110,6 +110,7 @@ def test_language_training_discovery_start_and_cancel_own_process(tmp_path):
         wait_for(lambda: not service.jobs()[0].active, timeout=20)
         job = service.jobs()[0]
         assert job.status == "failed" and job.evaluation is None
+        assert service.preview(job.id) is None
         assert job.agent_run_id == record.id and job.scene_id == before.scene.id
         assert session.snapshot().scene == before.scene and session.snapshot().steps == before.steps
         assert service.start(job.request, session.snapshot(), "go2_1", record.id).id == job.id
@@ -157,6 +158,27 @@ def test_real_training_job_checkpoint_evaluation_and_cancellation(tmp_path):
         assert job.evaluation and job.baseline and not job.evaluation.passed
         assert job.evaluation.seconds == 20 and job.evaluation.environments == 8
         directory = Path(job.directory)
+        preview = service.preview(job.id)
+        assert preview.job_id == job.id
+        assert 1 <= preview.iteration <= 10 and 0 < preview.step <= 240
+        assert preview.time == pytest.approx(preview.step * 0.02)
+        assert np.isfinite(preview.position).all()
+        assert len(preview.joints) == 12 and len(preview.bodies) == 13
+        assert (directory / "preview.json").stat().st_size < 65536
+        original = (directory / "preview.json").read_text()
+        other_job = preview.model_copy(update={"job_id": uuid4()})
+        (directory / "preview.json").write_text(other_job.model_dump_json())
+        with pytest.raises(ValueError, match="another job"):
+            service.preview(job.id)
+        invalid = json.loads(original)
+        invalid["joints"][0]["position"] = float("nan")
+        (directory / "preview.json").write_text(json.dumps(invalid))
+        with pytest.raises(ValueError):
+            service.preview(job.id)
+        (directory / "preview.json").write_bytes(b" " * 65537)
+        with pytest.raises(ValueError, match="viewing limit"):
+            service.preview(job.id)
+        (directory / "preview.json").write_text(original)
         assert (
             hashlib.sha256((directory / "initial.pt").read_bytes()).digest()
             != hashlib.sha256(Path(job.checkpoint).read_bytes()).digest()

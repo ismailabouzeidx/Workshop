@@ -2,19 +2,13 @@
 
 import argparse
 import hashlib
-import json
 from dataclasses import asdict
 from importlib.metadata import version
 from pathlib import Path
 
+from .files import write_json
 from .models import Evaluation, TrainingJob
 from .task import environment_cfg, runner_cfg
-
-
-def write_json(path, value):
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(value, indent=2))
-    temporary.replace(path)
 
 
 def evaluate(checkpoint, directory, device, *, seed, capture=False):
@@ -111,15 +105,26 @@ def evaluate(checkpoint, directory, device, *, seed, capture=False):
 def run(job):
     import torch
     from mjlab.envs import ManagerBasedRlEnv
+    from mjlab.managers import RecorderTermCfg
     from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
     from mjlab.utils.os import dump_yaml
     from mjlab.utils.torch import configure_torch_backends
+
+    from .preview import TrainingPreviewRecorder
 
     directory = Path(job.directory)
     configure_torch_backends()
     torch.set_num_threads(4)
     cfg = environment_cfg(job.request.num_envs, seed=job.request.seed)
     agent = runner_cfg(job.request.iterations, job.request.seed)
+    cfg.recorders["training_preview"] = RecorderTermCfg(
+        func=TrainingPreviewRecorder,
+        params={
+            "path": str(directory / "preview.json"),
+            "job_id": str(job.id),
+            "steps_per_iteration": agent["num_steps_per_env"],
+        },
+    )
     dump_yaml(directory / "params" / "env.yaml", asdict(cfg))
     dump_yaml(directory / "params" / "agent.yaml", agent)
     env = RslRlVecEnvWrapper(ManagerBasedRlEnv(cfg, device=job.device))

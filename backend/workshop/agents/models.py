@@ -4,12 +4,12 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..actions import ActionExecution
 from ..scene import EntityState
 
-RunStatus = Literal["running", "succeeded", "failed", "cancelled"]
+RunStatus = Literal["running", "succeeded", "completed", "failed", "cancelled"]
 STAGES = (
     ("observe", "Inspect environment"),
     ("settle", "Let the robot settle"),
@@ -33,14 +33,50 @@ class RobotCapabilities(BaseModel):
     joints: tuple[JointCapability, ...]
 
 
-class RunRequest(BaseModel):
+class TaskIdentity(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     scene_id: UUID
     scene_version: int = Field(ge=0)
     episode: int = Field(ge=0)
     entity_id: str = Field(min_length=1, max_length=128)
+
+
+class RunRequest(TaskIdentity):
     # This verified profile deliberately advertises one small Go2 motion.
     target: float = Field(default=0.08, ge=0.05, le=0.12, allow_inf_nan=False)
+
+
+class LanguageRequest(TaskIdentity):
+    prompt: str = Field(min_length=1, max_length=4000)
+
+    @field_validator("prompt", mode="before")
+    @classmethod
+    def trim_prompt(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+
+class SimulateRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    seconds: float = Field(ge=0.1, le=5, allow_inf_nan=False)
+
+
+class DiscoveredTool(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    name: str
+    description: str
+    input_schema: dict
+
+
+class ToolDiscovery(BaseModel):
+    model_config = ConfigDict(frozen=True)
+    entity_id: str
+    scene_id: UUID
+    scene_version: int
+    episode: int
+    units: str
+    capabilities: RobotCapabilities
+    tools: tuple[DiscoveredTool, ...]
+    movement_adapter: str
 
 
 class Observation(BaseModel):
@@ -59,14 +95,18 @@ class Stage(BaseModel):
     message: str = ""
     observation: Observation | None = None
     action: ActionExecution | None = None
+    arguments: dict | None = None
+    result: dict | None = None
 
 
 class AgentRun(BaseModel):
     model_config = ConfigDict(frozen=True)
     id: UUID = Field(default_factory=uuid4)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
-    profile: Literal["go2_joint_check"] = "go2_joint_check"
-    request: RunRequest
+    profile: Literal["go2_joint_check", "language"] = "go2_joint_check"
+    request: RunRequest | LanguageRequest
+    model: str | None = None
+    model_response: str = ""
     backend: str
     device: str
     timestep: float

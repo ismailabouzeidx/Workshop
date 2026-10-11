@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 from ..actions import CancelAction, MoveJoints
 from ..scene import Snapshot
+from .models import SimulateRequest, ToolDiscovery
 
 
 @dataclass(frozen=True)
@@ -15,6 +16,7 @@ class ToolContract:
     description: str
     request_model: type[BaseModel] | None
     rules: tuple[str, ...]
+    result_model: type[BaseModel] | None = Snapshot
 
     def input_schema(self) -> dict:
         return (
@@ -28,7 +30,7 @@ class ToolContract:
         )
 
     def result_schema(self) -> dict:
-        return Snapshot.model_json_schema()
+        return self.result_model.model_json_schema() if self.result_model else {"type": "object"}
 
 
 TOOL_CONTRACTS = (
@@ -69,6 +71,33 @@ TOOL_CONTRACTS = (
             "Use the exact active action ID returned by move_joints or observe.",
             "Hold the last reference with zero target velocity. Saved poses are not restored.",
             "Harness runs cancel their own action ID. Physics pause is a separate control.",
+        ),
+    ),
+)
+
+# Harness utilities, distinct from capabilities implemented by a robot backend.
+LANGUAGE_CONTRACTS = (
+    ToolContract(
+        name="discover_tools",
+        title="Discover this robot's tools",
+        request_model=None,
+        description="Discover tool schemas, source joint limits and current world identity.",
+        rules=(
+            "The language policy initially receives only this tool.",
+            "Discovery unlocks implemented tools advertised by the selected backend.",
+            "The language movement adapter waits for physical completion and pauses physics.",
+        ),
+        result_model=ToolDiscovery,
+    ),
+    ToolContract(
+        name="simulate",
+        title="Observe after a bounded physics interval",
+        request_model=SimulateRequest,
+        description="Run the existing simulation for 0.1–5 seconds, pause, and return real state.",
+        rules=(
+            "Used for settling or observing dynamics. Seconds follow the simulation clock.",
+            "The harness coordinates Play/Pause through the existing owner.",
+            "Requires discovery and a prepared, current episode with no active movement.",
         ),
     ),
 )

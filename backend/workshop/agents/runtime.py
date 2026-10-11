@@ -1,0 +1,300 @@
+"""LangGraph workflow lifecycle; every tool uses the injected environment."""
+
+import threading
+import time
+from concurrent.futures import TimeoutError as FutureTimeout
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from ..actions import CancelAction, JointTarget, MoveJoints
+from ..contracts import Command, Operation
+from ..scene import Snapshot
+from .environment import Environment
+from .models import AgentRun, Observation, RunRequest
+
+JOINT = "FR_hip_joint"
+
+
+class RunCancelled(Exception):
+    pass
+
+
+class WorkflowState(TypedDict, total=False):
+    starting_target: float
+
+
+class AgentRuntime:
+    """One local scripted run; graph scheduling belongs to LangGraph.
+
+    This is an observable reference workflow, not an LLM/VLA policy. The thread
+    waits for tools off the GUI and physics threads. It never steps an engine.
+    """
+
+    def __init__(self, environment: Environment):
+        self.environment = environment
+        self._lock = threading.Lock()
+        self._lifecycle = threading.Lock()
+        self._closed = False
+        self._cancel = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._run: AgentRun | None = None
+        self._owned_action = None
+
+    def snapshot(self) -> AgentRun | None:
+        with self._lock:
+            return self._run
+
+    @property
+    def working(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    def start(self, request: RunRequest) -> AgentRun:
+        with self._lifecycle:
+            if self._closed:
+                raise ValueError("Agent runtime is closed.")
+            return self._start(request)
+
+    def _start(self, request: RunRequest) -> AgentRun:
+        request = RunRequest.model_validate(request.model_dump())
+        if self.working:
+            raise ValueError("A task is already running.")
+        snapshot = self.environment.observe()
+        self._validate_identity(snapshot, request)
+        if not snapshot.ready or snapshot.status != "paused":
+            raise ValueError("Prepare and pause the environment before starting a task.")
+        if snapshot.action is not None and snapshot.action.active:
+            raise ValueError("Finish or cancel the current movement first.")
+        capabilities = self.environment.capabilities(request.entity_id)
+        if "move_joints" not in capabilities.tools or not any(
+            j.name == JOINT and j.lower <= request.target <= j.upper for j in capabilities.joints
+        ):
+            raise ValueError("This robot does not support the Go2 joint-check profile.")
+        self._cancel.clear()
+        self._owned_action = None
+        with self._lock:
+            self._run = AgentRun(
+                request=request,
+                backend=snapshot.backend,
+                device=snapshot.device,
+                timestep=snapshot.timestep,
+                capabilities=capabilities,
+            )
+            record = self._run
+        self._thread = threading.Thread(target=self._execute, name="workshop-agent", daemon=True)
+        self._thread.start()
+        return record
+
+    def cancel(self) -> None:
+        self._cancel.set()
+
+    def close(self) -> None:
+        with self._lifecycle:
+            self._closed = True
+            self.cancel()
+            worker = self._thread
+        if worker is not None:
+            worker.join(timeout=2)
+
+    @staticmethod
+    def _validate_identity(snapshot: Snapshot, request: RunRequest) -> None:
+        if (
+            str(request.scene_id) != snapshot.scene.id
+            or request.scene_version != snapshot.scene.version
+            or request.episode != snapshot.episode
+        ):
+            raise ValueError("Environment changed. Start a new task in the current episode.")
+
+    def _observe(self) -> Snapshot:
+        if self._cancel.is_set():
+            raise RunCancelled("Task stopped. The last commanded pose is held.")
+        snapshot = self.environment.observe()
+        self._validate_identity(snapshot, self._run.request)
+        if snapshot.error or not snapshot.ready:
+            raise RuntimeError(snapshot.error or "Environment is no longer ready.")
+        return snapshot
+
+    def _evidence(self, snapshot: Snapshot) -> Observation:
+        robot = next(e for e in snapshot.entities if e.id == self._run.request.entity_id)
+        return Observation(
+            step=snapshot.steps, time=snapshot.time, contacts=snapshot.contacts, robot=robot
+        )
+
+    def _stage(self, key: str, **changes) -> None:
+        with self._lock:
+            self._run = self._run.model_copy(
+                update={
+                    "stages": tuple(
+                        s.model_copy(update=changes) if s.key == key else s
+                        for s in self._run.stages
+                    )
+                }
+            )
+
+    def _submit(self, operation: Operation) -> Snapshot:
+        self._observe()
+        future = self.environment.submit(operation)
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                # Do not abandon an accepted tool on cancellation. Capture its
+                # action ID first so cleanup cancels exactly our own movement.
+                return future.result(timeout=0.05)
+            except FutureTimeout:
+                if time.monotonic() >= deadline:
+                    future.cancel()  # Skips only requests not accepted by the owner.
+                    raise TimeoutError("Environment command did not finish within 10 seconds.")
+
+    def _wait(self, predicate, timeout=30) -> Snapshot:
+        deadline = time.monotonic() + timeout
+        while True:
+            snapshot = self._observe()
+            if predicate(snapshot):
+                return snapshot
+            if time.monotonic() >= deadline:
+                raise TimeoutError("No progress from physics. Check the environment and retry.")
+            self._cancel.wait(0.02)
+
+    def _move(self, key: str, target: float) -> None:
+        request = self._run.request
+        accepted = self._submit(
+            MoveJoints(
+                entity_id=request.entity_id,
+                scene_id=request.scene_id,
+                scene_version=request.scene_version,
+                episode=request.episode,
+                targets=(JointTarget(name=JOINT, position=target),),
+            )
+        )
+        self._owned_action = accepted.action.id
+        self._stage(key, action=accepted.action, message=f"{JOINT} → {target:.3f} rad")
+        finished = self._wait(
+            lambda s: (
+                s.action is not None and (s.action.id != self._owned_action or not s.action.active)
+            )
+        )
+        if finished.action.id != self._owned_action:
+            raise RuntimeError("Another client replaced the task's movement.")
+        self._stage(key, action=finished.action, observation=self._evidence(finished))
+        if finished.action.status != "succeeded":
+            raise RuntimeError(finished.action.message or "Movement did not succeed.")
+
+    def _graph(self):
+        def observe(state):
+            robot = self._evidence(self._observe()).robot
+            target = next(j.position for j in robot.targets if j.name == JOINT)
+            self._stage("observe", message="Named joint control available · radians · Z-up")
+            return {"starting_target": target}
+
+        def settle(state):
+            start = self._submit(Command.PLAY)
+            self._wait(lambda s: s.time >= start.time + 2)
+            self._stage("settle", message="2 seconds of physical simulation")
+            return {}
+
+        def reach(state):
+            self._move("reach", self._run.request.target)
+            return {}
+
+        def return_pose(state):
+            self._move("return", state["starting_target"])
+            return {}
+
+        def verify(state):
+            snapshot = self._submit(Command.PAUSE)
+            record = self.snapshot()
+            for key, target in (
+                ("reach", record.request.target),
+                ("return", state["starting_target"]),
+            ):
+                stage = next(s for s in record.stages if s.key == key)
+                joint = next(j for j in stage.observation.robot.joints if j.name == JOINT)
+                if abs(joint.position - target) > 0.03 or abs(joint.velocity) > 0.1:
+                    raise RuntimeError("Measured joint position or velocity missed the goal.")
+            self._stage(
+                "verify",
+                message="Both goals reached within 0.030 rad; physics paused",
+                observation=self._evidence(snapshot),
+            )
+            return {}
+
+        graph = StateGraph(WorkflowState)
+        previous = START
+        for key, tool in (
+            ("observe", observe),
+            ("settle", settle),
+            ("reach", reach),
+            ("return", return_pose),
+            ("verify", verify),
+        ):
+
+            def node(state, key=key, tool=tool):
+                self._observe()
+                self._stage(key, status="running")
+                result = tool(state)
+                self._observe()
+                if key in ("reach", "return"):
+                    self._stage(key, status="succeeded")
+                else:
+                    self._stage(
+                        key, status="succeeded", observation=self._evidence(self._observe())
+                    )
+                return result
+
+            graph.add_node(key, node)
+            graph.add_edge(previous, key)
+            previous = key
+        graph.add_edge(previous, END)
+        return graph.compile()
+
+    def _cleanup(self) -> str | None:
+        try:
+            snapshot = self.environment.observe()
+            self._validate_identity(snapshot, self._run.request)
+            if (
+                snapshot.action is not None
+                and snapshot.action.active
+                and snapshot.action.id == self._owned_action
+            ):
+                stopped = self.environment.submit(
+                    CancelAction(action_id=self._owned_action)
+                ).result(timeout=1)
+                for stage in self.snapshot().stages:
+                    if stage.action is not None and stage.action.id == self._owned_action:
+                        self._stage(
+                            stage.key, action=stopped.action, observation=self._evidence(stopped)
+                        )
+            if snapshot.status == "running":
+                self.environment.submit(Command.PAUSE).result(timeout=1)
+        except Exception as error:
+            return f"Cleanup: {error}"
+        return None
+
+    def _execute(self) -> None:
+        status, message = "succeeded", "Joint check completed. Both physical goals verified."
+        try:
+            # No checkpointer: physical tools must never be replayed implicitly.
+            # Disable remote tracing for this local native workflow explicitly.
+            from langsmith import tracing_context
+
+            with tracing_context(enabled=False):
+                for _ in self._graph().stream({}, stream_mode="updates"):
+                    pass
+        except RunCancelled as error:
+            status, message = "cancelled", str(error)
+        except Exception as error:
+            status, message = "failed", str(error)
+        finally:
+            cleanup_error = self._cleanup()
+            if cleanup_error:
+                status, message = "failed", f"{message} {cleanup_error}"
+            with self._lock:
+                stages = tuple(
+                    s.model_copy(update={"status": status, "message": message})
+                    if s.status == "running"
+                    else s
+                    for s in self._run.stages
+                )
+                self._run = self._run.model_copy(
+                    update={"status": status, "message": message, "stages": stages}
+                )

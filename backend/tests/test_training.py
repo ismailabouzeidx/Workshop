@@ -60,7 +60,9 @@ def test_task_preserves_source_physics_and_names():
     assert task.nu == 12 and task.nbody == 14
     cfg = environment_cfg(32)
     assert cfg.decimation * cfg.sim.mujoco.timestep == 0.02
-    assert cfg.actions["joint_pos"].scale == 0.5
+    # The normalized action space respects the different hip/calf motor limits.
+    assert cfg.actions["joint_pos"].scale["FL_hip_joint"] == pytest.approx(23.7 / (4 * 45))
+    assert cfg.actions["joint_pos"].scale["FL_calf_joint"] == pytest.approx(45.43 / (4 * 45))
     assert cfg.commands["twist"].init_velocity_prob == 0
     assert cfg.scene.entities["robot"].articulation.actuators[0].stiffness == 45
 

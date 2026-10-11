@@ -69,8 +69,10 @@ or locomotion controller is implemented from scratch.
 - Original Go2 masses, inertias, collision geometry, joint ranges, motor gears
   and torque limits remain in the model. Foot sites and IMU velocity sensors are
   added for the library task without modifying its physical parameters.
-- The 12 continuous actions are mjlab joint-position offsets: `home + 0.5 × action`
-  radians. The source motors execute mjlab PD with stiffness 45 and damping 1;
+- The 12 continuous actions are mjlab joint-position offsets: `home + scale × action`
+  radians. Scale follows mjlab's Go1 recipe, `0.25 × source torque limit / stiffness`:
+  approximately 0.132 rad for hip/thigh and 0.252 rad for calf joints per unit action.
+  The source motors execute mjlab PD with stiffness 45 and damping 1;
   original passive damping remains. These control-rate actions differ from the
   harness's slow, completion-tracked `move_joints` goal.
 - Physics runs at 200 Hz and the policy at 50 Hz. Actor observations are base

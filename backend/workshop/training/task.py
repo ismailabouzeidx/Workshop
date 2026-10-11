@@ -42,7 +42,7 @@ def environment_cfg(num_envs=256, *, evaluation=False, seed=42):
     from mjlab.tasks.velocity.mdp import illegal_contact
 
     from ..controller import MenageriePdActuatorCfg
-    from ..robots import robot_asset
+    from ..robots import robot_asset, robot_spec
 
     cfg = unitree_go1_flat_env_cfg(play=evaluation)
     cfg.seed = seed
@@ -67,7 +67,16 @@ def environment_cfg(num_envs=256, *, evaluation=False, seed=42):
             ),
         )
     }
-    cfg.actions["joint_pos"].scale = 0.5
+    # Use mjlab's Go1 normalization recipe with Go2's actual source motors.
+    # A unit policy offset requests 25% of a motor's static torque limit.
+    source = robot_spec("unitree_go2").compile()
+    stiffness = cfg.scene.entities["robot"].articulation.actuators[0].stiffness
+    cfg.actions["joint_pos"].scale = {
+        source.joint(int(source.actuator_trnid[i, 0])).name: 0.25
+        * float(source.actuator_ctrlrange[i, 1])
+        / stiffness
+        for i in range(source.nu)
+    }
     # Walking must improve on holding a pleasant pose. Keep the library reward
     # functions, with an explicit Go2 walking objective instead of Go1 defaults.
     cfg.rewards["track_linear_velocity"].weight = 4.0

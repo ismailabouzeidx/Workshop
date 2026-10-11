@@ -17,13 +17,19 @@ from PySide6.QtWidgets import (
 )
 
 from ..actions import JointTarget, MoveJoints
-from ..agents.tools import LANGUAGE_CONTRACTS, TOOL_CONTRACTS
+from ..agents.tools import LANGUAGE_CONTRACTS, TOOL_CONTRACTS, TRAINING_CONTRACTS
 from ..contracts import Command
 
 
 class ToolInspector(QDialog):
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, training=None):
         super().__init__(parent)
+        self.training = training
+        self.contracts = (
+            *TOOL_CONTRACTS,
+            *LANGUAGE_CONTRACTS,
+            *(TRAINING_CONTRACTS if training is not None else ()),
+        )
         self.setWindowTitle("Inspect tools — Workshop")
         self.resize(1000, 700)
         self.setMinimumSize(780, 540)
@@ -55,7 +61,7 @@ class ToolInspector(QDialog):
         self.tools.setRootIsDecorated(False)
         self.tools.setColumnWidth(0, 160)
         self._items = {}
-        for tool in (*TOOL_CONTRACTS, *LANGUAGE_CONTRACTS):
+        for tool in self.contracts:
             item = QTreeWidgetItem(self.tools, [tool.name, ""])
             item.setData(0, Qt.ItemDataRole.UserRole, tool.name)
             self._items[tool.name] = item
@@ -124,7 +130,9 @@ class ToolInspector(QDialog):
         )
         self.context.setText(
             f"{entity} · {snapshot.backend} · "
-            f"{len(supported)} / {len(TOOL_CONTRACTS)} robot tools · 2 harness utilities\n"
+            f"{len(supported)} / {len(TOOL_CONTRACTS)} robot tools · 2 harness utilities"
+            + (" · 4 training tools" if self.training is not None else "")
+            + "\n"
             "Live availability follows the current environment. Inspection submits no commands."
         )
         for name, item in self._items.items():
@@ -134,6 +142,29 @@ class ToolInspector(QDialog):
         self._show_tool()
 
     def _availability(self, name):
+        if name in {t.name for t in TRAINING_CONTRACTS}:
+            entity = next(
+                (e for e in self._snapshot.scene.entities if e.id == self._entity_id), None
+            )
+            if (
+                not entity
+                or entity.asset_id != "unitree_go2"
+                or self._snapshot.backend != "mjlab"
+                or not self._snapshot.device.startswith("cuda:")
+            ):
+                return "Unsupported", "Go2 learning requires mjlab and a CUDA device."
+            if name == "start_training" and (
+                not self._snapshot.ready
+                or self._snapshot.status != "paused"
+                or (self._snapshot.action and self._snapshot.action.active)
+            ):
+                return "Pause scene", "Prepare and pause the scene before starting a learning job."
+            if name == "start_training" and any(j.active for j in self.training.jobs()):
+                return "Busy", "A learning job already owns this project's training slot."
+            return (
+                "Available",
+                "Headless training job action; independent of the viewport's physics clock.",
+            )
         if name == "discover_tools" and self._capabilities is None:
             return "Select robot", "Select a robot to discover its implemented capabilities."
         if name in ("observe", "discover_tools"):
@@ -176,7 +207,7 @@ class ToolInspector(QDialog):
         if item is None:
             return
         name = item.data(0, Qt.ItemDataRole.UserRole)
-        tool = next(t for t in (*TOOL_CONTRACTS, *LANGUAGE_CONTRACTS) if t.name == name)
+        tool = next(t for t in self.contracts if t.name == name)
         self.name.setText(f"{tool.name}  ·  {tool.title}")
         status, reason = self._availability(name)
         self.availability.setText(f"{status} · {reason}")

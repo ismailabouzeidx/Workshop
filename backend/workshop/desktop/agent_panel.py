@@ -26,24 +26,28 @@ from ..agents.environment import SessionEnvironment
 from ..agents.models import LanguageRequest, RunRequest
 from ..agents.provider import ModelConnection
 from ..agents.runtime import JOINT, AgentRuntime
+from ..training.service import TrainingService
 from .model_connection import ModelConnectionDialog
 from .tool_inspector import ToolInspector
+from .training_panel import TrainingPanel
 
 
 class AgentPanel(QFrame):
     activity_changed = Signal()
     select_requested = Signal(str)
 
-    def __init__(self, session, parent=None):
+    def __init__(self, session, parent=None, *, training_root=None):
         super().__init__(parent)
         self.setObjectName("agentPanel")
         self.setMinimumWidth(300)
-        self.runtime = AgentRuntime(SessionEnvironment(session))
+        training = TrainingService(training_root or Path("artifacts/training"))
+        self.runtime = AgentRuntime(SessionEnvironment(session), training=training)
         self._snapshot = session.snapshot()
         self._blocked = False
         self._record = None
         self._working = False
         self._start_error = ""
+        self._shown_training = set()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 22, 22, 16)
         layout.setSpacing(12)
@@ -72,8 +76,7 @@ class AgentPanel(QFrame):
         self.prompt = QPlainTextEdit()
         self.prompt.setAccessibleName("Agent task prompt")
         self.prompt.setPlaceholderText(
-            "Describe a task…\nFor example: let the Go2 settle, move its front-right hip "
-            "to 0.08 radians, then return it to its starting target."
+            "Describe a task…\nFor example: train a policy to teach the Go2 to walk."
         )
         self.prompt.setFixedHeight(90)
         self.prompt.textChanged.connect(self._clear_start_error)
@@ -145,6 +148,8 @@ class AgentPanel(QFrame):
         self.details.setReadOnly(True)
         self.details.setAccessibleName("Agent run evidence")
         self.tabs.addTab(self.details, "Evidence")
+        self.training_panel = TrainingPanel(training, self)
+        self.tabs.addTab(self.training_panel, "Training")
         layout.addWidget(self.tabs, 1)
         footer = QHBoxLayout()
         self.run_id = QLabel("LangGraph  ·  observe / move / cancel")
@@ -161,7 +166,7 @@ class AgentPanel(QFrame):
         self._timer.start()
         self._mode_changed()
         self.update_environment(self._snapshot)
-        self.tool_inspector = ToolInspector(self)
+        self.tool_inspector = ToolInspector(self, training=training)
 
     def _configure_model(self):
         dialog = ModelConnectionDialog(
@@ -321,6 +326,13 @@ class AgentPanel(QFrame):
         record = self.runtime.snapshot()
         if record is not None and record != self._record:
             self._record = record
+            for stage in record.stages:
+                if stage.title == "start_training" and stage.result:
+                    job_id = stage.result["id"]
+                    if job_id not in self._shown_training:
+                        self._shown_training.add(job_id)
+                        self.training_panel.refresh()
+                        self.tabs.setCurrentWidget(self.training_panel)
             completed = sum(s.status == "succeeded" for s in record.stages)
             stage = next(
                 (s.title for s in record.stages if s.status == "running"), "Choosing a tool…"
@@ -388,3 +400,4 @@ class AgentPanel(QFrame):
         self.tool_inspector.close()
         self._timer.stop()
         self.runtime.close()
+        self.training_panel.close_service()

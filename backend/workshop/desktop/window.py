@@ -233,7 +233,13 @@ class WorkshopWindow(QMainWindow):
             tools.addWidget(button)
         tools.addStretch()
         layout.addLayout(tools)
-        self.agent = AgentPanel(self.bridge.session, self)
+        self.agent = AgentPanel(
+            self.bridge.session,
+            self,
+            training_root=self.project.file.parent / ".workshop" / "training"
+            if self.project
+            else None,
+        )
         self.splitter.addWidget(rail)
         self.splitter.addWidget(self.viewport_workspace)
         self.splitter.addWidget(self.agent)

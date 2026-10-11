@@ -1,0 +1,185 @@
+"""Headless subprocess adapter for mjlab environments and RSL-RL training."""
+
+import argparse
+import hashlib
+import json
+from dataclasses import asdict
+from pathlib import Path
+
+from .models import Evaluation, TrainingJob
+from .task import environment_cfg, runner_cfg
+
+
+def write_json(path, value):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(value, indent=2))
+    temporary.replace(path)
+
+
+def evaluate(checkpoint, directory, device, *, seed, capture=False):
+    import torch
+    from mjlab.envs import ManagerBasedRlEnv
+    from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
+
+    cfg = environment_cfg(8, evaluation=True, seed=seed)
+    env = RslRlVecEnvWrapper(ManagerBasedRlEnv(cfg, device=device))
+    try:
+        runner = MjlabOnPolicyRunner(env, runner_cfg(seed=seed), device=device)
+        runner.load(str(checkpoint))
+        policy = runner.get_inference_policy(device)
+        obs, _ = env.reset()
+        robot = env.unwrapped.scene["robot"]
+        initial = robot.data.root_link_pos_w.clone()
+        alive = torch.ones(8, dtype=torch.bool, device=device)
+        velocities, errors, lifts = [], [], []
+        frames = []
+        # Failed episodes stay failed even though mjlab automatically resets them.
+        # Evaluate from rest for 20 seconds; only the first episode counts.
+        with torch.inference_mode():
+            for step in range(1000):
+                obs, _, done, _ = env.step(policy(obs))
+                alive &= ~done.bool()
+                velocity = robot.data.root_link_lin_vel_b[:, 0]
+                if not torch.isfinite(velocity).all():
+                    raise RuntimeError("Non-finite evaluation state.")
+                velocities.append(velocity.clone())
+                errors.append((velocity - 0.5).abs())
+                contact = env.unwrapped.scene["feet_ground_contact"].data.found
+                lifts.append((~contact.bool()).float().mean())
+                if capture and step % 2 == 0:
+                    frames.append(
+                        {
+                            "time": (step + 1) * env.unwrapped.step_dt,
+                            "position": robot.data.root_link_pos_w[0].tolist(),
+                            "quaternion": robot.data.root_link_quat_w[0].tolist(),
+                            "joints": [
+                                {"name": name, "position": float(pos), "velocity": float(vel)}
+                                for name, pos, vel in zip(
+                                    robot.joint_names,
+                                    robot.data.joint_pos[0],
+                                    robot.data.joint_vel[0],
+                                    strict=True,
+                                )
+                            ],
+                            "bodies": [
+                                {"name": name, "position": pose[:3], "quaternion": pose[3:]}
+                                for name, pose in zip(
+                                    robot.body_names,
+                                    robot.data.body_link_pose_w[0].tolist(),
+                                    strict=True,
+                                )
+                            ],
+                            "episode_failed": not bool(alive[0]),
+                        }
+                    )
+        # Survival is a separate requirement: reset/fallen episodes cannot pass
+        # merely by receiving a high average velocity after a reset.
+        survival = float(alive.float().mean())
+        velocity = float(torch.stack(velocities)[100:].mean())
+        error = float(torch.stack(errors)[100:].mean())
+        distance = float((robot.data.root_link_pos_w[:, 0] - initial[:, 0]).mean())
+        lift = float(torch.stack(lifts)[100:].mean())
+        result = Evaluation(
+            seed=seed,
+            environments=8,
+            seconds=1000 * env.unwrapped.step_dt,
+            command_m_s=0.5,
+            survival_fraction=survival,
+            mean_forward_velocity=velocity,
+            mean_velocity_error=error,
+            mean_distance=distance,
+            foot_lift_fraction=lift,
+            passed=survival >= 0.875 and error < 0.2 and distance > 6 and 0.1 < lift < 0.8,
+        )
+        if capture:
+            write_json(
+                directory / "rollout.json", {"evaluation": result.model_dump(), "frames": frames}
+            )
+        return result
+    finally:
+        env.close()
+
+
+def run(job):
+    import torch
+    from mjlab.envs import ManagerBasedRlEnv
+    from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
+    from mjlab.utils.os import dump_yaml
+    from mjlab.utils.torch import configure_torch_backends
+
+    directory = Path(job.directory)
+    configure_torch_backends()
+    torch.set_num_threads(4)
+    cfg = environment_cfg(job.request.num_envs, seed=job.request.seed)
+    agent = runner_cfg(job.request.iterations, job.request.seed)
+    dump_yaml(directory / "params" / "env.yaml", asdict(cfg))
+    dump_yaml(directory / "params" / "agent.yaml", agent)
+    env = RslRlVecEnvWrapper(ManagerBasedRlEnv(cfg, device=job.device))
+    try:
+        runner = MjlabOnPolicyRunner(env, agent, str(directory), job.device)
+        runner.save(str(directory / "initial.pt"))
+        write_json(directory / "phase.json", {"status": "training"})
+        runner.learn(job.request.iterations, init_at_random_ep_len=True)
+        checkpoint = directory / "policy.pt"
+        runner.save(str(checkpoint))
+        if runner.logger.writer:
+            runner.logger.writer.flush()
+            runner.logger.writer.close()
+    finally:
+        env.close()
+    # Releasing the vectorized training world before evaluation bounds GPU memory.
+    del runner, env
+    import gc
+
+    gc.collect()
+    torch.cuda.empty_cache()
+    write_json(directory / "phase.json", {"status": "evaluating", "checkpoint": str(checkpoint)})
+    baseline = evaluate(
+        directory / "initial.pt", directory, job.device, seed=job.request.seed + 1000
+    )
+    learned = evaluate(
+        checkpoint, directory, job.device, seed=job.request.seed + 1000, capture=True
+    )
+    write_json(
+        directory / "result.json",
+        {
+            "checkpoint": str(checkpoint),
+            "baseline": baseline.model_dump(),
+            "evaluation": learned.model_dump(),
+            "checkpoint_sha256": hashlib.file_digest(checkpoint.open("rb"), "sha256").hexdigest(),
+            "versions": {
+                package: __import__("importlib.metadata", fromlist=["version"]).version(package)
+                for package in (
+                    "mjlab",
+                    "rsl-rl-lib",
+                    "torch",
+                    "mujoco",
+                    "mujoco-warp",
+                    "warp-lang",
+                )
+            },
+        },
+    )
+
+
+def main():
+    # A learning worker must not keep using the GPU after its application dies.
+    # Linux is the supported training platform; normal shutdown also reaps it.
+    import ctypes
+    import os
+    import signal
+    import sys
+
+    if sys.platform == "linux":
+        parent = os.getppid()
+        if ctypes.CDLL(None).prctl(1, signal.SIGTERM) != 0 or os.getppid() != parent:
+            raise RuntimeError("Could not establish training worker parent lifetime.")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("manifest", type=Path)
+    args = parser.parse_args()
+    job = TrainingJob.model_validate_json(args.manifest.read_text())
+    run(job)
+
+
+if __name__ == "__main__":
+    main()

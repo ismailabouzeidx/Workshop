@@ -1,0 +1,228 @@
+"""Own one headless learning process; expose typed status, not shell execution."""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from uuid import UUID
+
+from .models import TrainingJob, TrainingRequest
+from .worker import write_json
+
+
+class TrainingService:
+    def __init__(self, root: Path, *, python=None):
+        self.root = root.resolve()
+        self.python = python or sys.executable
+        self._lock = threading.RLock()
+        self._jobs = {}
+        self._process = None
+        self._thread = None
+        self._closed = False
+        if self.root.exists():
+            for manifest in self.root.glob("*/job.json"):
+                try:
+                    job = TrainingJob.model_validate_json(manifest.read_text())
+                    if Path(job.directory) != manifest.parent.resolve():
+                        continue
+                    if job.active:
+                        job = job.model_copy(
+                            update={
+                                "status": "failed",
+                                "message": "Previous application exited before this job finished.",
+                            }
+                        )
+                        write_json(manifest, job.model_dump(mode="json"))
+                    self._jobs[job.id] = job
+                except (ValueError, OSError):
+                    continue
+
+    def jobs(self):
+        with self._lock:
+            return tuple(sorted(self._jobs.values(), key=lambda job: job.created_at, reverse=True))
+
+    def get(self, job_id):
+        with self._lock:
+            job = self._jobs.get(UUID(str(job_id)))
+            if job is None:
+                raise ValueError("Unknown training job in this project.")
+            return job
+
+    def _update(self, job_id, **values):
+        with self._lock:
+            job = self.get(job_id).model_copy(update=values)
+            self._jobs[job.id] = job
+            write_json(Path(job.directory) / "job.json", job.model_dump(mode="json"))
+            return job
+
+    def start(self, request: TrainingRequest, snapshot, entity_id, agent_run_id):
+        request = TrainingRequest.model_validate(request.model_dump())
+        entity = next((e for e in snapshot.scene.entities if e.id == entity_id), None)
+        if entity is None or entity.asset_id != "unitree_go2" or snapshot.backend != "mjlab":
+            raise ValueError("This learning task requires a Menagerie Go2 and mjlab.")
+        if (
+            not snapshot.ready
+            or snapshot.status != "paused"
+            or (snapshot.action and snapshot.action.active)
+        ):
+            raise ValueError("Pause a prepared scene and finish its movement before training.")
+        if not snapshot.device.startswith("cuda:"):
+            raise ValueError("Go2 PPO training requires a CUDA device.")
+        with self._lock:
+            if self._closed:
+                raise ValueError("Training service is closed.")
+            repeated = next(
+                (j for j in self._jobs.values() if j.agent_run_id == agent_run_id), None
+            )
+            if repeated:
+                return repeated
+            if any(j.active for j in self._jobs.values()) or (
+                self._process is not None and self._process.poll() is None
+            ):
+                raise ValueError("A training job already owns this project's training slot.")
+            job = TrainingJob(
+                entity_id=entity_id,
+                agent_run_id=agent_run_id,
+                scene_id=snapshot.scene.id,
+                scene_version=snapshot.scene.version,
+                episode=snapshot.episode,
+                request=request,
+                device=snapshot.device,
+                directory="pending",
+            )
+            directory = self.root / str(job.id)
+            directory.mkdir(parents=True)
+            job = job.model_copy(update={"directory": str(directory)})
+            self._jobs[job.id] = job
+            self._update(job.id)
+            try:
+                environment = dict(os.environ, MUJOCO_GL="egl", PYTHONUNBUFFERED="1")
+                backend = str(Path(__file__).resolve().parents[2])
+                environment["PYTHONPATH"] = backend + os.pathsep + environment.get("PYTHONPATH", "")
+                with (directory / "worker.log").open("w") as output:
+                    self._process = subprocess.Popen(
+                        [
+                            self.python,
+                            "-m",
+                            "workshop.training.worker",
+                            str(directory / "job.json"),
+                        ],
+                        env=environment,
+                        stdout=output,
+                        stderr=subprocess.STDOUT,
+                        stdin=subprocess.DEVNULL,
+                    )
+            except OSError as error:
+                return self._update(job.id, status="failed", message=str(error))
+            self._thread = threading.Thread(
+                target=self._monitor,
+                args=(job.id, self._process),
+                daemon=True,
+                name="workshop-training",
+            )
+            self._thread.start()
+            return job
+
+    def _monitor(self, job_id, process):
+        from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+
+        job = self.get(job_id)
+        directory = Path(job.directory)
+        events = EventAccumulator(str(directory), size_guidance={"scalars": 1})
+        try:
+            while process.poll() is None:
+                values = {}
+                phase = directory / "phase.json"
+                if phase.exists():
+                    values.update(json.loads(phase.read_text()))
+                events.Reload()
+                metrics = {
+                    tag: events.Scalars(tag)[-1].value
+                    for tag in events.Tags()["scalars"]
+                    if events.Scalars(tag)
+                }
+                if metrics:
+                    values["metrics"] = metrics
+                    values["iteration"] = max(events.Scalars(tag)[-1].step + 1 for tag in metrics)
+                values["message"] = (
+                    "Training with mjlab / RSL-RL PPO."
+                    if values.get("status") == "training"
+                    else "Preparing physics or evaluating the checkpoint."
+                )
+                with self._lock:
+                    if not self.get(job_id).active:
+                        break
+                    self._update(job_id, **values)
+                time.sleep(1)
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+            with self._lock:
+                if not self.get(job_id).active:
+                    return
+                result = directory / "result.json"
+                if process.returncode == 0 and result.exists():
+                    data = json.loads(result.read_text())
+                    # Revalidate all worker evidence before publishing it.
+                    complete = TrainingJob.model_validate(
+                        {**self.get(job_id).model_dump(), **data, "status": "succeeded"}
+                    )
+                    self._update(
+                        job_id,
+                        status="succeeded",
+                        iteration=job.request.iterations,
+                        checkpoint=complete.checkpoint,
+                        evaluation=complete.evaluation,
+                        baseline=complete.baseline,
+                        versions=complete.versions,
+                        checkpoint_sha256=complete.checkpoint_sha256,
+                        message="Training and evaluation finished. Walking gate passed."
+                        if complete.evaluation.passed
+                        else "Training finished. Walking gate did not pass. Inspect evaluation.",
+                    )
+                else:
+                    self._update(
+                        job_id,
+                        status="failed",
+                        message=f"Worker exited with code {process.returncode}. See worker.log.",
+                    )
+        except Exception as error:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            self._update(job_id, status="failed", message=f"Training monitor failed: {error}")
+
+    def cancel(self, job_id):
+        with self._lock:
+            job = self.get(job_id)
+            if not job.active:
+                return job
+            job = self._update(
+                job.id,
+                status="cancelled",
+                message="Training cancelled; existing checkpoints and logs retained.",
+            )
+            process = self._process
+            if process and process.poll() is None:
+                process.terminate()
+        # Reaping/escalation stays off the GUI thread.
+        return job
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            for job in self.jobs():
+                if job.active:
+                    self.cancel(job.id)
+            thread = self._thread
+        if thread:
+            thread.join(timeout=2)

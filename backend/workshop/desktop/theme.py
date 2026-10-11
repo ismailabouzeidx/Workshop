@@ -58,6 +58,25 @@ QProgressBar#preparationProgress { background: #20262e; border: 0; }
 QProgressBar#preparationProgress::chunk { background: #3477c9; }
 QLabel#headerLabel { color: #dce4ef; font-weight: 500; padding: 5px 6px; }
 QLabel#muted { color: #8795a6; }
+QFrame#entityRail, QFrame#agentPanel { background: #191e25; }
+QFrame#divider { background: #303742; }
+QLabel#panelHeading { font-size: 19px; font-weight: 600; color: #edf2f9; }
+QLabel#railHeading { font-size: 13px; font-weight: 600; color: #edf2f9; padding-left: 6px; }
+QLabel#taskHeading { font-size: 22px; font-weight: 600; color: #edf2f9; }
+QLabel#eyebrow { font-size: 10px; color: #8795a6; letter-spacing: 1px; }
+QLabel#runSummary { padding: 12px 0; border-top: 1px solid #303742;
+  border-bottom: 1px solid #303742; }
+QLabel#stageMarker { font-size: 11px; color: #8795a6; }
+QLabel#measurement { color: #b7c5d6; padding: 14px 0 4px; line-height: 180%; }
+QSplitter::handle { background: #303742; width: 1px; }
+QSplitter::handle:hover { background: #4b86ce; }
+QTreeWidget#entityList { background: #191e25; padding: 0; }
+QTreeWidget#entityList::item { height: 34px; }
+QTabWidget#agentTabs::pane { border: 0; }
+QTabBar::tab { background: transparent; color: #8795a6; padding: 10px 12px;
+  border-bottom: 2px solid transparent; }
+QTabBar::tab:selected { color: #edf2f9; border-bottom-color: #8ab9f6; }
+QTabBar::tab:hover { color: #edf2f9; }
 QLabel#viewportMessage { background: #1c2128; color: #8795a6; }
 QLabel#objectName { color: #eef3fa; font-size: 15px; font-weight: 600; padding-bottom: 3px; }
 QDockWidget { font-weight: 500; }

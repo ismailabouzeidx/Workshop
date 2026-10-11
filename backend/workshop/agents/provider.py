@@ -40,5 +40,7 @@ class ModelConnection:
             reasoning=False,
             num_predict=2048,
             num_ctx=16384,
-            client_kwargs={"timeout": 30, "trust_env": False},
+            # A local model's first load/prefill can exceed 30 seconds. The
+            # runtime still enforces the whole run's deadline and cancellation.
+            client_kwargs={"timeout": 90, "trust_env": False},
         )

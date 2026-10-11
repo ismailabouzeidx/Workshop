@@ -78,7 +78,7 @@ def test_native_training_job_and_evaluation_replay(qt_app, tmp_path):
         frozen_step = watch.sample.step
         wait_for(lambda: panel.runtime.training.preview(watch.job_id).step > frozen_step)
         assert watch.sample.step == frozen_step
-        assert "training continues" in watch.status.text()
+        assert "job continues" in watch.status.text()
         watch._toggle()
         assert watch.sample.step > frozen_step
         QTest.qWait(100)
@@ -88,7 +88,7 @@ def test_native_training_job_and_evaluation_replay(qt_app, tmp_path):
         assert panel.runtime.training.get(training.jobs.currentData()).active
         panel._inspect_tools()
         inspector = panel.tool_inspector
-        assert inspector.tools.topLevelItemCount() == 9
+        assert inspector.tools.topLevelItemCount() == 22
         assert inspector._items["start_training"].text(1) == "Busy"
         inspector.tools.setCurrentItem(inspector._items["start_training"])
         QTest.qWait(100)

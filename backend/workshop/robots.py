@@ -11,7 +11,10 @@ from pydantic import BaseModel, ConfigDict
 from .scene import EntityDefinition, JointPose, Vector3
 
 ASSET_ROOT = Path(__file__).resolve().parents[2] / "assets" / "menagerie"
-ROBOT_FILES = {"unitree_go2": ("Unitree Go2", ASSET_ROOT / "unitree_go2" / "go2.xml")}
+ROBOT_FILES = {
+    "unitree_go2": ("Unitree Go2", ASSET_ROOT / "unitree_go2" / "go2.xml"),
+    "unitree_go1": ("Unitree Go1", ASSET_ROOT / "unitree_go1" / "go1.xml"),
+}
 
 
 class RobotAsset(BaseModel):
@@ -24,6 +27,7 @@ class RobotAsset(BaseModel):
     home_joints: tuple[JointPose, ...]
     joint_limits: tuple["JointLimit", ...]
     bodies: int
+    body_names: tuple[str, ...]
 
 
 class JointLimit(BaseModel):
@@ -81,6 +85,7 @@ def robot_asset(asset_id: str) -> RobotAsset:
             if model.jnt_type[index] != mujoco.mjtJoint.mjJNT_FREE
         ),
         bodies=model.nbody - 1,
+        body_names=tuple(model.body(i).name for i in range(1, model.nbody)),
     )
 
 
@@ -100,5 +105,5 @@ def robot_definition(asset_id: str, entity_id: str, position: Vector3) -> Entity
         mass=asset.mass,
         asset_id=asset.id,
         initial_joints=asset.home_joints,
-        controller="home_hold",
+        controller="home_hold" if asset_id == "unitree_go2" else "source_position",
     )

@@ -27,7 +27,7 @@ class ActionRunner:
         )
         if definition is None or definition.shape != "robot":
             raise ActionRejected("Select an existing robot to control.")
-        if definition.controller != "home_hold":
+        if definition.controller not in ("home_hold", "source_position"):
             raise ActionRejected("This robot does not support joint position control.")
         state = next(entity for entity in states if entity.id == request.entity_id)
         try:

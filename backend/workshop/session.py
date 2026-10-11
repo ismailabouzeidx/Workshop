@@ -9,11 +9,28 @@ from enum import Enum, auto
 from pydantic import ValidationError
 
 from .actions import ActionRejected, CancelAction, MoveJoints
-from .contracts import Command, EngineFactory, Operation, PhysicsEngine, RemoveRobot, SpawnRobot
+from .contracts import (
+    SCENE_EDITS,
+    AddCamera,
+    AddObject,
+    CameraFrame,
+    CaptureCamera,
+    Command,
+    CreateEnvironment,
+    EngineFactory,
+    Operation,
+    PhysicsEngine,
+    RemoveCamera,
+    RemoveObject,
+    RemoveRobot,
+    SceneEdit,
+    SpawnRobot,
+    UpdateObject,
+)
 from .engine import MjlabEngine
 from .execution import ActionRunner
 from .robots import robot_definition
-from .scene import SceneDefinition, Snapshot, drop_scene
+from .scene import EntityDefinition, SceneDefinition, Snapshot, drop_scene
 
 # Separated spawn bays avoid the primitive drop test and one another.
 SPAWN_BAYS = ((-1.25, 1.5, 0.55), (1.25, 1.5, 0.55), (-1.25, 3.5, 0.55), (1.25, 3.5, 0.55))
@@ -52,12 +69,12 @@ class SimulationSession:
         """True once the owner has finished releasing its physical world."""
         return self._closed and not self._thread.is_alive()
 
-    def submit(self, operation: Operation | str) -> Future[Snapshot]:
-        future: Future[Snapshot] = Future()
+    def submit(self, operation: Operation | str) -> Future[Snapshot | CameraFrame]:
+        future: Future[Snapshot | CameraFrame] = Future()
         try:
             validated = (
                 type(operation).model_validate(operation.model_dump())
-                if isinstance(operation, (SpawnRobot, RemoveRobot, MoveJoints, CancelAction))
+                if isinstance(operation, (*SCENE_EDITS, CaptureCamera, MoveJoints, CancelAction))
                 else Command(operation)
             )
         except ValidationError as error:
@@ -80,7 +97,7 @@ class SimulationSession:
             )
             return self._snapshot
 
-    def _edited_scene(self, operation: SpawnRobot | RemoveRobot, running: bool) -> SceneDefinition:
+    def _edited_scene(self, operation: SceneEdit, running: bool) -> SceneDefinition:
         scene = self._snapshot.scene
         if running:
             raise ValueError("Pause the simulation before changing the scene.")
@@ -88,22 +105,87 @@ class SimulationSession:
             raise ValueError("Scene version changed. Refresh before editing.")
         if isinstance(operation, SpawnRobot):
             occupied = {entity.position for entity in scene.entities if entity.shape == "robot"}
-            bay = next((position for position in SPAWN_BAYS if position not in occupied), None)
+            bays = (
+                tuple((-scene.terrain.size / 2 - 0.6, y, 0.55) for y in (0, 1.5, -1.5, 3))
+                if scene.terrain.kind == "stairs"
+                else SPAWN_BAYS
+            )
+            bay = operation.position or next((p for p in bays if p not in occupied), None)
             if bay is None:
                 raise ValueError(f"This scene supports at most {len(SPAWN_BAYS)} robots.")
-            entity = robot_definition(operation.asset_id, f"go2_{scene.next_robot}", bay)
+            if sum(e.shape == "robot" for e in scene.entities) >= 4:
+                raise ValueError("This scene supports at most four robots.")
+            prefix = operation.asset_id.removeprefix("unitree_")
+            entity = robot_definition(operation.asset_id, f"{prefix}_{scene.next_robot}", bay)
             entities = (*scene.entities, entity)
-        else:
+        elif isinstance(operation, (RemoveRobot, RemoveObject)):
             entity = next((item for item in scene.entities if item.id == operation.entity_id), None)
-            if entity is None or entity.shape != "robot":
-                raise ValueError("Select an existing robot to remove.")
+            if (
+                entity is None
+                or entity.shape == "plane"
+                or (isinstance(operation, RemoveRobot) and entity.shape != "robot")
+            ):
+                raise ValueError("Select an existing object or robot; ground cannot be removed.")
             entities = tuple(item for item in scene.entities if item.id != entity.id)
-        return scene.model_copy(
+        elif isinstance(operation, AddObject):
+            entity = EntityDefinition.model_validate(
+                {**operation.model_dump(exclude={"scene_version"}), "name": operation.id}
+            )
+            entities = (*scene.entities, entity)
+        elif isinstance(operation, UpdateObject):
+            entity = next((e for e in scene.entities if e.id == operation.entity_id), None)
+            if entity is None or entity.shape == "plane":
+                raise ValueError("Select an existing object or robot to reposition.")
+            entities = tuple(
+                e.model_copy(
+                    update={"position": operation.position, "quaternion": operation.quaternion}
+                )
+                if e.id == entity.id
+                else e
+                for e in scene.entities
+            )
+        else:
+            entities = scene.entities
+        if isinstance(operation, CreateEnvironment) and operation.terrain.kind == "stairs":
+            robot_ids = [e.id for e in entities if e.shape == "robot"]
+            entities = tuple(
+                e.model_copy(
+                    update={
+                        "position": (
+                            -operation.terrain.size / 2 - 0.6,
+                            1.5 * robot_ids.index(e.id) - 0.75 * (len(robot_ids) - 1),
+                            0.55,
+                        )
+                    }
+                )
+                if e.shape == "robot"
+                else e
+                for e in entities
+            )
+        cameras = tuple(
+            c for c in scene.cameras if c.entity_id in {e.id for e in entities} or not c.entity_id
+        )
+        if isinstance(operation, AddCamera):
+            cameras = (*cameras, operation.camera)
+        if isinstance(operation, RemoveCamera):
+            if not any(c.id == operation.camera_id for c in cameras):
+                raise ValueError("Unknown scene camera.")
+            cameras = tuple(c for c in cameras if c.id != operation.camera_id)
+        candidate = scene.model_copy(
             update={
                 "version": scene.version + 1,
                 "entities": entities,
                 "next_robot": scene.next_robot + isinstance(operation, SpawnRobot),
+                "cameras": cameras,
+                "terrain": operation.terrain
+                if isinstance(operation, CreateEnvironment)
+                else scene.terrain,
             }
+        )
+        from .projects import ProjectDocument
+
+        return ProjectDocument.supported_scene(
+            SceneDefinition.model_validate(candidate.model_dump())
         )
 
     def _run(self) -> None:
@@ -199,7 +281,27 @@ class SimulationSession:
                             continue
                         future.set_result(publish("running" if running else "paused"))
                         continue
-                    if isinstance(command, (SpawnRobot, RemoveRobot)):
+                    if isinstance(command, CaptureCamera):
+                        try:
+                            if not engine or running or actions.active:
+                                raise ValueError(
+                                    "Prepare and pause the world before camera capture."
+                                )
+                            if command.scene_version != self._snapshot.scene.version:
+                                raise ValueError("Scene version changed. Refresh before capture.")
+                            frame = CameraFrame(
+                                **engine.capture_camera(command.camera_id),
+                                scene_id=self._snapshot.scene.id,
+                                scene_version=self._snapshot.scene.version,
+                                episode=self._snapshot.episode,
+                                step=steps,
+                                time=steps * dt,
+                            )
+                            future.set_result(frame)
+                        except Exception as error:
+                            future.set_exception(error)
+                        continue
+                    if isinstance(command, SCENE_EDITS):
                         try:
                             if actions.active:
                                 raise ValueError("Cancel robot movement before changing the scene.")

@@ -3,7 +3,7 @@
 from concurrent.futures import Future
 from typing import TYPE_CHECKING, Protocol
 
-from ..contracts import Operation
+from ..contracts import CameraFrame, Operation
 from ..scene import Snapshot
 from .models import JointCapability, RobotCapabilities
 
@@ -14,7 +14,8 @@ if TYPE_CHECKING:
 class Environment(Protocol):
     """Meters, Z-up, wxyz quaternions, named joints in radians; one world clock.
 
-    The future acknowledges acceptance. Action completion lives in observations.
+    Action futures acknowledge acceptance; completion lives in observations.
+    Capture futures return a completed calibrated frame without advancing time.
     Implementations must preserve scene/episode identities and cancellation IDs.
     No renderer, SDK objects, tensors, or simulator imports cross this port.
     """
@@ -23,7 +24,7 @@ class Environment(Protocol):
 
     def capabilities(self, entity_id: str) -> RobotCapabilities: ...
 
-    def submit(self, operation: Operation) -> Future[Snapshot]: ...
+    def submit(self, operation: Operation) -> Future[Snapshot | CameraFrame]: ...
 
 
 class SessionEnvironment:
@@ -33,7 +34,7 @@ class SessionEnvironment:
     def observe(self) -> Snapshot:
         return self.session.snapshot()
 
-    def submit(self, operation: Operation) -> Future[Snapshot]:
+    def submit(self, operation: Operation) -> Future[Snapshot | CameraFrame]:
         return self.session.submit(operation)
 
     def capabilities(self, entity_id: str) -> RobotCapabilities:
@@ -41,9 +42,13 @@ class SessionEnvironment:
         from ..robots import robot_asset
 
         entity = next((e for e in self.observe().scene.entities if e.id == entity_id), None)
+        if entity_id == "world":
+            return RobotCapabilities(entity_id="world", tools=("observe",), joints=())
         if entity is None or entity.shape != "robot":
             raise ValueError("Select a robot in this environment.")
-        supported = entity.asset_id == "unitree_go2" and entity.controller == "home_hold"
+        supported = (
+            entity.asset_id in ("unitree_go2", "unitree_go1") and entity.controller != "passive"
+        )
         return RobotCapabilities(
             entity_id=entity_id,
             tools=("observe", "move_joints", "cancel_action") if supported else ("observe",),

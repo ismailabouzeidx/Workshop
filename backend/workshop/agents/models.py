@@ -60,6 +60,21 @@ class SimulateRequest(BaseModel):
     seconds: float = Field(ge=0.1, le=5, allow_inf_nan=False)
 
 
+class DiscoverRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    group: Literal["core", "world", "robots", "cameras", "training"] = "core"
+
+
+class SelectRobotRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    entity_id: str
+
+
+class CaptureRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    camera_id: str
+
+
 class DiscoveredTool(BaseModel):
     model_config = ConfigDict(frozen=True)
     name: str
@@ -77,6 +92,7 @@ class ToolDiscovery(BaseModel):
     capabilities: RobotCapabilities
     tools: tuple[DiscoveredTool, ...]
     movement_adapter: str
+    groups: tuple[str, ...] = ("core", "world", "robots", "cameras", "training")
 
 
 class Observation(BaseModel):
@@ -84,7 +100,7 @@ class Observation(BaseModel):
     step: int
     time: float
     contacts: int  # World count, not a foot-contact classification.
-    robot: EntityState
+    robot: EntityState | None
 
 
 class Stage(BaseModel):
@@ -105,6 +121,7 @@ class AgentRun(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     profile: Literal["go2_joint_check", "language"] = "go2_joint_check"
     request: RunRequest | LanguageRequest
+    current_identity: TaskIdentity | None = None
     model: str | None = None
     model_response: str = ""
     backend: str

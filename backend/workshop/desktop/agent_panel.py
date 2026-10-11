@@ -27,6 +27,7 @@ from ..agents.models import LanguageRequest, RunRequest
 from ..agents.provider import ModelConnection
 from ..agents.runtime import JOINT, AgentRuntime
 from ..training.service import TrainingService
+from .camera_panel import CameraPanel
 from .model_connection import ModelConnectionDialog
 from .tool_inspector import ToolInspector
 from .training_panel import TrainingPanel
@@ -48,6 +49,7 @@ class AgentPanel(QFrame):
         self._working = False
         self._start_error = ""
         self._shown_training = set()
+        self._shown_captures = set()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 22, 22, 16)
         layout.setSpacing(12)
@@ -150,6 +152,8 @@ class AgentPanel(QFrame):
         self.tabs.addTab(self.details, "Evidence")
         self.training_panel = TrainingPanel(training, self)
         self.tabs.addTab(self.training_panel, "Training")
+        self.camera_panel = CameraPanel(self)
+        self.tabs.addTab(self.camera_panel, "Cameras")
         layout.addWidget(self.tabs, 1)
         footer = QHBoxLayout()
         self.run_id = QLabel("LangGraph  ·  observe / move / cancel")
@@ -258,7 +262,7 @@ class AgentPanel(QFrame):
         available = (
             not working
             and not self._blocked
-            and self.robot.count() > 0
+            and (self.robot.count() > 0 or self.mode.currentIndex() == 0)
             and self._snapshot.ready
             and self._snapshot.status == "paused"
             and not (action and action.active)
@@ -287,9 +291,12 @@ class AgentPanel(QFrame):
                 else "Prepare and pause the scene to run this task."
             )
         elif not working and (
-            str(self._record.request.scene_id) != self._snapshot.scene.id
-            or self._record.request.scene_version != self._snapshot.scene.version
-            or self._record.request.episode != self._snapshot.episode
+            str((self._record.current_identity or self._record.request).scene_id)
+            != self._snapshot.scene.id
+            or (self._record.current_identity or self._record.request).scene_version
+            != self._snapshot.scene.version
+            or (self._record.current_identity or self._record.request).episode
+            != self._snapshot.episode
         ):
             self.summary.setText(
                 f"Previous episode · {self._record.status}. Run again to check the current scene."
@@ -302,7 +309,7 @@ class AgentPanel(QFrame):
                 scene_id=self._snapshot.scene.id,
                 scene_version=self._snapshot.scene.version,
                 episode=self._snapshot.episode,
-                entity_id=self.robot.currentData(),
+                entity_id=self.robot.currentData() or "world",
             )
             request = (
                 LanguageRequest(**identity, prompt=self.prompt.toPlainText())
@@ -326,7 +333,23 @@ class AgentPanel(QFrame):
         record = self.runtime.snapshot()
         if record is not None and record != self._record:
             self._record = record
+            if record.current_identity:
+                index = self.robot.findData(record.current_identity.entity_id)
+                if index >= 0:
+                    changed = self.robot.currentIndex() != index
+                    with QSignalBlocker(self.robot):
+                        self.robot.setCurrentIndex(index)
+                    if changed:
+                        self.select_requested.emit(record.current_identity.entity_id)
             for stage in record.stages:
+                if stage.title == "capture_camera" and stage.result:
+                    if stage.result["id"] not in self._shown_captures:
+                        self._shown_captures.add(stage.result["id"])
+                        try:
+                            self.camera_panel.show_capture(stage.result)
+                            self.tabs.setCurrentWidget(self.camera_panel)
+                        except (OSError, ValueError) as error:
+                            self.camera_panel.summary.setText(str(error))
                 if stage.title == "start_training" and stage.result:
                     job_id = stage.result["id"]
                     if job_id not in self._shown_training:
@@ -373,7 +396,11 @@ class AgentPanel(QFrame):
                         [f"{s.action.status} · {s.action.trajectory_duration:.3f} s reference"],
                     )
                 if s.observation:
-                    joint = next((j for j in s.observation.robot.joints if j.name == JOINT), None)
+                    joint = (
+                        next((j for j in s.observation.robot.joints if j.name == JOINT), None)
+                        if s.observation.robot
+                        else None
+                    )
                     if joint:
                         QTreeWidgetItem(
                             item,

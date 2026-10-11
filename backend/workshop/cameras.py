@@ -1,0 +1,63 @@
+"""mjlab RGB-D sensor adapters and durable, bounded camera capture artifacts."""
+
+from pathlib import Path
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict
+
+from .contracts import CameraFrame
+from .training.files import write_json
+
+
+def camera_sensor_cfg(camera):
+    from mjlab.sensor import CameraSensorCfg
+
+    return CameraSensorCfg(
+        name=camera.id,
+        parent_body=f"{camera.entity_id}/{camera.body}" if camera.entity_id else None,
+        pos=camera.position,
+        quat=camera.quaternion,
+        fovy=camera.fovy,
+        width=camera.width,
+        height=camera.height,
+        data_types=("rgb", "depth") if camera.depth else ("rgb",),
+        use_textures=True,
+        use_shadows=False,
+    )
+
+
+class CameraArtifact(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    id: str
+    metadata: dict
+    rgb_path: str
+    depth_path: str | None
+    metadata_path: str
+
+
+def save_capture(root: Path, frame: CameraFrame) -> CameraArtifact:
+    root.mkdir(parents=True, exist_ok=True)
+    if sum(1 for _ in root.glob("*/capture.json")) >= 128:
+        raise ValueError("This project has reached its 128 camera-capture limit.")
+    capture_id = str(uuid4())
+    folder = root / capture_id
+    folder.mkdir()
+    try:
+        (folder / "rgb.png").write_bytes(frame.rgb_png)
+        depth = folder / "depth.npy" if frame.depth_npy else None
+        if depth:
+            depth.write_bytes(frame.depth_npy)
+        artifact = CameraArtifact(
+            id=capture_id,
+            metadata=frame.model_dump(mode="json"),
+            rgb_path=str(folder / "rgb.png"),
+            depth_path=str(depth) if depth else None,
+            metadata_path=str(folder / "capture.json"),
+        )
+        write_json(folder / "capture.json", artifact.model_dump(mode="json"))
+        return artifact
+    except Exception:
+        import shutil
+
+        shutil.rmtree(folder)
+        raise

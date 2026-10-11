@@ -7,7 +7,14 @@ from typing import Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from .actions import CancelAction, MoveJoints
-from .scene import EntityState, SceneDefinition
+from .scene import (
+    CameraDefinition,
+    EntityState,
+    Quaternion,
+    SceneDefinition,
+    TerrainDefinition,
+    Vector3,
+)
 
 
 class Command(StrEnum):
@@ -26,13 +33,87 @@ class SceneOperation(BaseModel):
 
 class SpawnRobot(SceneOperation):
     asset_id: str
+    position: Vector3 | None = None
 
 
 class RemoveRobot(SceneOperation):
     entity_id: str
 
 
-Operation = Command | SpawnRobot | RemoveRobot | MoveJoints | CancelAction
+class CreateEnvironment(SceneOperation):
+    terrain: TerrainDefinition
+
+
+class AddObject(SceneOperation):
+    id: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+    shape: str = Field(pattern=r"^(box|sphere)$")
+    size: Vector3
+    position: Vector3
+    quaternion: Quaternion = (1, 0, 0, 0)
+    mass: float = Field(default=0, ge=0, le=1000, allow_inf_nan=False)
+    color: str = Field(default="#8a9bac", pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+class UpdateObject(SceneOperation):
+    entity_id: str
+    position: Vector3
+    quaternion: Quaternion = (1, 0, 0, 0)
+
+
+class RemoveObject(SceneOperation):
+    entity_id: str
+
+
+class AddCamera(SceneOperation):
+    camera: CameraDefinition
+
+
+class RemoveCamera(SceneOperation):
+    camera_id: str
+
+
+class CaptureCamera(SceneOperation):
+    camera_id: str
+
+
+class CameraFrame(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    camera_id: str
+    scene_id: str
+    scene_version: int
+    episode: int
+    step: int
+    time: float
+    width: int
+    height: int
+    position: Vector3
+    quaternion: Quaternion
+    intrinsics: tuple[float, ...] = Field(min_length=9, max_length=9)
+    rgb_png: bytes = Field(exclude=True)
+    depth_npy: bytes | None = Field(default=None, exclude=True)
+
+
+SceneEdit = (
+    SpawnRobot
+    | RemoveRobot
+    | CreateEnvironment
+    | AddObject
+    | UpdateObject
+    | RemoveObject
+    | AddCamera
+    | RemoveCamera
+)
+SCENE_EDITS = (
+    SpawnRobot,
+    RemoveRobot,
+    CreateEnvironment,
+    AddObject,
+    UpdateObject,
+    RemoveObject,
+    AddCamera,
+    RemoveCamera,
+)
+Operation = Command | SceneEdit | CaptureCamera | MoveJoints | CancelAction
 
 
 class PhysicsEngine(Protocol):
@@ -63,6 +144,8 @@ class PhysicsEngine(Protocol):
     def snapshot(self) -> tuple[EntityState, ...]: ...
 
     def contacts(self) -> int: ...
+
+    def capture_camera(self, camera_id: str) -> dict: ...
 
     def close(self) -> None: ...
 

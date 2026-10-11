@@ -11,22 +11,38 @@ from .models import Evaluation, TrainingJob
 from .task import environment_cfg, runner_cfg
 
 
-def evaluate(checkpoint, directory, device, *, seed, capture=False):
+def evaluate(checkpoint, directory, device, *, seed, capture=False, job=None):
     import torch
     from mjlab.envs import ManagerBasedRlEnv
     from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 
-    cfg = environment_cfg(8, evaluation=True, seed=seed)
+    cfg = environment_cfg(
+        8,
+        evaluation=True,
+        seed=seed,
+        **({"asset_id": job.asset_id, "scene": job.training_scene} if job else {}),
+    )
     env = RslRlVecEnvWrapper(ManagerBasedRlEnv(cfg, device=device))
     try:
-        runner = MjlabOnPolicyRunner(env, runner_cfg(seed=seed), device=device)
+        runner = MjlabOnPolicyRunner(
+            env, runner_cfg(seed=seed, request=job.request if job else None), device=device
+        )
         runner.load(str(checkpoint))
         policy = runner.get_inference_policy(device)
         obs, _ = env.reset()
         robot = env.unwrapped.scene["robot"]
         initial = robot.data.root_link_pos_w.clone()
         alive = torch.ones(8, dtype=torch.bool, device=device)
+        reached = torch.zeros(8, dtype=torch.bool, device=device)
+        max_height = initial[:, 2].clone()
+        goal = None
+        if job and job.request.task == "stairs":
+            from ..terrain import terrain_goal
+
+            goal = torch.tensor(terrain_goal(job.training_scene.terrain), device=device)
         velocities, errors, lifts, heights = [], [], [], []
+        clearances, terrain_samples = [], []
+        rough = job and job.training_scene and job.training_scene.terrain.kind == "rough"
         frames = []
         # Failed episodes stay failed even though mjlab automatically resets them.
         # Evaluate from rest for 20 seconds; only the first episode counts.
@@ -39,9 +55,29 @@ def evaluate(checkpoint, directory, device, *, seed, capture=False):
                     raise RuntimeError("Non-finite evaluation state.")
                 velocities.append(velocity.clone())
                 heights.append(robot.data.root_link_pos_w[:, 2].clone())
+                if rough:
+                    # Read mjlab's actual terrain rays; world Z alone is not
+                    # body clearance on a height field. Use the nearest valid
+                    # ray under the root and report time inside the rough patch.
+                    root = robot.data.root_link_pos_w
+                    scan = env.unwrapped.scene["terrain_scan"].data
+                    distances = (scan.hit_pos_w[:, :, :2] - root[:, None, :2]).square().sum(-1)
+                    nearest = distances.masked_fill(scan.distances < 0, float("inf")).argmin(1)
+                    ground_z = scan.hit_pos_w[:, :, 2].gather(1, nearest[:, None]).squeeze(1)
+                    clearances.append((root[:, 2] - ground_z).clone())
+                    terrain_samples.append(
+                        (root[:, :2].abs() < job.training_scene.terrain.size / 2).all(1).float()
+                    )
+                max_height = torch.maximum(max_height, robot.data.root_link_pos_w[:, 2])
                 errors.append((velocity - 0.5).abs())
                 contact = env.unwrapped.scene["feet_ground_contact"].data.found
                 lifts.append((~contact.bool()).float().mean())
+                if goal is not None:
+                    root = robot.data.root_link_pos_w
+                    supported = contact.bool().reshape(8, -1).sum(dim=1) >= 2
+                    on_top = ((root[:, :2] - goal[:2]).abs() < 0.6).all(dim=1)
+                    clearance = root[:, 2] - goal[2]
+                    reached |= alive & supported & on_top & (clearance >= 0.23) & (clearance <= 0.5)
                 if capture and step % 2 == 0:
                     frames.append(
                         {
@@ -76,6 +112,28 @@ def evaluate(checkpoint, directory, device, *, seed, capture=False):
         distance = float((robot.data.root_link_pos_w[:, 0] - initial[:, 0]).mean())
         lift = float(torch.stack(lifts)[100:].mean())
         height = float(torch.stack(heights)[100:].mean())
+        ascent = float((max_height - initial[:, 2]).mean())
+        top_fraction = float(reached.float().mean())
+        clearance = float(torch.stack(clearances)[100:].mean()) if clearances else None
+        terrain_fraction = (
+            float(torch.stack(terrain_samples)[100:].mean()) if terrain_samples else None
+        )
+        gate = (
+            survival >= 0.875
+            and error < 0.2
+            and distance > 6
+            and 0.1 < lift < 0.8
+            and (clearance if clearance is not None else height) >= 0.23
+        )
+        if rough:
+            gate = gate and terrain_fraction >= 0.5
+        if goal is not None:
+            gate = (
+                survival >= 0.875
+                and top_fraction >= 0.875
+                and ascent >= job.training_scene.terrain.step_height * 2
+                and distance > 2
+            )
         result = Evaluation(
             seed=seed,
             environments=8,
@@ -87,11 +145,12 @@ def evaluate(checkpoint, directory, device, *, seed, capture=False):
             mean_distance=distance,
             foot_lift_fraction=lift,
             mean_body_height=height,
-            passed=survival >= 0.875
-            and error < 0.2
-            and distance > 6
-            and 0.1 < lift < 0.8
-            and height >= 0.23,
+            passed=gate,
+            terrain=job.training_scene.terrain.kind if job and job.training_scene else "flat",
+            top_reached_fraction=top_fraction,
+            mean_ascent=ascent,
+            mean_body_clearance=clearance,
+            terrain_fraction=terrain_fraction,
         )
         if capture:
             write_json(
@@ -115,8 +174,10 @@ def run(job):
     directory = Path(job.directory)
     configure_torch_backends()
     torch.set_num_threads(4)
-    cfg = environment_cfg(job.request.num_envs, seed=job.request.seed)
-    agent = runner_cfg(job.request.iterations, job.request.seed)
+    cfg = environment_cfg(
+        job.request.num_envs, seed=job.request.seed, asset_id=job.asset_id, scene=job.training_scene
+    )
+    agent = runner_cfg(job.request.iterations, job.request.seed, request=job.request)
     cfg.recorders["training_preview"] = RecorderTermCfg(
         func=TrainingPreviewRecorder,
         params={
@@ -148,10 +209,10 @@ def run(job):
     torch.cuda.empty_cache()
     write_json(directory / "phase.json", {"status": "evaluating", "checkpoint": str(checkpoint)})
     baseline = evaluate(
-        directory / "initial.pt", directory, job.device, seed=job.request.seed + 1000
+        directory / "initial.pt", directory, job.device, seed=job.request.seed + 1000, job=job
     )
     learned = evaluate(
-        checkpoint, directory, job.device, seed=job.request.seed + 1000, capture=True
+        checkpoint, directory, job.device, seed=job.request.seed + 1000, capture=True, job=job
     )
     write_json(
         directory / "result.json",

@@ -75,7 +75,7 @@ class RobotControls(QGroupBox):
 
     def update_state(self, definition, state, snapshot):
         self._definition, self._state, self._snapshot = definition, state, snapshot
-        supported = definition.shape == "robot" and definition.controller == "home_hold"
+        supported = definition.shape == "robot" and definition.controller != "passive"
         self.setVisible(supported)
         if not supported:
             return

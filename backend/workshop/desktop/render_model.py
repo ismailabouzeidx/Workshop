@@ -4,8 +4,9 @@ from dataclasses import dataclass
 
 import mujoco
 
-from ..geometry import add_geometry, entity_spec
+from ..geometry import entity_spec
 from ..scene import SceneDefinition
+from ..terrain import add_world_geometry
 
 
 @dataclass(frozen=True)
@@ -34,8 +35,7 @@ def compile_render_model(definition: SceneDefinition) -> RenderModel:
         if entity.mass:
             frame = spec.worldbody.add_frame()
             spec.attach(entity_spec(entity), prefix=f"{entity.id}/", frame=frame)
-        else:
-            add_geometry(spec.worldbody, entity, name=entity.id)
+    add_world_geometry(spec, definition)
     model = spec.compile()
     roots, joints, owners = {}, {}, {}
     for entity in definition.entities:
@@ -54,4 +54,6 @@ def compile_render_model(definition: SceneDefinition) -> RenderModel:
         name = model.body(int(body_id)).name
         if "/" in name:
             owners[index] = name.split("/", 1)[0]
+        elif name == "terrain":
+            owners[index] = "ground"
     return RenderModel(definition, model, roots, joints, owners)

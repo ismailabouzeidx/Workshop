@@ -9,7 +9,7 @@ import time
 from pathlib import Path
 from uuid import UUID
 
-from ..scene import Snapshot
+from ..scene import SceneDefinition, Snapshot
 from .files import write_json
 from .models import TrainingJob, TrainingPreview, TrainingRequest
 
@@ -93,9 +93,8 @@ class TrainingService:
         agent_run_id: UUID,
     ) -> TrainingJob:
         request = TrainingRequest.model_validate(request.model_dump())
-        entity = next((e for e in snapshot.scene.entities if e.id == entity_id), None)
-        if entity is None or entity.asset_id != "unitree_go2" or snapshot.backend != "mjlab":
-            raise ValueError("This learning task requires a Menagerie Go2 and mjlab.")
+        scene, excluded = self.validate(request, snapshot, entity_id)
+        entity = next(e for e in scene.entities if e.id == entity_id)
         if (
             not snapshot.ready
             or snapshot.status != "paused"
@@ -103,7 +102,7 @@ class TrainingService:
         ):
             raise ValueError("Pause a prepared scene and finish its movement before training.")
         if not snapshot.device.startswith("cuda:"):
-            raise ValueError("Go2 PPO training requires a CUDA device.")
+            raise ValueError("PPO training requires a CUDA device.")
         with self._lock:
             if self._closed:
                 raise ValueError("Training service is closed.")
@@ -117,12 +116,16 @@ class TrainingService:
             ):
                 raise ValueError("A training job already owns this project's training slot.")
             job = TrainingJob(
+                task=f"Workshop-{entity.asset_id.removeprefix('unitree_').capitalize()}-{request.task.capitalize()}-v1",
+                asset_id=entity.asset_id,
                 entity_id=entity_id,
                 agent_run_id=agent_run_id,
                 scene_id=snapshot.scene.id,
                 scene_version=snapshot.scene.version,
                 episode=snapshot.episode,
                 request=request,
+                training_scene=scene,
+                excluded_entities=excluded,
                 device=snapshot.device,
                 directory="pending",
             )
@@ -139,6 +142,48 @@ class TrainingService:
             )
             self._thread.start()
             return job
+
+    @staticmethod
+    def validate(request: TrainingRequest, snapshot: Snapshot, entity_id: str):
+        request = TrainingRequest.model_validate(request.model_dump())
+        entity = next((e for e in snapshot.scene.entities if e.id == entity_id), None)
+        if (
+            entity is None
+            or entity.asset_id not in ("unitree_go2", "unitree_go1")
+            or snapshot.backend != "mjlab"
+        ):
+            raise ValueError("This learning task requires a Menagerie Go2 or Go1 and mjlab.")
+        terrain = request.environment or snapshot.scene.terrain
+        if request.task == "stairs" and terrain.kind != "stairs":
+            raise ValueError(
+                "Stair training needs stairs terrain. Create it or pass environment.kind='stairs'."
+            )
+        if request.task == "walk" and terrain.kind == "stairs":
+            raise ValueError("Use task='stairs' for the stair-climbing evaluation.")
+        entities = tuple(e for e in snapshot.scene.entities if e.id == entity_id or e.mass == 0)
+        start_xy = (
+            (-terrain.size / 2 - 0.6, 0)
+            if request.task == "stairs"
+            else ((-terrain.size / 2 + 0.6, 0) if terrain.kind == "rough" else entity.position[:2])
+        )
+        entities = tuple(
+            e.model_copy(update={"position": (*start_xy, 0.3)}) if e.id == entity_id else e
+            for e in entities
+        )
+        # Vectorized worlds clone static geometry. Other robots/movable props
+        # are explicitly excluded and listed in the immutable job receipt.
+        included_ids = {e.id for e in entities}
+        excluded = tuple(e.id for e in snapshot.scene.entities if e.id not in included_ids) + tuple(
+            c.id for c in snapshot.scene.cameras
+        )
+        return SceneDefinition(
+            id=snapshot.scene.id,
+            version=snapshot.scene.version,
+            next_robot=snapshot.scene.next_robot,
+            terrain=terrain,
+            entities=entities,
+            cameras=(),
+        ), excluded
 
     def _launch_and_monitor(self, job_id):
         # Linux's parent-death signal follows the spawning thread. The durable
@@ -222,9 +267,9 @@ class TrainingService:
                         baseline=complete.baseline,
                         versions=complete.versions,
                         checkpoint_sha256=complete.checkpoint_sha256,
-                        message="Training and evaluation finished. Walking gate passed."
+                        message="Training and evaluation finished. Task gate passed."
                         if complete.evaluation.passed
-                        else "Training finished. Walking gate did not pass. Inspect evaluation.",
+                        else "Training finished. Task gate did not pass. Inspect evaluation.",
                     )
                 else:
                     self._update(

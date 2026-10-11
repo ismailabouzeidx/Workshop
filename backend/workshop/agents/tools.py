@@ -5,9 +5,25 @@ from dataclasses import dataclass
 from pydantic import BaseModel
 
 from ..actions import CancelAction, MoveJoints
+from ..cameras import CameraArtifact
+from ..contracts import (
+    AddCamera,
+    AddObject,
+    CreateEnvironment,
+    RemoveCamera,
+    RemoveObject,
+    SpawnRobot,
+    UpdateObject,
+)
 from ..scene import Snapshot
 from ..training.models import JobRequest, TrainingJob, TrainingRequest
-from .models import SimulateRequest, ToolDiscovery
+from .models import (
+    CaptureRequest,
+    DiscoverRequest,
+    SelectRobotRequest,
+    SimulateRequest,
+    ToolDiscovery,
+)
 
 
 @dataclass(frozen=True)
@@ -81,9 +97,9 @@ LANGUAGE_CONTRACTS = (
     ToolContract(
         name="discover_tools",
         title="Discover this robot's tools",
-        request_model=None,
-        description="Discover this bound robot's tools, limits and world identity. "
-        "Takes no arguments: call with {}. Do not supply robot or entity_id.",
+        request_model=DiscoverRequest,
+        description="Discover implemented tools and world identity. {} loads core tools. "
+        "Use group='world', 'robots', 'cameras', or 'training' to load that tool group.",
         rules=(
             "The language policy initially receives only this tool.",
             "Discovery unlocks implemented tools advertised by the selected backend.",
@@ -107,16 +123,20 @@ LANGUAGE_CONTRACTS = (
 TRAINING_CONTRACTS = (
     ToolContract(
         name="start_training",
-        title="Train a Go2 walking policy",
+        title="Train a locomotion policy",
         request_model=TrainingRequest,
         result_model=TrainingJob,
-        description="Start real mjlab / RSL-RL PPO training for the selected Go2 on flat ground. "
+        description="Start mjlab / RSL-RL PPO for the selected Go2/Go1, task and environment. "
         "Defaults: 1500 iterations, 256 environments, seed 42. Returns a job ID immediately; "
         "automatically saves checkpoints and evaluates walking from rest.",
         rules=(
             "A headless process owns vectorized training; the editor stays paused.",
-            "Uses Menagerie Go2 motors and mjlab joint-position actions and velocity rewards.",
-            "Trains flat-ground velocity tracking, independently of editor obstacles.",
+            "Uses preserved Menagerie actuators and mjlab joint-position actions/velocity rewards.",
+            "Copies scene terrain and static obstacles unless environment is explicitly "
+            "overridden.",
+            "Other robots, movable props and cameras are excluded and listed in the job receipt.",
+            "task='stairs' requires stairs terrain; unsupported algorithms and bad batch "
+            "sizes fail validation.",
             "One job at a time. Repeated starts in the same agent run return the same job.",
             "Started or finished is not walking success. Read evaluation.passed and baseline.",
         ),
@@ -149,4 +169,150 @@ TRAINING_CONTRACTS = (
         description="Cancel this robot's training job by job_id; retain logs and checkpoints.",
         rules=("Cancellation stops the training process; it does not reset the editor's world.",),
     ),
+)
+
+SCENE_RULES = (
+    "Requires the current scene_version, a paused world and no active movement.",
+    "Transactionally rebuilds the same owner; success resets all entities to saved poses.",
+    "The run adopts only its own successful edit's version and episode. Failed edits "
+    "preserve the world.",
+)
+WORLD_CONTRACTS = (
+    ToolContract(
+        "create_environment",
+        "Configure terrain",
+        "Create flat, stair or rough terrain with mjlab generators. Preserves scene "
+        "entities and cameras.",
+        CreateEnvironment,
+        SCENE_RULES,
+    ),
+    ToolContract(
+        "add_object",
+        "Add a physical object",
+        "Add a box or sphere. mass=0 makes a static obstacle; positive mass makes a "
+        "movable object. Sizes are full dimensions (sphere radius is size[0]).",
+        AddObject,
+        SCENE_RULES,
+    ),
+    ToolContract(
+        "update_object",
+        "Edit an object's saved pose",
+        "Reposition an object or robot while editing. This resets physics; use "
+        "move_joints for a physical movement.",
+        UpdateObject,
+        SCENE_RULES,
+    ),
+    ToolContract(
+        "remove_object",
+        "Remove a scene object",
+        "Remove an object or unselected robot and its attached cameras. Ground and the "
+        "currently selected robot cannot be removed.",
+        RemoveObject,
+        SCENE_RULES,
+    ),
+)
+ROBOT_CONTRACTS = (
+    ToolContract(
+        "list_robots",
+        "Discover robot profiles",
+        "List installed robots with source body names, joint limits, controllers and "
+        "training support.",
+        None,
+        ("Read-only catalog; no assets are downloaded by an agent tool.",),
+        None,
+    ),
+    ToolContract(
+        "spawn_robot",
+        "Spawn an installed robot",
+        "Spawn an allowlisted Go2 or Go1 at an optional saved position. Selects the new "
+        "robot for subsequent tools.",
+        SpawnRobot,
+        SCENE_RULES,
+    ),
+    ToolContract(
+        "select_robot",
+        "Bind this run to another robot",
+        "Select an existing robot by its observed entity_id; subsequent movement/training"
+        " uses that robot.",
+        SelectRobotRequest,
+        ("Changes client selection only; physics and the scene remain unchanged.",),
+    ),
+)
+CAMERA_CONTRACTS = (
+    ToolContract(
+        "add_camera",
+        "Add a calibrated RGB-D camera",
+        "Add a world camera or attach one to an installed robot body. "
+        "Positions/quaternions are local to the parent; camera views along local -Z, +Y "
+        "is up. Sensor uses mjlab/MJWarp.",
+        AddCamera,
+        SCENE_RULES,
+    ),
+    ToolContract(
+        "list_cameras",
+        "Inspect scene cameras",
+        "List camera IDs, parent frames, resolution, field of view and enabled depth output.",
+        None,
+        ("Read-only sensor definitions; the editor orbit camera is separate.",),
+        None,
+    ),
+    ToolContract(
+        "capture_camera",
+        "Capture a physical RGB-D observation",
+        "Capture a scene camera without advancing physics. Saves RGB PNG, metric float32 "
+        "depth NPY and calibration/scene/step metadata; returns artifact paths.",
+        CaptureRequest,
+        (
+            "Requires a prepared, paused scene. No arbitrary paths; at most 128 captures "
+            "per project.",
+            "The text model receives metadata and artifact paths; this does not add "
+            "vision to a text-only model.",
+        ),
+        CameraArtifact,
+    ),
+    ToolContract(
+        "remove_camera",
+        "Remove a camera sensor",
+        "Remove a configured camera by its actual ID.",
+        RemoveCamera,
+        SCENE_RULES,
+    ),
+)
+TRAINING_SETUP_CONTRACTS = (
+    ToolContract(
+        "list_training_tasks",
+        "Discover training profiles",
+        "List implemented robot/task/environment combinations and supported algorithms. "
+        "Smoke-tested task support is distinct from learned-policy success.",
+        None,
+        ("Read-only. Use before selecting a new task; never invent task IDs or algorithms.",),
+        None,
+    ),
+    ToolContract(
+        "validate_training",
+        "Inspect a training configuration",
+        "Validate training arguments without starting a job. Returns selected robot, "
+        "copied environment, excluded entities, rollout batch and optimizer mini-batches.",
+        TrainingRequest,
+        ("No GPU allocation or learning. minibatch_size must divide num_envs × rollout_steps.",),
+        None,
+    ),
+)
+TOOL_GROUPS = {
+    "world": WORLD_CONTRACTS,
+    "robots": ROBOT_CONTRACTS,
+    "cameras": CAMERA_CONTRACTS,
+    "training": (*TRAINING_CONTRACTS, *TRAINING_SETUP_CONTRACTS),
+}
+EXTENSION_CONTRACTS = (
+    *WORLD_CONTRACTS,
+    *ROBOT_CONTRACTS,
+    *CAMERA_CONTRACTS,
+    *TRAINING_SETUP_CONTRACTS,
+)
+ALL_TOOL_CONTRACTS = (
+    *TOOL_CONTRACTS,
+    *LANGUAGE_CONTRACTS,
+    *TRAINING_CONTRACTS,
+    *EXTENSION_CONTRACTS,
 )

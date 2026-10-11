@@ -10,7 +10,9 @@ from ..scene import EntityDefinition, EntityState, SceneDefinition, Snapshot
 from .viewport import SceneView
 
 
-def policy_scene():
+def policy_scene(job=None):
+    if job and job.training_scene:
+        return job.training_scene
     return SceneDefinition(
         entities=(
             EntityDefinition(
@@ -27,6 +29,7 @@ def policy_scene():
 
 
 def policy_snapshot(job, scene, frame):
+    entity_id = job.entity_id if job.training_scene else "go2_1"
     return Snapshot(
         scene=scene,
         ready=True,
@@ -35,10 +38,10 @@ def policy_snapshot(job, scene, frame):
         time=frame["time"],
         timestep=0.005,
         entities=(
-            scene.initial_states()[0],
+            *(state for state in scene.initial_states() if state.id != entity_id),
             EntityState.model_validate(
                 {
-                    "id": "go2_1",
+                    "id": entity_id,
                     **{key: frame[key] for key in ("position", "quaternion", "joints", "bodies")},
                 }
             ),
@@ -51,10 +54,10 @@ class TrainingView(QDialog):
         super().__init__(parent)
         self.service, self.job_id = service, job_id
         self.job = service.get(job_id)
-        self.scene = policy_scene()
+        self.scene = policy_scene(self.job)
         self.sample = None
         self.frozen = False
-        self.setWindowTitle(f"Go2 training · {str(job_id)[:8]} — Workshop")
+        self.setWindowTitle(f"{self.job.asset_id} training · {str(job_id)[:8]} — Workshop")
         self.resize(1050, 720)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         layout = QVBoxLayout(self)
@@ -64,7 +67,7 @@ class TrainingView(QDialog):
         self.view = SceneView(
             Snapshot(scene=self.scene, device=self.job.device, entities=self.scene.initial_states())
         )
-        self.view.set_selection("go2_1")
+        self.view.set_selection(self.job.entity_id if self.job.training_scene else "go2_1")
         self.view.frame_selection()
         layout.addWidget(self.view, 1)
         controls = QHBoxLayout()
@@ -115,7 +118,7 @@ class TrainingView(QDialog):
             self.status.setText(
                 f"{phase} · {self.job.message}"
                 + (
-                    " · view frozen"
+                    (" · view frozen; job continues" if self.job.active else " · view frozen")
                     if self.frozen
                     else " · showing last training sample"
                     if self.sample
@@ -123,7 +126,7 @@ class TrainingView(QDialog):
                 )
             )
         elif self.frozen:
-            self.status.setText("View frozen · training continues")
+            self.status.setText("View frozen · job continues")
         elif not self.sample:
             self.status.setText("Waiting for the first physical training sample…")
         else:

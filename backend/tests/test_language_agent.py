@@ -299,7 +299,7 @@ def test_framework_call_limit_ends_run_without_marking_task_success(world):
         wait_for(lambda: not runtime.working)
         record = runtime.snapshot()
         assert record.status == "failed" and "limit" in record.message.lower()
-        assert len(model.inputs) == 16 and len(record.stages) == 16
+        assert len(model.inputs) == 24 and len(record.stages) == 24
         assert world.snapshot().steps == 0
     finally:
         runtime.close()

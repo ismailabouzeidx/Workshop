@@ -17,7 +17,12 @@ from PySide6.QtWidgets import (
 )
 
 from ..actions import JointTarget, MoveJoints
-from ..agents.tools import LANGUAGE_CONTRACTS, TOOL_CONTRACTS, TRAINING_CONTRACTS
+from ..agents.tools import (
+    ALL_TOOL_CONTRACTS,
+    EXTENSION_CONTRACTS,
+    TOOL_CONTRACTS,
+    TRAINING_CONTRACTS,
+)
 from ..contracts import Command
 
 
@@ -25,10 +30,8 @@ class ToolInspector(QDialog):
     def __init__(self, parent=None, *, training=None):
         super().__init__(parent)
         self.training = training
-        self.contracts = (
-            *TOOL_CONTRACTS,
-            *LANGUAGE_CONTRACTS,
-            *(TRAINING_CONTRACTS if training is not None else ()),
+        self.contracts = tuple(
+            t for t in ALL_TOOL_CONTRACTS if training is not None or t not in TRAINING_CONTRACTS
         )
         self.setWindowTitle("Inspect tools — Workshop")
         self.resize(1000, 700)
@@ -105,7 +108,7 @@ class ToolInspector(QDialog):
         layout.addWidget(controls)
         discovery = QLabel(
             "Language tasks begin with discover_tools. The model then receives supported "
-            "robot tools and simulate. Movement calls wait for physical completion and pause."
+            "robot tools and simulate. Discover world, robots, cameras or training groups."
         )
         discovery.setObjectName("muted")
         discovery.setWordWrap(True)
@@ -131,6 +134,7 @@ class ToolInspector(QDialog):
         self.context.setText(
             f"{entity} · {snapshot.backend} · "
             f"{len(supported)} / {len(TOOL_CONTRACTS)} robot tools · 2 harness utilities"
+            f" · {len(EXTENSION_CONTRACTS)} world/sensor/setup tools"
             + (" · 4 training tools" if self.training is not None else "")
             + "\n"
             "Live availability follows the current environment. Inspection submits no commands."
@@ -148,11 +152,11 @@ class ToolInspector(QDialog):
             )
             if (
                 not entity
-                or entity.asset_id != "unitree_go2"
+                or entity.asset_id not in ("unitree_go2", "unitree_go1")
                 or self._snapshot.backend != "mjlab"
                 or not self._snapshot.device.startswith("cuda:")
             ):
-                return "Unsupported", "Go2 learning requires mjlab and a CUDA device."
+                return "Unsupported", "Go2/Go1 learning requires mjlab and a CUDA device."
             if name == "start_training" and (
                 not self._snapshot.ready
                 or self._snapshot.status != "paused"
@@ -165,6 +169,26 @@ class ToolInspector(QDialog):
                 "Available",
                 "Headless training job action; independent of the viewport's physics clock.",
             )
+        if name in {t.name for t in EXTENSION_CONTRACTS}:
+            if name in ("list_robots", "list_cameras", "list_training_tasks"):
+                return "Available", "Read-only installed capability catalog."
+            snapshot = self._snapshot
+            if snapshot is None or not snapshot.ready:
+                return "Not ready", "Prepare the world before using this tool."
+            if name in (
+                "add_camera",
+                "capture_camera",
+                "remove_camera",
+            ) and not snapshot.device.startswith("cuda:"):
+                return "Unsupported", "mjlab RGB-D sensors require the CUDA sensing pipeline."
+            if snapshot.status != "paused" or (snapshot.action and snapshot.action.active):
+                return "Pause scene", "Pause and finish the active movement before editing/capture."
+            if name == "validate_training" and not any(
+                e.id == self._entity_id and e.asset_id in ("unitree_go1", "unitree_go2")
+                for e in snapshot.scene.entities
+            ):
+                return "Select robot", "Select an installed training robot."
+            return "Available", "Validated tool through the existing world owner."
         if name == "discover_tools" and self._capabilities is None:
             return "Select robot", "Select a robot to discover its implemented capabilities."
         if name in ("observe", "discover_tools"):

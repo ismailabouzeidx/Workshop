@@ -16,15 +16,34 @@ from pydantic import BaseModel, ConfigDict
 from ..actions import CancelAction, MoveJoints
 from ..contracts import Command
 from ..training.models import JobRequest, TrainingRequest
-from .models import SimulateRequest, Stage, ToolDiscovery
+from .models import DiscoverRequest, SimulateRequest, Stage, ToolDiscovery
 from .runtime import RunCancelled
-from .tools import LANGUAGE_CONTRACTS, TOOL_CONTRACTS, TRAINING_CONTRACTS
+from .tools import (
+    ALL_TOOL_CONTRACTS,
+    EXTENSION_CONTRACTS,
+    LANGUAGE_CONTRACTS,
+    TOOL_CONTRACTS,
+    TOOL_GROUPS,
+    TRAINING_CONTRACTS,
+)
 
 SYSTEM_PROMPT = """You operate a robotics simulation through Workshop's harness.
 First discover_tools. Observe before interactive movements. Use only discovered capabilities.
-The harness already binds the selected robot. discover_tools, observe and list_training_runs
-take exactly {}: never add robot or entity_id arguments to these tools.
-start_training takes only iterations, num_envs and seed; never add robot or task arguments.
+The harness already binds the selected entity instance. An instance such as go2_1 is
+not a spawnable asset name. To answer which robots can be spawned, call list_robots
+in the robots group and use its returned asset IDs and titles. Discovery describes
+tools, not the installed robot catalog. Never present the selected instance as that catalog.
+observe and list_training_runs take exactly {}: never add robot or entity_id arguments.
+discover_tools({}) loads core tools. Use discover_tools with group='world', 'robots',
+'cameras' or 'training' to load a focused group. Discovery can be repeated; only that group
+is bound at once. Inspect its actual schemas before acting. Do not invent tools or fields.
+World edits require the returned scene_version. They reset all objects to saved poses.
+Use returned version/episode for the next operation. spawn_robot selects the new robot.
+select_robot can bind an existing entity_id; select 'world' before removing your selected robot.
+start_training accepts task, environment, algorithm, rollout_steps, minibatch_size,
+learning_rate, iterations, num_envs and seed. The robot is bound by selection, not an argument.
+Use list_training_tasks and validate_training before a new robot/environment/task combination.
+Only PPO is supported. task='stairs' needs stairs terrain; no silent flat-ground substitute.
 To inspect previous training, call list_training_runs({}) first to obtain actual job UUIDs.
 training_status and cancel_training require a UUID returned by start_training or
 list_training_runs. Never invent job IDs. observe reads the editor, not saved training evidence.
@@ -34,14 +53,17 @@ Use simulate when settling or advancing dynamics is needed. Physics pauses betwe
 move_joints accepts absolute radians, validates limits, waits for measured completion, and pauses.
 Use conservative small joint changes. Observe and report physical evidence, including failures.
 Make one tool call per turn. Never invent tools, contacts, motions, or task success.
-If discovered, start_training trains a Go2 walking policy with mjlab PPO using the harness's
-configured joint-position action space. Use defaults unless the user requests another budget.
+If discovered, start_training trains the selected Go2 or Go1 with mjlab/RSL-RL PPO.
+It copies scene terrain and static obstacles; other robots/movable props/cameras are excluded
+in the receipt. Use defaults unless the user requests another configuration.
 Training runs independently. Start it, read training_status once, then report its job ID and
 actual state. Do not poll repeatedly or simulate waiting. The native Training tab monitors it.
 After starting training, observe and simulate cannot show its progress: they inspect the editor.
 Read training_status at most once and finish this model turn. Do not wait for learning to finish.
 Never claim walking learned until evaluation.passed is true. Finished jobs can still fail that gate.
-Grasping, IK, collision-aware planning and camera recording are not implemented.
+RGB-D cameras can be created/captured using the cameras group; a text-only model cannot
+see their pixels. Continuous demonstration recording, grasping, IK and motion planning
+are not implemented. Camera and scene tools do not imply those capabilities.
 If the task needs an unavailable capability, explain that limitation and stop.
 End with a concise result grounded in tool observations. Your statement is a model response,
 not an independent certification that the user's entire task succeeded.
@@ -58,6 +80,7 @@ class LanguageTools:
         self.discovered = False
         self.started_training = False
         self.read_training_status = False
+        self.group = "core"
 
     def available_names(self):
         if not self.discovered:
@@ -67,7 +90,9 @@ class LanguageTools:
             # can inspect the receipt once, then finish; later prompts can
             # inspect/cancel existing jobs. Never poll the editor to wait for RL.
             return set() if self.read_training_status else {"training_status"}
-        caps = self.runtime.environment.capabilities(self.runtime.snapshot().request.entity_id)
+        if self.group != "core":
+            return {"discover_tools", "observe", *(t.name for t in self.group_contracts())}
+        caps = self.runtime.environment.capabilities(self.runtime.selected_id)
         return {
             "discover_tools",
             "simulate",
@@ -75,14 +100,29 @@ class LanguageTools:
             *(t.name for t in self.training_contracts()),
         }
 
+    def group_contracts(self):
+        contracts = TOOL_GROUPS.get(self.group, ())
+        snapshot = self.runtime.environment.observe()
+        if self.group == "cameras" and not snapshot.device.startswith("cuda:"):
+            return tuple(t for t in contracts if t.name == "list_cameras")
+        if self.group == "training":
+            entity = next(
+                (e for e in snapshot.scene.entities if e.id == self.runtime.selected_id), None
+            )
+            if not entity or entity.asset_id not in ("unitree_go1", "unitree_go2"):
+                return tuple(t for t in contracts if t.name == "list_training_tasks")
+            return (
+                tuple(
+                    t for t in contracts if t.name in ("list_training_tasks", "validate_training")
+                )
+                + self.training_contracts()
+            )
+        return contracts
+
     def training_contracts(self):
         snapshot = self.runtime.environment.observe()
         entity = next(
-            (
-                e
-                for e in snapshot.scene.entities
-                if e.id == self.runtime.snapshot().request.entity_id
-            ),
+            (e for e in snapshot.scene.entities if e.id == self.runtime.selected_id),
             None,
         )
         return (
@@ -90,7 +130,7 @@ class LanguageTools:
             if (
                 self.runtime.training is not None
                 and entity
-                and entity.asset_id == "unitree_go2"
+                and entity.asset_id in ("unitree_go2", "unitree_go1")
                 and snapshot.backend == "mjlab"
                 and snapshot.device.startswith("cuda:")
             )
@@ -111,8 +151,14 @@ class LanguageTools:
 
     async def invoke(self, name, arguments):
         key = self._append(name, arguments)
+        return await asyncio.to_thread(self._invoke_recorded, name, arguments, key)
+
+    def _invoke_recorded(self, name, arguments, key):
+        # An accepted scene compile completes even if the graph is cancelled.
+        # Record its actual receipt on this worker before the async await can
+        # discard the result, so Stop cannot erase a completed world mutation.
         try:
-            result = await asyncio.to_thread(self._invoke, name, arguments, key)
+            result = self._invoke(name, arguments, key)
             action = result.get("action") if name == "move_joints" else None
             status = action["status"] if action else "succeeded"
             self.runtime._stage(key, status=status, result=result)
@@ -130,12 +176,24 @@ class LanguageTools:
         if name not in self.available_names():
             raise ValueError("Tool is not discovered or supported by this robot.")
         if name == "discover_tools":
-            EmptyRequest.model_validate(arguments)
-            caps = self.runtime.environment.capabilities(self.runtime.snapshot().request.entity_id)
+            request = DiscoverRequest.model_validate(arguments)
+            self.group = request.group
+            caps = self.runtime.environment.capabilities(self.runtime.selected_id)
             contracts = (
-                tuple(t for t in TOOL_CONTRACTS if t.name in caps.tools)
-                + LANGUAGE_CONTRACTS
-                + self.training_contracts()
+                (
+                    tuple(t for t in TOOL_CONTRACTS if t.name in caps.tools)
+                    + LANGUAGE_CONTRACTS
+                    + self.training_contracts()
+                )
+                if self.group == "core"
+                else (
+                    tuple(
+                        t
+                        for t in (*TOOL_CONTRACTS, *LANGUAGE_CONTRACTS)
+                        if t.name in ("observe", "discover_tools")
+                    )
+                    + self.group_contracts()
+                )
             )
             self.discovered = True
             self.runtime._stage(
@@ -161,12 +219,16 @@ class LanguageTools:
                     "Returns a snapshot; the trace retains completion measurements.",
                 }
             ).model_dump(mode="json")
+        if name in {t.name for t in EXTENSION_CONTRACTS}:
+            from .world_tools import invoke_extension
+
+            return invoke_extension(self.runtime, name, arguments)
         if name in {t.name for t in TRAINING_CONTRACTS}:
             record = self.runtime.snapshot()
             if name == "start_training":
                 request = TrainingRequest.model_validate(arguments)
                 job = self.runtime.training.start(
-                    request, snapshot, record.request.entity_id, record.id
+                    request, snapshot, self.runtime.selected_id, record.id
                 )
                 self.runtime._owned_training = job.id
                 self.started_training = True
@@ -175,13 +237,13 @@ class LanguageTools:
                 jobs = [
                     j.model_dump(mode="json")
                     for j in self.runtime.training.jobs()
-                    if j.scene_id == snapshot.scene.id and j.entity_id == record.request.entity_id
+                    if j.scene_id == snapshot.scene.id and j.entity_id == self.runtime.selected_id
                 ]
                 return {"jobs": jobs}
             else:
                 request = JobRequest.model_validate(arguments)
                 job = self.runtime.training.get(request.job_id)
-                if job.scene_id != snapshot.scene.id or job.entity_id != record.request.entity_id:
+                if job.scene_id != snapshot.scene.id or job.entity_id != self.runtime.selected_id:
                     raise ValueError("Training job belongs to another selected robot or world.")
                 if name == "cancel_training":
                     job = self.runtime.training.cancel(job.id)
@@ -203,7 +265,7 @@ class LanguageTools:
         elif name == "move_joints":
             request = MoveJoints.model_validate(arguments)
             self.runtime._validate_identity(snapshot, request)
-            if request.entity_id != self.runtime.snapshot().request.entity_id:
+            if request.entity_id != self.runtime.selected_id:
                 raise ValueError("This run can move only its selected robot.")
             accepted = self.runtime._submit(request)
             self.runtime._owned_action = accepted.action.id
@@ -239,10 +301,7 @@ class LanguageTools:
         return snapshot.model_dump(mode="json")
 
     def bindings(self):
-        return [
-            self._binding(contract)
-            for contract in (*LANGUAGE_CONTRACTS, *TOOL_CONTRACTS, *self.training_contracts())
-        ]
+        return [self._binding(contract) for contract in ALL_TOOL_CONTRACTS]
 
     def _binding(self, contract):
         async def call(**arguments):
@@ -301,8 +360,8 @@ async def execute_language(runtime):
         system_prompt=SYSTEM_PROMPT,
         middleware=[
             CapabilityGate(toolkit),
-            ModelCallLimitMiddleware(run_limit=16, exit_behavior="error"),
-            ToolCallLimitMiddleware(run_limit=20, exit_behavior="error"),
+            ModelCallLimitMiddleware(run_limit=24, exit_behavior="error"),
+            ToolCallLimitMiddleware(run_limit=32, exit_behavior="error"),
         ],
         # No checkpoints or retries: accepted physical operations must not replay.
     )
@@ -313,20 +372,21 @@ async def execute_language(runtime):
                 "messages": [
                     {
                         "role": "user",
-                        "content": f"Selected robot: {request.entity_id}\nTask: {request.prompt}",
+                        "content": f"Selected entity instance: {request.entity_id}\n"
+                        f"Task: {request.prompt}",
                     }
                 ]
             },
-            config={"recursion_limit": 100},
+            config={"recursion_limit": 160},
         )
     )
-    deadline = time.monotonic() + 300
+    deadline = time.monotonic() + 900
     try:
         while not task.done():
             await asyncio.wait({task}, timeout=0.05)
             runtime._observe()
             if time.monotonic() >= deadline:
-                raise TimeoutError("Language task exceeded its 300 second wall-clock limit.")
+                raise TimeoutError("Language task exceeded its 900 second wall-clock limit.")
         result = await task
         runtime._observe()
         response = result["messages"][-1].text[:8000]

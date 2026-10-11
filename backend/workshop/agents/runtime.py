@@ -8,7 +8,7 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from ..actions import CancelAction, JointTarget, MoveJoints
-from ..contracts import Command, Operation
+from ..contracts import CameraFrame, Command, Operation, SceneEdit, SpawnRobot
 from ..scene import Snapshot
 from .environment import Environment
 from .models import AgentRun, LanguageRequest, Observation, RunRequest, TaskIdentity
@@ -37,6 +37,10 @@ class AgentRuntime:
         self.training = training
         self._lock = threading.Lock()
         self._lifecycle = threading.Lock()
+        self._context = threading.RLock()
+        self._editing = False
+        self._identity = None
+        self._last_observation = None
         self._closed = False
         self._cancel = threading.Event()
         self._user_cancel = threading.Event()
@@ -91,9 +95,14 @@ class AgentRuntime:
         self._user_cancel.clear()
         self._owned_action = None
         self._owned_training = None
+        self._identity = TaskIdentity.model_validate(
+            request.model_dump(include={"scene_id", "scene_version", "episode", "entity_id"})
+        )
+        self._last_observation = snapshot
         with self._lock:
             self._run = AgentRun(
                 request=request,
+                current_identity=self._identity,
                 backend=snapshot.backend,
                 device=snapshot.device,
                 timestep=snapshot.timestep,
@@ -137,17 +146,64 @@ class AgentRuntime:
     def _observe(self) -> Snapshot:
         if self._cancel.is_set():
             raise RunCancelled("Task stopped. The last commanded pose is held.")
-        snapshot = self.environment.observe()
-        self._validate_identity(snapshot, self._run.request)
+        with self._context:
+            if self._editing:
+                return self._last_observation
+            snapshot = self.environment.observe()
+            self._validate_identity(snapshot, self._identity)
+            self._last_observation = snapshot
         if snapshot.error or not snapshot.ready:
             raise RuntimeError(snapshot.error or "Environment is no longer ready.")
         return snapshot
 
     def _evidence(self, snapshot: Snapshot) -> Observation:
-        robot = next(e for e in snapshot.entities if e.id == self._run.request.entity_id)
+        robot = next((e for e in snapshot.entities if e.id == self._identity.entity_id), None)
         return Observation(
             step=snapshot.steps, time=snapshot.time, contacts=snapshot.contacts, robot=robot
         )
+
+    @property
+    def selected_id(self):
+        return self._identity.entity_id
+
+    def _adopt(self, snapshot, entity_id=None):
+        identity = TaskIdentity(
+            scene_id=snapshot.scene.id,
+            scene_version=snapshot.scene.version,
+            episode=snapshot.episode,
+            entity_id=entity_id or self.selected_id,
+        )
+        self._identity, self._last_observation = identity, snapshot
+        with self._lock:
+            self._run = self._run.model_copy(
+                update={
+                    "current_identity": identity,
+                    "capabilities": self.environment.capabilities(identity.entity_id),
+                }
+            )
+
+    def _edit(self, operation: SceneEdit):
+        # During our accepted transaction, readiness and scene identity can
+        # change. Only its successful result authorizes rebinding this run.
+        with self._context:
+            self._observe()
+            self._editing = True
+        try:
+            future = self.environment.submit(operation)
+            try:
+                snapshot = future.result(timeout=120)
+            except FutureTimeout:
+                future.cancel()
+                raise TimeoutError("Scene transaction exceeded its 120 second limit.") from None
+            with self._context:
+                entity_id = (
+                    snapshot.scene.entities[-1].id if isinstance(operation, SpawnRobot) else None
+                )
+                self._adopt(snapshot, entity_id)
+            return snapshot
+        finally:
+            with self._context:
+                self._editing = False
 
     def _stage(self, key: str, **changes) -> None:
         with self._lock:
@@ -160,7 +216,7 @@ class AgentRuntime:
                 }
             )
 
-    def _submit(self, operation: Operation) -> Snapshot:
+    def _submit(self, operation: Operation) -> Snapshot | CameraFrame:
         self._observe()
         future = self.environment.submit(operation)
         deadline = time.monotonic() + 10
@@ -285,7 +341,7 @@ class AgentRuntime:
     def _cleanup(self) -> str | None:
         try:
             snapshot = self.environment.observe()
-            self._validate_identity(snapshot, self._run.request)
+            self._validate_identity(snapshot, self._identity)
             if (
                 snapshot.action is not None
                 and snapshot.action.active

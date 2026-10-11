@@ -24,25 +24,25 @@ from .viewport import SceneView
 class EvaluationReplay(QDialog):
     def __init__(self, job, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Go2 policy evaluation — Workshop")
+        self.setWindowTitle(f"{job.asset_id} policy evaluation — Workshop")
         self.resize(1050, 720)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         data = json.loads((Path(job.directory) / "rollout.json").read_text())
         self.frames = data["frames"]
         if not self.frames or len(self.frames) > 5000:
             raise ValueError("Invalid evaluation rollout.")
-        self.scene = policy_scene()
+        self.scene = policy_scene(job)
         self.index = 0
         self.job = job
         layout = QVBoxLayout(self)
         label = QLabel(
             "Recorded physical evaluation · 0.5 m/s forward command · "
-            + ("walking gate passed" if job.evaluation.passed else "walking gate did not pass")
+            + ("task gate passed" if job.evaluation.passed else "task gate did not pass")
         )
         label.setWordWrap(True)
         layout.addWidget(label)
         self.view = SceneView(self._snapshot(self.frames[0]))
-        self.view.set_selection("go2_1")
+        self.view.set_selection(job.entity_id if job.training_scene else "go2_1")
         self.view.frame_selection()
         layout.addWidget(self.view, 1)
         controls = QHBoxLayout()
@@ -114,7 +114,7 @@ class TrainingPanel(QWidget):
         self.jobs.setAccessibleName("Training jobs")
         self.jobs.currentIndexChanged.connect(self.refresh)
         layout.addWidget(self.jobs)
-        self.summary = QLabel("Prompt the agent to train a Go2 walking policy.")
+        self.summary = QLabel("Prompt the agent to train a Go2 or Go1 locomotion policy.")
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
         self.progress = QProgressBar()
@@ -149,7 +149,11 @@ class TrainingPanel(QWidget):
             with QSignalBlocker(self.jobs):
                 self.jobs.clear()
                 for job in jobs:
-                    self.jobs.addItem(f"Go2 walk · {str(job.id)[:8]}", job.id)
+                    self.jobs.addItem(
+                        f"{job.asset_id.removeprefix('unitree_')} {job.request.task} · "
+                        f"{str(job.id)[:8]}",
+                        job.id,
+                    )
                 self.jobs.setCurrentIndex(max(0, self.jobs.findData(selected)))
         job = self.service.get(self.jobs.currentData()) if self.jobs.currentData() else None
         self.cancel.setEnabled(bool(job and job.active))
@@ -172,7 +176,8 @@ class TrainingPanel(QWidget):
         self.progress.setValue(job.iteration)
         self.progress.setFormat(f"{job.iteration} / {job.request.iterations} iterations")
         lines = [
-            "Go2 · Flat-ground walking",
+            f"{job.asset_id} · {job.request.task} · "
+            f"{job.training_scene.terrain.kind if job.training_scene else 'flat'}",
             f"{job.request.num_envs} environments · Seed {job.request.seed}",
             f"Job {job.id}",
             "",
@@ -194,7 +199,7 @@ class TrainingPanel(QWidget):
             survivors = round(result.survival_fraction * result.environments)
             lines.extend(
                 [
-                    "Walking evaluation · " + ("Passed" if result.passed else "Did not pass"),
+                    "Task evaluation · " + ("Passed" if result.passed else "Did not pass"),
                     f"Command: {result.command_m_s:.2f} m/s forward",
                     f"Measured velocity: {result.mean_forward_velocity:.3f} m/s",
                     f"Velocity error: {result.mean_velocity_error:.3f} m/s",
@@ -205,8 +210,26 @@ class TrainingPanel(QWidget):
                     "",
                 ]
             )
-            if job.baseline:
-                lines.append(f"Untrained baseline: {job.baseline.mean_forward_velocity:.3f} m/s")
+            if job.request.task == "stairs":
+                lines.extend(
+                    [
+                        f"Reached supported platform: {result.top_reached_fraction:.0%}",
+                        f"Mean ascent: {result.mean_ascent:.3f} m",
+                    ]
+                )
+            if result.mean_body_clearance is not None:
+                lines.append(f"Terrain-relative body clearance: {result.mean_body_clearance:.3f} m")
+                lines.append(f"Time inside rough terrain: {result.terrain_fraction:.0%}")
+        lines.extend(
+            [
+                f"PPO · {job.request.rollout_steps} rollout steps",
+                f"Batch {job.request.rollout_batch} · {job.request.mini_batches} mini-batches",
+            ]
+        )
+        if job.excluded_entities:
+            lines.append("Excluded entities and sensors: " + ", ".join(job.excluded_entities))
+        if job.baseline:
+            lines.append(f"Untrained baseline: {job.baseline.mean_forward_velocity:.3f} m/s")
         lines.extend(["", "Run files", job.directory])
         if job.checkpoint:
             lines.extend(["", "Checkpoint", job.checkpoint])

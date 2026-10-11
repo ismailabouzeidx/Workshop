@@ -10,8 +10,10 @@ class MjlabEngine:
         from mjlab.scene import Scene, SceneCfg
         from mjlab.sim import MujocoCfg, Simulation, SimulationCfg
 
+        from .cameras import camera_sensor_cfg
         from .controller import MenageriePdActuatorCfg
-        from .geometry import add_geometry, entity_spec
+        from .geometry import entity_spec
+        from .terrain import add_world_geometry
 
         self.entities = definition.entities
         entities = definition.entities
@@ -42,12 +44,16 @@ class MjlabEngine:
                 else None,
             )
 
-        def add_ground(spec):
-            for entity in entities:
-                if entity.shape == "plane":
-                    add_geometry(spec.worldbody, entity, name=entity.id)
-
-        self.scene = Scene(SceneCfg(num_envs=1, entities=configs, spec_fn=add_ground), device)
+        self.definition = definition
+        self.scene = Scene(
+            SceneCfg(
+                num_envs=1,
+                entities=configs,
+                sensors=tuple(camera_sensor_cfg(camera) for camera in definition.cameras),
+                spec_fn=lambda spec: add_world_geometry(spec, definition),
+            ),
+            device,
+        )
         self.sim = Simulation(
             num_envs=1,
             device=device,
@@ -67,6 +73,8 @@ class MjlabEngine:
             ),
         )
         self.scene.initialize(self.sim.mj_model, self.sim.model, self.sim.data)
+        if self.scene.sensor_context:
+            self.sim.set_sensor_context(self.scene.sensor_context)
         self.reset()
 
     def warmup(self) -> None:
@@ -103,7 +111,8 @@ class MjlabEngine:
     def start_joint_action(self, entity_id, joint_names) -> None:
         from .controller import enable_position_control
 
-        enable_position_control(self.scene[entity_id], joint_names)
+        if next(e for e in self.entities if e.id == entity_id).controller == "home_hold":
+            enable_position_control(self.scene[entity_id], joint_names)
 
     def set_joint_targets(self, entity_id, names, positions, velocities) -> None:
         import torch
@@ -131,7 +140,13 @@ class MjlabEngine:
         result = []
         for definition in self.entities:
             if not definition.mass:
-                result.append(EntityState(id=definition.id, position=definition.position))
+                result.append(
+                    EntityState(
+                        id=definition.id,
+                        position=definition.position,
+                        quaternion=definition.quaternion,
+                    )
+                )
                 continue
             entity = self.scene[definition.id]
             data = entity.data
@@ -159,7 +174,7 @@ class MjlabEngine:
                             entity.joint_names, target_pos, target_vel, strict=True
                         )
                     )
-                    if definition.controller == "home_hold"
+                    if definition.controller != "passive"
                     else (),
                     bodies=tuple(
                         BodyPose(name=name, position=position, quaternion=quaternion)
@@ -176,6 +191,45 @@ class MjlabEngine:
         if count >= self.sim.data.naconmax or int(self.sim.data.nefc.max()) >= self.sim.data.njmax:
             raise RuntimeError("Physics contact/constraint capacity exhausted.")
         return count
+
+    def capture_camera(self, camera_id: str) -> dict:
+        import io
+        import math
+
+        import mujoco
+        import numpy as np
+        from PIL import Image
+
+        camera = next((c for c in self.definition.cameras if c.id == camera_id), None)
+        if camera is None:
+            raise ValueError("Unknown scene camera.")
+        self.sim.forward()
+        self.sim.sense()
+        sensor = self.scene[camera.id]
+        sensor.update(0)
+        data = sensor.data
+        rgb = io.BytesIO()
+        Image.fromarray(data.rgb[0].cpu().numpy()).save(rgb, format="PNG")
+        depth = None
+        if camera.depth:
+            depth = io.BytesIO()
+            np.save(depth, data.depth[0, :, :, 0].cpu().numpy(), allow_pickle=False)
+        index = sensor.camera_idx
+        quaternion = np.zeros(4)
+        mujoco.mju_mat2Quat(
+            quaternion, self.sim.data.cam_xmat[0, index].cpu().numpy().reshape(9).astype(float)
+        )
+        focal = camera.height / (2 * math.tan(math.radians(camera.fovy / 2)))
+        return {
+            "camera_id": camera.id,
+            "width": camera.width,
+            "height": camera.height,
+            "position": self.sim.data.cam_xpos[0, index].cpu().tolist(),
+            "quaternion": quaternion.tolist(),
+            "intrinsics": (focal, 0, camera.width / 2, 0, focal, camera.height / 2, 0, 0, 1),
+            "rgb_png": rgb.getvalue(),
+            "depth_npy": depth.getvalue() if depth else None,
+        }
 
     def close(self) -> None:
         self.scene = None

@@ -4,9 +4,9 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from ..scene import BodyPose, JointPose, Quaternion, Vector3
+from ..scene import BodyPose, JointPose, Quaternion, SceneDefinition, TerrainDefinition, Vector3
 from .task import TASK_ID
 
 
@@ -15,6 +15,30 @@ class TrainingRequest(BaseModel):
     iterations: int = Field(default=1500, ge=10, le=3000)
     num_envs: int = Field(default=256, ge=32, le=512)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
+    task: Literal["walk", "stairs"] = "walk"
+    environment: TerrainDefinition | None = None
+    algorithm: Literal["ppo"] = "ppo"
+    rollout_steps: int = Field(default=24, ge=8, le=64)
+    minibatch_size: int | None = Field(default=None, ge=64, le=32768)
+    learning_rate: float = Field(default=0.001, gt=0, le=0.01, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def batches(self):
+        if self.minibatch_size and self.rollout_batch % self.minibatch_size:
+            raise ValueError("minibatch_size must divide num_envs × rollout_steps exactly.")
+        if not self.minibatch_size and self.rollout_batch % 4:
+            raise ValueError(
+                "The rollout must divide four default mini-batches; set minibatch_size."
+            )
+        return self
+
+    @property
+    def rollout_batch(self):
+        return self.num_envs * self.rollout_steps
+
+    @property
+    def mini_batches(self):
+        return self.rollout_batch // self.minibatch_size if self.minibatch_size else 4
 
 
 class JobRequest(BaseModel):
@@ -35,6 +59,11 @@ class Evaluation(BaseModel):
     foot_lift_fraction: float
     mean_body_height: float
     passed: bool
+    terrain: str = "flat"
+    top_reached_fraction: float = 0
+    mean_ascent: float = 0
+    mean_body_clearance: float | None = None
+    terrain_fraction: float | None = None
 
 
 class PreviewJointPose(JointPose):
@@ -69,14 +98,16 @@ class TrainingJob(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     id: UUID = Field(default_factory=uuid4)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
-    task: Literal["Workshop-Go2-Walk-v1"] = TASK_ID
-    asset_id: Literal["unitree_go2"] = "unitree_go2"
+    task: str = TASK_ID
+    asset_id: Literal["unitree_go2", "unitree_go1"] = "unitree_go2"
     entity_id: str
     agent_run_id: UUID
     scene_id: str
     scene_version: int
     episode: int
     request: TrainingRequest
+    training_scene: SceneDefinition | None = None
+    excluded_entities: tuple[str, ...] = ()
     device: str
     status: Literal["starting", "training", "evaluating", "succeeded", "failed", "cancelled"] = (
         "starting"

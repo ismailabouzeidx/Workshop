@@ -55,20 +55,24 @@ class ProjectDocument(BaseModel):
                     raise ValueError("Ground planes need positive dimensions.")
                 if entity.mass or entity.position != (0, 0, 0) or entity.quaternion != (1, 0, 0, 0):
                     raise ValueError("Ground planes must be static and at the world origin.")
-            elif entity.mass <= 0 or min(entity.size) <= 0:
-                raise ValueError("Movable entities need positive dimensions and mass.")
+            elif entity.mass < 0 or min(entity.size) <= 0:
+                raise ValueError("Objects need positive dimensions and nonnegative mass.")
             if entity.shape != "robot":
-                if entity.id.startswith("go2_"):
-                    raise ValueError("Go2 entity IDs are reserved for robot instances.")
+                if entity.id.startswith(("go2_", "go1_")):
+                    raise ValueError("Robot entity IDs are reserved for robot instances.")
                 if entity.asset_id or entity.initial_joints or entity.controller != "passive":
                     raise ValueError("Primitive entities cannot reference robot assets or joints.")
                 continue
             from .robots import robot_asset, robot_spec
 
-            match = re.fullmatch(r"go2_([1-9][0-9]*)", entity.id)
+            match = re.fullmatch(r"go[12]_([1-9][0-9]*)", entity.id)
             if not match or int(match[1]) >= scene.next_robot:
                 raise ValueError("Robot IDs must precede the scene's next robot ID.")
             asset = robot_asset(entity.asset_id)
+            if entity.controller != (
+                "home_hold" if entity.asset_id == "unitree_go2" else "source_position"
+            ):
+                raise ValueError("Robot controller must match its catalog profile.")
             if not math.isclose(entity.mass, asset.mass) or entity.size != asset.size:
                 raise ValueError("Robot physical metadata must match its catalog asset.")
             model = robot_spec(entity.asset_id).compile()
@@ -81,6 +85,14 @@ class ProjectDocument(BaseModel):
                     raise ValueError(f"Saved joint target outside limits: {joint.name}.")
                 if joint.velocity != 0:
                     raise ValueError("Saved starting joint velocities must be zero.")
+        camera_ids = [camera.id for camera in scene.cameras]
+        if len(set(camera_ids)) != len(camera_ids) or set(camera_ids) & set(ids):
+            raise ValueError("Camera IDs must be unique and separate from entity IDs.")
+        for camera in scene.cameras:
+            if camera.entity_id:
+                entity = next((e for e in robots if e.id == camera.entity_id), None)
+                if entity is None or camera.body not in robot_asset(entity.asset_id).body_names:
+                    raise ValueError("Camera must reference an existing robot body.")
         return scene
 
 

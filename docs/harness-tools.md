@@ -1,0 +1,131 @@
+# Environment and learning tools
+
+**Inspect tools** exposes 22 implemented contracts. A language run initially sees
+only `discover_tools`; it can load `core`, `world`, `robots`, `cameras`, or
+`training`. Focused discovery keeps the current model context small. Groups share
+`observe` and `discover_tools`; switching groups changes the available bindings.
+Availability also depends on the selected entity, backend, and device.
+
+| Group | Tools | Behavior |
+|---|---|---|
+| Core | `observe`, `move_joints`, `cancel_action`, `simulate`, `discover_tools` | Read physical state, execute bounded named joint goals, stop an owned movement, advance a bounded physics interval, discover schemas. |
+| World | `create_environment`, `add_object`, `update_object`, `remove_object` | Configure flat/stairs/rough terrain; add static or dynamic boxes/spheres; change saved transforms; remove objects or robots. |
+| Robots | `list_robots`, `spawn_robot`, `select_robot` | Read the installed catalog; spawn Go2 or Go1; bind an existing instance or the `world` context. |
+| Cameras | `add_camera`, `list_cameras`, `capture_camera`, `remove_camera` | Define world/body cameras and save calibrated RGB-D captures from mjlab. |
+| Training | `list_training_tasks`, `validate_training`, `start_training`, `training_status`, `list_training_runs`, `cancel_training` | Discover supported tasks; validate configuration; run and inspect independent learning jobs. |
+
+The four training lifecycle tools are also available in the core group when a
+supported robot, CUDA backend and training service are present. Schema inspection
+does not run physics or allocate a learning world.
+
+## Scene transactions
+
+World, spawn and camera-definition edits use the shared typed simulation command
+boundary. They require the current `scene_version`, a paused world and no active
+joint action. The owner builds, warms and validates a replacement before installing
+it. Failed edits preserve the previous world. Successful edits increment scene
+version and episode and reset **all objects to their saved starting poses**.
+`update_object` is a scene editing operation, not a physically executed movement.
+An accepted GPU build finishes even if the model is stopped; its completed edit
+receipt remains in the trace. Stop prevents further model actions. It does not
+undo an accepted world transaction or interrupt an in-progress GPU compile.
+
+The run retains its original request and adopts only its own successful edits in
+`current_identity`. An unrelated reset or edit still invalidates it. Spawn selects
+the new robot. Select `world` or another robot before removing the bound robot.
+Removing a robot also removes its attached cameras. Limits are four robots,
+four cameras and 64 entities. Save the project to persist definitions.
+
+Terrain uses mjlab's `BoxOpenStairsTerrainCfg` and `HfRandomUniformTerrainCfg` with
+a saved seed and bounded parameters. Physics, viewport and learning workers use
+the same geometry adapter. Stairs place robots beside the approach; explicit
+spawn positions remain the caller's placement choice. Primitive box sizes are
+full dimensions in meters; a sphere uses `size[0]` as its radius. Mass zero creates
+a static obstacle; positive mass creates a dynamic prop.
+
+## Camera observations
+
+Camera definitions specify a world frame or an existing robot/body pair. Local
+axes are +X right, +Y up and viewing along −Z; quaternions are `(w, x, y, z)`.
+The default body mount points forward along the robot's +X axis. Resolution is
+64–512 pixels per dimension. RGB-D rendering currently requires CUDA.
+
+`capture_camera` requires a prepared, paused world without a joint movement.
+mjlab's `CameraSensor` captures the existing physical state without stepping it.
+The receipt includes scene/version/episode, exact physics step and time, world
+camera pose, resolution and a 3×3 intrinsic matrix. Files are RGB PNG, optional
+float32 metric depth NPY, and JSON metadata under
+`<project>/.workshop/captures/<capture UUID>/`. The native **Cameras** tab displays
+the most recent RGB capture. The project permits 128 saved captures; agents do
+not choose output paths.
+
+These are single-frame observations. Continuous camera recording, demonstration
+datasets and a vision-model input adapter still require their own integration.
+The current text-only Ollama connection receives metadata, not image pixels.
+Pillow 12.2.0 supplies PNG encoding (MIT-CMU, Python ≥3.10); mjlab/MuJoCo own
+rendering. This version is pinned alongside the verified Python 3.11–3.13 stack.
+
+## Learning configuration
+
+Both original Menagerie Go2 and Go1 support `walk` on flat/rough terrain and
+`stairs` on stairs. `algorithm` currently accepts only `ppo`; other algorithms
+fail validation. `list_training_tasks` exposes this matrix and the complete
+configuration schema. `validate_training` returns the derived batch sizes,
+terrain, normalized start and excluded entities without starting a job.
+
+The worker copies the selected robot, saved terrain and static obstacles.
+Other robots, dynamic props and cameras are excluded and listed in the receipt.
+It starts from the catalog home pose and rest, with root height 0.3 m. Stair tasks
+start beside the approach; rough tasks start near the patch's negative-X edge.
+Flat tasks retain the selected saved X/Y. An explicit `environment` overrides
+the terrain definition. The job records its actual `training_scene`; it never
+reuses the editor's runtime state or clock.
+
+`num_envs × rollout_steps` is the rollout batch. `minibatch_size` must divide that
+batch exactly; the adapter configures RSL-RL's mini-batch count from it. For
+example, 128 environments × 24 steps = 3,072 samples, so a mini-batch size of
+1,024 creates three mini-batches. Defaults are 256 × 24, four mini-batches,
+learning rate 0.001, 1,500 iterations, seed 42. Accepted bounds are 32–512
+environments, 8–64 rollout steps, 10–3,000 iterations, and a finite learning rate
+greater than zero and at most 0.01. These are configuration limits, not guarantees
+that every combination learns or fits a particular GPU.
+
+Go2 retains its source torque motors with mjlab's PD adapter. Go1 retains its
+source position actuators, gains and force limits through mjlab's `XmlActuator`.
+mjlab owns sensors, velocity rewards, action managers, resets and physical
+integration; RSL-RL owns PPO. Nonflat tasks use the library's terrain observations.
+There is no custom locomotion controller, reward generator or learning algorithm.
+
+Training completion is separate from task success. Flat walking uses the existing
+held-out gait/velocity/survival gate. Rough walking additionally measures body
+clearance from actual terrain rays and requires at least half of the measured
+samples inside the rough patch. Stair evaluation requires at least 7/8 episodes
+to survive and reach the generated top platform with foot support and 0.23–0.5 m
+body clearance, mean ascent of at least two steps, and more than two meters of
+forward travel. The terrain is a single finite patch, without a curriculum.
+
+The existing Go2 flat policy passed its documented walking gate. New Go1 and
+terrain combinations have real CUDA smoke-training/checkpoint/evaluation checks;
+the short runs **did not** pass locomotion gates. See [training](training.md) and
+[expansion verification](tool-verification.json). Arbitrary Menagerie robots,
+SAC, manipulation, collision-aware planning, demos and VLA control remain future
+adapters selected for concrete tasks.
+
+The final native/CUDA regression suite passed all 94 tests. Verification includes
+source Go1 settling/motion, transactional edit rollback and cancellation receipts,
+calibrated RGB-D without clock advancement, native project saving/reopening, and
+training/replay lifecycle. Live Ollama correctly discovered and read the robot
+catalog; longer scene-building flows use explicit model fixtures with real physics.
+
+## Example language tasks
+
+- “Which robots can I spawn? Read the installed catalog.”
+- “Spawn a Go1, create stairs with 5 cm steps, add a front camera to its trunk,
+  and capture RGB-D. Do not start training.”
+- “Create rough terrain with seed 42 and roughness 0.03, then validate Go1 walking
+  with 128 environments, 24 rollout steps and mini-batches of 1024.”
+- “Train the selected Go2 to climb stairs with 5 cm steps for 1500 iterations.”
+
+Model choices and wording depend on the connected model. The trace contains the
+actual arguments, receipts and failures; a model's final prose never certifies
+physical task success.

@@ -216,9 +216,10 @@ its home joint pose through the original torque-limited motors. Select a robot
 and use the trash button below Entities to remove it.
 
 Scene edits reset all objects to their saved starting poses and begin a new
-episode. Up to four Go2 instances occupy separated spawn bays. The initial
-catalog contains this one verified robot; additional Menagerie models need
-their own controller and physics checks.
+episode. Up to four Go2/Go1 instances occupy separated spawn bays. The catalog
+also includes **Unitree Go1**, preserving its original position actuators and
+force limits through mjlab's XML actuator adapter. Additional Menagerie models
+still need their own controller and physics checks.
 
 The vendored MJCF and meshes are unmodified and work offline. See
 [asset provenance and licensing](assets/menagerie/PROVENANCE.md).
@@ -263,12 +264,30 @@ Inspection is read-only and works before physics preparation.
 `capabilities(entity_id)` discovers supported tools and joint limits. Prepare,
 Play, Pause, Step, and Reset are harness lifecycle controls. The scripted Go2
 runner exercises these contracts as a reference client; the language policy
-uses the same environment and execution boundary. Planning, IK, sensor cameras,
-and demonstration recording will enter the catalog when implemented and verified.
-For Go2 on CUDA, the harness also exposes `start_training`, `training_status`,
-`list_training_runs`, and `cancel_training`. See [Go2 walking](docs/training.md).
+uses the same environment and execution boundary. The catalog now contains
+**22 tools**: terrain creation, primitive edits, Go1/Go2 spawning and selection,
+calibrated RGB-D camera captures, joint actions, and configurable learning jobs.
+Language discovery loads focused `world`, `robots`, `cameras`, and `training`
+groups. Inspect tools shows the complete catalog and current availability.
+See [tool reference and prompt examples](docs/harness-tools.md).
+
+Scene edits reset saved poses and begin an episode; they are distinct from
+physical robot movement. Cameras capture mjlab state without stepping it, and
+the native **Cameras** tab displays the latest RGB frame. Camera rendering and
+training require CUDA. Save the project to retain terrain and camera definitions.
+Planning, IK, demonstration recording and a VLA adapter remain future increments.
 
 ![Native harness tool inspector](docs/images/workshop-tools.png)
+
+The [expanded tool guide](docs/harness-tools.md) lists the new groups and current
+limits. The native integration check constructs a Go1 stair scene, captures
+calibrated RGB-D and validates a learning configuration through the same tools.
+
+![Native Go1 and Go2 with generated stairs and a calibrated camera capture](docs/images/workshop-world-tools.png)
+
+Both robots settled under mjlab physics with eight world contacts. The camera
+panel shows an actual 320 × 240 RGB-D capture at the displayed physics step;
+this is a scene/sensor check, before connecting a language model.
 
 ## Run a language task with Ollama
 
@@ -328,14 +347,16 @@ first; it does not equate acceptance with success. Physics stays paused between 
 
 **Completed** means the model finished its tool-calling run. The harness separately
 counts physically verified and unsuccessful movements. The displayed **Model response**
-is the model's statement, not an independent task-success certification. Go2
-flat-ground policy training is available through the training tools. Grasping, IK,
-camera perception, and demo recording remain unavailable capabilities.
+is the model's statement, not an independent task-success certification. Go2 and
+Go1 support PPO walking on flat/rough terrain and stair tasks on stairs. Camera
+capture is available; the text-only model receives metadata, not image pixels.
+Grasping, IK, vision-model input and demo recording remain future adapters.
 
-Runs permit one tool call per model turn, at most 16 model calls and 20 tool calls,
-and 300 seconds of wall time. Goals keep existing source joint limits, scene/episode
+Runs permit one tool call per model turn, at most 24 model calls and 32 tool calls,
+and 900 seconds of wall time. Goals keep existing source joint limits, scene/episode
 validation, action deadlines, and motor limits. Invalid requests and changed episodes
-stop the run. **Stop** interrupts inference, cancels only the run's active movement,
+stop the run. A run adopts its own successful scene edits while retaining its
+original request in the report. **Stop** interrupts inference, cancels only the run's active movement,
 holds its reference, and pauses without reset. The latest report remains until rerun;
 it is sampled task evidence, not a control-rate demonstration dataset.
 Stopping a model turn also cancels a training job it started. After the turn finishes,
@@ -357,6 +378,9 @@ prompt also ran against a live local Ollama server with `qwen3:1.7b`: the model
 discovered tools and selected `start_training`, and learning continued after its
 turn finished. This verifies that workflow; arbitrary language-task reliability
 depends on the chosen model and measured tool outcomes.
+The expanded catalog also passed a live read-only Ollama discovery/list flow;
+the native world/camera workflow uses explicit model fixtures and actual CUDA
+physics/sensors. Its short training checks do not establish new learned skills.
 
 If the run reports an Ollama connection error, check that the server is running,
 its URL is correct, and `ollama list` includes the exact configured tag. A model
@@ -367,6 +391,15 @@ without tool support cannot operate the harness. Inference timeouts remain visib
 With a prepared Go2 selected and an Ollama model connected, enter:
 
 > train a policy to teach the go2 to walk
+
+For other configurations, ask for Go1, rough terrain, stair height, rollout steps,
+mini-batch size or learning rate. For example: “Validate Go1 walking with 128
+environments, 24 rollout steps and mini-batches of 1024.” The harness exposes
+`list_training_tasks` and `validate_training` before launching. PPO is the current
+algorithm; unsupported algorithms and non-divisible batch sizes fail validation.
+Learning copies the selected robot, terrain and static obstacles into independent
+worlds; its receipt lists excluded robots, dynamic props and cameras. See
+[supported tools and limits](docs/harness-tools.md).
 
 The agent discovers and calls the training actions. **Training** shows the real
 PPO iteration, metrics, checkpoints, cancellation, and the final walking evaluation.
@@ -423,6 +456,9 @@ and [LangSmith Studio's execution inspection](https://docs.langchain.com/langsmi
 - `backend/workshop/agents/environment.py`: simulator-independent environment port and shared-session adapter.
 - `backend/workshop/agents/models.py`: typed task requests and run evidence.
 - `backend/workshop/agents/tools.py`: inspectable tool descriptions and schemas from execution models.
+- `backend/workshop/agents/world_tools.py`: scene, camera and learning-setup adapters.
+- `backend/workshop/terrain.py`: mjlab terrain generation shared by physics/rendering/training.
+- `backend/workshop/cameras.py`: calibrated sensor configuration and capture artifacts.
 - `backend/workshop/desktop/tool_inspector.py`: read-only tool availability and contract inspection.
 - `backend/workshop/agents/runtime.py`: shared run ownership, validation, cancellation, and reference workflow.
 - `backend/workshop/agents/language.py`: library agent, capability filtering, and physical tool adapters.

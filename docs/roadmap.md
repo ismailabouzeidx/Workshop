@@ -42,8 +42,10 @@ physical properties, articulated reset, multiple instances, native Spawn/Remove,
 and agreement between every physical link and the rendered model. A native
 screenshot with the settled robot is included in the README.
 
-Gate passed for Go2. Grow the catalog one verified model/controller at a time.
-The fixed home hold now uses mjlab's PD actuator through a source-motor adapter.
+Gate passed for Go2. Go1 now joins the allowlisted catalog with original meshes,
+position-actuator gains and force limits, delegated to mjlab's XML actuator adapter.
+Source fidelity and real gravity/contact are checked. Grow the catalog one verified
+model/controller at a time. Go2's hold uses the source-motor PD adapter.
 
 ## Phase 3 — Robot actions and observations
 
@@ -56,8 +58,9 @@ and poses. Invalid and conflicting requests preserve the world.
 
 Verified: a loaded Go2 hip moves through real physics, reaches its target within
 tolerance, and resets. Native controls and scripted clients use the same path.
-Robot cameras, task observations, and other robot/control modes are still future
-increments selected against a concrete task.
+Calibrated mjlab RGB-D frame captures now share the owner boundary and retain
+scene/episode/step identity. Continuous sensor recording and vision-model input
+remain separate increments.
 
 Gate: a human or scripted client can command and observe a repeatable physical
 movement. Invalid targets or parameters fail without corrupting the world.
@@ -79,11 +82,13 @@ availability, and source joint limits without changing the world. The reference 
 Verified: two complete native GPU runs with measured reach/return success and
 four world contacts; Stop cancels the third movement and pauses without reset.
 Capability rejection, stale episodes, tool failure, repeat execution, and
-shutdown are tested. Agent tools never create another world or teleport joints.
+shutdown are tested. Movement tools use actual physical execution. Explicit scene
+editing tools reset saved poses through transactional owner rebuilds and report
+the resulting identity; they do not count as physical movements.
 
 Gate passed for a local scripted workflow. A language client now uses the same
-harness (see Phase 5). A second simulator adapter, sensor interface, and
-control-rate recorder have not been implemented.
+harness (see Phase 5). A second simulator adapter and control-rate recorder have
+not been implemented. Camera capture is available through mjlab's sensor adapter.
 The task report is deliberately distinct from a demonstration dataset.
 
 ## Phase 4 — Motion planning and demonstrations
@@ -123,7 +128,7 @@ when a selected task requires continuous robot output and the referenced paper i
 
 ## Phase 6 — Learning and evaluation
 
-Implemented: a configured mjlab flat-ground Go2 task, RSL-RL PPO, typed
+Implemented: configured mjlab Go2/Go1 flat/rough walking and stair tasks, RSL-RL PPO, typed
 start/status/list/cancel actions, an independent headless worker, native progress,
 library checkpoints/configuration, held-out baseline/learned evaluation and native
 replay of measured physical poses, and a native live view of one training robot
@@ -142,6 +147,12 @@ confirmed a stepping gait with the torso clear of the ground. See
 [the measured run](training-verification.json).
 
 Next: grow the command/disturbance curriculum.
+The expanded tasks accept terrain, exact mini-batch size, rollout length and
+learning rate. Native scene/robot/camera edits and configuration validation use
+focused discovery within the 22-tool catalog. CUDA smoke runs produced real
+checkpoints and failed locomotion evaluations for new profiles, as expected from
+ten iterations. Learned rough/stair skills still need full training and measured
+evaluation before their gates can be marked passed. See [tool guide](harness-tools.md).
 Continuous policy control in the existing interactive scene is a separate adapter;
 the training view samples its own worker and the evaluation view replays measured
 poses without stepping the editor world.

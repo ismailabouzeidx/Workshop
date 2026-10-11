@@ -1,10 +1,13 @@
 # Workshop architecture
 
-Status: native scene workspace, Go2 spawning/removal, library-backed joint actions,
-a reference workflow, a language client, and library-backed learning jobs are implemented.
+Status: native scene workspace, Go2/Go1 spawning, typed world/terrain editing,
+RGB-D camera captures, library-backed joint actions, language/reference clients,
+and configurable library-backed learning jobs are implemented.
 Live local Ollama discovery, training-job selection and a physically evaluated
 Go2 forward-walking policy have been verified.
-Collision-aware planning, demonstrations, robot cameras, and other simulator adapters remain extensions.
+Go1/terrain learning paths have smoke verification; learned stair/rough skills
+are not established. Collision-aware planning, demonstrations, vision-model input
+and other simulator adapters remain extensions. See [tools](harness-tools.md).
 
 ## The central decision
 
@@ -65,6 +68,8 @@ validated path; agents never receive engine objects.
 | Learning adapter | `backend/workshop/training/task.py`, `worker.py` | mjlab task configuration and RSL-RL execution |
 | Agent UI | `backend/workshop/desktop/agent_panel.py` | Task configuration, stages, trace, evidence, export |
 | Models | `backend/workshop/geometry.py`, `robots.py` | Shared primitive/Menagerie specs, catalog and source metadata |
+| Terrain | `backend/workshop/terrain.py` | Saved mjlab generator configuration shared by editor, viewport and learning |
+| Cameras | `backend/workshop/cameras.py` | mjlab sensor setup and bounded, calibrated RGB-D capture artifacts |
 | Controller | `backend/workshop/controller.py` | mjlab PD bound to preserved source motors |
 | Robot actions | `backend/workshop/actions.py`, `execution.py` | Typed goals, execution IDs, convergence, cancellation, timeouts |
 | Reference trajectory | `backend/workshop/motion.py` | Bounded joint trajectories delegated to Ruckig |
@@ -183,8 +188,10 @@ lifecycle; they remain distinct from robot actions and are displayed separately.
 
 The learning job boundary is separate from the interactive environment port.
 An injected `TrainingService` owns a headless subprocess for mjlab's vectorized
-Go2 velocity task and RSL-RL PPO. The agent sees only validated start/status/list/
-cancel actions and immutable job evidence. It cannot submit shell commands,
+Go2/Go1 velocity tasks and RSL-RL PPO. Discovery/validation expose supported tasks
+and batch configuration before start/status/list/cancel and immutable job evidence.
+The job stores its selected robot, generated terrain, static geometry and explicit
+exclusions. It cannot submit shell commands,
 custom reward code, checkpoint paths, tensors, or physics handles. Each worker
 owns its training clock; the viewport continues to observe its existing session.
 Job UUIDs, agent/world/robot identity, seeds, full library configuration, metrics,
@@ -231,7 +238,10 @@ model/provider types never cross the environment port. These libraries are MIT
 licensed, support the project's Python range, and are pinned alongside LangGraph.
 
 The model initially receives only `discover_tools`. It returns a typed catalog,
-source joint limits, units, and world identity. A middleware adapter then filters
+source joint limits, units, world identity and the available discovery groups.
+Core discovery exposes robot actions and learning lifecycle. Focused world,
+robots, cameras and training groups bind their own contracts with observe/discovery.
+A middleware adapter then filters
 bindings to the selected backend's actual advertised tools, plus the harness's
 bounded `simulate` utility. Advertisements do not grant unimplemented operations.
 Every invocation revalidates the run identity; movements additionally validate
@@ -244,9 +254,13 @@ and pauses. The model receives actual physical success or failure, including tim
 reasons. This waiting adapter does not alter the environment's acceptance contract.
 `simulate` coordinates the same owner for a bounded 0.1–5 second interval. Physics
 pauses between calls while inference runs off the GUI and physics threads.
-No new engine, clock, controller, planner, or teleport path is introduced.
+Physical movements use the existing engine, clock and controller. Explicit scene
+transactions reset saved poses through the owner; they do not count as executed
+robot movements. The run adopts a successful owned transaction's version/episode
+and selection in `current_identity`, retaining its original request. During its
+rebuild it retains the previous observation; external changes still invalidate it.
 
-One policy run has at most 16 model calls, 20 tool calls, and 300 seconds of wall
+One policy run has at most 24 model calls, 32 tool calls, and 900 seconds of wall
 time. Individual model requests have a 90 second timeout and 2048 output-token
 limit. Stop interrupts asynchronous inference and terminates the owned action,
 then pauses through shared cleanup. Graph results are always retrieved, including
@@ -319,7 +333,8 @@ Action state and commanded targets are runtime data, never saved scene edits.
 `POST /api/actions/joints` accepts the same request used by the native panel;
 its response acknowledges acceptance. `snapshot.action` and the state stream
 report execution evidence and start/finish steps. `POST /api/actions/cancel`
-addresses the active operation by ID. Robot cameras and task-specific
+addresses the active operation by ID. RGB-D camera capture now uses a separate
+typed owner operation and calibrated frame receipt; task-specific streaming
 observations remain additions for a concrete task.
 
 A high-level agent might request a grasp, a planned end-effector movement, or a
@@ -345,12 +360,16 @@ operations to an agent.
   joint addresses, body names, and geometry ownership. The viewport computes
   kinematics only; integration tests compare every Go2 link against physics.
 
-The catalog allowlists a pinned Go2 asset, preserving the source MJCF, meshes,
+The catalog allowlists pinned Go2 and Go1 assets, preserving source MJCF, meshes,
 masses, inertias, collision shapes, friction, joint limits, motors, and license.
+Go1 uses mjlab's XML position-actuator adapter and source gains/force limits;
+Go2 uses the existing source-motor PD adapter. Controller profiles are validated
+against their assets. Models are added only after physical checks.
 No arbitrary file paths are accepted by Spawn. Source home angles become saved
 joint targets; they are not interpreted as raw motor torques. mjlab's PD control
 runs inside the physics adapter on every timestep, with torques clamped to the
-original motor limits. The base is floating and the rubber feet are compliant.
+original motor limits. Go1's source XML position actuators receive held/reference
+positions directly through mjlab. Both bases are floating.
 Menagerie's cone/impratio options apply to the combined world. Unsupported
 MJWarp CCD modes are disabled so the original collision margins can remain.
 
@@ -365,6 +384,21 @@ Removed IDs are not reused. A future state-preserving editing mode needs its own
 explicit state transfer contract. Snapshot revisions count publications; they
 are distinct from scene versions. Future plans/actions must validate scene and
 robot identity before execution.
+
+`CreateEnvironment`, `AddObject`, `UpdateObject`, `RemoveObject`, `AddCamera` and
+`RemoveCamera` use this same transaction path. Definitions store terrain generator
+settings/seed and camera mounts. Static primitives join terrain geometry; dynamic
+primitives remain independent rigid bodies. The shared generator adapter keeps
+physics/rendering/training geometry consistent. A saved pose edit is explicitly
+an edit, rather than evidence of a robot executing a physical motion.
+
+`CaptureCamera` calls mjlab's actual sensor on the paused owner and returns a
+finite `CameraFrame` with world pose, intrinsic calibration, version/episode and
+step/time. No clock is advanced. The harness saves PNG/NPY/JSON files and gives
+the language policy metadata through `CameraArtifact`; tensors stay inside the
+engine. Capture storage is bounded and agent paths are not accepted. The native
+Cameras panel shows the last frame. Vision-model input, synchronized continuous
+sensor recording and demo datasets are separate future adapters.
 
 The optional headless API exposes `GET /api/robots`, `POST /api/scene/spawn`, and
 `POST /api/scene/remove` through these same operation types. It still requires

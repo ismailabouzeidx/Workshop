@@ -1,4 +1,11 @@
-# Go2 walking workflow
+# Locomotion learning workflow
+
+The harness supports Menagerie Go2 and Go1 with PPO: walking on flat/rough terrain,
+and a stair task on stairs. Scene terrain/static geometry and explicit batch
+configuration are recorded in each job. See [the tool guide](harness-tools.md)
+for schemas, example prompts, camera observations and current limits. The fully
+learned result documented below is Go2 flat forward walking. New robot/terrain
+paths have CUDA smoke checks; these short runs did not establish learned skills.
 
 Create a **Go2 agent workflow** project, connect a local tool-capable Ollama model,
 wait for the scene to prepare, and enter:
@@ -20,13 +27,16 @@ the application disappears unexpectedly.
 
 | Tool | Input | Result |
 |---|---|---|
-| `start_training` | Optional `iterations`, `num_envs`, `seed` | Accepted job with a UUID; learning runs asynchronously. |
+| `list_training_tasks` | None | Supported robot/task/terrain/algorithm matrix and configuration schema. |
+| `validate_training` | Training configuration | Actual terrain/start, exclusions, rollout batch and mini-batch count; no job or GPU allocation. |
+| `start_training` | Optional task, environment, algorithm, rollout steps, mini-batch size, learning rate, iterations, environments, seed | Accepted job with a UUID and saved training scene; learning runs asynchronously. |
 | `training_status` | `job_id` UUID | Actual phase, iteration, local TensorBoard metrics, checkpoint and evaluation. |
 | `list_training_runs` | None | This selected robot/world's saved jobs. |
 | `cancel_training` | `job_id` UUID | Cancelled job; existing files retained. |
 
 **Inspect tools** displays these schemas and their current availability. They
-are advertised only for a Menagerie Go2 on mjlab with a CUDA device and an injected
+The lifecycle actions are advertised only for a Menagerie Go2/Go1 on mjlab with
+a CUDA device and an injected
 training service. Starting requires a prepared, paused world without an active
 joint movement. Defaults are 1,500 PPO iterations, 256 environments and seed 42.
 The bounded interface allows 10–3,000 iterations and 32–512 environments. An
@@ -66,6 +76,13 @@ PPO, networks, rollout collection and checkpoint serialization. Workshop supplie
 the robot/task configuration, lifecycle and typed evidence. No learning algorithm
 or locomotion controller is implemented from scratch.
 
+The same thin adapter selects the original Go1 model and the library's rough
+configuration for nonflat terrain. Job task IDs include robot and walk/stairs
+identity. Go1 preserves its original kp=100 XML position actuators and force
+limits; it does not inherit Go2's software PD gains. Nonflat observations include
+the library terrain and foot-height sensors. Static geometry is constructed with
+the same deterministic mjlab generator configuration used by the native editor.
+
 - Original Go2 masses, inertias, collision geometry, joint ranges, motor gears
   and torque limits remain in the model. Foot sites and IMU velocity sensors are
   added for the library task without modifying its physical parameters.
@@ -82,7 +99,9 @@ or locomotion controller is implemented from scratch.
   it penalizes limits, abrupt actions, foot clearance error, slip and harsh landings.
   The library terminates episodes when a non-foot collider supports weight on
   the ground, preventing a low-body dragging solution from counting as walking.
-  Body height below 0.23 m also terminates an episode. Go2 uses linear tracking
+  Flat body height below 0.23 m also terminates an episode. On nonflat terrain,
+  absolute world Z is not clearance; contact termination remains active, and
+  evaluation uses actual terrain rays or supported platform clearance. Go2 uses linear tracking
   weight 4, angular tracking 2, posture 0.5, air time 0.5, action-rate penalty
   −0.02, and 5 cm foot-clearance targets. Reward functions remain mjlab's.
 - The first task commands 0.5 m/s forward, zero lateral/yaw motion. It uses source
@@ -91,8 +110,17 @@ or locomotion controller is implemented from scratch.
   evaluation samples held-out pose offsets. Initial velocity is zero: command
   injection cannot supply artificial forward motion. Episodes last 20 seconds
   and reset on falls.
-- Training uses its own flat plane and copies the selected robot's asset identity.
-  Editor obstacles, poses and other robot instances are not a learning curriculum.
+- Training copies saved terrain and static obstacles alongside the selected robot.
+  Other robots, movable props and cameras are excluded and listed in the receipt.
+  It starts from home and rest at root Z=0.3 m, preserving flat X/Y and normalizing
+  nonflat starts to the patch approach. `training_scene` records this actual world.
+  This is one fixed terrain patch; no terrain curriculum is claimed.
+
+Only `algorithm="ppo"` is accepted. The batch is `num_envs × rollout_steps`;
+`minibatch_size` must divide it exactly and maps to RSL-RL's mini-batch count.
+Defaults are 24 rollout steps, four mini-batches and learning rate 0.001. For
+128 environments, a 1,024-sample mini-batch gives three mini-batches from 3,072
+samples. There is no silent algorithm substitution or batch rounding.
 
 Each vectorized training world has one owner: its worker process. The interactive
 session stays under its existing owner and is not stepped by training. The worker
@@ -125,6 +153,9 @@ labels stale samples while PPO is busy updating. It is neither a demonstration
 dataset nor the held-out walking evaluation; passing still requires the measured
 gate below.
 
+Views now construct the recorded robot and static terrain from the job's saved
+`training_scene`. Old Go2 jobs without that field remain readable.
+
 Verified with real CUDA PPO and the native Qt application: all 13 rendered links
 matched mjlab's measured positions. Freeze/resume, closing during
 learning, reopening a saved preview, switching jobs and cancellation passed;
@@ -148,6 +179,14 @@ feet off the ground for 10–80% of measured samples, and mean body height at le
 the first two seconds. This is a reproducible flat-ground simulation benchmark;
 it does not establish rough-terrain capability or hardware deployment readiness.
 The UI shows the gate and the baseline separately from the model's final response.
+
+Rough walking additionally uses terrain-relative body clearance ≥0.23 m and
+requires at least 50% of measured samples inside the generated patch. Stair tasks
+use a separate gate: at least 7/8 episodes survive and reach the generator's top
+platform with two feet in contact and root clearance 0.23–0.5 m, mean ascent is
+at least two step heights, and mean forward travel exceeds two meters. Static
+obstacle contact participates in foot/nonfoot sensing. These gates are initial
+simulation benchmarks; a finished new-profile job is not proof it learned.
 
 The native evaluation viewer replays measured link and joint poses sampled at
 25 Hz. It is explicitly labeled a recorded evaluation, uses the existing MuJoCo

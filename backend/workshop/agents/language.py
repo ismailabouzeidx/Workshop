@@ -341,7 +341,7 @@ async def execute_language(runtime):
             job = runtime.training.get(runtime._owned_training)
             return (
                 f"{len(runtime.snapshot().stages)} tool calls · "
-                f"Training {str(job.id)[:8]} {job.status}. Follow the Training tab."
+                f"Submitted training {str(job.id)[:8]}. Follow the Training tab."
             )
         return (
             f"{len(runtime.snapshot().stages)} tool calls · {count} physical movements verified."

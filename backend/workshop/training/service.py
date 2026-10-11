@@ -14,6 +14,18 @@ from .models import TrainingJob, TrainingRequest
 from .worker import write_json
 
 
+def learning_progress(events):
+    metrics = {
+        tag: events.Scalars(tag)[-1].value
+        for tag in events.Tags()["scalars"]
+        if events.Scalars(tag)
+    }
+    # RSL-RL also writes /time plots whose event steps are elapsed seconds.
+    # The performance series is always indexed by PPO iteration.
+    iteration = events.Scalars("Perf/total_fps")[-1].step + 1 if "Perf/total_fps" in metrics else 0
+    return metrics, iteration
+
+
 class TrainingService:
     def __init__(self, root: Path, *, python=None):
         self.root = root.resolve()
@@ -146,26 +158,22 @@ class TrainingService:
         self._monitor(job_id, process)
 
     def _monitor(self, job_id, process):
-        from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
-
         job = self.get(job_id)
         directory = Path(job.directory)
-        events = EventAccumulator(str(directory), size_guidance={"scalars": 1})
         try:
+            from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+
+            events = EventAccumulator(str(directory), size_guidance={"scalars": 1})
             while process.poll() is None:
                 values = {}
                 phase = directory / "phase.json"
                 if phase.exists():
                     values.update(json.loads(phase.read_text()))
                 events.Reload()
-                metrics = {
-                    tag: events.Scalars(tag)[-1].value
-                    for tag in events.Tags()["scalars"]
-                    if events.Scalars(tag)
-                }
+                metrics, iteration = learning_progress(events)
                 if metrics:
                     values["metrics"] = metrics
-                    values["iteration"] = max(events.Scalars(tag)[-1].step + 1 for tag in metrics)
+                    values["iteration"] = iteration
                 values["message"] = (
                     "Training with mjlab / RSL-RL PPO."
                     if values.get("status") == "training"

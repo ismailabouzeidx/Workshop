@@ -19,7 +19,7 @@ from workshop.contracts import SpawnRobot
 from workshop.robots import robot_spec
 from workshop.session import SimulationSession
 from workshop.training.models import TrainingRequest
-from workshop.training.service import TrainingService
+from workshop.training.service import TrainingService, learning_progress
 from workshop.training.task import environment_cfg, go2_spec
 
 
@@ -27,6 +27,19 @@ def world():
     session = SimulationSession(engine_factory=TestEngine)
     control(session, SpawnRobot(asset_id="unitree_go2", scene_version=0))
     return session
+
+
+def test_progress_uses_learning_iterations_not_elapsed_seconds(tmp_path):
+    from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+    from torch.utils.tensorboard import SummaryWriter
+
+    with SummaryWriter(str(tmp_path)) as writer:
+        writer.add_scalar("Perf/total_fps", 2000, 7)
+        writer.add_scalar("Train/mean_reward/time", 12.5, 800)
+    events = EventAccumulator(str(tmp_path)).Reload()
+    metrics, iteration = learning_progress(events)
+    assert iteration == 8
+    assert metrics["Train/mean_reward/time"] == 12.5
 
 
 def test_task_preserves_source_physics_and_names():
@@ -122,7 +135,10 @@ def test_training_rejects_incompatible_world_before_launch(tmp_path):
         session.close()
 
 
-@pytest.mark.skipif(os.getenv("WORKSHOP_TEST_PHYSICS") != "1", reason="Requires CUDA training")
+@pytest.mark.skipif(
+    os.getenv("WORKSHOP_TEST_PHYSICS") != "1" or os.getenv("WORKSHOP_DEVICE") == "cpu",
+    reason="Requires CUDA training",
+)
 def test_real_training_job_checkpoint_evaluation_and_cancellation(tmp_path):
     session = world()
     service = TrainingService(tmp_path / "runs", python=sys.executable)

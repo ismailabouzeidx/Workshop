@@ -206,7 +206,7 @@ class TrainingPanel(QWidget):
                 "Train/mean_reward",
                 "Train/mean_episode_length",
                 "Loss/value_function",
-                "Policy/mean_noise_std",
+                "Policy/mean_std",
             ):
                 if key in job.metrics:
                     title = key.rsplit("/", 1)[-1].replace("_", " ").capitalize()

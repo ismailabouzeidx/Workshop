@@ -9,7 +9,9 @@ from test_desktop import wait_for
 from test_language_agent import ToolModel, call
 
 pytestmark = pytest.mark.skipif(
-    os.getenv("WORKSHOP_TEST_DESKTOP") != "1" or os.getenv("WORKSHOP_TEST_PHYSICS") != "1",
+    os.getenv("WORKSHOP_TEST_DESKTOP") != "1"
+    or os.getenv("WORKSHOP_TEST_PHYSICS") != "1"
+    or os.getenv("WORKSHOP_DEVICE") == "cpu",
     reason="Requires native NVIDIA desktop and real training",
 )
 

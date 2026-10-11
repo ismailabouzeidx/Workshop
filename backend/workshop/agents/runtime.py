@@ -11,7 +11,8 @@ from ..actions import CancelAction, JointTarget, MoveJoints
 from ..contracts import Command, Operation
 from ..scene import Snapshot
 from .environment import Environment
-from .models import AgentRun, Observation, RunRequest
+from .models import AgentRun, LanguageRequest, Observation, RunRequest, TaskIdentity
+from .provider import ModelConnection
 
 JOINT = "FR_hip_joint"
 
@@ -25,13 +26,13 @@ class WorkflowState(TypedDict, total=False):
 
 
 class AgentRuntime:
-    """One local scripted run; graph scheduling belongs to LangGraph.
+    """One task owns the environment; policy scheduling belongs to LangGraph.
 
-    This is an observable reference workflow, not an LLM/VLA policy. The thread
-    waits for tools off the GUI and physics threads. It never steps an engine.
+    The reference profile and language policy share validation and lifecycle.
+    The worker waits off the GUI and physics threads. It never steps an engine.
     """
 
-    def __init__(self, environment: Environment):
+    def __init__(self, environment: Environment, *, model_factory=None):
         self.environment = environment
         self._lock = threading.Lock()
         self._lifecycle = threading.Lock()
@@ -40,6 +41,9 @@ class AgentRuntime:
         self._thread: threading.Thread | None = None
         self._run: AgentRun | None = None
         self._owned_action = None
+        self._model_factory = model_factory
+        self._connection = None
+        self.connection: ModelConnection | None = None
 
     def snapshot(self) -> AgentRun | None:
         with self._lock:
@@ -49,14 +53,14 @@ class AgentRuntime:
     def working(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
 
-    def start(self, request: RunRequest) -> AgentRun:
+    def start(self, request: RunRequest | LanguageRequest) -> AgentRun:
         with self._lifecycle:
             if self._closed:
                 raise ValueError("Agent runtime is closed.")
             return self._start(request)
 
-    def _start(self, request: RunRequest) -> AgentRun:
-        request = RunRequest.model_validate(request.model_dump())
+    def _start(self, request: RunRequest | LanguageRequest) -> AgentRun:
+        request = type(request).model_validate(request.model_dump())
         if self.working:
             raise ValueError("A task is already running.")
         snapshot = self.environment.observe()
@@ -66,10 +70,20 @@ class AgentRuntime:
         if snapshot.action is not None and snapshot.action.active:
             raise ValueError("Finish or cancel the current movement first.")
         capabilities = self.environment.capabilities(request.entity_id)
-        if "move_joints" not in capabilities.tools or not any(
-            j.name == JOINT and j.lower <= request.target <= j.upper for j in capabilities.joints
+        if isinstance(request, RunRequest) and (
+            "move_joints" not in capabilities.tools
+            or not any(
+                j.name == JOINT and j.lower <= request.target <= j.upper
+                for j in capabilities.joints
+            )
         ):
             raise ValueError("This robot does not support the Go2 joint-check profile.")
+        language = isinstance(request, LanguageRequest)
+        self._connection = (
+            self.connection or ModelConnection.from_environment() if language else None
+        )
+        if language and self._model_factory is None:
+            self._connection.validate()
         self._cancel.clear()
         self._owned_action = None
         with self._lock:
@@ -79,6 +93,15 @@ class AgentRuntime:
                 device=snapshot.device,
                 timestep=snapshot.timestep,
                 capabilities=capabilities,
+                **(
+                    {
+                        "profile": "language",
+                        "stages": (),
+                        "model": self._connection.model or "Injected test model",
+                    }
+                    if language
+                    else {}
+                ),
             )
             record = self._run
         self._thread = threading.Thread(target=self._execute, name="workshop-agent", daemon=True)
@@ -97,7 +120,7 @@ class AgentRuntime:
             worker.join(timeout=2)
 
     @staticmethod
-    def _validate_identity(snapshot: Snapshot, request: RunRequest) -> None:
+    def _validate_identity(snapshot: Snapshot, request: TaskIdentity) -> None:
         if (
             str(request.scene_id) != snapshot.scene.id
             or request.scene_version != snapshot.scene.version
@@ -284,8 +307,17 @@ class AgentRuntime:
             from langsmith import tracing_context
 
             with tracing_context(enabled=False):
-                for _ in self._graph().stream({}, stream_mode="updates"):
-                    pass
+                if isinstance(self._run.request, LanguageRequest):
+                    import asyncio
+
+                    from .language import execute_language
+
+                    message = asyncio.run(execute_language(self))
+                    # A model's final statement is not proof of task success.
+                    status = "completed"
+                else:
+                    for _ in self._graph().stream({}, stream_mode="updates"):
+                        pass
         except RunCancelled as error:
             status, message = "cancelled", str(error)
         except Exception as error:

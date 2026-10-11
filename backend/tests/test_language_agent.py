@@ -1,0 +1,338 @@
+"""Real LangChain tool selection with explicit test model responses, never an LLM emulator."""
+
+import asyncio
+import json
+import time
+from uuid import uuid4
+
+import pytest
+from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+from langchain_core.messages import AIMessage, ToolMessage
+from pydantic import Field
+from test_agent import wait_for
+from test_session import TestEngine, control
+from workshop.agents.environment import SessionEnvironment
+from workshop.agents.models import LanguageRequest
+from workshop.agents.provider import ModelConnection
+from workshop.agents.runtime import AgentRuntime
+from workshop.contracts import SpawnRobot
+from workshop.session import SimulationSession
+
+
+class ToolModel(FakeMessagesListChatModel):
+    """Test double at the model boundary; the framework and environment execute for real."""
+
+    bindings: list = Field(default_factory=list)
+    inputs: list = Field(default_factory=list)
+    delay: float = 0
+
+    def bind_tools(self, tools, **kwargs):
+        self.bindings.append(tuple(t.name for t in tools))
+        return self
+
+    async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+        self.inputs.append(messages)
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        result = await super()._agenerate(messages, stop, run_manager, **kwargs)
+        # Framework message reducers identify turns by ID. A reused fake response
+        # must represent a new turn, as a provider's response would.
+        for generation in result.generations:
+            generation.message = generation.message.model_copy(update={"id": str(uuid4())})
+        return result
+
+
+def call(name, args=None):
+    return AIMessage(
+        content="",
+        tool_calls=[{"name": name, "args": args or {}, "id": f"call-{name}-{time.monotonic_ns()}"}],
+    )
+
+
+def language_request(session, prompt="Move the front-right hip to 0.08 rad then return."):
+    snapshot = session.snapshot()
+    return LanguageRequest(
+        scene_id=snapshot.scene.id,
+        scene_version=snapshot.scene.version,
+        episode=snapshot.episode,
+        entity_id="go2_1",
+        prompt=prompt,
+    )
+
+
+def movement(session, target, **changes):
+    request = language_request(session)
+    return {
+        **request.model_dump(mode="json", exclude={"prompt"}),
+        "targets": [{"name": "FR_hip_joint", "position": target}],
+        **changes,
+    }
+
+
+def reach_return_model(session):
+    return ToolModel(
+        responses=[
+            call("discover_tools"),
+            call("observe"),
+            call("simulate", {"seconds": 2}),
+            call("move_joints", movement(session, 0.08)),
+            call("observe"),
+            call("move_joints", movement(session, 0)),
+            call("observe"),
+            AIMessage(
+                content="The hip reached the target and returned. Measurements are in the trace."
+            ),
+        ]
+    )
+
+
+def ollama_transport_model(session, *, error=False):
+    """Native Ollama SDK against HTTP fixtures; this is not live model verification."""
+    import httpx
+    from langchain_ollama import ChatOllama
+
+    responses = reach_return_model(session).responses
+    requests = []
+
+    def respond(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        if error:
+            return httpx.Response(404, json={"error": "test model not found"})
+        response = responses[len(requests) - 1]
+        return httpx.Response(
+            200,
+            json={
+                "model": "test-model",
+                "done": True,
+                "message": {
+                    "role": "assistant",
+                    "content": response.content,
+                    "tool_calls": [
+                        {"function": {"name": c["name"], "arguments": c["args"]}}
+                        for c in response.tool_calls
+                    ],
+                },
+            },
+        )
+
+    return ChatOllama(
+        model="test-model",
+        base_url="http://127.0.0.1:11434",
+        reasoning=False,
+        client_kwargs={"transport": httpx.MockTransport(respond), "trust_env": False},
+    ), requests
+
+
+@pytest.fixture
+def world():
+    session = SimulationSession(engine_factory=TestEngine)
+    control(session, SpawnRobot(asset_id="unitree_go2", scene_version=0))
+    yield session
+    session.close()
+
+
+def test_language_model_discovers_selects_tools_and_receives_measured_feedback(world):
+    model = reach_return_model(world)
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    before = world.snapshot()
+    try:
+        request = language_request(world)
+        runtime.start(request)
+        wait_for(lambda: not runtime.working, timeout=20)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        assert record.profile == "language" and record.request == request
+        assert model.bindings[0] == ("discover_tools",)
+        assert set(model.bindings[1]) == {
+            "discover_tools",
+            "observe",
+            "simulate",
+            "move_joints",
+            "cancel_action",
+        }
+        assert request.prompt in model.inputs[0][-1].content
+        assert [s.title for s in record.stages] == [
+            "discover_tools",
+            "observe",
+            "simulate",
+            "move_joints",
+            "observe",
+            "move_joints",
+            "observe",
+        ]
+        assert len(record.stages[0].result["capabilities"]["joints"]) == 12
+        for stage, target in ((record.stages[3], 0.08), (record.stages[5], 0)):
+            assert stage.status == "succeeded" and stage.action.status == "succeeded"
+            joint = next(j for j in stage.observation.robot.joints if j.name == "FR_hip_joint")
+            assert joint.position == pytest.approx(target)
+        results = [json.loads(m.content) for m in model.inputs[-1] if isinstance(m, ToolMessage)]
+        assert results[3]["action"]["status"] == "succeeded"
+        assert results[3]["action"]["id"] == str(record.stages[3].action.id)
+        assert "2 physical movements verified" in record.message
+        assert record.model_response.startswith("The hip")
+        assert world.snapshot().status == "paused" and world.snapshot().scene == before.scene
+        assert world.snapshot().episode == before.episode
+    finally:
+        runtime.close()
+
+
+def test_missing_configuration_does_not_start_or_change_physics(world, monkeypatch):
+    monkeypatch.delenv("WORKSHOP_AGENT_MODEL", raising=False)
+    runtime = AgentRuntime(SessionEnvironment(world))
+    before = world.snapshot()
+    with pytest.raises(ValueError, match="WORKSHOP_AGENT_MODEL"):
+        runtime.start(language_request(world))
+    assert runtime.snapshot() is None and world.snapshot() == before
+    ModelConnection(model="test", base_url="http://localhost:11434").validate()
+
+
+@pytest.mark.parametrize(
+    "arguments,reason",
+    [
+        ({"entity_id": "another_robot"}, "selected robot"),
+        ({"episode": 100}, "changed"),
+        ({"targets": [{"name": "FR_hip_joint", "position": 99}]}, "limit"),
+        ({"extra_argument": "invalid"}, "Extra inputs"),
+    ],
+)
+def test_invalid_model_tool_arguments_preserve_world(world, arguments, reason):
+    model = ToolModel(
+        responses=[call("discover_tools"), call("move_joints", movement(world, 0.08, **arguments))]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    before = world.snapshot()
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        assert runtime.snapshot().status == "failed"
+        assert reason.lower() in runtime.snapshot().message.lower()
+        assert runtime.snapshot().stages[-1].status == "failed"
+        assert world.snapshot() == before
+    finally:
+        runtime.close()
+
+
+def test_unadvertised_and_parallel_model_calls_never_execute(world):
+    class ObserveOnly(SessionEnvironment):
+        def capabilities(self, entity_id):
+            return super().capabilities(entity_id).model_copy(update={"tools": ("observe",)})
+
+    model = ToolModel(
+        responses=[call("discover_tools"), call("move_joints", movement(world, 0.08))]
+    )
+    runtime = AgentRuntime(ObserveOnly(world), model_factory=lambda: model)
+    before = world.snapshot()
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        assert runtime.snapshot().status == "failed"
+        assert "unsupported" in runtime.snapshot().message
+        assert "move_joints" not in model.bindings[-1]
+        assert world.snapshot() == before
+    finally:
+        runtime.close()
+    parallel = AIMessage(
+        content="",
+        tool_calls=[
+            {"name": "discover_tools", "args": {}, "id": "one"},
+            {"name": "discover_tools", "args": {}, "id": "two"},
+        ],
+    )
+    runtime = AgentRuntime(
+        SessionEnvironment(world), model_factory=lambda: ToolModel(responses=[parallel])
+    )
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        assert runtime.snapshot().status == "failed" and "parallel" in runtime.snapshot().message
+        assert world.snapshot() == before
+    finally:
+        runtime.close()
+
+
+def test_stop_interrupts_model_request_and_changed_episode_stops_policy(world):
+    model = ToolModel(responses=[call("discover_tools")], delay=30)
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: bool(model.inputs))
+        runtime.cancel()
+        wait_for(lambda: not runtime.working, timeout=2)
+        assert runtime.snapshot().status == "cancelled" and world.snapshot().steps == 0
+        model.inputs.clear()
+        runtime.start(language_request(world))
+        wait_for(lambda: bool(model.inputs))
+        reset = control(world, "reset")
+        wait_for(lambda: not runtime.working, timeout=2)
+        assert runtime.snapshot().status == "failed" and "changed" in runtime.snapshot().message
+        assert world.snapshot() == reset
+    finally:
+        runtime.close()
+
+
+def test_framework_call_limit_ends_run_without_marking_task_success(world):
+    model = ToolModel(responses=[call("discover_tools")])
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert record.status == "failed" and "limit" in record.message.lower()
+        assert len(model.inputs) == 16 and len(record.stages) == 16
+        assert world.snapshot().steps == 0
+    finally:
+        runtime.close()
+
+
+def test_physical_timeout_is_returned_to_model_with_failed_action_evidence():
+    class StuckEngine(TestEngine):
+        def step(self):
+            pass
+
+    session = SimulationSession(engine_factory=StuckEngine)
+    control(session, SpawnRobot(asset_id="unitree_go2", scene_version=0))
+    model = ToolModel(
+        responses=[
+            call("discover_tools"),
+            call("move_joints", movement(session, 0.08, minimum_duration=0.1, timeout=1.5)),
+            AIMessage(content="The movement timed out; I cannot report success."),
+        ]
+    )
+    runtime = AgentRuntime(SessionEnvironment(session), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(session))
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        result = json.loads(model.inputs[-1][-1].content)
+        assert result["action"]["status"] == "failed" and result["status"] == "paused"
+        assert record.stages[-1].status == "failed" and record.stages[-1].observation
+        assert "0 physical movements verified" in record.message
+        assert "1 movement did not succeed" in record.message
+        assert "timed out" in record.model_response
+    finally:
+        runtime.close()
+        session.close()
+
+
+@pytest.mark.parametrize("error", [False, True])
+def test_native_ollama_adapter_serializes_tools_and_surfaces_server_failure(world, error):
+    model, requests = ollama_transport_model(world, error=error)
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    before = world.snapshot()
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert [t["function"]["name"] for t in requests[0]["tools"]] == ["discover_tools"]
+        if error:
+            assert record.status == "failed" and "Ollama" in record.message
+            assert world.snapshot() == before
+        else:
+            assert record.status == "completed", record.message
+            assert "2 physical movements verified" in record.message
+            assert len(requests) == 8 and world.snapshot().status == "paused"
+            assert requests[-1]["messages"][-1]["role"] == "tool"
+    finally:
+        runtime.close()

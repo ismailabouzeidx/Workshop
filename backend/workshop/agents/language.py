@@ -21,10 +21,13 @@ from .runtime import RunCancelled
 from .tools import LANGUAGE_CONTRACTS, TOOL_CONTRACTS, TRAINING_CONTRACTS
 
 SYSTEM_PROMPT = """You operate a robotics simulation through Workshop's harness.
-First discover_tools, then observe. Use only discovered capabilities and the selected robot.
+First discover_tools. Observe before interactive movements. Use only discovered capabilities.
 The harness already binds the selected robot. discover_tools, observe and list_training_runs
 take exactly {}: never add robot or entity_id arguments to these tools.
 start_training takes only iterations, num_envs and seed; never add robot or task arguments.
+To inspect previous training, call list_training_runs({}) first to obtain actual job UUIDs.
+training_status and cancel_training require a UUID returned by start_training or
+list_training_runs. Never invent job IDs. observe reads the editor, not saved training evidence.
 Translate the user's task into tool calls; do not substitute a fixed workflow.
 Read named joints, held targets, source limits, units and scene/episode identity from tools.
 Use simulate when settling or advancing dynamics is needed. Physics pauses between tool calls.

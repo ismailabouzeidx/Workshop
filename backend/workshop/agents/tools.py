@@ -127,7 +127,8 @@ TRAINING_CONTRACTS = (
         request_model=JobRequest,
         result_model=TrainingJob,
         description="Read a job by job_id: actual iteration, TensorBoard metrics, checkpoint "
-        "and measured evaluation. Never infer walking success from training status alone.",
+        "and measured evaluation. Use a real UUID from start_training or list_training_runs; "
+        "never guess one. Never infer walking success from training status alone.",
         rules=("Only jobs for the selected robot and project world can be inspected.",),
     ),
     ToolContract(
@@ -135,7 +136,9 @@ TRAINING_CONTRACTS = (
         title="Find this robot's training runs",
         request_model=None,
         result_model=None,
-        description="List this robot's training jobs: IDs, status and evaluation.",
+        description="List this robot's saved training jobs: actual UUIDs, status and evaluation. "
+        "Call this first to inspect an existing run. Takes exactly {}. "
+        "observe cannot find job IDs.",
         rules=("Read-only. Existing project runs survive closing and reopening the application.",),
     ),
     ToolContract(

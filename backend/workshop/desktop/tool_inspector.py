@@ -1,0 +1,221 @@
+"""Read-only native inspection of the harness's current tool contracts."""
+
+import json
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QDialog,
+    QDialogButtonBox,
+    QLabel,
+    QSplitter,
+    QTabWidget,
+    QTextEdit,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..actions import JointTarget, MoveJoints
+from ..agents.tools import TOOL_CONTRACTS
+from ..contracts import Command
+
+
+class ToolInspector(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Inspect tools — Workshop")
+        self.resize(1000, 700)
+        self.setMinimumSize(780, 540)
+        self.setAccessibleName("Harness tool inspector")
+        self._snapshot = None
+        self._capabilities = None
+        self._entity_id = None
+        self._schema_key = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 22, 24, 18)
+        layout.setSpacing(14)
+        title = QLabel("Harness tools")
+        title.setObjectName("dialogHeading")
+        layout.addWidget(title)
+        subtitle = QLabel(
+            "Environment contracts available to the local runner and future agent policies."
+        )
+        subtitle.setObjectName("muted")
+        subtitle.setWordWrap(True)
+        layout.addWidget(subtitle)
+        self.context = QLabel()
+        self.context.setObjectName("muted")
+        self.context.setWordWrap(True)
+        layout.addWidget(self.context)
+        split = QSplitter(Qt.Orientation.Horizontal)
+        self.tools = QTreeWidget()
+        self.tools.setAccessibleName("Environment tool catalog")
+        self.tools.setHeaderLabels(["Tool", "Availability"])
+        self.tools.setRootIsDecorated(False)
+        self.tools.setColumnWidth(0, 160)
+        self._items = {}
+        for tool in TOOL_CONTRACTS:
+            item = QTreeWidgetItem(self.tools, [tool.name, ""])
+            item.setData(0, Qt.ItemDataRole.UserRole, tool.name)
+            self._items[tool.name] = item
+        self.tools.currentItemChanged.connect(self._select)
+        split.addWidget(self.tools)
+        detail = QWidget()
+        body = QVBoxLayout(detail)
+        body.setContentsMargins(12, 0, 0, 0)
+        self.name = QLabel()
+        self.name.setObjectName("objectName")
+        body.addWidget(self.name)
+        self.availability = QLabel()
+        self.availability.setObjectName("muted")
+        self.availability.setWordWrap(True)
+        body.addWidget(self.availability)
+        self.tabs = QTabWidget()
+        self.overview = self._text("Tool overview")
+        self.input = self._text("Tool input schema")
+        self.result = self._text("Tool result schema")
+        self.limits = QTreeWidget()
+        self.limits.setAccessibleName("Source joint limits in radians")
+        self.limits.setHeaderLabels(["Joint", "Lower (rad)", "Upper (rad)"])
+        self.limits.setRootIsDecorated(False)
+        self.limits.setColumnWidth(0, 180)
+        self.tabs.addTab(self.overview, "Overview")
+        self.tabs.addTab(self.input, "Input")
+        self.tabs.addTab(self.result, "Result")
+        self.tabs.addTab(self.limits, "Joint limits")
+        body.addWidget(self.tabs, 1)
+        split.addWidget(detail)
+        split.setSizes([310, 640])
+        split.setChildrenCollapsible(False)
+        layout.addWidget(split, 1)
+        controls = QLabel(
+            "Harness lifecycle: "
+            + " / ".join(command.value for command in Command)
+            + ". The runner uses play and pause to coordinate execution."
+        )
+        controls.setObjectName("muted")
+        controls.setWordWrap(True)
+        layout.addWidget(controls)
+        discovery = QLabel(
+            "Capability discovery: capabilities(entity_id) reports supported tools "
+            "and source joint limits."
+        )
+        discovery.setObjectName("muted")
+        discovery.setWordWrap(True)
+        layout.addWidget(discovery)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        buttons.rejected.connect(self.close)
+        layout.addWidget(buttons)
+        self.tools.setCurrentItem(self._items["observe"])
+
+    @staticmethod
+    def _text(name):
+        widget = QTextEdit()
+        widget.setReadOnly(True)
+        widget.setAccessibleName(name)
+        return widget
+
+    def update_environment(self, snapshot, entity_id, capabilities):
+        self._snapshot, self._entity_id, self._capabilities = snapshot, entity_id, capabilities
+        supported = capabilities.tools if capabilities else ("observe",)
+        entity = next(
+            (e.name for e in snapshot.scene.entities if e.id == entity_id), "No robot selected"
+        )
+        self.context.setText(
+            f"{entity} · {snapshot.backend} · "
+            f"{len(supported)} / {len(TOOL_CONTRACTS)} supported tools\n"
+            "Live availability follows the current environment. Inspection submits no commands."
+        )
+        for name, item in self._items.items():
+            status, reason = self._availability(name)
+            item.setText(1, status)
+            item.setToolTip(1, reason)
+        self._show_tool()
+
+    def _availability(self, name):
+        if name == "observe":
+            return "Available", "Read the latest published state, including readiness and errors."
+        if self._capabilities is None or name not in self._capabilities.tools:
+            return "Unsupported", "Select a robot whose backend advertises this tool."
+        snapshot = self._snapshot
+        if not snapshot.ready or snapshot.error:
+            return (
+                "Not ready",
+                snapshot.error or "Prepare the environment before movement or cancellation.",
+            )
+        action = snapshot.action
+        active = action is not None and action.active
+        if name == "cancel_action":
+            if active and action.request.entity_id == self._entity_id:
+                return (
+                    "Available",
+                    f"Active action: {action.id}. The run must own the ID it cancels.",
+                )
+            return (
+                "No action",
+                "No active movement for this robot. An exact active action ID is required.",
+            )
+        if active:
+            return "Busy", "Another movement occupies the environment's action channel."
+        return (
+            "Available",
+            "Targets queue while paused; Play or Step advances their physical execution.",
+        )
+
+    def _select(self, item, previous):
+        self._schema_key = None
+        self._show_tool()
+
+    def _show_tool(self):
+        item = self.tools.currentItem()
+        if item is None:
+            return
+        name = item.data(0, Qt.ItemDataRole.UserRole)
+        tool = next(t for t in TOOL_CONTRACTS if t.name == name)
+        self.name.setText(f"{tool.name}  ·  {tool.title}")
+        status, reason = self._availability(name)
+        self.availability.setText(f"{status} · {reason}")
+        # Preserve schema scroll/selection across physical state publications.
+        key = (
+            (
+                name,
+                self._entity_id,
+                self._snapshot.scene.id,
+                self._snapshot.scene.version,
+                self._snapshot.episode,
+                self._capabilities,
+            )
+            if self._snapshot
+            else (name,)
+        )
+        if key == self._schema_key:
+            return
+        self._schema_key = key
+        self.overview.setPlainText(tool.description + "\n\n" + "\n\n".join(tool.rules))
+        self.input.setPlainText(json.dumps(tool.input_schema(), indent=2))
+        self.result.setPlainText(json.dumps(tool.result_schema(), indent=2))
+        self.limits.clear()
+        if self._capabilities:
+            for joint in self._capabilities.joints:
+                QTreeWidgetItem(
+                    self.limits, [joint.name, f"{joint.lower:.4f}", f"{joint.upper:.4f}"]
+                )
+        self.tabs.setTabEnabled(3, self._capabilities is not None)
+        if name == "move_joints" and self._capabilities and self._capabilities.joints:
+            state = next(e for e in self._snapshot.entities if e.id == self._entity_id)
+            joint = self._capabilities.joints[0]
+            target = next((j.position for j in state.targets if j.name == joint.name), 0)
+            example = MoveJoints(
+                entity_id=self._entity_id,
+                scene_id=self._snapshot.scene.id,
+                scene_version=self._snapshot.scene.version,
+                episode=self._snapshot.episode,
+                targets=(JointTarget(name=joint.name, position=target),),
+            )
+            self.input.setPlainText(
+                "EXAMPLE · target captured on inspection, bound to this episode\n"
+                + example.model_dump_json(indent=2)
+                + "\n\nINPUT SCHEMA\n"
+                + json.dumps(tool.input_schema(), indent=2)
+            )

@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 from ..agents.environment import SessionEnvironment
 from ..agents.models import STAGES, RunRequest
 from ..agents.runtime import JOINT, AgentRuntime
+from .tool_inspector import ToolInspector
 
 
 class AgentPanel(QFrame):
@@ -48,6 +49,10 @@ class AgentPanel(QFrame):
         title.setObjectName("panelHeading")
         heading.addWidget(title)
         heading.addStretch()
+        self.inspect_tools = QPushButton("Inspect tools")
+        self.inspect_tools.setAccessibleName("Inspect agent tools")
+        self.inspect_tools.clicked.connect(self._inspect_tools)
+        heading.addWidget(self.inspect_tools)
         mode = QLabel("LOCAL · SCRIPTED")
         mode.setObjectName("eyebrow")
         mode.setToolTip("A LangGraph reference workflow. No language model or API key is used.")
@@ -160,6 +165,21 @@ class AgentPanel(QFrame):
         self._timer.timeout.connect(self.refresh)
         self._timer.start()
         self.update_environment(self._snapshot)
+        self.tool_inspector = ToolInspector(self)
+
+    def _inspect_tools(self):
+        self._refresh_tools()
+        self.tool_inspector.show()
+        self.tool_inspector.raise_()
+
+    def _refresh_tools(self):
+        entity_id = self.robot.currentData()
+        try:
+            capabilities = self.runtime.environment.capabilities(entity_id) if entity_id else None
+        except ValueError:
+            # A scene edit can finish between the UI publication and discovery.
+            capabilities = None
+        self.tool_inspector.update_environment(self._snapshot, entity_id, capabilities)
 
     def update_environment(self, snapshot, *, blocked=False):
         self._snapshot, self._blocked = snapshot, blocked
@@ -188,6 +208,8 @@ class AgentPanel(QFrame):
                     f"World contacts   {snapshot.contacts}   ·   {snapshot.time:.2f} s"
                 )
         self._controls()
+        if hasattr(self, "tool_inspector") and self.tool_inspector.isVisible():
+            self._refresh_tools()
 
     def select_robot(self, entity_id):
         if not self.runtime.working:
@@ -200,6 +222,8 @@ class AgentPanel(QFrame):
         if self.robot.currentData():
             self.select_requested.emit(self.robot.currentData())
         self._controls()
+        if hasattr(self, "tool_inspector") and self.tool_inspector.isVisible():
+            self._refresh_tools()
 
     def _controls(self):
         working = self.runtime.working
@@ -332,5 +356,6 @@ class AgentPanel(QFrame):
                 self.summary.setText(f"Export failed: {error}")
 
     def close_runtime(self):
+        self.tool_inspector.close()
         self._timer.stop()
         self.runtime.close()

@@ -1,9 +1,6 @@
-"""Outliner, read-only properties, and simulation time display."""
+"""Compact entity selection and on-demand properties."""
 
-import math
-
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen, QPolygonF
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QGroupBox,
     QHBoxLayout,
@@ -28,7 +25,7 @@ class Outliner(QTreeWidget):
         self.setHeaderHidden(True)
         self.setIndentation(16)
         self.setUniformRowHeights(True)
-        self.setAccessibleName("Scene outliner")
+        self.setAccessibleName("Scene entities")
         self._items: dict[str, QTreeWidgetItem] = {}
         self.set_entities(entities)
         self.currentItemChanged.connect(self._selected)
@@ -180,42 +177,3 @@ class Properties(QScrollArea):
         }
         for key, value in values.items():
             self.fields[key].setText(f"{value:.3f}")
-
-
-class TimeRuler(QWidget):
-    """Read-only simulation clock. No scrubbing until state replay exists."""
-
-    def __init__(self):
-        super().__init__()
-        self.time = 0.0
-        self.setMinimumHeight(58)
-        self.setToolTip("Simulation time in seconds. Playback history is not recorded yet.")
-
-    def set_time(self, seconds: float) -> None:
-        self.time = seconds
-        self.update()
-
-    def paintEvent(self, event) -> None:
-        painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#171c23"))
-        painter.setPen(QPen(QColor("#29313b"), 1))
-        start = math.floor(self.time / 10) * 10
-        width = max(self.width() - 32, 1)
-        for index in range(21):
-            x = 16 + index / 20 * width
-            painter.drawLine(int(x), 28, int(x), 34 if index % 2 else self.height())
-            if index % 2 == 0:
-                painter.setPen(QColor("#8594a7"))
-                painter.drawText(
-                    QRectF(x - 20, 1, 40, 20),
-                    Qt.AlignmentFlag.AlignCenter,
-                    f"{start + index / 2:g}",
-                )
-                painter.setPen(QColor("#29313b"))
-        x = 16 + (self.time - start) / 10 * width
-        painter.setPen(QPen(QColor("#6aa7ee"), 1))
-        painter.drawLine(int(x), 28, int(x), self.height())
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor("#6aa7ee"))
-        painter.drawPolygon(QPolygonF([QPointF(x - 4, 24), QPointF(x + 4, 24), QPointF(x, 30)]))
-        painter.end()

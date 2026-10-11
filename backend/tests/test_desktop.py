@@ -18,13 +18,6 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    from workshop.desktop.application import create_application
-
-    return create_application([])
-
-
 def wait_for(predicate, timeout=30):
     from PySide6.QtCore import QCoreApplication
 
@@ -119,33 +112,27 @@ def test_failed_viewport_rebuild_can_be_retried_without_replacing_physics(qt_app
         window.close()
 
 
-def test_floating_controls_and_left_layout_migrate_and_resize(qt_app, monkeypatch, tmp_path):
+def test_scene_workspace_and_floating_controls_resize(qt_app, monkeypatch, tmp_path):
     from PySide6.QtCore import QSettings, Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QToolButton
+    from PySide6.QtWidgets import QDockWidget, QToolButton
     from test_session import TestEngine
     from workshop.desktop import window as desktop
     from workshop.session import SimulationSession
 
     settings = QSettings(str(tmp_path / "layout.ini"), QSettings.Format.IniFormat)
     monkeypatch.setattr(desktop, "QSettings", lambda *args: settings)
-
-    # A layout from the previous release should not hide the new left-side default.
-    old = desktop.WorkshopWindow(
-        SimulationSession(engine_factory=TestEngine), remember_layout=False
-    )
-    old.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, old.outliner_dock)
-    old.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, old.properties_dock)
-    settings.setValue("docks", old.saveState())
-    old.close()
-
+    # The previous dock layout is ignored by the new scene workspace.
+    settings.setValue("docks", b"old-editor-layout")
     window = desktop.WorkshopWindow(SimulationSession(engine_factory=TestEngine))
     try:
         window.show()
         wait_for(lambda: window.view.isValid())
-        for dock in (window.outliner_dock, window.properties_dock):
-            assert window.dockWidgetArea(dock) == Qt.DockWidgetArea.LeftDockWidgetArea
+        assert not window.findChildren(QDockWidget)
+        assert window.splitter.widget(2) is window.agent
+        assert not window.inspector.isVisible()
         assert window.playback.parentWidget() is window.view
+        assert not window.agent.run_button.isEnabled()
         buttons = {
             key: next(
                 button
@@ -163,28 +150,24 @@ def test_floating_controls_and_left_layout_migrate_and_resize(qt_app, monkeypatc
         wait_for(lambda: window.snapshot.steps == paused_steps + 1 and not window.bridge.busy)
         QTest.mouseClick(buttons["reset"], Qt.MouseButton.LeftButton)
         wait_for(lambda: window.snapshot.steps == 0 and not window.bridge.busy)
-        for size in ((800, 550), (1360, 860)):
+        for size in ((1000, 680), (1440, 900)):
             window.resize(*size)
             QTest.qWait(50)
             assert window.view.rect().contains(window.playback.geometry())
             assert (
                 abs(window.playback.geometry().center().x() - window.view.rect().center().x()) <= 1
             )
-        # Later custom layouts still persist; Reset Editor Layout returns panels left.
-        window.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, window.properties_dock)
+        window.splitter.setSizes([210, 720, 510])
+        expected = window.splitter.sizes()
     finally:
         window.close()
     restored = desktop.WorkshopWindow(SimulationSession(engine_factory=TestEngine))
     try:
-        assert (
-            restored.dockWidgetArea(restored.properties_dock)
-            == Qt.DockWidgetArea.RightDockWidgetArea
-        )
+        restored.show()
+        QTest.qWait(50)
+        assert restored.splitter.sizes() == pytest.approx(expected, abs=3)
         restored.actions["layout"].trigger()
-        assert (
-            restored.dockWidgetArea(restored.properties_dock)
-            == Qt.DockWidgetArea.LeftDockWidgetArea
-        )
+        assert restored.splitter.sizes()[0] == pytest.approx(195, abs=2)
     finally:
         restored.close()
 
@@ -625,6 +608,7 @@ def test_native_joint_controls_move_cancel_and_reset_real_go2(qt_app, tmp_path):
         wait_for(lambda: editor.snapshot.steps >= 480, timeout=120)
         editor.actions["play"].trigger()
         wait_for(lambda: editor.snapshot.status == "paused" and not editor.bridge.busy)
+        editor.inspector.show()
         panel = editor.properties.control
         assert panel.isVisible() and panel.joint.count() == 12
         panel.joint.setCurrentIndex(panel.joint.findText("FR_hip_joint"))

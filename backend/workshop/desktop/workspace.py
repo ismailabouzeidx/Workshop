@@ -124,6 +124,7 @@ class DesktopWorkspace(QObject):
     def close(self):
         self._retirement.stop()
         if self.editor is not None:
+            self.editor.agent.close_runtime()
             self.editor.bridge.close()
             self.editor.view.release()
         if self._retiring is not None:

@@ -1,17 +1,19 @@
-"""Blender-style native workspace with a viewport and dockable editor panels."""
-
-from datetime import datetime
+"""Scene-first native workspace with a compact entity rail and agent runs."""
 
 from PySide6.QtCore import QSettings, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
     QComboBox,
-    QDockWidget,
+    QDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QProgressBar,
+    QSizePolicy,
+    QSplitter,
     QTextEdit,
     QToolBar,
     QToolButton,
@@ -24,14 +26,14 @@ from ..projects import Project, save_project
 from ..robots import robot_catalog
 from ..scene import Snapshot
 from ..session import SimulationSession
+from .agent_panel import AgentPanel
 from .bridge import SessionBridge
 from .controls import ViewportTransport
 from .icons import icon
-from .panels import Outliner, Properties, TimeRuler
+from .panels import Outliner, Properties
 from .viewport import SceneView
 
 NAVIGATION_HINT = "MMB orbit · Shift+MMB pan · Wheel zoom · F frame"
-LAYOUT_VERSION = 1
 
 
 class WorkshopWindow(QMainWindow):
@@ -54,9 +56,8 @@ class WorkshopWindow(QMainWindow):
             self.setWindowTitle(f"{project.name}[*] — Workshop")
             self.setWindowFilePath(str(project.file))
         self.setWindowIcon(icon("viewport", "#e28b3a"))
-        self.resize(1360, 860)
-        self.setMinimumSize(800, 550)
-        self.setDockNestingEnabled(True)
+        self.resize(1440, 900)
+        self.setMinimumSize(1000, 680)
         self._remember_layout = remember_layout
         self._viewport_error: str | None = None
         self._settings = QSettings("Workshop", "Workshop")
@@ -67,8 +68,7 @@ class WorkshopWindow(QMainWindow):
         self.actions: dict[str, QAction] = {}
         self._create_actions()
         self._create_viewport()
-        self._create_docks()
-        self._create_menus()
+        self._create_workspace()
         self._create_toolbar()
         self._create_status()
         self.outliner.selected.connect(self.select_entity)
@@ -79,6 +79,8 @@ class WorkshopWindow(QMainWindow):
         self.bridge.snapshot_changed.connect(self._apply_snapshot)
         self.bridge.busy_changed.connect(lambda busy: self._update_controls())
         self.bridge.activity.connect(self._log)
+        self.agent.activity_changed.connect(self._update_controls)
+        self.agent.select_requested.connect(self.select_entity)
         self.properties.control.requested.connect(self.bridge.submit)
         self.bridge.activity.connect(self.properties.control.activity)
         self.outliner.select_entity(self.selected_id)
@@ -91,11 +93,11 @@ class WorkshopWindow(QMainWindow):
         )
         if remember_layout:
             geometry = self._settings.value("geometry")
-            state = self._settings.value("docks")
+            state = self._settings.value("scene_workspace")
             if geometry is not None:
                 self.restoreGeometry(geometry)
             if state is not None:
-                self.restoreState(state, LAYOUT_VERSION)
+                self.splitter.restoreState(state)
 
     def _action(self, key, text, callback, *, shortcut=None, image=None, checkable=False):
         action = QAction(text, self)
@@ -107,6 +109,7 @@ class WorkshopWindow(QMainWindow):
             action.setAutoRepeat(False)
         action.triggered.connect(callback)
         self.actions[key] = action
+        self.addAction(action)
         return action
 
     def _create_actions(self) -> None:
@@ -141,7 +144,7 @@ class WorkshopWindow(QMainWindow):
             shortcut="Ctrl+Q",
         )
         self._action("shortcuts", "Keyboard and Mouse", self._shortcuts, shortcut="F1")
-        self._action("layout", "Reset Editor Layout", self._reset_layout)
+        self._action("layout", "Reset Workspace Layout", self._reset_layout)
         self._action("spawn", "Spawn", self._spawn_robot, image="add")
         self._action("remove", "Remove Robot", self._remove_robot, image="remove")
 
@@ -188,114 +191,106 @@ class WorkshopWindow(QMainWindow):
         self.viewport_message.setWordWrap(True)
         self.viewport_message.setContentsMargins(14, 6, 14, 6)
         layout.addWidget(self.viewport_message)
-        self.setCentralWidget(workspace)
+        self.viewport_workspace = workspace
 
-    def _dock(self, name: str, title: str, widget: QWidget, area, image: str) -> QDockWidget:
-        dock = QDockWidget(title, self)
-        dock.setObjectName(name)
-        dock.setWidget(widget)
-        dock.setWindowIcon(icon(image))
-        self.addDockWidget(area, dock)
-        return dock
-
-    def _create_docks(self) -> None:
-        left = Qt.DockWidgetArea.LeftDockWidgetArea
-        bottom = Qt.DockWidgetArea.BottomDockWidgetArea
+    def _create_workspace(self) -> None:
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.setChildrenCollapsible(False)
+        rail = QFrame()
+        rail.setObjectName("entityRail")
+        rail.setMinimumWidth(170)
+        rail.setMaximumWidth(280)
+        layout = QVBoxLayout(rail)
+        layout.setContentsMargins(12, 20, 12, 12)
+        layout.setSpacing(14)
+        title = QLabel("Entities")
+        title.setObjectName("railHeading")
+        layout.addWidget(title)
         self.outliner = Outliner(self.snapshot.scene.entities)
+        self.outliner.setObjectName("entityList")
+        layout.addWidget(self.outliner, 1)
+        self.entity_info = QLabel()
+        self.entity_info.setObjectName("muted")
+        self.entity_info.setWordWrap(True)
+        layout.addWidget(self.entity_info)
+        inspect = QToolButton()
+        inspect.setText("Inspect selected")
+        inspect.setIcon(icon("properties"))
+        inspect.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        inspect.clicked.connect(lambda: self.inspector.show())
+        layout.addWidget(inspect)
+        self.robot_choice = QComboBox()
+        self.robot_choice.setAccessibleName("Robot asset")
+        for asset in robot_catalog():
+            self.robot_choice.addItem(icon("robot"), asset.name, asset.id)
+        layout.addWidget(self.robot_choice)
+        tools = QHBoxLayout()
+        for key in ("spawn", "remove"):
+            button = QToolButton()
+            button.setDefaultAction(self.actions[key])
+            if key == "spawn":
+                button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            tools.addWidget(button)
+        tools.addStretch()
+        layout.addLayout(tools)
+        self.agent = AgentPanel(self.bridge.session, self)
+        self.splitter.addWidget(rail)
+        self.splitter.addWidget(self.viewport_workspace)
+        self.splitter.addWidget(self.agent)
+        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setSizes([195, 845, 400])
+        self.setCentralWidget(self.splitter)
+
+        # Detailed state and direct joint tools remain an on-demand native view.
+        self.inspector = QDialog(self)
+        self.inspector.setWindowTitle("Entity inspector — Workshop")
+        self.inspector.resize(380, 720)
+        details = QVBoxLayout(self.inspector)
+        details.setContentsMargins(0, 0, 0, 0)
         self.properties = Properties()
-        self.outliner_dock = self._dock("outliner", "Outliner", self.outliner, left, "scene")
-        self.properties_dock = self._dock(
-            "properties", "Properties", self.properties, left, "properties"
-        )
-        self.splitDockWidget(self.outliner_dock, self.properties_dock, Qt.Orientation.Vertical)
-        self.resizeDocks([self.outliner_dock], [340], Qt.Orientation.Horizontal)
-        self.resizeDocks(
-            [self.outliner_dock, self.properties_dock], [170, 550], Qt.Orientation.Vertical
-        )
-        self.console = QTextEdit()
+        details.addWidget(self.properties)
+        self.console = QTextEdit(self)
         self.console.setReadOnly(True)
         self.console.document().setMaximumBlockCount(200)
-        self.console_dock = self._dock("console", "Console", self.console, bottom, "console")
-        self.console_dock.hide()
-
-        transport = QWidget()
-        layout = QVBoxLayout(transport)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-        header = QWidget()
-        header.setObjectName("transportHeader")
-        row = QHBoxLayout(header)
-        row.setContentsMargins(14, 5, 14, 5)
-        row.setSpacing(8)
-        label = QLabel("Simulation time")
-        label.setObjectName("headerLabel")
-        row.addWidget(label)
-        row.addStretch()
-        self.clock = QLabel("0.000 s")
-        self.clock.setObjectName("muted")
-        self.clock.setMinimumWidth(88)
-        self.clock.setAlignment(Qt.AlignmentFlag.AlignRight)
-        row.addWidget(self.clock)
-        layout.addWidget(header)
-        self.ruler = TimeRuler()
-        layout.addWidget(self.ruler)
-        self.transport_dock = self._dock("simulation", "Simulation Time", transport, bottom, "play")
-        self.transport_dock.setTitleBarWidget(QWidget())
-        self.transport_dock.setFeatures(QDockWidget.DockWidgetFeature.NoDockWidgetFeatures)
-        self.transport_dock.setMaximumHeight(102)
-        self.setCorner(Qt.Corner.BottomLeftCorner, left)
-
-    def _create_menus(self) -> None:
-        file_menu = self.menuBar().addMenu("File")
-        if self.project is not None:
-            for key in ("new_project", "open_project", "save_project", "close_project"):
-                file_menu.addAction(self.actions[key])
-            file_menu.addSeparator()
-        file_menu.addAction(self.actions["reset"])
-        file_menu.addSeparator()
-        file_menu.addAction(self.actions["quit"])
-        view_menu = self.menuBar().addMenu("View")
-        for key in ("focus", "camera", "grid"):
-            view_menu.addAction(self.actions[key])
-        view_menu.addSeparator()
-        for dock in (self.outliner_dock, self.properties_dock, self.console_dock):
-            view_menu.addAction(dock.toggleViewAction())
-        view_menu.addSeparator()
-        view_menu.addAction(self.actions["layout"])
-        simulation_menu = self.menuBar().addMenu("Simulation")
-        for key in ("play", "step", "reset"):
-            simulation_menu.addAction(self.actions[key])
-        scene_menu = self.menuBar().addMenu("Scene")
-        scene_menu.addAction(self.actions["spawn"])
-        scene_menu.addAction(self.actions["remove"])
-        self.menuBar().addMenu("Help").addAction(self.actions["shortcuts"])
+        self.console.hide()
 
     def _create_toolbar(self) -> None:
         toolbar = QToolBar("Workspace", self)
         toolbar.setObjectName("workspace")
         toolbar.setMovable(False)
         toolbar.setIconSize(QSize(18, 18))
-        mark = QLabel()
-        mark.setPixmap(icon("viewport", "#b8c9df").pixmap(20, 20))
-        toolbar.addWidget(mark)
         brand = QLabel("Workshop")
         brand.setObjectName("brandLabel")
         toolbar.addWidget(brand)
         toolbar.addSeparator()
-        scene = QLabel("Scene")
-        scene.setObjectName("sceneLabel")
+        project_menu = QMenu(self)
+        for key in (
+            "new_project",
+            "open_project",
+            "save_project",
+            "close_project",
+            "layout",
+            "shortcuts",
+            "quit",
+        ):
+            if key in self.actions:
+                project_menu.addAction(self.actions[key])
+        project_button = QToolButton()
+        project_button.setText(self.project.name if self.project else "Untitled scene")
+        project_button.setIcon(icon("folder"))
+        project_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        project_button.setMenu(project_menu)
+        project_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        toolbar.addWidget(project_button)
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        toolbar.addWidget(spacer)
+        scene = QLabel("SCENE  /  AGENT WORKSPACE")
+        scene.setObjectName("eyebrow")
         toolbar.addWidget(scene)
-        toolbar.addSeparator()
-        self.robot_choice = QComboBox()
-        self.robot_choice.setAccessibleName("Robot asset")
-        for asset in robot_catalog():
-            self.robot_choice.addItem(icon("robot"), asset.name, asset.id)
-        toolbar.addWidget(self.robot_choice)
-        for key in ("spawn", "remove"):
+        if "save_project" in self.actions:
             button = QToolButton()
-            button.setDefaultAction(self.actions[key])
-            if key == "spawn":
-                button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            button.setDefaultAction(self.actions["save_project"])
             toolbar.addWidget(button)
         self.addToolBar(toolbar)
 
@@ -319,9 +314,16 @@ class WorkshopWindow(QMainWindow):
         if definition is not None and state is not None:
             self.properties.update_entity(definition, state)
             self.properties.control.update_state(definition, state, self.snapshot)
+            self.entity_info.setText(
+                f"{definition.name}\n{definition.shape.capitalize()} · {definition.mass:g} kg"
+            )
+            self.agent.select_robot(entity_id)
         self._update_controls()
 
     def _initial_selection(self) -> str:
+        robot = next((e.id for e in self.snapshot.scene.entities if e.shape == "robot"), None)
+        if robot:
+            return robot
         return next(
             (entity.id for entity in self.snapshot.scene.entities if entity.id == "cube"),
             self.snapshot.scene.entities[0].id if self.snapshot.scene.entities else "",
@@ -408,16 +410,15 @@ class WorkshopWindow(QMainWindow):
         self.view.apply_snapshot(snapshot)
         self.select_entity(self.selected_id)
         self.setWindowModified(self.project_dirty)
-        self.clock.setText(f"{snapshot.time:.3f} s")
-        self.ruler.set_time(snapshot.time)
+        self.agent.update_environment(snapshot)
         self.state_label.setText(
-            f"{snapshot.status.capitalize()}  |  {snapshot.steps:,} steps  |  "
+            f"{snapshot.status.capitalize()}  |  {snapshot.time:.3f} s  |  "
+            f"{snapshot.steps:,} steps  |  "
             f"{1 / snapshot.timestep:g} Hz  |  {snapshot.contacts} contacts"
         )
         if snapshot.error:
             self.viewport_message.setText(snapshot.error)
             self.viewport_message.setStyleSheet("color: #e49a8a")
-            self.console_dock.show()
         elif self._viewport_error:
             self.viewport_message.setText(self._viewport_error)
             self.viewport_message.setStyleSheet("color: #e49a8a")
@@ -443,9 +444,20 @@ class WorkshopWindow(QMainWindow):
             for entity in self.snapshot.scene.entities
         )
         active = self.snapshot.action is not None and self.snapshot.action.active
-        editable = not disabled and not running and self.snapshot.status != "error" and not active
+        task_active = self.agent.runtime.working
+        editable = (
+            not disabled
+            and not running
+            and self.snapshot.status != "error"
+            and not active
+            and not task_active
+        )
         self.properties.control.set_available(
-            not disabled and self.snapshot.ready and self.snapshot.status != "error", active
+            not disabled
+            and not task_active
+            and self.snapshot.ready
+            and self.snapshot.status != "error",
+            active,
         )
         self.actions["spawn"].setEnabled(editable)
         self.actions["remove"].setEnabled(editable and robot)
@@ -456,9 +468,13 @@ class WorkshopWindow(QMainWindow):
                     not disabled or (key == "close_project" and self.bridge.preparing)
                 )
         for key in ("play", "step", "reset"):
-            self.actions[key].setEnabled(not disabled and (key != "step" or not running))
+            self.actions[key].setEnabled(
+                not disabled and not task_active and (key != "step" or not running)
+            )
         unprepared = self.project is not None and not self.snapshot.ready
-        self.actions["step"].setEnabled(not disabled and not running and not unprepared)
+        self.actions["step"].setEnabled(
+            not disabled and not task_active and not running and not unprepared
+        )
         if preparing:
             play_text = "Preparing…"
         elif running:
@@ -467,39 +483,23 @@ class WorkshopWindow(QMainWindow):
             play_text = "Retry" if self.snapshot.error else "Prepare"
         else:
             play_text = "Play"
+        self.agent.update_environment(self.snapshot, blocked=disabled)
         self.actions["play"].setText(play_text)
         self.actions["play"].setIcon(icon("pause" if running else "play", "#f7fbff"))
 
     def _log(self, message: str, error: bool) -> None:
-        from html import escape
-
-        color = "#e49a8a" if error else "#bbbbbb"
-        self.console.append(
-            f'<span style="color: #888888">{datetime.now():%H:%M:%S}</span> '
-            f'<span style="color: {color}">{escape(message)}</span>'
-        )
+        self.console.append(message)
+        if error:
+            self.statusBar().showMessage(message, 6000)
 
     def _render_error(self, error: str) -> None:
         self._viewport_error = f"Viewport: {error}. Use Reset View (Home) to retry."
         self.viewport_message.setText(self._viewport_error)
         self.viewport_message.setStyleSheet("color: #e49a8a")
         self._log(error, True)
-        self.console_dock.show()
 
     def _reset_layout(self) -> None:
-        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.outliner_dock)
-        self.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, self.properties_dock)
-        self.splitDockWidget(self.outliner_dock, self.properties_dock, Qt.Orientation.Vertical)
-        for dock in (self.outliner_dock, self.properties_dock):
-            dock.setFloating(False)
-            dock.show()
-        self.console_dock.setFloating(False)
-        self.addDockWidget(Qt.DockWidgetArea.BottomDockWidgetArea, self.console_dock)
-        self.console_dock.hide()
-        self.resizeDocks([self.outliner_dock], [340], Qt.Orientation.Horizontal)
-        self.resizeDocks(
-            [self.outliner_dock, self.properties_dock], [170, 550], Qt.Orientation.Vertical
-        )
+        self.splitter.setSizes([195, max(400, self.width() - 595), 400])
 
     def _shortcuts(self) -> None:
         QMessageBox.information(
@@ -509,7 +509,8 @@ class WorkshopWindow(QMainWindow):
             "F — Frame selected\nHome — Reset view\nCtrl+Q — Quit\n\n"
             "Left click — Select\nMiddle / right drag — Orbit\n"
             "Shift + middle / right drag — Pan\nWheel — Zoom\n\n"
-            "Drag panel headers to dock or float. Resize panels at their borders.",
+            "Run task owns playback until completion. Stop holds the last target.\n"
+            "Resize the scene and agent panel at their borders.",
         )
 
     def closeEvent(self, event: QCloseEvent) -> None:
@@ -542,7 +543,8 @@ class WorkshopWindow(QMainWindow):
                 return
         if self._remember_layout:
             self._settings.setValue("geometry", self.saveGeometry())
-            self._settings.setValue("docks", self.saveState(LAYOUT_VERSION))
+            self._settings.setValue("scene_workspace", self.splitter.saveState())
+        self.agent.close_runtime()
         self.bridge.close()
         self.view.release()
         event.accept()

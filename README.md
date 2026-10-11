@@ -265,6 +265,8 @@ Play, Pause, Step, and Reset are harness lifecycle controls. The scripted Go2
 runner exercises these contracts as a reference client; the language policy
 uses the same environment and execution boundary. Planning, IK, sensor cameras,
 and demonstration recording will enter the catalog when implemented and verified.
+For Go2 on CUDA, the harness also exposes `start_training`, `training_status`,
+`list_training_runs`, and `cancel_training`. See [Go2 walking](docs/training.md).
 
 ![Native harness tool inspector](docs/images/workshop-tools.png)
 
@@ -274,25 +276,26 @@ Install [Ollama](https://docs.ollama.com/linux), then start its server if your
 installation does not already run it as a service:
 
 ```bash
-ollama serve
+./scripts/run-ollama.sh
 ```
 
 In another terminal, pull a model that supports tools and confirm it is available:
 
 ```bash
-ollama pull qwen3:4b
+ollama pull qwen3:1.7b
 ollama list
 ```
 
-[`qwen3:4b`](https://ollama.com/library/qwen3:4b) is a 2.5 GB example with tool
-support. Model downloads and inference memory are additional to Workshop's
+[`qwen3:1.7b`](https://ollama.com/library/qwen3:1.7b) is a 1.4 GB example with tool
+support; larger models such as `qwen3:4b` can also be used. Model downloads and inference
+memory are additional to Workshop's
 physics requirements; larger models need more RAM/VRAM. Workshop does not install
 Ollama, download weights, or start its server when opening a project.
 
 The supplied `.env.example` includes:
 
 ```bash
-WORKSHOP_AGENT_MODEL=qwen3:4b
+WORKSHOP_AGENT_MODEL=qwen3:1.7b
 WORKSHOP_AGENT_BASE_URL=http://127.0.0.1:11434
 ```
 
@@ -325,16 +328,18 @@ first; it does not equate acceptance with success. Physics stays paused between 
 
 **Completed** means the model finished its tool-calling run. The harness separately
 counts physically verified and unsuccessful movements. The displayed **Model response**
-is the model's statement, not an independent task-success certification. Tasks such
-as walking, grasping, IK, camera perception, and demo recording need capabilities that
-are not implemented yet; the agent must report those limitations.
+is the model's statement, not an independent task-success certification. Go2
+flat-ground policy training is available through the training tools. Grasping, IK,
+camera perception, and demo recording remain unavailable capabilities.
 
 Runs permit one tool call per model turn, at most 16 model calls and 20 tool calls,
-and 120 seconds of wall time. Goals keep existing source joint limits, scene/episode
+and 300 seconds of wall time. Goals keep existing source joint limits, scene/episode
 validation, action deadlines, and motor limits. Invalid requests and changed episodes
 stop the run. **Stop** interrupts inference, cancels only the run's active movement,
 holds its reference, and pauses without reset. The latest report remains until rerun;
 it is sampled task evidence, not a control-rate demonstration dataset.
+Stopping a model turn also cancels a training job it started. After the turn finishes,
+use **Training → Cancel training** to stop its independent learning job.
 
 LangChain 1.4.4 supplies the agent/tool loop and call-limit middleware on LangGraph
 1.2.14. The native provider adapter uses `langchain-ollama` 1.1.0 and Ollama's Python
@@ -347,13 +352,48 @@ and [Ollama tool calling](https://docs.ollama.com/capabilities/tool-calling).
 
 Verification exercised LangChain and the native Ollama SDK with explicit model/HTTP
 test fixtures, including a complete native GPU reach/return, physical failure feedback,
-Stop, validation, capability filtering, and call limits. Ollama was not installed on
-the verification machine, so live LLM behavior has not been verified. Run the prompt
-above with your installed model before treating it as a validated model policy.
+Stop, validation, capability filtering, and call limits. The exact Go2 training
+prompt also ran against a live local Ollama server with `qwen3:1.7b`: the model
+discovered tools and selected `start_training`, and learning continued after its
+turn finished. This verifies that workflow; arbitrary language-task reliability
+depends on the chosen model and measured tool outcomes.
 
 If the run reports an Ollama connection error, check that the server is running,
 its URL is correct, and `ollama list` includes the exact configured tag. A model
 without tool support cannot operate the harness. Inference timeouts remain visible.
+
+## Train Go2 to walk
+
+With a prepared Go2 selected and an Ollama model connected, enter:
+
+> train a policy to teach the go2 to walk
+
+The agent discovers and calls the training actions. **Training** shows the real
+PPO iteration, metrics, checkpoints, cancellation, and the final walking evaluation.
+Defaults are 1,500 iterations on 256 environments; an NVIDIA GPU is required.
+Learning continues after the harness reports the accepted job ID. A finished job
+counts as verified walking only when its measured evaluation gate passes.
+**View evaluation** replays the physical rollout in a native 3D window.
+
+This uses mjlab's velocity task and RSL-RL PPO with the original Menagerie Go2
+physics. It trains on flat ground independently of editor obstacles. Full task,
+action-space, ownership, evaluation, artifact, and library details are in
+[the training workflow](docs/training.md).
+
+The exact prompt ran through live Ollama `qwen3:1.7b`, followed by 1,500 PPO
+iterations. The learned policy passed all eight 20-second held-out episodes:
+**0.479 m/s**, **9.51 m** mean forward travel,
+**0.276 m** mean body height. The untrained baseline was stationary.
+See [the recorded validation](docs/training-verification.json) for tool arguments,
+seeds, library versions, baseline/learned measurements and checkpoint hash.
+
+![Native Go2 training workspace with the completed walking evaluation](docs/images/workshop-training.png)
+
+The Training tab shows the final job after the language turn has handed it off.
+
+![Recorded physical rollout of the trained Go2 walking policy](docs/images/workshop-walking.png)
+
+The evaluation viewer displays measured poses from the real physics rollout.
 
 ## Run the reference workflow
 
@@ -377,6 +417,10 @@ and [LangSmith Studio's execution inspection](https://docs.langchain.com/langsmi
 - `backend/workshop/agents/runtime.py`: shared run ownership, validation, cancellation, and reference workflow.
 - `backend/workshop/agents/language.py`: library agent, capability filtering, and physical tool adapters.
 - `backend/workshop/agents/provider.py`: native Ollama model connection.
+- `backend/workshop/training/models.py`: shared training requests, jobs and evaluation evidence.
+- `backend/workshop/training/service.py`: asynchronous training owner and persisted job status.
+- `backend/workshop/training/task.py`, `worker.py`: library task configuration and fixed PPO worker.
+- `backend/workshop/desktop/training_panel.py`: learning progress and measured evaluation replay.
 - `backend/workshop/desktop/agent_panel.py`: task configuration, progress, trace, evidence, and export.
 - `backend/workshop/scene.py`: saved scene definitions, live joint/body state, and immutable snapshots.
 - `backend/workshop/projects.py`: versioned project files, scene validation, and atomic saves.
@@ -463,6 +507,11 @@ Desktop tests require a working display and OpenGL context; they check initializ
 native controls, Spawn/Remove, all 13 robot link transforms, rendering, and
 shutdown. Agent checks cover repeated physical reach-and-return runs, measured
 results, cancellation, capability rejection, stale episodes, and tool failures.
+Learning checks exercise real PPO/checkpoints, held-out evaluation, worker lifetime,
+cancellation, native progress/replay and the TensorBoard iteration axis. CUDA
+learning checks are skipped when `WORKSHOP_DEVICE=cpu`. All 86 native/GPU checks
+passed against the official mjlab 1.3.0 wheel and required RSL-RL 5.0.1; the full
+requirements also resolved against official package metadata.
 The combined run writes `artifacts/workshop-agent.png`, its full run evidence
 and physics snapshot JSON, alongside `artifacts/native-preview.png`,
 `artifacts/workshop-go2.png`, and its exact physics snapshot JSON.

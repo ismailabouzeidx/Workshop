@@ -1,9 +1,10 @@
 # Workshop architecture
 
 Status: native scene workspace, Go2 spawning/removal, library-backed joint actions,
-a local reference workflow, and a language-task client are implemented.
-Live Ollama policy behavior still needs verification with an installed model.
-Collision-aware planning, demonstrations, sensors, and other simulator adapters remain extensions.
+a reference workflow, a language client, and library-backed learning jobs are implemented.
+Live local Ollama discovery, training-job selection and a physically evaluated
+Go2 forward-walking policy have been verified.
+Collision-aware planning, demonstrations, robot cameras, and other simulator adapters remain extensions.
 
 ## The central decision
 
@@ -59,6 +60,9 @@ validated path; agents never receive engine objects.
 | Agent lifecycle | `backend/workshop/agents/runtime.py` | Shared run ownership, identity validation, cancellation, reference graph |
 | Language policy | `backend/workshop/agents/language.py` | LangChain agent, discovered tools, bounded physical feedback |
 | Model provider | `backend/workshop/agents/provider.py` | Native ChatOllama adapter, outside the environment port |
+| Learning contracts | `backend/workshop/training/models.py` | Validated budgets, jobs, identities and physical evaluation |
+| Learning owner | `backend/workshop/training/service.py` | Worker launch/reaping, metrics, durable immutable job evidence |
+| Learning adapter | `backend/workshop/training/task.py`, `worker.py` | mjlab task configuration and RSL-RL execution |
 | Agent UI | `backend/workshop/desktop/agent_panel.py` | Task configuration, stages, trace, evidence, export |
 | Models | `backend/workshop/geometry.py`, `robots.py` | Shared primitive/Menagerie specs, catalog and source metadata |
 | Controller | `backend/workshop/controller.py` | mjlab PD bound to preserved source motors |
@@ -172,10 +176,22 @@ version, and episode bind a run to its world. The port exposes no Qt, tensors,
 MuJoCo, Genesis, or rendering objects. `SessionEnvironment` injects the editor's
 existing `SimulationSession`; asset metadata stays inside this adapter.
 
-The current environment vocabulary is `observe`, `move_joints`, and
+The current interactive environment vocabulary is `observe`, `move_joints`, and
 `cancel_action`. Capability discovery advertises which tools the selected
 robot/backend supports. Prepare, Play, Pause, Step, and Reset manage the harness
 lifecycle; they remain distinct from robot actions and are displayed separately.
+
+The learning job boundary is separate from the interactive environment port.
+An injected `TrainingService` owns a headless subprocess for mjlab's vectorized
+Go2 velocity task and RSL-RL PPO. The agent sees only validated start/status/list/
+cancel actions and immutable job evidence. It cannot submit shell commands,
+custom reward code, checkpoint paths, tensors, or physics handles. Each worker
+owns its training clock; the viewport continues to observe its existing session.
+Job UUIDs, agent/world/robot identity, seeds, full library configuration, metrics,
+checkpoints and evaluation results live outside the saved project scene.
+The worker releases the training world before evaluating the initial and learned
+policies. The native evaluation viewer replays measured poses without stepping
+another interactive world. See [the learning workflow](training.md).
 
 `agents/tools.py` describes the implemented tools and derives request/result JSON
 schemas from the existing Pydantic execution models. The native **Inspect tools**
@@ -226,8 +242,8 @@ reasons. This waiting adapter does not alter the environment's acceptance contra
 pauses between calls while inference runs off the GUI and physics threads.
 No new engine, clock, controller, planner, or teleport path is introduced.
 
-One policy run has at most 16 model calls, 20 tool calls, and 120 seconds of wall
-time. Individual model requests have a 30 second timeout and 2048 output-token
+One policy run has at most 16 model calls, 20 tool calls, and 300 seconds of wall
+time. Individual model requests have a 90 second timeout and 2048 output-token
 limit. Stop interrupts asynchronous inference and terminates the owned action,
 then pauses through shared cleanup. Graph results are always retrieved, including
 when cancellation races completion. The owner still enforces joint/motor limits,
@@ -241,13 +257,22 @@ certifies arbitrary task success. Invalid tools/arguments, stale worlds, inferen
 errors and exhausted limits remain explicit. Physical failure feedback can inform
 a subsequent model decision; failed movements remain visible in the report.
 
+Accepting a learning job hands execution to the persistent training owner. The
+current model turn can inspect its status once, then ends. It cannot poll the
+editor's observations to wait for learning. Later prompts can discover, list,
+inspect or cancel existing jobs. Explicit Stop cancels a job started by that turn;
+an inference failure does not implicitly cancel an already accepted independent
+job. Project close still cancels its active learning worker. The worker is spawned
+and reaped by the training-owner thread, never the short-lived agent thread.
+
 Ollama installation, model downloads and server lifetime are external setup. The
 native Model dialog changes the connection for the current application session;
 `.env` configures later launches. No API key or remote tracing is used. Model
 memory is additional to the physics process. Tests execute the real agent framework,
 SDK serialization and native GPU workflow against explicit model/HTTP fixtures.
-A live Ollama model was unavailable, so model-policy quality and actual inference
-remain unverified. No checkpoint or retry automatically replays physical actions;
+The Go2 training prompt also ran through a live local Ollama `qwen3:1.7b` model,
+which discovered tools and started the real learning worker. This verifies that
+handoff; it does not certify arbitrary model task claims. No checkpoint or retry automatically replays physical actions;
 a resumed task must start a new run after state validation.
 
 This port creates an architectural seam, not demonstrated cross-engine support.
@@ -401,7 +426,7 @@ It does not embed planning, controller, or physics implementations in an LLM
 prompt. It reads results and decides the next operation. This lets the same
 capability be verified with a human or scripted client before a model uses it.
 
-## Training is a later execution mode
+## Training execution mode
 
 Headless training uses mjlab task environments with explicit observations,
 actions, rewards, resets, and termination conditions. It must not depend on an
@@ -411,7 +436,8 @@ Reuse scene assets, action conventions, controllers, and task definitions where
 appropriate. An interactive session and a vectorized training environment have
 different stepping and batching requirements; do not force the studio's latest
 snapshot stream to become a training interface. Keep GPU allocation and training
-job ownership explicit when both modes are introduced.
+job ownership explicit. The Go2 learning service implements this separation;
+its evaluated pose replay is distinct from interactive continuous policy control.
 
 ## Development rule
 

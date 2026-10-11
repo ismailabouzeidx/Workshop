@@ -111,22 +111,38 @@ owner and executor; no second world or replacement motion implementation is used
 Verified with explicit model/HTTP fixtures: framework tool selection, the native
 Ollama SDK, real GPU reach/return from the prompt UI, unsuccessful movement feedback,
 Stop during movement/inference, invalid requests, stale episodes, missing capabilities,
-and bounded call counts. No live Ollama server/model was installed on the verification
-machine; these fixtures do not establish real language-model reliability.
+and bounded call counts. A live local Ollama `qwen3:1.7b` model also received the
+exact Go2 walking prompt, discovered the catalog and started the real learning
+worker. Its model turn completed while PPO continued independently.
 
-Next gate: run the documented prompt with a live local tool-capable model, inspect
-its actual choices and measured results, and compare with the reference workflow.
+The live training-tool handoff gate passed. Further language tasks need their own
+measured physical verification and comparison with the reference workflow.
 Keep `completed` distinct from physical movement success and model task claims.
 Grow the catalog only with physically verified capabilities. Add a VLA/policy adapter
 when a selected task requires continuous robot output and the referenced paper is available.
 
 ## Phase 6 — Learning and evaluation
 
-1. Define one mjlab learning task with explicit observations, actions, rewards,
-   resets, and terminations.
-2. Add a headless training run with explicit lifecycle and resource ownership.
-3. Add checkpoints, evaluation, and compatible policy playback in the studio.
-4. Track reproducible experiments and compare outcomes.
+Implemented: a configured mjlab flat-ground Go2 task, RSL-RL PPO, typed
+start/status/list/cancel actions, an independent headless worker, native progress,
+library checkpoints/configuration, held-out baseline/learned evaluation and native
+replay of measured physical poses. UUIDs, world/robot/run identity, seeds, budgets,
+library versions and checkpoint hashes tie the evidence to its experiment.
+
+Verified: real GPU smoke training, checkpoint changes, evaluation failure detection,
+cancellation/reaping, reopening records, native replay and the live Ollama handoff.
+Training completion is separate from passing the walking gate. The gate rejects
+stationary policies, falls and low-body dragging; learned locomotion requires
+held-out measurements and visual inspection.
+
+The forward-walking gate passed with all eight held-out episodes surviving,
+0.479 m/s measured speed and 9.51 m mean forward travel. Native inspection
+confirmed a stepping gait with the torso clear of the ground. See
+[the measured run](training-verification.json).
+
+Next: grow the command/disturbance curriculum.
+Continuous policy control in the existing interactive scene is a separate adapter;
+the current viewer replays evaluated poses without stepping the editor world.
 
 Gate: results are tied to their task, scene, policy, seed, and configuration.
 Training progresses independently of the UI while the studio can inspect it.

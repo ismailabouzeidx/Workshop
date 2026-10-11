@@ -7,8 +7,8 @@ design direction, not features already implemented.
 ## Phase 1 — Simulator and viewport
 
 Implemented: a real mjlab drop scene, fixed-step owner thread, immutable physical
-state, play/pause/step/reset, a native Qt/OpenGL editor with dockable Outliner and
-Properties panels, command validation, request cancellation isolation, and a
+state, play/pause/step/reset, a native Qt/OpenGL scene workspace with compact Entities and
+on-demand inspection, command validation, request cancellation isolation, and a
 Linux application launcher. Desktop integration checks exercise actual GPU
 physics through the editor's controls.
 
@@ -63,6 +63,24 @@ Gate: a human or scripted client can command and observe a repeatable physical
 movement. Invalid targets or parameters fail without corrupting the world.
 No model is needed to establish this behavior.
 
+## Agent workflow foundation — implemented
+
+The native workspace now centers the scene with an entity rail and a dedicated
+agent task section. A Go2 project template makes the flow available directly.
+A typed engine-independent environment port injects the existing session into
+a LangGraph reference workflow: inspect, settle, reach, return, verify.
+The UI exposes configuration, progress, actual tool traces, physical evidence,
+Stop, and run export. It labels the current profile Local · Scripted.
+
+Verified: two complete native GPU runs with measured reach/return success and
+four world contacts; Stop cancels the third movement and pauses without reset.
+Capability rejection, stale episodes, tool failure, repeat execution, and
+shutdown are tested. Agent tools never create another world or teleport joints.
+
+Gate passed for a local scripted workflow. A model policy, second simulator
+adapter, sensor interface, and control-rate recorder have not been implemented.
+The task report is deliberately distinct from a demonstration dataset.
+
 ## Phase 4 — Motion planning and demonstrations
 
 1. Plan one concrete movement on the selected robot and scene.
@@ -79,8 +97,10 @@ must use a suitable established planner, not a bespoke solver.
 
 ## Phase 5 — Agent integration
 
-1. Wrap one proven capability as a typed tool using the same command boundary.
-2. Let the agent consume observations and execution results for one bounded task.
+1. Select a model/provider and one concrete decision task against the verified
+   local workflow and existing typed environment tools.
+2. Let the model choose operations from advertised capabilities and consume
+   observations and physical execution results.
 3. Add a VLA/policy adapter if the task requires continuous robot action output.
 4. Compare model execution with the verified human/scripted baseline.
 

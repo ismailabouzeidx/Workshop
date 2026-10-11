@@ -1,23 +1,19 @@
 # Workshop
 
-A native desktop editor for robot simulation and learning. Built with Python,
+A native workspace for robot simulation and agent workflows. Built with Python,
 Qt (PySide6), MuJoCo OpenGL rendering, and mjlab physics.
 
-Start in a native project hub with New Project, Open Project, and searchable
-recent projects. Each project is a local folder with a versioned saved scene.
+Open or create a local project from the project hub. The workspace keeps the
+scene central, with a compact entity list and an agent section for task setup,
+execution stages, tool traces, and measured results. Playback controls float
+inside the viewport; detailed entity properties open on demand.
 
-The initial workspace follows Blender's editor layout: a large 3D viewport,
-dockable Outliner and Properties panels on the left, floating playback controls
-inside the viewport, and a console. Panels resize, close, and float; the layout
-persists across launches. Play/Pause, Step, and Reset stay centered above the view.
-The drop scene demonstrates gravity and collisions. The robot picker spawns
-Google DeepMind Menagerie's Unitree Go2 with its original articulated model.
+![Workshop after a verified Go2 agent run](docs/images/workshop-agent.png)
 
-![Workshop native editor with a simulated Unitree Go2](docs/images/workshop-go2.png)
-
-Selected Go2 after two seconds of mjlab physics, paused on its four feet with a
-bounded home-pose torque controller. Its orange outline follows the live meshes;
-clicking the torso or any visible leg selects the whole robot and its properties.
+This is the actual native application after a complete local workflow: inspect,
+settle, reach a joint target, return, and verify both movements. Go2 is standing
+on its four feet under mjlab physics, with the original Menagerie model and
+source motor limits. The agent and viewport share the same world.
 
 ## Build and run from a fresh checkout
 
@@ -101,7 +97,8 @@ compiled kernels in its machine-local cache for later openings.
 
 Choose **New Project**, enter a name and parent location, and select a starting
 scene. **Physics playground** includes a ground plane, drop cube, and sphere;
-**Empty scene** includes the ground plane. **Open Project** selects an existing
+**Empty scene** includes the ground plane. The default **Go2 agent workflow**
+starts with a ground plane and Unitree Go2, ready for the task below. **Open Project** selects an existing
 `project.workshop` file. Double-click a recent project to reopen it.
 
 Optional Linux application-menu registration:
@@ -139,9 +136,10 @@ Pause, select **Unitree Go2**, click **Spawn**, then **Play** again. The robot
 should fall onto its feet, settle, and show live joint values. Pause should
 freeze the clock; **Step** should advance it once; **Reset** should restore the
 saved starting poses. Click the torso or a leg to check the orange selection
-outline and left-side properties. Spawn/Remove begins a new episode and resets
-the scene. **View → Reset Editor Layout** restores the left-side panels; saved
-layouts from the earlier right-side arrangement migrate to this default once.
+outline. **Inspect selected** opens detailed properties and direct joint tools. Spawn/Remove begins a new episode and resets
+the scene. The project menu beside its name contains **Reset Workspace Layout**;
+resize the entities, scene, and agent section at their borders. Previous editor
+dock layouts are ignored by this workspace.
 
 ### Setup troubleshooting
 
@@ -153,7 +151,7 @@ layouts from the earlier right-side arrangement migrate to this default once.
 | Qt reports that `xcb` or `libxcb-cursor.so.0` cannot load | Install the Ubuntu runtime libraries above. Use `QT_DEBUG_PLUGINS=1 ./workshop` to identify a missing library. |
 | Qt cannot connect to a display | Start from a graphical desktop terminal and check `DISPLAY` / `WAYLAND_DISPLAY`. |
 | Viewport fails to initialize | Check OpenGL support and the graphics driver. On a Wayland desktop with XWayland, try `QT_QPA_PLATFORM=xcb ./workshop`. Reset View (**Home**) retries the viewport. |
-| Project preparation or Spawn takes time | The first use of a scene compiles and caches physics kernels. Preparation runs before Play is enabled; spawning prepares the rebuilt world before completing. Check the Console for an error and use Retry if project preparation failed. |
+| Project preparation or Spawn takes time | The first use of a scene compiles and caches physics kernels. Preparation runs before Play is enabled; spawning prepares the rebuilt world before completing. Check the viewport message for an error and use Retry if project preparation failed. |
 
 For simulator-specific setup details, see the
 [mjlab 1.3.0 installation guide](https://github.com/mujocolab/mjlab/blob/v1.3.0/docs/source/installation.rst).
@@ -201,18 +199,20 @@ To open a project directly, pass its file or folder to the launcher:
 | Reset the simulation | R |
 | Frame the selected object | F |
 | Reset the editor camera | Home |
-| Select an object | Left click in the viewport or Outliner |
+| Select an object | Left click in the viewport or Entities |
 | Orbit / pan / zoom | Middle or right drag / Shift + drag / wheel |
 
-Properties and the time ruler show authoritative simulation state. They are
-read-only; selected robots also expose a separate Joint Control panel.
+The status bar shows the physical clock and contacts. **Inspect selected** opens
+read-only properties and direct Joint Control. During an agent run, playback,
+reset, scene editing, and manual joint controls are disabled; **Stop** cancels
+its movement and pauses physics.
 
 ## Spawn a robot
 
-Select **Unitree Go2** in the toolbar and click **Spawn** while paused. Then
+Select **Unitree Go2** below Entities and click **Spawn** while paused. Then
 press **Play**. The robot starts above the floor, falls under gravity, and holds
 its home joint pose through the original torque-limited motors. Select a robot
-and use the trash button or **Scene → Remove Robot** to remove it.
+and use the trash button below Entities to remove it.
 
 Scene edits reset all objects to their saved starting poses and begin a new
 episode. Up to four Go2 instances occupy separated spawn bays. The initial
@@ -224,7 +224,7 @@ The vendored MJCF and meshes are unmodified and work offline. See
 
 ## Control a robot
 
-Select Go2, let it settle with **Play**, then pause. In **Properties → Joint
+Select Go2, let it settle with **Play**, then pause. Open **Inspect selected → Joint
 Control**, select `FR_hip_joint`, set **Target** to `0.080 rad`, and click
 **Apply**. The movement is queued while paused; **Play** or **Step** advances it.
 The panel shows the measured joint position and execution status.
@@ -245,10 +245,47 @@ is pinned to 0.19.4 alongside mjlab 1.3.0. This first capability controls
 joint positions; collision-aware planning, walking policies, recording, and VLA
 integration remain later phases.
 
-![Native Go2 joint controls](docs/images/workshop-joint-control.png)
+## Run an agent workflow
+
+1. Launch `./workshop`, choose **New Project**, and use **Go2 agent workflow**.
+2. Wait for preparation. The robot is selected and the scene stays paused.
+3. In **Agent**, keep the default hip target of `0.080 rad` and click **Run task**.
+4. Watch the five execution stages. The task starts playback, waits two simulation
+   seconds, executes the reach and return, and pauses when finished.
+5. Inspect **Trace** for tool IDs, execution results, simulation steps, and measured
+   joints. **Evidence** shows the complete run record. **Export run** saves it as JSON.
+
+The current profile is explicitly **Local · Scripted**, coordinated by
+[LangGraph](https://docs.langchain.com/oss/python/langgraph/overview). It requires
+no model account, API key, server, or internet after installation. The native
+layout draws on [NVIDIA Isaac Sim's scene workspace](https://docs.isaacsim.omniverse.nvidia.com/latest/gui/index.html)
+and [LangSmith Studio's execution inspection](https://docs.langchain.com/langsmith/studio).
+
+This profile commands Go2's `FR_hip_joint`, with a target range of 0.050–0.120 rad.
+Return uses the commanded target captured at the start. Each movement must
+finish successfully with measured error ≤0.030 rad and speed ≤0.1 rad/s.
+The verified default run reached 0.051 rad for its 0.080 rad target, then
+returned to 0.003 rad, with four world contacts. A second full run also passed.
+These tolerances describe physical control accuracy, not exact pose placement.
+
+**Stop** cancels only the run's current action ID, holds its last reference, and
+pauses without resetting the episode. Changing the scene or resetting from an
+external client invalidates the run. Failures stop the graph and remain visible.
+The latest record stays available until the next run; export it before rerunning
+if you want to keep it. Run evidence is a task report, not a control-rate demo dataset.
+
+LangGraph 1.2.14 is MIT licensed and supports Python 3.10+, within Workshop's
+Python range. It supplies graph orchestration; Workshop supplies typed tools
+and lifecycle adapters. Remote tracing is disabled for this local workflow and
+physical tools are never automatically replayed from checkpoints. Language-model
+planning, VLA policies, sensors, and a second simulator adapter remain future work.
 
 ## Architecture
 
+- `backend/workshop/agents/environment.py`: simulator-independent environment port and shared-session adapter.
+- `backend/workshop/agents/models.py`: typed task requests and run evidence.
+- `backend/workshop/agents/runtime.py`: local LangGraph workflow and bounded tool lifecycle.
+- `backend/workshop/desktop/agent_panel.py`: task configuration, progress, trace, evidence, and export.
 - `backend/workshop/scene.py`: saved scene definitions, live joint/body state, and immutable snapshots.
 - `backend/workshop/projects.py`: versioned project files, scene validation, and atomic saves.
 - `backend/workshop/desktop/workspace.py`: project hub and single-editor lifecycle.
@@ -264,7 +301,7 @@ integration remain later phases.
 - `backend/workshop/desktop/bridge.py`: asynchronous Qt client of the session.
 - `backend/workshop/desktop/render_model.py`: shared-model construction and body/joint mapping.
 - `backend/workshop/desktop/viewport.py`: native OpenGL view of published articulated state.
-- `backend/workshop/desktop/window.py`: editor layout, selection, and controls.
+- `backend/workshop/desktop/window.py`: scene workspace, selection, and controls.
 - `backend/workshop/app.py`: optional headless HTTP/WebSocket adapter.
 
 Physics advances on one dedicated thread. The editor enqueues commands and reads
@@ -312,7 +349,8 @@ session preserves its state and clock, including when it is running.
 The [architecture design](docs/architecture.md) sets boundaries for robot
 actions, observations, motion planning, demo recording, and agents. The
 [roadmap](docs/roadmap.md) keeps these behind verified physics and robot control.
-Collision-aware planning, demo recording, task-level agent tools, and robot
+A local scripted task now exercises joint tools through the shared environment
+port. Collision-aware planning, demo recording, model-driven agents, and robot
 sensors remain later phases. Follow the repository's
 [library-first policy](.cursor/rules/library-first.mdc).
 
@@ -331,7 +369,10 @@ mjlab gravity, collisions, articulated reset, four-foot contact, bounded torques
 and preservation of Menagerie masses, inertias, friction, and joint/motor limits.
 Desktop tests require a working display and OpenGL context; they check initialization responsiveness,
 native controls, Spawn/Remove, all 13 robot link transforms, rendering, and
-shutdown. The combined run writes `artifacts/native-preview.png`,
+shutdown. Agent checks cover repeated physical reach-and-return runs, measured
+results, cancellation, capability rejection, stale episodes, and tool failures.
+The combined run writes `artifacts/workshop-agent.png`, its full run evidence
+and physics snapshot JSON, alongside `artifacts/native-preview.png`,
 `artifacts/workshop-go2.png`, and its exact physics snapshot JSON.
 
 Robot worlds use Menagerie's elliptic friction cone and `impratio=100`.

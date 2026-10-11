@@ -1,9 +1,8 @@
 # Workshop architecture
 
-Status: native simulator, Go2 spawning/removal, library-backed joint actions,
-and bounded home-pose hold implemented; task planning, recording, and agents are planned
-extensions. This document sets their boundaries rather than introducing
-unfinished implementations.
+Status: native scene workspace, Go2 spawning/removal, library-backed joint actions,
+and a complete local scripted agent workflow are implemented. Model-driven
+planning, demonstrations, sensors, and other simulator adapters remain extensions.
 
 ## The central decision
 
@@ -12,26 +11,28 @@ and agent are clients of that world. They submit validated operations and read
 observations; they do not mutate physics objects or advance a second clock.
 
 The drop scene, articulated Go2, and bounded joint commands establish this
-boundary. Task-level actions and a VLA interface remain future work.
+boundary. The local Go2 joint-check workflow now exercises it end to end.
+Task-level planning and a VLA interface remain future work.
 
 ```mermaid
 flowchart TD
     UI[Studio UI] --> G[Validated command boundary]
-    A[Future agent / tools] --> G
+    A[LangGraph task runtime] --> ENV[Environment port]
+    ENV --> G
     G --> S[Simulation session · single owner]
     S --> E[mjlab physics adapter]
     E --> W[Physical world]
     S --> V[Latest viewport snapshot · 30 Hz]
     V --> UI
-    S -. future control loop .-> X[Robot action executor]
-    X -. actuator commands .-> E
+    S --> X[Robot action executor]
+    X --> E
     P[Future motion planner] -. trajectory .-> X
     S -. future observations + applied actions .-> R[Demo recorder]
 ```
 
-Dashed connections are future work. An agent will request planning and
-execution through the command boundary; it will not call the planner or engine
-with unchecked arguments.
+Dashed connections are future work. The agent submits typed goals through the
+environment port and reads physical results. Planning will use this same
+validated path; agents never receive engine objects.
 
 ## What exists today
 
@@ -46,7 +47,10 @@ with unchecked arguments.
 | Transport | `backend/workshop/app.py` | HTTP validation and WebSocket delivery |
 | Native client | `backend/workshop/desktop/bridge.py` | Nonblocking commands, latest snapshot, session activity |
 | Rendering | `backend/workshop/desktop/viewport.py` | MuJoCo OpenGL rendering, camera, selection |
-| Desktop shell | `backend/workshop/desktop/window.py` | Native Qt menus, docks, properties, controls |
+| Desktop shell | `backend/workshop/desktop/window.py` | Scene workspace, compact entities, on-demand inspector |
+| Agent port | `backend/workshop/agents/environment.py` | Observations, capabilities, accepted typed tools |
+| Agent workflow | `backend/workshop/agents/runtime.py` | LangGraph run, cancellation, physical result verification |
+| Agent UI | `backend/workshop/desktop/agent_panel.py` | Task configuration, stages, trace, evidence, export |
 | Models | `backend/workshop/geometry.py`, `robots.py` | Shared primitive/Menagerie specs, catalog and source metadata |
 | Controller | `backend/workshop/controller.py` | mjlab PD bound to preserved source motors |
 | Robot actions | `backend/workshop/actions.py`, `execution.py` | Typed goals, execution IDs, convergence, cancellation, timeouts |
@@ -102,12 +106,13 @@ use a temporary file and atomic replacement. Runtime joint/body state, GPU
 buffers, clocks, and editor layout are not serialized into the project file.
 Each opening starts a fresh session at saved poses. Episode counters are local
 to that session; future demonstration datasets need their own run/session IDs.
-Recent-project paths and dock layouts are user preferences, independent of the
+Recent-project paths and splitter widths are user preferences, independent of the
 project directory. The current file format references bundled catalog assets;
 project-specific assets and format migration are later extensions.
 
-The application is a native Qt process, with menus and dock widgets around a
-MuJoCo OpenGL widget. There is no browser, embedded web engine, Node.js, or
+The application is a native Qt process, with a compact entity rail, scene
+viewport, and agent section arranged in a splitter. Detailed properties and
+manual joint controls open in an on-demand inspector. There is no browser, embedded web engine, Node.js, or
 required HTTP server. Qt owns the graphics context and GUI thread; the
 simulation session owns its existing physics thread and clock.
 
@@ -141,6 +146,50 @@ standalone launcher creates a separate session. Before an external agent control
 the open editor, the service must receive that same session through dependency
 injection, with explicit service lifetime and access control. Do not accidentally
 start a second world and present its state as the editor's world.
+
+## Agent workspace and environment port
+
+The UI takes its scene-first composition from NVIDIA Isaac Sim and its task
+inspection approach from LangSmith Studio. It exposes the task configuration,
+five execution stages, real tool IDs, measured results, and exportable evidence
+instead of conversational messages. The native project menu retains file and
+keyboard commands; the old docks and time ruler are no longer in the main view.
+
+`Environment` is a Python protocol with `observe`, `capabilities`, and `submit`.
+It uses immutable domain snapshots, advertised named-joint limits, and the same
+typed operations as human controls. Coordinates are meters, Z-up, quaternion
+wxyz, joint positions radians, and velocities radians/second. Scene UUID,
+version, and episode bind a run to its world. The port exposes no Qt, tensors,
+MuJoCo, Genesis, or rendering objects. `SessionEnvironment` injects the editor's
+existing `SimulationSession`; asset metadata stays inside this adapter.
+
+The reference `go2_joint_check` profile runs with LangGraph 1.2.14 (MIT, Python
+3.10+) on a separate worker. It performs inspect → settle → reach → return →
+verify. It captures the held starting target, starts physics, waits two simulation
+seconds, invokes two `MoveJoints` tools, verifies measured positions and velocities,
+and pauses the same session. Tool acceptance is distinct from completion.
+The movement executor still owns Ruckig references and mjlab PD, on the original
+physics thread. LangGraph owns graph scheduling; Workshop adds lifecycle adapters.
+
+One task runs at a time. UI playback/reset/editing/manual controls are gated
+while the run owns the workflow. Each tool and observation validates scene and
+episode identity. Physical failures, action failure, missing capabilities,
+changed episodes, and stalled physics become visible failed runs. Stop cancels
+only the owned action ID, holds its last reference, and pauses without reset.
+Project closure stops the task before releasing the session. A bounded latest
+record stores stages, sampled observations, action results, run ID and request;
+exporting it writes JSON. It is not a demonstration dataset or complete physics log.
+
+No language model is connected yet: the UI labels this profile Local · Scripted.
+No remote tracing or API account is required. Physical tool calls have no
+implicit checkpoint replay; resuming requires new state validation and a fresh
+run. A model-driven policy can later choose typed tools through this port while
+retaining these physical acceptance and success rules.
+
+This port creates an architectural seam, not demonstrated cross-engine support.
+The renderer, asset loader, and current controllers remain mjlab/MuJoCo-specific.
+A Genesis adapter must advertise its actual capabilities and pass a concrete
+workflow with matching units and lifecycle before portability is claimed.
 
 ## Keep simulator controls separate from robot actions
 

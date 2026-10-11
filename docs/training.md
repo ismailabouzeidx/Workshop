@@ -141,3 +141,28 @@ TensorBoard 2.20.0 is Apache-2.0 licensed and supplies local metric storage/read
 there is no required cloud experiment service. See the official
 [mjlab training integration](https://mujocolab.github.io/mjlab/main/source/training/rsl_rl.html)
 and [RSL-RL](https://github.com/leggedrobotics/rsl_rl).
+
+## Verified local run
+
+On 2026-10-11, live Ollama `qwen3:1.7b` selected `discover_tools` and
+`start_training` for the exact walking prompt. The job trained from scratch for
+1,500 iterations with 256 environments and seed 42 using the official pinned
+mjlab/RSL-RL packages. The held-out evaluation used seed 1042. Its native replay
+was visually inspected; the torso remained elevated while the feet stepped.
+
+| Measurement | Initial policy | Learned policy |
+|---|---:|---:|
+| Forward velocity | ≈0 m/s | 0.479 m/s |
+| Velocity error | 0.500 m/s | 0.041 m/s |
+| Forward distance | -0.034 m | 9.508 m |
+| Body height | 0.243 m | 0.276 m |
+| Survived 20 seconds | 8 / 8 | 8 / 8 |
+| Feet in swing | 0.0% | 48.9% |
+| Walking gate | Failed | Passed |
+
+The [validation record](training-verification.json) contains exact measurements,
+tool arguments, library versions, run IDs and the checkpoint hash. All 86 native/
+GPU regression tests passed against the official packages, followed by 25 targeted
+language/training/native checks after motor normalization. Requirement resolution
+also succeeded. Model/HTTP fixtures cover failure paths; the recorded prompt used
+the actual local Ollama model. This establishes the documented forward-walking task.

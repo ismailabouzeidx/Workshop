@@ -16,7 +16,7 @@ from .scene import SceneDefinition, drop_scene
 
 PROJECT_FILENAME = "project.workshop"
 MAX_PROJECT_BYTES = 1024 * 1024
-Template = Literal["playground", "empty"]
+Template = Literal["playground", "empty", "go2_check"]
 
 
 class ProjectDocument(BaseModel):
@@ -106,7 +106,19 @@ def create_project(parent: Path, name: str, template: Template = "playground") -
     if name.endswith((".", " ")):
         raise ValueError("Project names cannot end with a dot or space.")
     scene = drop_scene()
-    if template == "empty":
+    if template == "go2_check":
+        from .robots import robot_definition
+
+        scene = scene.model_copy(
+            update={
+                "entities": (
+                    scene.entities[0],
+                    robot_definition("unitree_go2", "go2_1", (0, 0, 0.55)),
+                ),
+                "next_robot": 2,
+            }
+        )
+    elif template == "empty":
         scene = scene.model_copy(update={"entities": scene.entities[:1]})
     elif template != "playground":
         raise ValueError("Unknown project template.")

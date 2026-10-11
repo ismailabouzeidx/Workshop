@@ -58,6 +58,8 @@ class NewProjectDialog(QDialog):
         self.template.setAccessibleName("Starting scene")
         self.template.addItem("Physics playground", "playground")
         self.template.addItem("Empty scene", "empty")
+        self.template.addItem("Go2 agent workflow", "go2_check")
+        self.template.setCurrentIndex(2)
         form.addRow("Name", self.name)
         form.addRow("Location", location_row)
         form.addRow("Starting scene", self.template)

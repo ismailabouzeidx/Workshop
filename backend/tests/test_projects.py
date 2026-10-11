@@ -7,6 +7,20 @@ from workshop.projects import create_project, open_project, save_project
 from workshop.session import SimulationSession
 
 
+def test_agent_template_saves_original_go2_starting_pose(tmp_path):
+    from workshop.robots import robot_asset
+
+    project = create_project(tmp_path, "Go2 check", "go2_check")
+    loaded = open_project(project.file)
+    scene = loaded.document.scene
+    assert scene == project.document.scene and scene.next_robot == 2
+    assert len(scene.entities) == 2 and scene.entities[0].shape == "plane"
+    robot = scene.entities[1]
+    assert robot.id == "go2_1" and robot.controller == "home_hold"
+    assert robot.initial_joints == robot_asset("unitree_go2").home_joints
+    assert robot.position == (0, 0, 0.55)
+
+
 def test_create_save_and_reopen_scene_without_runtime_state(tmp_path):
     project = create_project(tmp_path, "Robot lab")
     session = SimulationSession(

@@ -39,7 +39,7 @@ TOOL_CONTRACTS = (
         name="observe",
         title="Read environment state",
         request_model=None,
-        description="Read the latest immutable snapshot from the existing simulation owner.",
+        description="Read the latest immutable snapshot. Takes no arguments: call with {}.",
         rules=(
             "No arguments. Returns scene/episode identity, clock, entities and action state.",
             "Positions use meters and Z-up; quaternions use wxyz; joints use radians and rad/s.",
@@ -82,7 +82,8 @@ LANGUAGE_CONTRACTS = (
         name="discover_tools",
         title="Discover this robot's tools",
         request_model=None,
-        description="Discover tool schemas, source joint limits and current world identity.",
+        description="Discover this bound robot's tools, limits and world identity. "
+        "Takes no arguments: call with {}. Do not supply robot or entity_id.",
         rules=(
             "The language policy initially receives only this tool.",
             "Discovery unlocks implemented tools advertised by the selected backend.",

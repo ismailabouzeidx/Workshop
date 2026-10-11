@@ -105,6 +105,23 @@ class TrainingService:
             job = job.model_copy(update={"directory": str(directory)})
             self._jobs[job.id] = job
             self._update(job.id)
+            self._thread = threading.Thread(
+                target=self._launch_and_monitor,
+                args=(job.id,),
+                daemon=True,
+                name="workshop-training",
+            )
+            self._thread.start()
+            return job
+
+    def _launch_and_monitor(self, job_id):
+        # Linux's parent-death signal follows the spawning thread. The durable
+        # training owner must spawn/reap the worker, not a short-lived agent turn.
+        with self._lock:
+            job = self.get(job_id)
+            if not job.active:
+                return
+            directory = Path(job.directory)
             try:
                 environment = dict(os.environ, MUJOCO_GL="egl", PYTHONUNBUFFERED="1")
                 backend = str(Path(__file__).resolve().parents[2])
@@ -123,15 +140,10 @@ class TrainingService:
                         stdin=subprocess.DEVNULL,
                     )
             except OSError as error:
-                return self._update(job.id, status="failed", message=str(error))
-            self._thread = threading.Thread(
-                target=self._monitor,
-                args=(job.id, self._process),
-                daemon=True,
-                name="workshop-training",
-            )
-            self._thread.start()
-            return job
+                self._update(job.id, status="failed", message=str(error))
+                return
+            process = self._process
+        self._monitor(job_id, process)
 
     def _monitor(self, job_id, process):
         from tensorboard.backend.event_processing.event_accumulator import EventAccumulator

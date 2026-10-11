@@ -22,6 +22,9 @@ from .tools import LANGUAGE_CONTRACTS, TOOL_CONTRACTS, TRAINING_CONTRACTS
 
 SYSTEM_PROMPT = """You operate a robotics simulation through Workshop's harness.
 First discover_tools, then observe. Use only discovered capabilities and the selected robot.
+The harness already binds the selected robot. discover_tools, observe and list_training_runs
+take exactly {}: never add robot or entity_id arguments to these tools.
+start_training takes only iterations, num_envs and seed; never add robot or task arguments.
 Translate the user's task into tool calls; do not substitute a fixed workflow.
 Read named joints, held targets, source limits, units and scene/episode identity from tools.
 Use simulate when settling or advancing dynamics is needed. Physics pauses between tool calls.
@@ -32,6 +35,8 @@ If discovered, start_training trains a Go2 walking policy with mjlab PPO using t
 configured joint-position action space. Use defaults unless the user requests another budget.
 Training runs independently. Start it, read training_status once, then report its job ID and
 actual state. Do not poll repeatedly or simulate waiting. The native Training tab monitors it.
+After starting training, observe and simulate cannot show its progress: they inspect the editor.
+Read training_status at most once and finish this model turn. Do not wait for learning to finish.
 Never claim walking learned until evaluation.passed is true. Finished jobs can still fail that gate.
 Grasping, IK, collision-aware planning and camera recording are not implemented.
 If the task needs an unavailable capability, explain that limitation and stop.
@@ -48,10 +53,17 @@ class LanguageTools:
     def __init__(self, runtime):
         self.runtime = runtime
         self.discovered = False
+        self.started_training = False
+        self.read_training_status = False
 
     def available_names(self):
         if not self.discovered:
             return {"discover_tools"}
+        if self.started_training:
+            # Starting a background job hands off ownership. This model turn
+            # can inspect the receipt once, then finish; later prompts can
+            # inspect/cancel existing jobs. Never poll the editor to wait for RL.
+            return set() if self.read_training_status else {"training_status"}
         caps = self.runtime.environment.capabilities(self.runtime.snapshot().request.entity_id)
         return {
             "discover_tools",
@@ -154,6 +166,7 @@ class LanguageTools:
                     request, snapshot, record.request.entity_id, record.id
                 )
                 self.runtime._owned_training = job.id
+                self.started_training = True
             elif name == "list_training_runs":
                 EmptyRequest.model_validate(arguments)
                 jobs = [
@@ -169,6 +182,8 @@ class LanguageTools:
                     raise ValueError("Training job belongs to another selected robot or world.")
                 if name == "cancel_training":
                     job = self.runtime.training.cancel(job.id)
+                if name == "training_status" and self.started_training:
+                    self.read_training_status = True
             self.runtime._stage(
                 key, message=f"{job.status} · iteration {job.iteration}/{job.request.iterations}"
             )
@@ -302,13 +317,13 @@ async def execute_language(runtime):
             config={"recursion_limit": 100},
         )
     )
-    deadline = time.monotonic() + 120
+    deadline = time.monotonic() + 300
     try:
         while not task.done():
             await asyncio.wait({task}, timeout=0.05)
             runtime._observe()
             if time.monotonic() >= deadline:
-                raise TimeoutError("Language task exceeded its 120 second wall-clock limit.")
+                raise TimeoutError("Language task exceeded its 300 second wall-clock limit.")
         result = await task
         runtime._observe()
         response = result["messages"][-1].text[:8000]

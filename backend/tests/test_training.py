@@ -76,7 +76,6 @@ def test_language_training_discovery_start_and_cancel_own_process(tmp_path):
             call("discover_tools"),
             call("observe"),
             call("start_training", {"iterations": 10, "num_envs": 32}),
-            call("list_training_runs"),
             AIMessage(content="Training started; inspect its job status."),
         ]
     )
@@ -90,6 +89,7 @@ def test_language_training_discovery_start_and_cancel_own_process(tmp_path):
         record = runtime.snapshot()
         assert record.status == "completed", record.message
         assert model.bindings[0] == ("discover_tools",)
+        assert model.bindings[-1] == ("training_status",)
         assert "start_training" in model.bindings[1]
         assert len(record.stages[0].result["tools"]) == 9
         wait_for(lambda: not service.jobs()[0].active, timeout=20)
@@ -149,11 +149,13 @@ def test_real_training_job_checkpoint_evaluation_and_cancellation(tmp_path):
         assert len(rollout["frames"][-1]["bodies"]) == 13
         assert all(np.isfinite(frame["position"]).all() for frame in rollout["frames"])
         assert job.metrics and session.snapshot().steps == 0
+        previous_process = service._process
         next_job = service.start(
             TrainingRequest(iterations=100), session.snapshot(), "go2_1", uuid4()
         )
         with pytest.raises(ValueError, match="already owns"):
             service.start(TrainingRequest(), session.snapshot(), "go2_1", uuid4())
+        wait_for(lambda: service._process is not previous_process, timeout=10)
         process = service._process
         service.cancel(next_job.id)
         wait_for(lambda: process.poll() is not None, timeout=10)

@@ -39,6 +39,7 @@ class AgentRuntime:
         self._lifecycle = threading.Lock()
         self._closed = False
         self._cancel = threading.Event()
+        self._user_cancel = threading.Event()
         self._thread: threading.Thread | None = None
         self._run: AgentRun | None = None
         self._owned_action = None
@@ -87,6 +88,7 @@ class AgentRuntime:
         if language and self._model_factory is None:
             self._connection.validate()
         self._cancel.clear()
+        self._user_cancel.clear()
         self._owned_action = None
         self._owned_training = None
         with self._lock:
@@ -112,6 +114,7 @@ class AgentRuntime:
         return record
 
     def cancel(self) -> None:
+        self._user_cancel.set()
         self._cancel.set()
 
     def close(self) -> None:
@@ -326,7 +329,7 @@ class AgentRuntime:
         except Exception as error:
             status, message = "failed", str(error)
         finally:
-            if self._cancel.is_set() and self._owned_training is not None:
+            if self._user_cancel.is_set() and self._owned_training is not None:
                 self.training.cancel(self._owned_training)
             cleanup_error = self._cleanup()
             if cleanup_error:

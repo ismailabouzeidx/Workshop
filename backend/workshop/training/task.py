@@ -67,6 +67,14 @@ def environment_cfg(num_envs=256, *, evaluation=False, seed=42):
         )
     }
     cfg.actions["joint_pos"].scale = 0.5
+    # Walking must improve on holding a pleasant pose. Keep the library reward
+    # functions, with an explicit Go2 walking objective instead of Go1 defaults.
+    cfg.rewards["track_linear_velocity"].weight = 4.0
+    cfg.rewards["track_angular_velocity"].weight = 0.5
+    cfg.rewards["pose"].weight = 0.5
+    cfg.rewards["action_rate_l2"].weight = -0.02
+    for reward in ("foot_clearance", "foot_swing_height"):
+        cfg.rewards[reward].params["target_height"] = 0.05
     for sensor in cfg.scene.sensors:
         if sensor.name == "feet_ground_contact":
             sensor.primary = ContactMatch(

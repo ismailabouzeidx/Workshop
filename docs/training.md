@@ -166,3 +166,11 @@ GPU regression tests passed against the official packages, followed by 25 target
 language/training/native checks after motor normalization. Requirement resolution
 also succeeded. Model/HTTP fixtures cover failure paths; the recorded prompt used
 the actual local Ollama model. This establishes the documented forward-walking task.
+
+A later live Ollama prompt inspected the saved run through `discover_tools`,
+`list_training_runs` and `training_status`, using its returned UUID. It read the
+same passed evaluation displayed by the native UI without starting another job.
+UUID validation rejected an earlier invented ID; discovery guidance now explicitly
+requires listing saved jobs before inspection. The validation record includes
+this successful read trace. General model reliability still depends on measured
+and validated tool outcomes.

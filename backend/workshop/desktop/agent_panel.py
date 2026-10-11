@@ -12,8 +12,8 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QPlainTextEdit,
     QPushButton,
-    QScrollArea,
     QTabWidget,
     QTextEdit,
     QTreeWidget,
@@ -23,8 +23,10 @@ from PySide6.QtWidgets import (
 )
 
 from ..agents.environment import SessionEnvironment
-from ..agents.models import STAGES, RunRequest
+from ..agents.models import LanguageRequest, RunRequest
+from ..agents.provider import ModelConnection
 from ..agents.runtime import JOINT, AgentRuntime
+from .model_connection import ModelConnectionDialog
 from .tool_inspector import ToolInspector
 
 
@@ -41,9 +43,10 @@ class AgentPanel(QFrame):
         self._blocked = False
         self._record = None
         self._working = False
+        self._start_error = ""
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 22, 22, 16)
-        layout.setSpacing(16)
+        layout.setSpacing(12)
         heading = QHBoxLayout()
         title = QLabel("Agent")
         title.setObjectName("panelHeading")
@@ -53,31 +56,30 @@ class AgentPanel(QFrame):
         self.inspect_tools.setAccessibleName("Inspect agent tools")
         self.inspect_tools.clicked.connect(self._inspect_tools)
         heading.addWidget(self.inspect_tools)
-        mode = QLabel("LOCAL · SCRIPTED")
-        mode.setObjectName("eyebrow")
-        mode.setToolTip("A LangGraph reference workflow. No language model or API key is used.")
-        heading.addWidget(mode)
+        self.model_button = QPushButton("Model")
+        self.model_button.clicked.connect(self._configure_model)
+        heading.addWidget(self.model_button)
         layout.addLayout(heading)
-        divider = QFrame()
-        divider.setObjectName("divider")
-        divider.setFixedHeight(1)
-        layout.addWidget(divider)
-
-        caption = QLabel("TASK  /  GO2 JOINT CHECK")
-        caption.setObjectName("eyebrow")
-        layout.addWidget(caption)
-        name = QLabel("Joint reach & return")
-        name.setObjectName("taskHeading")
-        layout.addWidget(name)
-        description = QLabel(
-            "Move the front-right hip to a bounded target, return to its starting "
-            "target, and verify both movements against physical observations."
+        self.mode = QComboBox()
+        self.mode.setAccessibleName("Agent task mode")
+        self.mode.addItems(["Language task", "Reference joint check"])
+        self.mode.currentIndexChanged.connect(self._mode_changed)
+        layout.addWidget(self.mode)
+        self.model_label = QLabel()
+        self.model_label.setObjectName("muted")
+        self.model_label.setWordWrap(True)
+        layout.addWidget(self.model_label)
+        self.prompt = QPlainTextEdit()
+        self.prompt.setAccessibleName("Agent task prompt")
+        self.prompt.setPlaceholderText(
+            "Describe a task…\nFor example: let the Go2 settle, move its front-right hip "
+            "to 0.08 radians, then return it to its starting target."
         )
-        description.setObjectName("muted")
-        description.setWordWrap(True)
-        layout.addWidget(description)
+        self.prompt.setFixedHeight(90)
+        self.prompt.textChanged.connect(self._clear_start_error)
+        layout.addWidget(self.prompt)
         form = QFormLayout()
-        form.setVerticalSpacing(10)
+        form.setVerticalSpacing(8)
         self.robot = QComboBox()
         self.robot.setAccessibleName("Task robot")
         self.robot.currentIndexChanged.connect(self._robot_changed)
@@ -91,6 +93,7 @@ class AgentPanel(QFrame):
         self.target.setKeyboardTracking(False)
         form.addRow("Robot", self.robot)
         form.addRow("Hip target", self.target)
+        self.form = form
         layout.addLayout(form)
         buttons = QHBoxLayout()
         self.run_button = QPushButton("Run task")
@@ -106,6 +109,7 @@ class AgentPanel(QFrame):
         self.summary = QLabel("Spawn a Unitree Go2 to start.")
         self.summary.setWordWrap(True)
         self.summary.setObjectName("runSummary")
+        self.summary.setMinimumHeight(56)
         layout.addWidget(self.summary)
         self.tabs = QTabWidget()
         self.tabs.setObjectName("agentTabs")
@@ -113,32 +117,23 @@ class AgentPanel(QFrame):
         flow = QVBoxLayout(execution)
         flow.setContentsMargins(0, 14, 0, 0)
         flow.setSpacing(0)
-        self.stage_labels = {}
-        for number, (key, title) in enumerate(STAGES, 1):
-            row = QFrame()
-            row.setObjectName("stageRow")
-            line = QHBoxLayout(row)
-            line.setContentsMargins(0, 10, 0, 10)
-            marker = QLabel(f"{number:02}")
-            marker.setObjectName("stageMarker")
-            marker.setFixedWidth(26)
-            text = QLabel(title)
-            state = QLabel("—")
-            state.setObjectName("muted")
-            line.addWidget(marker)
-            line.addWidget(text, 1)
-            line.addWidget(state)
-            flow.addWidget(row)
-            self.stage_labels[key] = (marker, text, state)
-        flow.addStretch()
+        self.execution = QTreeWidget()
+        self.execution.setAccessibleName("Agent execution steps")
+        self.execution.setHeaderLabels(["Execution", "Status"])
+        self.execution.setRootIsDecorated(False)
+        self.execution.setColumnWidth(0, 210)
+        flow.addWidget(self.execution, 1)
+        self.response = QTextEdit()
+        self.response.setReadOnly(True)
+        self.response.setAccessibleName("Model response")
+        self.response.setFixedHeight(76)
+        self.response.hide()
+        flow.addWidget(self.response)
         self.measurement = QLabel("Live observations appear when a robot is ready.")
         self.measurement.setWordWrap(True)
         self.measurement.setObjectName("measurement")
         flow.addWidget(self.measurement)
-        execution_scroll = QScrollArea()
-        execution_scroll.setWidgetResizable(True)
-        execution_scroll.setWidget(execution)
-        self.tabs.addTab(execution_scroll, "Execution")
+        self.tabs.addTab(execution, "Execution")
 
         self.trace = QTreeWidget()
         self.trace.setAccessibleName("Agent tool trace")
@@ -164,8 +159,39 @@ class AgentPanel(QFrame):
         self._timer.setInterval(50)
         self._timer.timeout.connect(self.refresh)
         self._timer.start()
+        self._mode_changed()
         self.update_environment(self._snapshot)
         self.tool_inspector = ToolInspector(self)
+
+    def _configure_model(self):
+        dialog = ModelConnectionDialog(
+            self.runtime.connection or ModelConnection.from_environment(), self
+        )
+        if dialog.exec():
+            self.runtime.connection = dialog.connection
+            self._mode_changed()
+
+    def _mode_changed(self):
+        self._start_error = ""
+        language = self.mode.currentIndex() == 0
+        self.prompt.setVisible(language)
+        self.form.setRowVisible(self.target, not language)
+        connection = self.runtime.connection or ModelConnection.from_environment()
+        self.model_label.setText(
+            (
+                f"Ollama · {connection.model}"
+                if connection.model
+                else "Choose an Ollama model to run language tasks"
+            )
+            if language
+            else "Local · scripted verification baseline"
+        )
+        if hasattr(self, "run_button"):
+            self._controls()
+
+    def _clear_start_error(self):
+        self._start_error = ""
+        self._controls()
 
     def _inspect_tools(self):
         self._refresh_tools()
@@ -183,11 +209,7 @@ class AgentPanel(QFrame):
 
     def update_environment(self, snapshot, *, blocked=False):
         self._snapshot, self._blocked = snapshot, blocked
-        robots = tuple(
-            e
-            for e in snapshot.scene.entities
-            if e.asset_id == "unitree_go2" and e.controller == "home_hold"
-        )
+        robots = tuple(e for e in snapshot.scene.entities if e.shape == "robot")
         ids = tuple(self.robot.itemData(i) for i in range(self.robot.count()))
         if ids != tuple(e.id for e in robots):
             selected = self.robot.currentData()
@@ -236,14 +258,24 @@ class AgentPanel(QFrame):
             and self._snapshot.status == "paused"
             and not (action and action.active)
         )
-        self.run_button.setEnabled(available)
+        language = self.mode.currentIndex() == 0
+        self.run_button.setEnabled(
+            available and (not language or bool(self.prompt.toPlainText().strip()))
+        )
         self.stop_button.setEnabled(working)
         self.robot.setEnabled(not working)
         self.target.setEnabled(not working)
+        self.prompt.setEnabled(not working)
+        self.mode.setEnabled(not working)
+        self.model_button.setEnabled(not working)
         self.export.setEnabled(self._record is not None and not working)
         if self._record is None:
             self.summary.setText(
-                "Ready to run. The task controls playback and pauses when finished."
+                self._start_error
+                if self._start_error
+                else "Describe a task. The agent discovers tools and reports physical results."
+                if language and available
+                else "Ready to run the reference joint check."
                 if available
                 else "Spawn a Unitree Go2 to start."
                 if not self.robot.count()
@@ -261,16 +293,21 @@ class AgentPanel(QFrame):
 
     def _start(self):
         try:
-            request = RunRequest(
+            identity = dict(
                 scene_id=self._snapshot.scene.id,
                 scene_version=self._snapshot.scene.version,
                 episode=self._snapshot.episode,
                 entity_id=self.robot.currentData(),
-                target=self.target.value(),
+            )
+            request = (
+                LanguageRequest(**identity, prompt=self.prompt.toPlainText())
+                if self.mode.currentIndex() == 0
+                else RunRequest(**identity, target=self.target.value())
             )
             self.runtime.start(request)
             self.select_requested.emit(request.entity_id)
         except ValueError as error:
+            self._start_error = str(error)
             self.summary.setText(str(error))
             return
         self.tabs.setCurrentIndex(0)
@@ -285,48 +322,38 @@ class AgentPanel(QFrame):
         if record is not None and record != self._record:
             self._record = record
             completed = sum(s.status == "succeeded" for s in record.stages)
-            stage = next((s.title for s in record.stages if s.status == "running"), "Starting…")
+            stage = next(
+                (s.title for s in record.stages if s.status == "running"), "Choosing a tool…"
+            )
             self.summary.setText(
-                f"{completed} / 5   ·   {stage}"
+                f"{completed} tools complete · {stage}"
+                if record.active and record.profile == "language"
+                else f"{completed} / 5 · {stage}"
                 if record.active
-                else f"{record.status.capitalize()}   ·   {record.message}"
+                else f"{record.status.capitalize()} · {record.message}"
             )
             self.summary.setStyleSheet(
                 "color: #edab9f"
-                if record.status == "failed"
+                if record.status == "failed" or any(s.status == "failed" for s in record.stages)
                 else "color: #a8d5bc"
                 if not record.active
                 else ""
             )
+            self.response.setVisible(bool(record.model_response))
+            self.response.setPlainText("Model response\n" + record.model_response)
             self.run_id.setText(f"RUN  {str(record.id)[:8]}  ·  {record.status.upper()}")
             self.trace.clear()
+            self.execution.clear()
             for number, s in enumerate(record.stages, 1):
-                marker, text, status = self.stage_labels[s.key]
-                marker.setText("✓" if s.status == "succeeded" else f"{number:02}")
-                color = (
-                    "#a8d5bc"
-                    if s.status == "succeeded"
-                    else "#eef3fa"
-                    if s.status == "running"
-                    else "#8795a6"
-                )
-                marker.setStyleSheet(f"color: {color}")
-                text.setStyleSheet(f"color: {color}")
-                status.setText(
-                    "Running"
-                    if s.status == "running"
-                    else "Done"
-                    if s.status == "succeeded"
-                    else s.status.capitalize()
-                    if s.status != "pending"
-                    else "—"
-                )
+                QTreeWidgetItem(self.execution, [f"{number:02}  {s.title}", s.status.capitalize()])
                 if s.status == "pending":
                     continue
                 item = QTreeWidgetItem(
                     self.trace, [s.title, str(s.observation.step) if s.observation else ""]
                 )
                 QTreeWidgetItem(item, [s.status.capitalize() + " · " + s.message])
+                if s.arguments is not None:
+                    QTreeWidgetItem(item, [json.dumps(s.arguments)])
                 if s.action:
                     QTreeWidgetItem(item, [f"move_joints · {str(s.action.id)[:8]}"])
                     QTreeWidgetItem(
@@ -334,10 +361,12 @@ class AgentPanel(QFrame):
                         [f"{s.action.status} · {s.action.trajectory_duration:.3f} s reference"],
                     )
                 if s.observation:
-                    joint = next(j for j in s.observation.robot.joints if j.name == JOINT)
-                    QTreeWidgetItem(
-                        item, [f"Measured {joint.position:+.3f} rad · {joint.velocity:+.3f} rad/s"]
-                    )
+                    joint = next((j for j in s.observation.robot.joints if j.name == JOINT), None)
+                    if joint:
+                        QTreeWidgetItem(
+                            item,
+                            [f"Measured {joint.position:+.3f} rad · {joint.velocity:+.3f} rad/s"],
+                        )
             self.trace.expandAll()
             self.details.setPlainText(json.dumps(record.model_dump(mode="json"), indent=2))
             self.export.setEnabled(not working)

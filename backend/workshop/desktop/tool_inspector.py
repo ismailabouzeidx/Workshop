@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..actions import JointTarget, MoveJoints
-from ..agents.tools import TOOL_CONTRACTS
+from ..agents.tools import LANGUAGE_CONTRACTS, TOOL_CONTRACTS
 from ..contracts import Command
 
 
@@ -39,7 +39,7 @@ class ToolInspector(QDialog):
         title.setObjectName("dialogHeading")
         layout.addWidget(title)
         subtitle = QLabel(
-            "Environment contracts available to the local runner and future agent policies."
+            "Robot tools and discovery utilities available to Workshop's agent clients."
         )
         subtitle.setObjectName("muted")
         subtitle.setWordWrap(True)
@@ -55,7 +55,7 @@ class ToolInspector(QDialog):
         self.tools.setRootIsDecorated(False)
         self.tools.setColumnWidth(0, 160)
         self._items = {}
-        for tool in TOOL_CONTRACTS:
+        for tool in (*TOOL_CONTRACTS, *LANGUAGE_CONTRACTS):
             item = QTreeWidgetItem(self.tools, [tool.name, ""])
             item.setData(0, Qt.ItemDataRole.UserRole, tool.name)
             self._items[tool.name] = item
@@ -98,8 +98,8 @@ class ToolInspector(QDialog):
         controls.setWordWrap(True)
         layout.addWidget(controls)
         discovery = QLabel(
-            "Capability discovery: capabilities(entity_id) reports supported tools "
-            "and source joint limits."
+            "Language tasks begin with discover_tools. The model then receives supported "
+            "robot tools and simulate. Movement calls wait for physical completion and pause."
         )
         discovery.setObjectName("muted")
         discovery.setWordWrap(True)
@@ -124,7 +124,7 @@ class ToolInspector(QDialog):
         )
         self.context.setText(
             f"{entity} · {snapshot.backend} · "
-            f"{len(supported)} / {len(TOOL_CONTRACTS)} supported tools\n"
+            f"{len(supported)} / {len(TOOL_CONTRACTS)} robot tools · 2 harness utilities\n"
             "Live availability follows the current environment. Inspection submits no commands."
         )
         for name, item in self._items.items():
@@ -134,9 +134,13 @@ class ToolInspector(QDialog):
         self._show_tool()
 
     def _availability(self, name):
-        if name == "observe":
+        if name == "discover_tools" and self._capabilities is None:
+            return "Select robot", "Select a robot to discover its implemented capabilities."
+        if name in ("observe", "discover_tools"):
             return "Available", "Read the latest published state, including readiness and errors."
-        if self._capabilities is None or name not in self._capabilities.tools:
+        if self._capabilities is None or (
+            name != "simulate" and name not in self._capabilities.tools
+        ):
             return "Unsupported", "Select a robot whose backend advertises this tool."
         snapshot = self._snapshot
         if not snapshot.ready or snapshot.error:
@@ -172,7 +176,7 @@ class ToolInspector(QDialog):
         if item is None:
             return
         name = item.data(0, Qt.ItemDataRole.UserRole)
-        tool = next(t for t in TOOL_CONTRACTS if t.name == name)
+        tool = next(t for t in (*TOOL_CONTRACTS, *LANGUAGE_CONTRACTS) if t.name == name)
         self.name.setText(f"{tool.name}  ·  {tool.title}")
         status, reason = self._availability(name)
         self.availability.setText(f"{status} · {reason}")

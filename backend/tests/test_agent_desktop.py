@@ -35,6 +35,7 @@ def test_native_agent_workflow_repeats_and_stops_real_go2(qt_app, tmp_path, monk
             lambda: editor.snapshot.ready and not editor.view.loading and not editor.bridge.busy,
             timeout=120,
         )
+        editor.agent.mode.setCurrentIndex(1)
         assert editor.selected_id == "go2_1" and editor.agent.run_button.isEnabled()
         editor.actions["focus"].trigger()
         for attempt in range(2):

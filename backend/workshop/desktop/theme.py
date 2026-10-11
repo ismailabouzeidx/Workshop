@@ -59,6 +59,7 @@ QProgressBar#preparationProgress::chunk { background: #3477c9; }
 QLabel#headerLabel { color: #dce4ef; font-weight: 500; padding: 5px 6px; }
 QLabel#muted { color: #8795a6; }
 QFrame#entityRail, QFrame#agentPanel { background: #191e25; }
+QFrame#agentPanel QLabel { background: #191e25; }
 QFrame#divider { background: #303742; }
 QLabel#panelHeading { font-size: 19px; font-weight: 600; color: #edf2f9; }
 QLabel#railHeading { font-size: 13px; font-weight: 600; color: #edf2f9; padding-left: 6px; }
@@ -106,6 +107,9 @@ QScrollBar::handle:vertical { background: #414c5a; border-radius: 3px; min-heigh
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }
 QTextEdit { background: #171c23; border: 0; font-family: monospace; font-size: 11px; padding: 8px; }
+QPlainTextEdit { background: #171c23; border: 1px solid #343e4b; border-radius: 5px;
+  padding: 8px; selection-background-color: #293e58; }
+QPlainTextEdit:focus { border-color: #4b86ce; }
 QStatusBar { background: #161a20; border-top: 1px solid #303742; padding: 2px 8px; }
 QStatusBar QLabel { color: #8795a6; font-size: 11px; }
 QStatusBar::item { border: 0; }

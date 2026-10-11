@@ -52,7 +52,8 @@ def test_inspect_tools_discovery_schemas_limits_and_live_availability(qt_app):
         names = tuple(
             dialog.tools.topLevelItem(i).text(0) for i in range(dialog.tools.topLevelItemCount())
         )
-        assert names == capabilities.tools == ("observe", "move_joints", "cancel_action")
+        assert names == (*capabilities.tools, "discover_tools", "simulate")
+        assert capabilities.tools == ("observe", "move_joints", "cancel_action")
         assert json.loads(dialog.input.toPlainText())["properties"] == {}
         assert "ready" in json.loads(dialog.result.toPlainText())["properties"]
         assert dialog._items["move_joints"].text(1) == "Not ready"

@@ -100,6 +100,38 @@ releases its large training world before constructing the evaluation world. Loca
 Ollama inference and training share machine resources; smaller models leave more
 memory available. The implementation currently requires Linux and NVIDIA CUDA.
 
+## Watch training
+
+**Training → Watch training** opens a native 3D view of environment zero in the
+actual learning batch. It shows the collecting iteration, reset/episode count,
+simulation time, measured forward speed and feet touching the ground. The camera
+can follow the robot. Freezing or closing the view leaves PPO running; cancellation
+remains an explicit job action. Startup and evaluation phases show their status;
+the last training sample remains available after completion or cancellation.
+Older runs without preview data still offer their recorded evaluation.
+
+The adapter uses mjlab's official [recorder lifecycle hooks](https://mujocolab.github.io/mjlab/main/source/recorders.html).
+After a physical step, it samples one robot's root, joints, link poses, velocity
+and contacts at most ten times per wall-clock second. Reset hooks track this
+robot's episodes. A bounded, replaceable pending sample and an atomic writer keep
+disk work off the physics thread. `TrainingService.preview` validates the shared
+`TrainingPreview` contract, job UUID, finite poses and a 64 KiB size limit. The
+existing MuJoCo viewport renders those poses without advancing physics. No new
+simulation, policy inference loop, renderer or dependency is needed.
+
+This is a latest-state view of stochastic training exploration. Training is not
+paced to the display, so motion can jump between samples and resets. The view
+labels stale samples while PPO is busy updating. It is neither a demonstration
+dataset nor the held-out walking evaluation; passing still requires the measured
+gate below.
+
+Verified with real CUDA PPO and the native Qt application: all 13 rendered links
+matched mjlab's measured positions. Freeze/resume, closing during
+learning, reopening a saved preview, switching jobs and cancellation passed;
+the editor's step and episode counters stayed unchanged. Eleven training/native
+checks and a further native lifecycle run passed. All 63 non-desktop regression
+checks also passed. The README image comes from this real 30-iteration smoke run.
+
 ## Walking evidence
 
 Training completion and walking success are separate results. After training, the
@@ -130,6 +162,7 @@ Run files live under `<project>/.workshop/training/<job UUID>/`:
 - `initial.pt`, periodic `model_*.pt`, `policy.pt`: library checkpoints.
 - `result.json`: baseline and learned evaluation, library versions and policy SHA-256.
 - `rollout.json`: measured evaluation poses for native inspection.
+- `preview.json`: latest sampled physical training pose, replaced atomically.
 
 Project scene files remain independent of these artifacts. Checkpoint loading is
 restricted to files created by the worker; agents cannot request arbitrary Python

@@ -126,7 +126,8 @@ when a selected task requires continuous robot output and the referenced paper i
 Implemented: a configured mjlab flat-ground Go2 task, RSL-RL PPO, typed
 start/status/list/cancel actions, an independent headless worker, native progress,
 library checkpoints/configuration, held-out baseline/learned evaluation and native
-replay of measured physical poses. UUIDs, world/robot/run identity, seeds, budgets,
+replay of measured physical poses, and a native live view of one training robot
+through mjlab's recorder hooks. UUIDs, world/robot/run identity, seeds, budgets,
 library versions and checkpoint hashes tie the evidence to its experiment.
 
 Verified: real GPU smoke training, checkpoint changes, evaluation failure detection,
@@ -142,7 +143,8 @@ confirmed a stepping gait with the torso clear of the ground. See
 
 Next: grow the command/disturbance curriculum.
 Continuous policy control in the existing interactive scene is a separate adapter;
-the current viewer replays evaluated poses without stepping the editor world.
+the training view samples its own worker and the evaluation view replays measured
+poses without stepping the editor world.
 
 Gate: results are tied to their task, scene, policy, seed, and configuration.
 Training progresses independently of the UI while the studio can inspect it.

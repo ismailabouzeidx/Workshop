@@ -373,12 +373,22 @@ PPO iteration, metrics, checkpoints, cancellation, and the final walking evaluat
 Defaults are 1,500 iterations on 256 environments; an NVIDIA GPU is required.
 Learning continues after the harness reports the accepted job ID. A finished job
 counts as verified walking only when its measured evaluation gate passes.
+Click **Training → Watch training** to see one Go2 in the actual training batch,
+with its current iteration, episode, measured speed and foot contacts. **Follow
+robot** tracks it; **Freeze view** pauses the display while learning continues.
+Closing this window also leaves learning running. Use **Cancel training** to stop
+the job. Training runs faster than real time, so the view samples its latest poses
+and shows exploration and resets as the policy learns.
 **View evaluation** replays the physical rollout in a native 3D window.
 
 This uses mjlab's velocity task and RSL-RL PPO with the original Menagerie Go2
 physics. It trains on flat ground independently of editor obstacles. Full task,
 action-space, ownership, evaluation, artifact, and library details are in
 [the training workflow](docs/training.md).
+
+![Native live view of a Go2 in the actual training batch](docs/images/workshop-live-training.png)
+
+Early exploration in a 30-iteration smoke run, viewed while PPO continues.
 
 The exact prompt ran through live Ollama `qwen3:1.7b`, followed by 1,500 PPO
 iterations. The learned policy passed all eight 20-second held-out episodes:
@@ -420,7 +430,8 @@ and [LangSmith Studio's execution inspection](https://docs.langchain.com/langsmi
 - `backend/workshop/training/models.py`: shared training requests, jobs and evaluation evidence.
 - `backend/workshop/training/service.py`: asynchronous training owner and persisted job status.
 - `backend/workshop/training/task.py`, `worker.py`: library task configuration and fixed PPO worker.
-- `backend/workshop/desktop/training_panel.py`: learning progress and measured evaluation replay.
+- `backend/workshop/desktop/training_panel.py`, `training_view.py`: learning progress,
+  live training viewing and measured evaluation replay.
 - `backend/workshop/desktop/agent_panel.py`: task configuration, progress, trace, evidence, and export.
 - `backend/workshop/scene.py`: saved scene definitions, live joint/body state, and immutable snapshots.
 - `backend/workshop/projects.py`: versioned project files, scene validation, and atomic saves.
@@ -508,7 +519,7 @@ native controls, Spawn/Remove, all 13 robot link transforms, rendering, and
 shutdown. Agent checks cover repeated physical reach-and-return runs, measured
 results, cancellation, capability rejection, stale episodes, and tool failures.
 Learning checks exercise real PPO/checkpoints, held-out evaluation, worker lifetime,
-cancellation, native progress/replay and the TensorBoard iteration axis. CUDA
+cancellation, live viewing, native evaluation replay and the TensorBoard iteration axis. CUDA
 learning checks are skipped when `WORKSHOP_DEVICE=cpu`. All 86 native/GPU checks
 passed against the official mjlab 1.3.0 wheel and required RSL-RL 5.0.1; the full
 requirements also resolved against official package metadata.

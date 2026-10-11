@@ -190,8 +190,12 @@ owns its training clock; the viewport continues to observe its existing session.
 Job UUIDs, agent/world/robot identity, seeds, full library configuration, metrics,
 checkpoints and evaluation results live outside the saved project scene.
 The worker releases the training world before evaluating the initial and learned
-policies. The native evaluation viewer replays measured poses without stepping
-another interactive world. See [the learning workflow](training.md).
+policies. mjlab's recorder hooks also publish a bounded latest physical pose of
+training environment zero through the typed `TrainingPreview` contract. Atomic
+file publication happens off the physics thread. The native training view and
+evaluation replay use the existing MuJoCo renderer without stepping a world.
+Freeze/close affects only the view; job cancellation stays explicit. See
+[the learning workflow](training.md).
 
 `agents/tools.py` describes the implemented tools and derives request/result JSON
 schemas from the existing Pydantic execution models. The native **Inspect tools**
@@ -437,7 +441,8 @@ appropriate. An interactive session and a vectorized training environment have
 different stepping and batching requirements; do not force the studio's latest
 snapshot stream to become a training interface. Keep GPU allocation and training
 job ownership explicit. The Go2 learning service implements this separation;
-its evaluated pose replay is distinct from interactive continuous policy control.
+its sampled training view and evaluated pose replay are distinct from interactive
+continuous policy control.
 
 ## Development rule
 

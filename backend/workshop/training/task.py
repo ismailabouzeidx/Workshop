@@ -35,6 +35,7 @@ def go2_spec():
 
 def environment_cfg(num_envs=256, *, evaluation=False, seed=42):
     from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
+    from mjlab.envs.mdp import root_height_below_minimum
     from mjlab.managers import TerminationTermCfg
     from mjlab.sensor import ContactMatch, ContactSensorCfg
     from mjlab.tasks.velocity.config.go1.env_cfgs import unitree_go1_flat_env_cfg
@@ -70,9 +71,11 @@ def environment_cfg(num_envs=256, *, evaluation=False, seed=42):
     # Walking must improve on holding a pleasant pose. Keep the library reward
     # functions, with an explicit Go2 walking objective instead of Go1 defaults.
     cfg.rewards["track_linear_velocity"].weight = 4.0
-    cfg.rewards["track_angular_velocity"].weight = 0.5
+    cfg.rewards["track_angular_velocity"].weight = 2.0
     cfg.rewards["pose"].weight = 0.5
     cfg.rewards["action_rate_l2"].weight = -0.02
+    cfg.rewards["air_time"].weight = 0.5
+    cfg.rewards["air_time"].params["command_threshold"] = 0.05
     for reward in ("foot_clearance", "foot_swing_height"):
         cfg.rewards[reward].params["target_height"] = 0.05
     for sensor in cfg.scene.sensors:
@@ -95,9 +98,10 @@ def environment_cfg(num_envs=256, *, evaluation=False, seed=42):
         func=illegal_contact,
         params={"sensor_name": "nonfoot_ground_contact", "force_threshold": 10.0},
     )
-    for event in ("foot_friction_slide", "foot_friction_spin", "foot_friction_roll"):
-        cfg.events[event].params["asset_cfg"].geom_names = ("FL", "FR", "RL", "RR")
-    cfg.events["base_com"].params["asset_cfg"].body_names = ("base",)
+    cfg.terminations["body_too_low"] = TerminationTermCfg(
+        func=root_height_below_minimum,
+        params={"minimum_height": 0.23},
+    )
     for reward in ("upright", "body_ang_vel"):
         cfg.rewards[reward].params["asset_cfg"].body_names = ("base",)
     cfg.viewer.body_name = "base"
@@ -106,12 +110,16 @@ def environment_cfg(num_envs=256, *, evaluation=False, seed=42):
     twist.heading_command = False
     twist.ranges.heading = None
     twist.rel_heading_envs = 0.0
-    twist.rel_standing_envs = 0.1 if not evaluation else 0.0
+    twist.rel_standing_envs = 0.0
     twist.rel_forward_envs = 0.0
     twist.init_velocity_prob = 0.0
-    twist.ranges.lin_vel_x = (0.2, 0.8) if not evaluation else (0.5, 0.5)
-    twist.ranges.lin_vel_y = (-0.2, 0.2) if not evaluation else (0.0, 0.0)
-    twist.ranges.ang_vel_z = (-0.5, 0.5) if not evaluation else (0.0, 0.0)
+    twist.ranges.lin_vel_x = (0.5, 0.5)
+    twist.ranges.lin_vel_y = (0.0, 0.0)
+    twist.ranges.ang_vel_z = (0.0, 0.0)
+    # Establish one measured forward gait before adding disturbances or a
+    # broader command curriculum. Training/evaluation use source-model friction.
+    cfg.events = {k: v for k, v in cfg.events.items() if v.mode == "reset"}
+    cfg.observations["actor"].enable_corruption = False
     cfg.sim.mujoco.cone = "elliptic"
     cfg.sim.mujoco.impratio = 100
     cfg.sim.mujoco.disableflags = ("multiccd", "nativeccd")
@@ -119,7 +127,6 @@ def environment_cfg(num_envs=256, *, evaluation=False, seed=42):
     cfg.sim.njmax = 256
     if evaluation:
         cfg.episode_length_s = 30.0
-        cfg.events = {k: v for k, v in cfg.events.items() if v.mode == "reset"}
         # Held-out episodes start from rest with small, independently sampled
         # pose offsets; eight exact copies would overstate evaluation coverage.
         cfg.events["reset_base"].params["pose_range"] = {
@@ -129,7 +136,6 @@ def environment_cfg(num_envs=256, *, evaluation=False, seed=42):
             "yaw": (-0.1, 0.1),
         }
         cfg.events["reset_robot_joints"].params["position_range"] = (-0.01, 0.01)
-        cfg.observations["actor"].enable_corruption = False
     return cfg
 
 

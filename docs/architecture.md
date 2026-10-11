@@ -1,8 +1,9 @@
 # Workshop architecture
 
 Status: native scene workspace, Go2 spawning/removal, library-backed joint actions,
-and a complete local scripted agent workflow are implemented. Model-driven
-planning, demonstrations, sensors, and other simulator adapters remain extensions.
+a local reference workflow, and a language-task client are implemented.
+Live Ollama policy behavior still needs verification with an installed model.
+Collision-aware planning, demonstrations, sensors, and other simulator adapters remain extensions.
 
 ## The central decision
 
@@ -17,12 +18,13 @@ observations; they do not mutate physics objects or advance a second clock.
 
 The drop scene, articulated Go2, and bounded joint commands establish this
 boundary. The local Go2 joint-check workflow now exercises it end to end.
-Task-level planning and a VLA interface remain future work.
+The language client chooses tools through the same boundary. Collision-aware
+planning and a VLA interface remain future work.
 
 ```mermaid
 flowchart TD
     UI[Studio UI] --> G[Validated command boundary]
-    A[LangGraph task runtime] --> ENV[Environment port]
+    A[LangChain language policy / LangGraph reference] --> ENV[Environment port]
     ENV --> G
     G --> S[Simulation session · single owner]
     S --> E[mjlab physics adapter]
@@ -54,7 +56,9 @@ validated path; agents never receive engine objects.
 | Rendering | `backend/workshop/desktop/viewport.py` | MuJoCo OpenGL rendering, camera, selection |
 | Desktop shell | `backend/workshop/desktop/window.py` | Scene workspace, compact entities, on-demand inspector |
 | Agent port | `backend/workshop/agents/environment.py` | Observations, capabilities, accepted typed tools |
-| Agent workflow | `backend/workshop/agents/runtime.py` | LangGraph run, cancellation, physical result verification |
+| Agent lifecycle | `backend/workshop/agents/runtime.py` | Shared run ownership, identity validation, cancellation, reference graph |
+| Language policy | `backend/workshop/agents/language.py` | LangChain agent, discovered tools, bounded physical feedback |
+| Model provider | `backend/workshop/agents/provider.py` | Native ChatOllama adapter, outside the environment port |
 | Agent UI | `backend/workshop/desktop/agent_panel.py` | Task configuration, stages, trace, evidence, export |
 | Models | `backend/workshop/geometry.py`, `robots.py` | Shared primitive/Menagerie specs, catalog and source metadata |
 | Controller | `backend/workshop/controller.py` | mjlab PD bound to preserved source motors |
@@ -156,7 +160,7 @@ start a second world and present its state as the editor's world.
 
 The UI takes its scene-first composition from NVIDIA Isaac Sim and its task
 inspection approach from LangSmith Studio. It exposes the task configuration,
-five execution stages, real tool IDs, measured results, and exportable evidence
+a language prompt, model setup, actual execution steps, real tool IDs, measured results, and exportable evidence
 instead of conversational messages. The native project menu retains file and
 keyboard commands; the old docks and time ruler are no longer in the main view.
 
@@ -199,11 +203,52 @@ Project closure stops the task before releasing the session. A bounded latest
 record stores stages, sampled observations, action results, run ID and request;
 exporting it writes JSON. It is not a demonstration dataset or complete physics log.
 
-No language model is connected yet: the UI labels this profile Local · Scripted.
-No remote tracing or API account is required. Physical tool calls have no
-implicit checkpoint replay; resuming requires new state validation and a fresh
-run. A model-driven policy can later choose typed tools through this port while
-retaining these physical acceptance and success rules.
+The default language mode sends a bounded prompt to an Ollama model through
+`langchain-ollama` 1.1.0 and SDK 0.6.3. LangChain 1.4.4 `create_agent` supplies the
+model/tool loop, using the existing LangGraph runtime. Workshop does not implement
+sampling or a language parser. A model factory is injectable for verification;
+model/provider types never cross the environment port. These libraries are MIT
+licensed, support the project's Python range, and are pinned alongside LangGraph.
+
+The model initially receives only `discover_tools`. It returns a typed catalog,
+source joint limits, units, and world identity. A middleware adapter then filters
+bindings to the selected backend's actual advertised tools, plus the harness's
+bounded `simulate` utility. Advertisements do not grant unimplemented operations.
+Every invocation revalidates the run identity; movements additionally validate
+selected-robot ownership and the existing `MoveJoints` model. Parallel tool calls
+are rejected before execution. Model/tool-call limits belong to LangChain middleware.
+
+The language movement adapter captures acceptance and its action ID, coordinates
+Play, waits for the executor's terminal state, records completion measurements,
+and pauses. The model receives actual physical success or failure, including timeout
+reasons. This waiting adapter does not alter the environment's acceptance contract.
+`simulate` coordinates the same owner for a bounded 0.1–5 second interval. Physics
+pauses between calls while inference runs off the GUI and physics threads.
+No new engine, clock, controller, planner, or teleport path is introduced.
+
+One policy run has at most 16 model calls, 20 tool calls, and 120 seconds of wall
+time. Individual model requests have a 30 second timeout and 2048 output-token
+limit. Stop interrupts asynchronous inference and terminates the owned action,
+then pauses through shared cleanup. Graph results are always retrieved, including
+when cancellation races completion. The owner still enforces joint/motor limits,
+finite arguments, episode identities, convergence and action deadlines.
+
+Language execution steps are created from actual tool calls. Export includes
+arguments, results, completion observations and a separately labeled model response.
+`completed` means the policy ended, distinct from the reference profile's verified
+`succeeded` and from each movement's physical status. A model statement never
+certifies arbitrary task success. Invalid tools/arguments, stale worlds, inference
+errors and exhausted limits remain explicit. Physical failure feedback can inform
+a subsequent model decision; failed movements remain visible in the report.
+
+Ollama installation, model downloads and server lifetime are external setup. The
+native Model dialog changes the connection for the current application session;
+`.env` configures later launches. No API key or remote tracing is used. Model
+memory is additional to the physics process. Tests execute the real agent framework,
+SDK serialization and native GPU workflow against explicit model/HTTP fixtures.
+A live Ollama model was unavailable, so model-policy quality and actual inference
+remain unverified. No checkpoint or retry automatically replays physical actions;
+a resumed task must start a new run after state validation.
 
 This port creates an architectural seam, not demonstrated cross-engine support.
 The renderer, asset loader, and current controllers remain mjlab/MuJoCo-specific.

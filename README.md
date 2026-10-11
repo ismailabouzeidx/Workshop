@@ -9,12 +9,12 @@ scene central, with a compact entity list and an agent section for task setup,
 execution stages, tool traces, and measured results. Playback controls float
 inside the viewport; detailed entity properties open on demand.
 
-![Workshop after a verified Go2 agent run](docs/images/workshop-agent.png)
+![Native language task workspace with a physically settled Go2](docs/images/workshop-language.png)
 
-This is the actual native application after a complete local workflow: inspect,
-settle, reach a joint target, return, and verify both movements. Go2 is standing
-on its four feet under mjlab physics, with the original Menagerie model and
-source motor limits. The agent and viewport share the same world.
+Describe a task in **Agent** and connect a local Ollama model. The model discovers
+available tools and joint limits, chooses operations, and receives actual physics
+results. This screenshot shows a settled Go2 and the prompt interface, before
+connecting a model. The robot uses the original Menagerie model and motor limits.
 
 ## Build and run from a fresh checkout
 
@@ -99,7 +99,7 @@ compiled kernels in its machine-local cache for later openings.
 Choose **New Project**, enter a name and parent location, and select a starting
 scene. **Physics playground** includes a ground plane, drop cube, and sphere;
 **Empty scene** includes the ground plane. The default **Go2 agent workflow**
-starts with a ground plane and Unitree Go2, ready for the task below. **Open Project** selects an existing
+starts with a ground plane and Unitree Go2, ready for a language task or reference check. **Open Project** selects an existing
 `project.workshop` file. Double-click a recent project to reopen it.
 
 Optional Linux application-menu registration:
@@ -262,46 +262,111 @@ Inspection is read-only and works before physics preparation.
 
 `capabilities(entity_id)` discovers supported tools and joint limits. Prepare,
 Play, Pause, Step, and Reset are harness lifecycle controls. The scripted Go2
-runner exercises these contracts as a reference client; future model policies
-use the same environment and execution boundary. Planning, IK, sensor cameras,
+runner exercises these contracts as a reference client; the language policy
+uses the same environment and execution boundary. Planning, IK, sensor cameras,
 and demonstration recording will enter the catalog when implemented and verified.
 
 ![Native harness tool inspector](docs/images/workshop-tools.png)
 
-## Run an agent workflow
+## Run a language task with Ollama
 
-1. Launch `./workshop`, choose **New Project**, and use **Go2 agent workflow**.
-2. Wait for preparation. The robot is selected and the scene stays paused.
-3. In **Agent**, keep the default hip target of `0.080 rad` and click **Run task**.
-4. Watch the five execution stages. The task starts playback, waits two simulation
-   seconds, executes the reach and return, and pauses when finished.
-5. Inspect **Trace** for tool IDs, execution results, simulation steps, and measured
-   joints. **Evidence** shows the complete run record. **Export run** saves it as JSON.
+Install [Ollama](https://docs.ollama.com/linux), then start its server if your
+installation does not already run it as a service:
 
-The current profile is explicitly **Local · Scripted**, coordinated by
-[LangGraph](https://docs.langchain.com/oss/python/langgraph/overview). It requires
-no model account, API key, server, or internet after installation. The native
-layout draws on [NVIDIA Isaac Sim's scene workspace](https://docs.isaacsim.omniverse.nvidia.com/latest/gui/index.html)
+```bash
+ollama serve
+```
+
+In another terminal, pull a model that supports tools and confirm it is available:
+
+```bash
+ollama pull qwen3:4b
+ollama list
+```
+
+[`qwen3:4b`](https://ollama.com/library/qwen3:4b) is a 2.5 GB example with tool
+support. Model downloads and inference memory are additional to Workshop's
+physics requirements; larger models need more RAM/VRAM. Workshop does not install
+Ollama, download weights, or start its server when opening a project.
+
+The supplied `.env.example` includes:
+
+```bash
+WORKSHOP_AGENT_MODEL=qwen3:4b
+WORKSHOP_AGENT_BASE_URL=http://127.0.0.1:11434
+```
+
+Use the exact model tag you pulled. Existing `.env` files need these entries
+added. Alternatively, click **Agent → Model** to enter a model tag and Ollama
+server URL for the current application session. This connection needs no API key.
+The task and observations go to the configured Ollama server; remote tracing is disabled.
+
+1. Launch `./workshop`, create a **Go2 agent workflow** project, and wait for preparation.
+2. Keep **Language task** selected, choose the robot, and enter a task such as:
+   “Let the Go2 settle, move its front-right hip to 0.08 radians, then return it
+   to its starting target and report the measured results.”
+3. Click **Run task**. The model initially sees only `discover_tools`. Discovery
+   returns implemented schemas, current scene/episode identity, and source joint limits.
+4. Follow **Execution**, **Trace**, and **Evidence** for actual tool choices,
+   arguments, action IDs, and measurements. **Export run** saves the report as JSON.
+
+Alongside the three robot/environment tools, the language harness implements:
+
+- **`discover_tools`** — discover the selected robot's implemented capabilities and schemas.
+- **`simulate`** — advance the existing world for 0.1–5 simulation seconds, pause,
+  and return physical state; useful for settling and inspecting dynamics.
+
+The language `move_joints` adapter submits the existing typed action, starts
+playback, waits for its measured terminal result, and pauses. Its returned snapshot
+includes the action status and failure reason; the trace retains completion-time
+measurements. A timeout is returned to the model as a failed movement so it can
+respond to the result. The underlying environment/API still acknowledges acceptance
+first; it does not equate acceptance with success. Physics stays paused between tools.
+
+**Completed** means the model finished its tool-calling run. The harness separately
+counts physically verified and unsuccessful movements. The displayed **Model response**
+is the model's statement, not an independent task-success certification. Tasks such
+as walking, grasping, IK, camera perception, and demo recording need capabilities that
+are not implemented yet; the agent must report those limitations.
+
+Runs permit one tool call per model turn, at most 16 model calls and 20 tool calls,
+and 120 seconds of wall time. Goals keep existing source joint limits, scene/episode
+validation, action deadlines, and motor limits. Invalid requests and changed episodes
+stop the run. **Stop** interrupts inference, cancels only the run's active movement,
+holds its reference, and pauses without reset. The latest report remains until rerun;
+it is sampled task evidence, not a control-rate demonstration dataset.
+
+LangChain 1.4.4 supplies the agent/tool loop and call-limit middleware on LangGraph
+1.2.14. The native provider adapter uses `langchain-ollama` 1.1.0 and Ollama's Python
+SDK 0.6.3. These packages are MIT licensed and compatible with Workshop's Python
+3.11–3.13 range. There is no custom language parser, scripted substitution for a
+model, automatic physical-tool replay, or model retry. See the official
+[LangChain agent API](https://docs.langchain.com/oss/python/langchain/agents),
+[ChatOllama integration](https://docs.langchain.com/oss/python/integrations/chat/ollama),
+and [Ollama tool calling](https://docs.ollama.com/capabilities/tool-calling).
+
+Verification exercised LangChain and the native Ollama SDK with explicit model/HTTP
+test fixtures, including a complete native GPU reach/return, physical failure feedback,
+Stop, validation, capability filtering, and call limits. Ollama was not installed on
+the verification machine, so live LLM behavior has not been verified. Run the prompt
+above with your installed model before treating it as a validated model policy.
+
+If the run reports an Ollama connection error, check that the server is running,
+its URL is correct, and `ollama list` includes the exact configured tag. A model
+without tool support cannot operate the harness. Inference timeouts remain visible.
+
+## Run the reference workflow
+
+Choose **Reference joint check** in Agent, keep the hip target at `0.080 rad`, and
+click **Run task**. This local scripted baseline needs no Ollama server or model.
+It uses LangGraph to inspect, settle for two simulation seconds, reach, return,
+and verify through the same environment. It captures the held starting target
+and requires measured error ≤0.030 rad and speed ≤0.1 rad/s for both movements.
+Actual GPU runs passed with four world contacts. This provides a comparison for
+model-selected operations without changing the physics or action implementation.
+
+The native layout draws on [NVIDIA Isaac Sim's scene workspace](https://docs.isaacsim.omniverse.nvidia.com/latest/gui/index.html)
 and [LangSmith Studio's execution inspection](https://docs.langchain.com/langsmith/studio).
-
-This profile commands Go2's `FR_hip_joint`, with a target range of 0.050–0.120 rad.
-Return uses the commanded target captured at the start. Each movement must
-finish successfully with measured error ≤0.030 rad and speed ≤0.1 rad/s.
-The verified default run reached 0.051 rad for its 0.080 rad target, then
-returned to 0.003 rad, with four world contacts. A second full run also passed.
-These tolerances describe physical control accuracy, not exact pose placement.
-
-**Stop** cancels only the run's current action ID, holds its last reference, and
-pauses without resetting the episode. Changing the scene or resetting from an
-external client invalidates the run. Failures stop the graph and remain visible.
-The latest record stays available until the next run; export it before rerunning
-if you want to keep it. Run evidence is a task report, not a control-rate demo dataset.
-
-LangGraph 1.2.14 is MIT licensed and supports Python 3.10+, within Workshop's
-Python range. It supplies graph orchestration; Workshop supplies typed tools
-and lifecycle adapters. Remote tracing is disabled for this local workflow and
-physical tools are never automatically replayed from checkpoints. Language-model
-planning, VLA policies, sensors, and a second simulator adapter remain future work.
 
 ## Architecture
 
@@ -309,7 +374,9 @@ planning, VLA policies, sensors, and a second simulator adapter remain future wo
 - `backend/workshop/agents/models.py`: typed task requests and run evidence.
 - `backend/workshop/agents/tools.py`: inspectable tool descriptions and schemas from execution models.
 - `backend/workshop/desktop/tool_inspector.py`: read-only tool availability and contract inspection.
-- `backend/workshop/agents/runtime.py`: local LangGraph workflow and bounded tool lifecycle.
+- `backend/workshop/agents/runtime.py`: shared run ownership, validation, cancellation, and reference workflow.
+- `backend/workshop/agents/language.py`: library agent, capability filtering, and physical tool adapters.
+- `backend/workshop/agents/provider.py`: native Ollama model connection.
 - `backend/workshop/desktop/agent_panel.py`: task configuration, progress, trace, evidence, and export.
 - `backend/workshop/scene.py`: saved scene definitions, live joint/body state, and immutable snapshots.
 - `backend/workshop/projects.py`: versioned project files, scene validation, and atomic saves.

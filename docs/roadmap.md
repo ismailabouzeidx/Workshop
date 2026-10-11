@@ -74,15 +74,16 @@ A typed engine-independent environment port injects the existing session into
 a LangGraph reference workflow: inspect, settle, reach, return, verify.
 The UI exposes configuration, progress, actual tool traces, physical evidence,
 Stop, and run export. Inspect tools reveals the harness contracts, schemas, live
-availability, and source joint limits without changing the world. It labels the current profile Local · Scripted.
+availability, and source joint limits without changing the world. The reference profile remains available as a local scripted baseline.
 
 Verified: two complete native GPU runs with measured reach/return success and
 four world contacts; Stop cancels the third movement and pauses without reset.
 Capability rejection, stale episodes, tool failure, repeat execution, and
 shutdown are tested. Agent tools never create another world or teleport joints.
 
-Gate passed for a local scripted workflow. A model policy, second simulator
-adapter, sensor interface, and control-rate recorder have not been implemented.
+Gate passed for a local scripted workflow. A language client now uses the same
+harness (see Phase 5). A second simulator adapter, sensor interface, and
+control-rate recorder have not been implemented.
 The task report is deliberately distinct from a demonstration dataset.
 
 ## Phase 4 — Motion planning and demonstrations
@@ -101,15 +102,23 @@ must use a suitable established planner, not a bespoke solver.
 
 ## Phase 5 — Agent integration
 
-1. Select a model/provider and one concrete decision task against the verified
-   local workflow and existing typed environment tools.
-2. Let the model choose operations from advertised capabilities and consume
-   observations and physical execution results.
-3. Add a VLA/policy adapter if the task requires continuous robot action output.
-4. Compare model execution with the verified human/scripted baseline.
+Implemented: language prompts, native Ollama model setup, LangChain's agent/tool
+loop, initial tool discovery, capability-filtered bindings, actual arguments/results
+in the trace, physical movement completion feedback, and bounded simulation waits.
+The reference workflow remains available for comparison. Agents share the existing
+owner and executor; no second world or replacement motion implementation is used.
 
-Gate: the agent chooses operations and receives physical evidence of what
-happened. The model does not need a separate physics or movement implementation.
+Verified with explicit model/HTTP fixtures: framework tool selection, the native
+Ollama SDK, real GPU reach/return from the prompt UI, unsuccessful movement feedback,
+Stop during movement/inference, invalid requests, stale episodes, missing capabilities,
+and bounded call counts. No live Ollama server/model was installed on the verification
+machine; these fixtures do not establish real language-model reliability.
+
+Next gate: run the documented prompt with a live local tool-capable model, inspect
+its actual choices and measured results, and compare with the reference workflow.
+Keep `completed` distinct from physical movement success and model task claims.
+Grow the catalog only with physically verified capabilities. Add a VLA/policy adapter
+when a selected task requires continuous robot output and the referenced paper is available.
 
 ## Phase 6 — Learning and evaluation
 

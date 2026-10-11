@@ -1,4 +1,4 @@
-"""Native learning-job progress and replay of measured evaluation poses."""
+"""Native learning-job progress, live viewing, and measured evaluation replay."""
 
 import json
 from pathlib import Path
@@ -17,8 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..robots import robot_definition
-from ..scene import BodyPose, EntityDefinition, EntityState, JointPose, SceneDefinition, Snapshot
+from .training_view import TrainingView, policy_scene, policy_snapshot
 from .viewport import SceneView
 
 
@@ -32,19 +31,7 @@ class EvaluationReplay(QDialog):
         self.frames = data["frames"]
         if not self.frames or len(self.frames) > 5000:
             raise ValueError("Invalid evaluation rollout.")
-        self.scene = SceneDefinition(
-            entities=(
-                EntityDefinition(
-                    id="ground",
-                    name="Ground",
-                    shape="plane",
-                    size=(60, 60, 0),
-                    position=(0, 0, 0),
-                    color="#444444",
-                ),
-                robot_definition("unitree_go2", "go2_1", (0, 0, 0.3)),
-            )
-        )
+        self.scene = policy_scene()
         self.index = 0
         self.job = job
         layout = QVBoxLayout(self)
@@ -77,24 +64,7 @@ class EvaluationReplay(QDialog):
         self.timer.start()
 
     def _snapshot(self, frame):
-        return Snapshot(
-            scene=self.scene,
-            ready=True,
-            status="paused",
-            device=self.job.device,
-            time=frame["time"],
-            timestep=0.005,
-            entities=(
-                self.scene.initial_states()[0],
-                EntityState(
-                    id="go2_1",
-                    position=frame["position"],
-                    quaternion=frame["quaternion"],
-                    joints=tuple(JointPose.model_validate(j) for j in frame["joints"]),
-                    bodies=tuple(BodyPose.model_validate(b) for b in frame["bodies"]),
-                ),
-            ),
-        )
+        return policy_snapshot(self.job, self.scene, frame)
 
     def _tick(self):
         frame = self.frames[self.index]
@@ -137,6 +107,7 @@ class TrainingPanel(QWidget):
         self.service = service
         self._last = None
         self._replay = None
+        self._watch = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 14, 0, 0)
         self.jobs = QComboBox()
@@ -149,13 +120,16 @@ class TrainingPanel(QWidget):
         self.progress = QProgressBar()
         layout.addWidget(self.progress)
         buttons = QHBoxLayout()
-        self.cancel = QPushButton("Cancel training")
-        self.cancel.clicked.connect(self._cancel)
-        buttons.addWidget(self.cancel)
+        self.watch = QPushButton("Watch training")
+        self.watch.clicked.connect(self._show_training)
+        buttons.addWidget(self.watch)
         self.replay = QPushButton("View evaluation")
         self.replay.clicked.connect(self._show_replay)
         buttons.addWidget(self.replay)
         layout.addLayout(buttons)
+        self.cancel = QPushButton("Cancel training")
+        self.cancel.clicked.connect(self._cancel)
+        layout.addWidget(self.cancel)
         self.evidence = QTextEdit()
         self.evidence.setReadOnly(True)
         self.evidence.setAccessibleName("Training evaluation evidence")
@@ -179,6 +153,9 @@ class TrainingPanel(QWidget):
                 self.jobs.setCurrentIndex(max(0, self.jobs.findData(selected)))
         job = self.service.get(self.jobs.currentData()) if self.jobs.currentData() else None
         self.cancel.setEnabled(bool(job and job.active))
+        self.watch.setEnabled(
+            bool(job and (job.active or (Path(job.directory) / "preview.json").is_file()))
+        )
         self.replay.setEnabled(
             bool(job and job.evaluation and (Path(job.directory) / "rollout.json").is_file())
         )
@@ -250,8 +227,26 @@ class TrainingPanel(QWidget):
         except (OSError, ValueError) as error:
             self.summary.setText(str(error))
 
+    def _show_training(self):
+        job_id = self.jobs.currentData()
+        if self._watch and self._watch.job_id == job_id:
+            self._watch.raise_()
+            return
+        if self._watch:
+            self._watch.close()
+        self._watch = TrainingView(self.service, job_id, self)
+        self._watch.destroyed.connect(lambda _, window=self._watch: self._watch_closed(window))
+        self._watch.show()
+
+    def _watch_closed(self, window):
+        # A replaced dialog's deferred deletion must not clear the new one.
+        if self._watch is window:
+            self._watch = None
+
     def close_service(self):
         self.timer.stop()
         if self._replay:
             self._replay.close()
+        if self._watch:
+            self._watch.close()
         self.service.close()

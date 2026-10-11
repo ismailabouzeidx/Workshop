@@ -32,11 +32,12 @@ class Evaluation(BaseModel):
     mean_velocity_error: float
     mean_distance: float
     foot_lift_fraction: float
+    mean_body_height: float
     passed: bool
 
 
 class TrainingJob(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     id: UUID = Field(default_factory=uuid4)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     task: Literal["Workshop-Go2-Walk-v1"] = TASK_ID

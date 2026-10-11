@@ -13,6 +13,9 @@ def go2_spec():
     spec = robot_spec("unitree_go2")
     for key in list(spec.keys):
         spec.delete(key)
+    for index, geom in enumerate(spec.geoms):
+        if geom.group == 3 and geom.name not in ("FL", "FR", "RL", "RR"):
+            geom.name = f"collision_{index}"
     for leg in ("FL", "FR", "RL", "RR"):
         foot = spec.geom(leg)
         foot.parent.add_site(name=leg, pos=foot.pos, size=[0.01, 0.01, 0.01], group=5)
@@ -32,8 +35,10 @@ def go2_spec():
 
 def environment_cfg(num_envs=256, *, evaluation=False, seed=42):
     from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
-    from mjlab.sensor import ContactMatch
+    from mjlab.managers import TerminationTermCfg
+    from mjlab.sensor import ContactMatch, ContactSensorCfg
     from mjlab.tasks.velocity.config.go1.env_cfgs import unitree_go1_flat_env_cfg
+    from mjlab.tasks.velocity.mdp import illegal_contact
 
     from ..controller import MenageriePdActuatorCfg
     from ..robots import robot_asset
@@ -67,6 +72,21 @@ def environment_cfg(num_envs=256, *, evaluation=False, seed=42):
             sensor.primary = ContactMatch(
                 mode="geom", pattern=("FL", "FR", "RL", "RR"), entity="robot"
             )
+    cfg.scene.sensors += (
+        ContactSensorCfg(
+            name="nonfoot_ground_contact",
+            primary=ContactMatch(mode="geom", pattern="collision_.*", entity="robot"),
+            secondary=ContactMatch(mode="body", pattern="terrain"),
+            fields=("found", "force"),
+            reduce="netforce",
+            num_slots=1,
+            history_length=4,
+        ),
+    )
+    cfg.terminations["nonfoot_contact"] = TerminationTermCfg(
+        func=illegal_contact,
+        params={"sensor_name": "nonfoot_ground_contact", "force_threshold": 10.0},
+    )
     for event in ("foot_friction_slide", "foot_friction_spin", "foot_friction_roll"):
         cfg.events[event].params["asset_cfg"].geom_names = ("FL", "FR", "RL", "RR")
     cfg.events["base_com"].params["asset_cfg"].body_names = ("base",)
@@ -92,7 +112,15 @@ def environment_cfg(num_envs=256, *, evaluation=False, seed=42):
     if evaluation:
         cfg.episode_length_s = 30.0
         cfg.events = {k: v for k, v in cfg.events.items() if v.mode == "reset"}
-        cfg.events["reset_base"].params["pose_range"] = {}
+        # Held-out episodes start from rest with small, independently sampled
+        # pose offsets; eight exact copies would overstate evaluation coverage.
+        cfg.events["reset_base"].params["pose_range"] = {
+            "x": (-0.05, 0.05),
+            "y": (-0.05, 0.05),
+            "z": (0.0, 0.01),
+            "yaw": (-0.1, 0.1),
+        }
+        cfg.events["reset_robot_joints"].params["position_range"] = (-0.01, 0.01)
         cfg.observations["actor"].enable_corruption = False
     return cfg
 

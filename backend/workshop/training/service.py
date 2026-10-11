@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 from uuid import UUID
 
+from ..scene import Snapshot
 from .models import TrainingJob, TrainingRequest
 from .worker import write_json
 
@@ -40,11 +41,11 @@ class TrainingService:
                 except (ValueError, OSError):
                     continue
 
-    def jobs(self):
+    def jobs(self) -> tuple[TrainingJob, ...]:
         with self._lock:
             return tuple(sorted(self._jobs.values(), key=lambda job: job.created_at, reverse=True))
 
-    def get(self, job_id):
+    def get(self, job_id: UUID | str) -> TrainingJob:
         with self._lock:
             job = self._jobs.get(UUID(str(job_id)))
             if job is None:
@@ -53,12 +54,18 @@ class TrainingService:
 
     def _update(self, job_id, **values):
         with self._lock:
-            job = self.get(job_id).model_copy(update=values)
+            job = TrainingJob.model_validate({**self.get(job_id).model_dump(), **values})
             self._jobs[job.id] = job
             write_json(Path(job.directory) / "job.json", job.model_dump(mode="json"))
             return job
 
-    def start(self, request: TrainingRequest, snapshot, entity_id, agent_run_id):
+    def start(
+        self,
+        request: TrainingRequest,
+        snapshot: Snapshot,
+        entity_id: str,
+        agent_run_id: UUID,
+    ) -> TrainingJob:
         request = TrainingRequest.model_validate(request.model_dump())
         entity = next((e for e in snapshot.scene.entities if e.id == entity_id), None)
         if entity is None or entity.asset_id != "unitree_go2" or snapshot.backend != "mjlab":
@@ -201,7 +208,7 @@ class TrainingService:
                     process.wait()
             self._update(job_id, status="failed", message=f"Training monitor failed: {error}")
 
-    def cancel(self, job_id):
+    def cancel(self, job_id: UUID | str) -> TrainingJob:
         with self._lock:
             job = self.get(job_id)
             if not job.active:

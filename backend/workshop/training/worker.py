@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 from dataclasses import asdict
+from importlib.metadata import version
 from pathlib import Path
 
 from .models import Evaluation, TrainingJob
@@ -31,7 +32,7 @@ def evaluate(checkpoint, directory, device, *, seed, capture=False):
         robot = env.unwrapped.scene["robot"]
         initial = robot.data.root_link_pos_w.clone()
         alive = torch.ones(8, dtype=torch.bool, device=device)
-        velocities, errors, lifts = [], [], []
+        velocities, errors, lifts, heights = [], [], [], []
         frames = []
         # Failed episodes stay failed even though mjlab automatically resets them.
         # Evaluate from rest for 20 seconds; only the first episode counts.
@@ -43,6 +44,7 @@ def evaluate(checkpoint, directory, device, *, seed, capture=False):
                 if not torch.isfinite(velocity).all():
                     raise RuntimeError("Non-finite evaluation state.")
                 velocities.append(velocity.clone())
+                heights.append(robot.data.root_link_pos_w[:, 2].clone())
                 errors.append((velocity - 0.5).abs())
                 contact = env.unwrapped.scene["feet_ground_contact"].data.found
                 lifts.append((~contact.bool()).float().mean())
@@ -79,6 +81,7 @@ def evaluate(checkpoint, directory, device, *, seed, capture=False):
         error = float(torch.stack(errors)[100:].mean())
         distance = float((robot.data.root_link_pos_w[:, 0] - initial[:, 0]).mean())
         lift = float(torch.stack(lifts)[100:].mean())
+        height = float(torch.stack(heights)[100:].mean())
         result = Evaluation(
             seed=seed,
             environments=8,
@@ -89,7 +92,12 @@ def evaluate(checkpoint, directory, device, *, seed, capture=False):
             mean_velocity_error=error,
             mean_distance=distance,
             foot_lift_fraction=lift,
-            passed=survival >= 0.875 and error < 0.2 and distance > 6 and 0.1 < lift < 0.8,
+            mean_body_height=height,
+            passed=survival >= 0.875
+            and error < 0.2
+            and distance > 6
+            and 0.1 < lift < 0.8
+            and height >= 0.23,
         )
         if capture:
             write_json(
@@ -148,7 +156,7 @@ def run(job):
             "evaluation": learned.model_dump(),
             "checkpoint_sha256": hashlib.file_digest(checkpoint.open("rb"), "sha256").hexdigest(),
             "versions": {
-                package: __import__("importlib.metadata", fromlist=["version"]).version(package)
+                package: version(package)
                 for package in (
                     "mjlab",
                     "rsl-rl-lib",

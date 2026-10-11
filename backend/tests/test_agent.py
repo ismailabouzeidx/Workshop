@@ -74,11 +74,13 @@ def test_stopping_run_cancels_only_its_action_and_pauses_without_reset(environme
     runtime.start(request(session))
     wait_for(lambda: session.snapshot().action is not None and session.snapshot().action.active)
     action_id = session.snapshot().action.id
+    wait_for(lambda: getattr(runtime.snapshot().stages[2].action, "status", None) == "running")
     runtime.cancel()
     wait_for(lambda: not runtime.working)
     stopped = session.snapshot()
     assert runtime.snapshot().status == "cancelled"
     assert stopped.action.id == action_id and stopped.action.status == "cancelled"
+    assert runtime.snapshot().stages[2].action.status == "cancelled"
     assert stopped.status == "paused" and stopped.steps > 480
     assert stopped.episode == before.episode and stopped.scene == before.scene
 

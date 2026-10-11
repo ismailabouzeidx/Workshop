@@ -168,11 +168,17 @@ class AgentRuntime:
         )
         self._owned_action = accepted.action.id
         self._stage(key, action=accepted.action, message=f"{JOINT} → {target:.3f} rad")
-        finished = self._wait(
-            lambda s: (
-                s.action is not None and (s.action.id != self._owned_action or not s.action.active)
-            )
-        )
+
+        def completed(snapshot):
+            action = snapshot.action
+            if action is None:
+                return False
+            previous = next(s.action for s in self.snapshot().stages if s.key == key)
+            if action.id == self._owned_action and action.status != previous.status:
+                self._stage(key, action=action)
+            return action.id != self._owned_action or not action.active
+
+        finished = self._wait(completed)
         if finished.action.id != self._owned_action:
             raise RuntimeError("Another client replaced the task's movement.")
         self._stage(key, action=finished.action, observation=self._evidence(finished))

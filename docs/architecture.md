@@ -6,6 +6,11 @@ planning, demonstrations, sensors, and other simulator adapters remain extension
 
 ## The central decision
 
+Workshop is the harness around the robotics environment: observations, tool
+contracts, validated execution, cancellation, and physical feedback. Agent
+runners and model policies are clients of that harness. The local scripted
+workflow is a reference client for verifying its behavior.
+
 The simulation owns the world. The viewport, human operator, planner, policy,
 and agent are clients of that world. They submit validated operations and read
 observations; they do not mutate physics objects or advance a second clock.
@@ -162,6 +167,20 @@ wxyz, joint positions radians, and velocities radians/second. Scene UUID,
 version, and episode bind a run to its world. The port exposes no Qt, tensors,
 MuJoCo, Genesis, or rendering objects. `SessionEnvironment` injects the editor's
 existing `SimulationSession`; asset metadata stays inside this adapter.
+
+The current environment vocabulary is `observe`, `move_joints`, and
+`cancel_action`. Capability discovery advertises which tools the selected
+robot/backend supports. Prepare, Play, Pause, Step, and Reset manage the harness
+lifecycle; they remain distinct from robot actions and are displayed separately.
+
+`agents/tools.py` describes the implemented tools and derives request/result JSON
+schemas from the existing Pydantic execution models. The native **Inspect tools**
+dialog reads this catalog and live backend capabilities. It shows availability,
+contracts, semantics, and source joint limits without submitting operations or
+preparing physics. Support and current availability are distinct: a movement can
+be supported but waiting for preparation or an occupied action channel. Registering
+a description alone never adds support. New tools must have a real validated
+implementation and physical verification before their adapter advertises them.
 
 The reference `go2_joint_check` profile runs with LangGraph 1.2.14 (MIT, Python
 3.10+) on a separate worker. It performs inspect → settle → reach → return →

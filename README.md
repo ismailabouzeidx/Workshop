@@ -1,7 +1,8 @@
 # Workshop
 
-A native workspace for robot simulation and agent workflows. Built with Python,
-Qt (PySide6), MuJoCo OpenGL rendering, and mjlab physics.
+An agent harness for robotics: environment observations, validated tools, physical
+execution, and measurable feedback. Its native workspace uses Python, Qt (PySide6),
+MuJoCo OpenGL rendering, and mjlab physics.
 
 Open or create a local project from the project hub. The workspace keeps the
 scene central, with a compact entity list and an agent section for task setup,
@@ -245,6 +246,28 @@ is pinned to 0.19.4 alongside mjlab 1.3.0. This first capability controls
 joint positions; collision-aware planning, walking policies, recording, and VLA
 integration remain later phases.
 
+## Inspect the harness tools
+
+Click **Inspect tools** in the Agent header. The native inspector lists the tool
+contracts, current availability, input/result schemas, and the selected robot's
+source joint limits. Request schemas come directly from the Pydantic models used
+by the executor; adding a catalog description alone does not grant a capability.
+Inspection is read-only and works before physics preparation.
+
+| Environment tool | What it does |
+|---|---|
+| `observe` | Read scene/episode identity, readiness, physical clock, entity/joint/link state, contacts, and the latest action result. |
+| `move_joints` | Submit named absolute joint targets in radians through Ruckig and the torque-limited controller. Return acceptance plus an action ID; observe for completion. |
+| `cancel_action` | Cancel the active movement by ID and hold its last reference target. |
+
+`capabilities(entity_id)` discovers supported tools and joint limits. Prepare,
+Play, Pause, Step, and Reset are harness lifecycle controls. The scripted Go2
+runner exercises these contracts as a reference client; future model policies
+use the same environment and execution boundary. Planning, IK, sensor cameras,
+and demonstration recording will enter the catalog when implemented and verified.
+
+![Native harness tool inspector](docs/images/workshop-tools.png)
+
 ## Run an agent workflow
 
 1. Launch `./workshop`, choose **New Project**, and use **Go2 agent workflow**.
@@ -284,6 +307,8 @@ planning, VLA policies, sensors, and a second simulator adapter remain future wo
 
 - `backend/workshop/agents/environment.py`: simulator-independent environment port and shared-session adapter.
 - `backend/workshop/agents/models.py`: typed task requests and run evidence.
+- `backend/workshop/agents/tools.py`: inspectable tool descriptions and schemas from execution models.
+- `backend/workshop/desktop/tool_inspector.py`: read-only tool availability and contract inspection.
 - `backend/workshop/agents/runtime.py`: local LangGraph workflow and bounded tool lifecycle.
 - `backend/workshop/desktop/agent_panel.py`: task configuration, progress, trace, evidence, and export.
 - `backend/workshop/scene.py`: saved scene definitions, live joint/body state, and immutable snapshots.

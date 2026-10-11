@@ -65,12 +65,16 @@ No model is needed to establish this behavior.
 
 ## Agent workflow foundation — implemented
 
+Workshop supplies the environment/action harness. The scripted runner is its
+reference client; model policies will use the same contracts.
+
 The native workspace now centers the scene with an entity rail and a dedicated
 agent task section. A Go2 project template makes the flow available directly.
 A typed engine-independent environment port injects the existing session into
 a LangGraph reference workflow: inspect, settle, reach, return, verify.
 The UI exposes configuration, progress, actual tool traces, physical evidence,
-Stop, and run export. It labels the current profile Local · Scripted.
+Stop, and run export. Inspect tools reveals the harness contracts, schemas, live
+availability, and source joint limits without changing the world. It labels the current profile Local · Scripted.
 
 Verified: two complete native GPU runs with measured reach/return success and
 four world contacts; Stop cancels the third movement and pauses without reset.

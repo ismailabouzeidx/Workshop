@@ -6,6 +6,7 @@ from pydantic import BaseModel
 
 from ..actions import CancelAction, MoveJoints
 from ..scene import Snapshot
+from ..training.models import JobRequest, TrainingJob, TrainingRequest
 from .models import SimulateRequest, ToolDiscovery
 
 
@@ -59,7 +60,7 @@ TOOL_CONTRACTS = (
             "Timeout must exceed minimum_duration. Times follow physics; pause freezes them.",
             "Result acknowledges acceptance with an action ID. Observe until terminal.",
             "Success requires measured position tolerance and joint speed at most 0.1 rad/s.",
-            "Joint references are implemented. Planning, walking and IK are future capabilities.",
+            "This is a joint goal. Learning uses separate training tools.",
         ),
     ),
     ToolContract(
@@ -99,5 +100,49 @@ LANGUAGE_CONTRACTS = (
             "The harness coordinates Play/Pause through the existing owner.",
             "Requires discovery and a prepared, current episode with no active movement.",
         ),
+    ),
+)
+
+TRAINING_CONTRACTS = (
+    ToolContract(
+        name="start_training",
+        title="Train a Go2 walking policy",
+        request_model=TrainingRequest,
+        result_model=TrainingJob,
+        description="Start real mjlab / RSL-RL PPO training for the selected Go2 on flat ground. "
+        "Defaults: 1500 iterations, 256 environments, seed 42. Returns a job ID immediately; "
+        "automatically saves checkpoints and evaluates walking from rest.",
+        rules=(
+            "A headless process owns vectorized training; the editor stays paused.",
+            "Uses Menagerie Go2 motors and mjlab joint-position actions and velocity rewards.",
+            "Trains flat-ground velocity tracking, independently of editor obstacles.",
+            "One job at a time. Repeated starts in the same agent run return the same job.",
+            "Started or finished is not walking success. Read evaluation.passed and baseline.",
+        ),
+    ),
+    ToolContract(
+        name="training_status",
+        title="Inspect training progress and evaluation",
+        request_model=JobRequest,
+        result_model=TrainingJob,
+        description="Read a job by job_id: actual iteration, TensorBoard metrics, checkpoint "
+        "and measured evaluation. Never infer walking success from training status alone.",
+        rules=("Only jobs for the selected robot and project world can be inspected.",),
+    ),
+    ToolContract(
+        name="list_training_runs",
+        title="Find this robot's training runs",
+        request_model=None,
+        result_model=None,
+        description="List this robot's training jobs: IDs, status and evaluation.",
+        rules=("Read-only. Existing project runs survive closing and reopening the application.",),
+    ),
+    ToolContract(
+        name="cancel_training",
+        title="Stop a training job",
+        request_model=JobRequest,
+        result_model=TrainingJob,
+        description="Cancel this robot's training job by job_id; retain logs and checkpoints.",
+        rules=("Cancellation stops the training process; it does not reset the editor's world.",),
     ),
 )

@@ -32,8 +32,9 @@ class AgentRuntime:
     The worker waits off the GUI and physics threads. It never steps an engine.
     """
 
-    def __init__(self, environment: Environment, *, model_factory=None):
+    def __init__(self, environment: Environment, *, model_factory=None, training=None):
         self.environment = environment
+        self.training = training
         self._lock = threading.Lock()
         self._lifecycle = threading.Lock()
         self._closed = False
@@ -41,6 +42,7 @@ class AgentRuntime:
         self._thread: threading.Thread | None = None
         self._run: AgentRun | None = None
         self._owned_action = None
+        self._owned_training = None
         self._model_factory = model_factory
         self._connection = None
         self.connection: ModelConnection | None = None
@@ -86,6 +88,7 @@ class AgentRuntime:
             self._connection.validate()
         self._cancel.clear()
         self._owned_action = None
+        self._owned_training = None
         with self._lock:
             self._run = AgentRun(
                 request=request,
@@ -323,6 +326,8 @@ class AgentRuntime:
         except Exception as error:
             status, message = "failed", str(error)
         finally:
+            if self._cancel.is_set() and self._owned_training is not None:
+                self.training.cancel(self._owned_training)
             cleanup_error = self._cleanup()
             if cleanup_error:
                 status, message = "failed", f"{message} {cleanup_error}"

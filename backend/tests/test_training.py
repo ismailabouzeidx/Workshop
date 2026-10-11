@@ -1,0 +1,164 @@
+"""Learning contracts, model fidelity, process ownership, and real GPU integration."""
+
+import hashlib
+import json
+import os
+import sys
+from pathlib import Path
+from uuid import uuid4
+
+import numpy as np
+import pytest
+from langchain_core.messages import AIMessage
+from test_agent import wait_for
+from test_language_agent import ToolModel, call, language_request
+from test_session import TestEngine, control
+from workshop.agents.environment import SessionEnvironment
+from workshop.agents.runtime import AgentRuntime
+from workshop.contracts import SpawnRobot
+from workshop.robots import robot_spec
+from workshop.session import SimulationSession
+from workshop.training.models import TrainingRequest
+from workshop.training.service import TrainingService
+from workshop.training.task import environment_cfg, go2_spec
+
+
+def world():
+    session = SimulationSession(engine_factory=TestEngine)
+    control(session, SpawnRobot(asset_id="unitree_go2", scene_version=0))
+    return session
+
+
+def test_task_preserves_source_physics_and_names():
+    source, task = robot_spec("unitree_go2").compile(), go2_spec().compile()
+    for field in (
+        "body_mass",
+        "body_inertia",
+        "jnt_range",
+        "jnt_damping",
+        "dof_armature",
+        "actuator_gear",
+        "actuator_ctrlrange",
+    ):
+        # MuJoCo exposes damping per DOF rather than joint.
+        if field == "jnt_damping":
+            field = "dof_damping"
+        np.testing.assert_array_equal(getattr(source, field), getattr(task, field))
+    assert task.nu == 12 and task.nbody == 14
+    cfg = environment_cfg(32)
+    assert cfg.decimation * cfg.sim.mujoco.timestep == 0.02
+    assert cfg.actions["joint_pos"].scale == 0.5
+    assert cfg.commands["twist"].init_velocity_prob == 0
+    assert cfg.scene.entities["robot"].articulation.actuators[0].stiffness == 45
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"iterations": 0},
+        {"iterations": 3001},
+        {"num_envs": 4096},
+        {"seed": -1},
+        {"script": "arbitrary"},
+    ],
+)
+def test_training_budget_and_extra_arguments_rejected(arguments):
+    with pytest.raises(ValueError):
+        TrainingRequest.model_validate(arguments)
+
+
+def test_language_training_discovery_start_and_cancel_own_process(tmp_path):
+    session = world()
+    # /bin/false deliberately exercises a real failing subprocess without GPU training.
+    service = TrainingService(tmp_path / "runs", python="/bin/false")
+    model = ToolModel(
+        responses=[
+            call("discover_tools"),
+            call("observe"),
+            call("start_training", {"iterations": 10, "num_envs": 32}),
+            call("list_training_runs"),
+            AIMessage(content="Training started; inspect its job status."),
+        ]
+    )
+    runtime = AgentRuntime(
+        SessionEnvironment(session), model_factory=lambda: model, training=service
+    )
+    before = session.snapshot()
+    try:
+        runtime.start(language_request(session, "train a policy to teach the go2 to walk"))
+        wait_for(lambda: not runtime.working, timeout=20)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        assert model.bindings[0] == ("discover_tools",)
+        assert "start_training" in model.bindings[1]
+        assert len(record.stages[0].result["tools"]) == 9
+        wait_for(lambda: not service.jobs()[0].active, timeout=20)
+        job = service.jobs()[0]
+        assert job.status == "failed" and job.evaluation is None
+        assert job.agent_run_id == record.id and job.scene_id == before.scene.id
+        assert session.snapshot().scene == before.scene and session.snapshot().steps == before.steps
+        assert service.start(job.request, session.snapshot(), "go2_1", record.id).id == job.id
+        restored = TrainingService(service.root)
+        assert restored.get(job.id).status == "failed"
+        restored.close()
+    finally:
+        runtime.close()
+        service.close()
+        session.close()
+
+
+def test_training_rejects_incompatible_world_before_launch(tmp_path):
+    service = TrainingService(tmp_path / "runs")
+    session = world()
+    try:
+        snapshot = session.snapshot().model_copy(update={"device": "cpu"})
+        with pytest.raises(ValueError, match="CUDA"):
+            service.start(TrainingRequest(), snapshot, "go2_1", uuid4())
+        with pytest.raises(ValueError, match="Go2"):
+            service.start(TrainingRequest(), session.snapshot(), "cube", uuid4())
+        assert not service.jobs() and not service.root.exists()
+    finally:
+        service.close()
+        session.close()
+
+
+@pytest.mark.skipif(os.getenv("WORKSHOP_TEST_PHYSICS") != "1", reason="Requires CUDA training")
+def test_real_training_job_checkpoint_evaluation_and_cancellation(tmp_path):
+    session = world()
+    service = TrainingService(tmp_path / "runs", python=sys.executable)
+    try:
+        job = service.start(
+            TrainingRequest(iterations=10, num_envs=32), session.snapshot(), "go2_1", uuid4()
+        )
+        wait_for(lambda: not service.get(job.id).active, timeout=240)
+        job = service.get(job.id)
+        assert job.status == "succeeded", (
+            job.message + "\n" + (Path(job.directory) / "worker.log").read_text()[-2000:]
+        )
+        assert job.iteration == 10 and job.checkpoint
+        assert job.evaluation and job.baseline and not job.evaluation.passed
+        assert job.evaluation.seconds == 20 and job.evaluation.environments == 8
+        directory = Path(job.directory)
+        assert (
+            hashlib.sha256((directory / "initial.pt").read_bytes()).digest()
+            != hashlib.sha256(Path(job.checkpoint).read_bytes()).digest()
+        )
+        rollout = json.loads((directory / "rollout.json").read_text())
+        assert len(rollout["frames"]) == 500
+        assert len(rollout["frames"][-1]["joints"]) == 12
+        assert len(rollout["frames"][-1]["bodies"]) == 13
+        assert all(np.isfinite(frame["position"]).all() for frame in rollout["frames"])
+        assert job.metrics and session.snapshot().steps == 0
+        next_job = service.start(
+            TrainingRequest(iterations=100), session.snapshot(), "go2_1", uuid4()
+        )
+        with pytest.raises(ValueError, match="already owns"):
+            service.start(TrainingRequest(), session.snapshot(), "go2_1", uuid4())
+        process = service._process
+        service.cancel(next_job.id)
+        wait_for(lambda: process.poll() is not None, timeout=10)
+        assert service.get(next_job.id).status == "cancelled"
+        assert service.get(job.id).evaluation == job.evaluation
+    finally:
+        service.close()
+        session.close()

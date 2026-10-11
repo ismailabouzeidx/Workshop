@@ -15,9 +15,10 @@ from pydantic import BaseModel, ConfigDict
 
 from ..actions import CancelAction, MoveJoints
 from ..contracts import Command
+from ..training.models import JobRequest, TrainingRequest
 from .models import SimulateRequest, Stage, ToolDiscovery
 from .runtime import RunCancelled
-from .tools import LANGUAGE_CONTRACTS, TOOL_CONTRACTS
+from .tools import LANGUAGE_CONTRACTS, TOOL_CONTRACTS, TRAINING_CONTRACTS
 
 SYSTEM_PROMPT = """You operate a robotics simulation through Workshop's harness.
 First discover_tools, then observe. Use only discovered capabilities and the selected robot.
@@ -27,7 +28,12 @@ Use simulate when settling or advancing dynamics is needed. Physics pauses betwe
 move_joints accepts absolute radians, validates limits, waits for measured completion, and pauses.
 Use conservative small joint changes. Observe and report physical evidence, including failures.
 Make one tool call per turn. Never invent tools, contacts, motions, or task success.
-Walking, grasping, IK, collision-aware planning, sensors and recording are not implemented.
+If discovered, start_training trains a Go2 walking policy with mjlab PPO using the harness's
+configured joint-position action space. Use defaults unless the user requests another budget.
+Training runs independently. Start it, read training_status once, then report its job ID and
+actual state. Do not poll repeatedly or simulate waiting. The native Training tab monitors it.
+Never claim walking learned until evaluation.passed is true. Finished jobs can still fail that gate.
+Grasping, IK, collision-aware planning and camera recording are not implemented.
 If the task needs an unavailable capability, explain that limitation and stop.
 End with a concise result grounded in tool observations. Your statement is a model response,
 not an independent certification that the user's entire task succeeded.
@@ -47,7 +53,34 @@ class LanguageTools:
         if not self.discovered:
             return {"discover_tools"}
         caps = self.runtime.environment.capabilities(self.runtime.snapshot().request.entity_id)
-        return {"discover_tools", "simulate", *caps.tools}
+        return {
+            "discover_tools",
+            "simulate",
+            *caps.tools,
+            *(t.name for t in self.training_contracts()),
+        }
+
+    def training_contracts(self):
+        snapshot = self.runtime.environment.observe()
+        entity = next(
+            (
+                e
+                for e in snapshot.scene.entities
+                if e.id == self.runtime.snapshot().request.entity_id
+            ),
+            None,
+        )
+        return (
+            TRAINING_CONTRACTS
+            if (
+                self.runtime.training is not None
+                and entity
+                and entity.asset_id == "unitree_go2"
+                and snapshot.backend == "mjlab"
+                and snapshot.device.startswith("cuda:")
+            )
+            else ()
+        )
 
     def _append(self, name, arguments):
         with self.runtime._lock:
@@ -85,7 +118,9 @@ class LanguageTools:
             EmptyRequest.model_validate(arguments)
             caps = self.runtime.environment.capabilities(self.runtime.snapshot().request.entity_id)
             contracts = (
-                tuple(t for t in TOOL_CONTRACTS if t.name in caps.tools) + LANGUAGE_CONTRACTS
+                tuple(t for t in TOOL_CONTRACTS if t.name in caps.tools)
+                + LANGUAGE_CONTRACTS
+                + self.training_contracts()
             )
             self.discovered = True
             self.runtime._stage(
@@ -111,6 +146,33 @@ class LanguageTools:
                     "Returns a snapshot; the trace retains completion measurements.",
                 }
             ).model_dump(mode="json")
+        if name in {t.name for t in TRAINING_CONTRACTS}:
+            record = self.runtime.snapshot()
+            if name == "start_training":
+                request = TrainingRequest.model_validate(arguments)
+                job = self.runtime.training.start(
+                    request, snapshot, record.request.entity_id, record.id
+                )
+                self.runtime._owned_training = job.id
+            elif name == "list_training_runs":
+                EmptyRequest.model_validate(arguments)
+                jobs = [
+                    j.model_dump(mode="json")
+                    for j in self.runtime.training.jobs()
+                    if j.scene_id == snapshot.scene.id and j.entity_id == record.request.entity_id
+                ]
+                return {"jobs": jobs}
+            else:
+                request = JobRequest.model_validate(arguments)
+                job = self.runtime.training.get(request.job_id)
+                if job.scene_id != snapshot.scene.id or job.entity_id != record.request.entity_id:
+                    raise ValueError("Training job belongs to another selected robot or world.")
+                if name == "cancel_training":
+                    job = self.runtime.training.cancel(job.id)
+            self.runtime._stage(
+                key, message=f"{job.status} · iteration {job.iteration}/{job.request.iterations}"
+            )
+            return job.model_dump(mode="json")
         if name == "observe":
             EmptyRequest.model_validate(arguments)
         elif name == "simulate":
@@ -159,7 +221,10 @@ class LanguageTools:
         return snapshot.model_dump(mode="json")
 
     def bindings(self):
-        return [self._binding(contract) for contract in (*LANGUAGE_CONTRACTS, *TOOL_CONTRACTS)]
+        return [
+            self._binding(contract)
+            for contract in (*LANGUAGE_CONTRACTS, *TOOL_CONTRACTS, *self.training_contracts())
+        ]
 
     def _binding(self, contract):
         async def call(**arguments):
@@ -257,6 +322,12 @@ async def execute_language(runtime):
             s.action is not None and s.action.status != "succeeded"
             for s in runtime.snapshot().stages
         )
+        if runtime._owned_training is not None:
+            job = runtime.training.get(runtime._owned_training)
+            return (
+                f"{len(runtime.snapshot().stages)} tool calls · "
+                f"Training {str(job.id)[:8]} {job.status}. Follow the Training tab."
+            )
         return (
             f"{len(runtime.snapshot().stages)} tool calls · {count} physical movements verified."
             + (

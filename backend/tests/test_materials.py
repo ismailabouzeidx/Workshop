@@ -332,6 +332,11 @@ def test_real_blender_library_material_is_reproducible(tmp_path):
         assert floor.mesh.appearance.texture.source.startswith("polyhaven/leafy_grass@")
         assert block.color == "#ff0000" and block.mesh.appearance is None
         assert store.read(floor.mesh.appearance.texture)  # Ingested into the project store.
+        variant = service.get(jobs[0].id).variants[0]
+        # The worker subprocess renders previews headless, or says why it could not.
+        assert variant.previews or variant.preview_note
+        for preview in variant.previews:
+            assert service.preview(jobs[0].id, 42, preview.view).startswith(b"\xff\xd8")
     finally:
         service.close()
 

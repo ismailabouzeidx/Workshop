@@ -1,5 +1,6 @@
 """Persistent external-job owner, separate from agent turns and the editor clock."""
 
+import hashlib
 import json
 import os
 import signal
@@ -97,6 +98,8 @@ class EnvironmentService:
                 provider = self.registry.get("blender")
                 environment = dict(os.environ)
                 environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
+                # Previews render headless with the editor's MuJoCo renderer.
+                environment.setdefault("MUJOCO_GL", "egl")
                 self._process = subprocess.Popen(
                     [
                         sys.executable,
@@ -276,6 +279,21 @@ class EnvironmentService:
                 )
                 self._update(job.model_copy(update={"variants": variants}))
             return report
+
+    def preview(self, job_id, seed, view) -> bytes:
+        """A variant's rendered preview, checked against its recorded hash."""
+        job = self.get(job_id)
+        variant = next((v for v in job.variants if v.seed == seed), None)
+        preview = next((p for p in variant.previews if p.view == view), None) if variant else None
+        if preview is None:
+            raise ValueError(variant.preview_note if variant else "Unknown variant.")
+        path = self.root / str(job.id) / "previews" / preview.file
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 4 * 1024 * 1024:
+            raise ValueError("Invalid preview file.")
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != preview.sha256:
+            raise ValueError("Preview does not match its recorded hash.")
+        return data
 
     def load_command(self, job_id, seed, scene_version):
         asset = self.asset(job_id, seed)

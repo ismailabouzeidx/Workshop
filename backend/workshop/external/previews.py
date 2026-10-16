@@ -1,0 +1,79 @@
+"""Previews of generated variants, rendered with Workshop's own MuJoCo renderer.
+
+They show exactly what the editor will draw (same compile path, textures and look),
+so a vision model judges the imported result rather than Blender's own rendering.
+"""
+
+import io
+import math
+
+PREVIEW_VIEWS = {"overview": (768, 432), "robot": (480, 360)}
+
+
+def render_previews(asset, store) -> dict[str, bytes]:
+    """JPEG bytes per view: a framed overview and the view from the first spawn point."""
+    import mujoco
+    from PIL import Image
+
+    from ..desktop.render_model import compile_render_model
+    from ..render_look import focus_shadows, scene_flags
+    from ..robots import robot_definition
+    from ..scene import SceneDefinition, drop_scene
+
+    spawn = asset.source.spawn_points[0]
+    (x0, y0, z0), (x1, y1, z1) = asset.source.bounds
+    span = max(x1 - x0, y1 - y0, 2.0)
+    floor = 0.0 if z0 <= 0 <= z1 else z0
+    robot = robot_definition("unitree_go2", "go2_1", spawn)
+    images = {}
+    for view, (width, height) in PREVIEW_VIEWS.items():
+        # The robot gives scale in the overview; the robot-eye view looks past it.
+        entities = (drop_scene().entities[0], *asset.entities)
+        if view == "overview":
+            entities = (*entities, robot)
+        scene = SceneDefinition(entities=entities, source_environment=asset.source, next_robot=2)
+        built = compile_render_model(scene, store)
+        model = built.model
+        model.vis.global_.offwidth = max(model.vis.global_.offwidth, width)
+        model.vis.global_.offheight = max(model.vis.global_.offheight, height)
+        data = mujoco.MjData(model)
+        if view == "overview":
+            address = built.roots[robot.id]
+            data.qpos[address : address + 7] = (*robot.position, *robot.quaternion)
+            for joint in robot.initial_joints:
+                data.qpos[built.joints[robot.id][joint.name]] = joint.position
+        mujoco.mj_kinematics(model, data)
+        mujoco.mj_comPos(model, data)
+        mujoco.mj_camlight(model, data)
+        camera = mujoco.MjvCamera()
+        if view == "overview":
+            camera.lookat[:] = ((x0 + x1) / 2, (y0 + y1) / 2, floor)
+            camera.distance = 1.15 * span
+            camera.azimuth, camera.elevation = 135, -35
+        else:
+            # Free-camera forward is (cos az, sin az) horizontally: azimuth 0 looks
+            # along +X, the direction a spawned robot faces and walks.
+            model.vis.global_.fovy = 70
+            eye = (spawn[0] + 0.3, spawn[1], max(spawn[2] - 0.1, floor + 0.25))
+            camera.distance = 2.0
+            camera.azimuth, camera.elevation = 0, -8
+            pitch = math.radians(camera.elevation)
+            camera.lookat[:] = (
+                eye[0] + camera.distance * math.cos(pitch),
+                eye[1],
+                eye[2] + camera.distance * math.sin(pitch),
+            )
+        option = mujoco.MjvOption()
+        option.geomgroup[3] = option.geomgroup[5] = 0
+        renderer = mujoco.Renderer(model, height, width)
+        try:
+            renderer.update_scene(data, camera, option)
+            scene_flags(renderer.scene)
+            focus_shadows(renderer.scene, renderer._mjr_context, camera.lookat, camera.distance)
+            pixels = renderer.render()
+        finally:
+            renderer.close()
+        buffer = io.BytesIO()
+        Image.fromarray(pixels).save(buffer, format="JPEG", quality=88)
+        images[view] = buffer.getvalue()
+    return images

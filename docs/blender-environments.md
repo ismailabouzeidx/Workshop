@@ -102,6 +102,19 @@ CPU-seconds against the 240 CPU-second limit. Library and baked textures togethe
 are limited to 8 per environment. Normal, roughness and other maps are not baked:
 neither MuJoCo renderer uses them.
 
+## Previews
+
+After a job's variants are imported, the worker renders two JPEG previews of each
+one with Workshop's own MuJoCo renderer (headless EGL), through the same compile path,
+textures and look as the editor: a 768 × 432 overview framed on the variant's bounds,
+with a Go2 at the first spawn point for scale, and a 480 × 360 robot-eye view from that
+spawn looking along +X, the direction a spawned robot faces and walks. They show what
+Workshop will actually draw, not Blender's rendering. Files go into the job's
+`previews/` folder, created by the host after Blender exits, with their SHA-256 on the
+variant; the service refuses an altered file. The **Environments** tab shows both
+thumbnails for the selected variant. A host without offscreen OpenGL still gets a
+ready job, with the reason on the variant.
+
 ## Contracts and ownership
 
 | Tool | Result |

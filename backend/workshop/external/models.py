@@ -90,6 +90,17 @@ class EnvironmentValidation(BaseModel):
     message: str
 
 
+class Preview(BaseModel):
+    """A host-rendered image of a variant, as the editor would draw it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    view: Literal["overview", "robot"]
+    file: str = Field(pattern=r"^[0-9]{1,10}-(overview|robot)\.jpg$")
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    width: int = Field(ge=1, le=2048)
+    height: int = Field(ge=1, le=2048)
+
+
 class EnvironmentVariant(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     seed: int
@@ -101,6 +112,9 @@ class EnvironmentVariant(BaseModel):
     collision_hulls: int
     # Library material IDs used by this variant (Poly Haven, CC0).
     textures: tuple[str, ...] = ()
+    previews: tuple[Preview, ...] = ()
+    # Why previews are absent, e.g. no offscreen OpenGL on this host.
+    preview_note: str = ""
     validation: EnvironmentValidation | None = None
 
 

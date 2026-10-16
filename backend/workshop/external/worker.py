@@ -33,7 +33,7 @@ from .materials import (
     load_manifest,
     manifest_sha256,
 )
-from .models import EnvironmentAsset, EnvironmentVariant, GenerateEnvironment
+from .models import EnvironmentAsset, EnvironmentVariant, GenerateEnvironment, Preview
 from .providers import BlenderProvider
 
 
@@ -348,6 +348,48 @@ def process_variant(directory, request, job_id, seed, blobs):
     ), raw["blender"]
 
 
+def render_variant_previews(directory, variants, blobs):
+    """Render previews with the editor's renderer; a host without EGL still gets a job."""
+    from ..assets import AssetStore
+    from .previews import PREVIEW_VIEWS, render_previews
+
+    write_json(
+        directory / "phase.json",
+        {"status": "processing", "message": "Rendering previews of each variant."},
+    )
+    previews = directory / "previews"
+    if previews.exists():
+        raise ValueError("Unexpected previews folder in the Blender export.")
+    previews.mkdir()
+    store, rendered = AssetStore(blobs), []
+    for variant in variants:
+        try:
+            asset = EnvironmentAsset.model_validate_json(
+                (directory / "variants" / str(variant.seed) / "asset.json").read_bytes()
+            )
+            images = render_previews(asset, store)
+        except Exception as error:
+            note = f"Previews unavailable on this host: {error}"[:300]
+            rendered.append(variant.model_copy(update={"preview_note": note}))
+            continue
+        refs = []
+        for view, data in images.items():
+            name = f"{variant.seed}-{view}.jpg"
+            (previews / name).write_bytes(data)
+            width, height = PREVIEW_VIEWS[view]
+            refs.append(
+                Preview(
+                    view=view,
+                    file=name,
+                    sha256=hashlib.sha256(data).hexdigest(),
+                    width=width,
+                    height=height,
+                )
+            )
+        rendered.append(variant.model_copy(update={"previews": tuple(refs)}))
+    return rendered
+
+
 def runner_sha256():
     digest = hashlib.sha256()
     for name in ("blender_export.py", "workshop_blender.py"):
@@ -410,6 +452,7 @@ def run(directory, executable):
         variants.append(variant)
     if sum(p.stat().st_size for p in blobs.iterdir()) > MAX_BLOB_BYTES:
         raise ValueError("Render data exceeds 256 MiB; use fewer seeds or simpler meshes.")
+    variants = render_variant_previews(directory, variants, blobs)
     training_hashes = {v.content_sha256 for v in variants if v.split == "train"}
     if any(v.content_sha256 in training_hashes for v in variants if v.split == "evaluation"):
         raise ValueError(

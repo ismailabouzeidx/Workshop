@@ -288,6 +288,35 @@ def test_blender_failure_reports_author_traceback_without_runner_frames(tmp_path
     assert "/runner.py" not in message and "Blender quit" not in message
     log.write_text("Segmentation fault\n")
     assert blender_failure(log, 139) == "Blender exited 139; inspect blender.log."
+    log.write_text("bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted\n")
+    message = blender_failure(log, 1)
+    assert "sandbox could not start (bwrap: loopback" in message and "Do not retry" in message
+
+
+def test_blocked_sandbox_hides_generation_with_its_reason(tmp_path, monkeypatch):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, script in (
+        ("bwrap", "echo 'bwrap: setting up uid map: Permission denied' >&2; exit 1"),
+        ("prlimit", "exit 0"),
+        ("blender", "exit 0"),
+    ):
+        (bin_dir / name).write_text(f"#!/bin/sh\n{script}\n")
+        (bin_dir / name).chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+    available, reason = BlenderProvider(bin_dir / "blender").availability()
+    assert not available
+    assert "sandbox" in reason and "uid map: Permission denied" in reason
+    service = EnvironmentService(
+        tmp_path / "environments",
+        registry=ProviderRegistry((BlenderProvider(bin_dir / "blender"),)),
+    )
+    try:
+        with pytest.raises(ValueError, match="uid map"):
+            service.start(GenerateEnvironment(description="x", authoring_code="pass"))
+        assert not service.jobs()
+    finally:
+        service.close()
 
 
 @pytest.mark.skipif(not BLENDER, reason="Requires installed Blender and Bubblewrap")

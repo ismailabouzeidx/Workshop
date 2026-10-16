@@ -42,6 +42,13 @@ def safe_file(directory, name, limit=4 * 1024 * 1024):
 def blender_failure(log, returncode):
     """The Python error from Blender's log, so the author can correct its code."""
     text = log.read_text(errors="replace")
+    sandbox = next((line for line in text.splitlines() if line.startswith("bwrap: ")), None)
+    if sandbox:
+        # Host setup, not authoring code: a corrected script cannot fix it.
+        return (
+            f"The Blender sandbox could not start ({sandbox}). This host blocks Bubblewrap "
+            "user namespaces; see docs/blender-environments.md. Do not retry."
+        )
     start = text.rfind("Traceback (most recent call last):")
     if start < 0:
         return f"Blender exited {returncode}; inspect blender.log."

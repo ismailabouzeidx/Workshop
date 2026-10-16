@@ -16,11 +16,33 @@ WORKSHOP_BLENDER=/absolute/path/to/blender
 ```
 
 You can instead put `blender` on PATH. Launch `./workshop`, open a project, prepare
-and pause it, and connect a tool-capable Ollama model. Missing setup is shown by
+and pause it, and connect a tool-capable model. Missing setup is shown by
 **Inspect tools** and `list_external_tools`; generation is omitted from the
-language bindings until its executable dependencies are present. A host that
-prohibits Bubblewrap user namespaces returns a failed job with its worker log.
-There is no unrestricted fallback.
+language bindings until its executable dependencies are present. Workshop also
+starts a trivial Bubblewrap sandbox (re-checked every 30 seconds) and omits
+generation, with the `bwrap` error, when the host forbids it. There is no
+unrestricted fallback.
+
+Ubuntu 24.04+ restricts unprivileged user namespaces with AppArmor
+(`kernel.apparmor_restrict_unprivileged_userns=1`), so `bwrap` started from a normal
+terminal fails with `setting up uid map: Permission denied` or
+`loopback: Failed RTM_NEWADDR`. Allow them for `bwrap` only, as Ubuntu does for
+Flatpak, by creating `/etc/apparmor.d/bwrap`:
+
+```text
+abi <abi/4.0>,
+include <tunables/global>
+
+profile bwrap /usr/bin/bwrap flags=(unconfined) {
+  userns,
+
+  include if exists <local/bwrap>
+}
+```
+
+Then load it with `sudo apparmor_parser -r /etc/apparmor.d/bwrap`. This lets any
+local program use `bwrap` to create user namespaces, the default on distributions
+without this restriction.
 
 Example language task:
 

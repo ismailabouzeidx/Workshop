@@ -2,9 +2,47 @@
 
 import os
 import shutil
+import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
+
+# Hosts can forbid the user namespaces Bubblewrap needs (Ubuntu 24.04+ AppArmor
+# restriction). Probe once per interval so the agent never gets a tool that cannot run.
+_SANDBOX_PROBES: dict[str, tuple[float, tuple[bool, str]]] = {}
+SANDBOX_PROBE_SECONDS = 30
+
+
+def sandbox_available(bwrap):
+    checked = _SANDBOX_PROBES.get(bwrap)
+    if checked and time.monotonic() - checked[0] < SANDBOX_PROBE_SECONDS:
+        return checked[1]
+    try:
+        probe = subprocess.run(
+            [bwrap, "--unshare-all", "--die-with-parent", "--ro-bind", "/usr", "/usr"]
+            + ["--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64"]
+            + ["--proc", "/proc", "--dev", "/dev", "/usr/bin/true"],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        lines = probe.stderr.strip().splitlines() or [f"exit status {probe.returncode}"]
+        error = lines[-1] if probe.returncode else ""
+    except (OSError, subprocess.TimeoutExpired) as failure:
+        error = str(failure)
+    result = (
+        (
+            False,
+            f"Bubblewrap cannot create its sandbox on this host ({error}). On Ubuntu 24.04+, "
+            "allow user namespaces for bwrap; see docs/blender-environments.md.",
+        )
+        if error
+        else (True, "")
+    )
+    _SANDBOX_PROBES[bwrap] = (time.monotonic(), result)
+    return result
 
 
 class ExternalProvider(Protocol):
@@ -37,6 +75,9 @@ class BlenderProvider:
             )
         if not shutil.which("bwrap") or not shutil.which("prlimit"):
             return False, "Blender authoring requires Linux Bubblewrap and util-linux prlimit."
+        sandbox, reason = sandbox_available(shutil.which("bwrap"))
+        if not sandbox:
+            return False, reason
         return (
             True,
             "Blender Python authoring, Trimesh validation and CoACD collision decomposition.",

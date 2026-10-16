@@ -27,9 +27,10 @@ def learning_progress(events):
 
 
 class TrainingService:
-    def __init__(self, root: Path, *, python=None):
+    def __init__(self, root: Path, *, python=None, environments=None):
         self.root = root.resolve()
         self.python = python or sys.executable
+        self.environments = environments
         self._lock = threading.RLock()
         self._jobs = {}
         self._process = None
@@ -125,6 +126,7 @@ class TrainingService:
                 episode=snapshot.episode,
                 request=request,
                 training_scene=scene,
+                evaluation_scene=self._evaluation_scene(scene),
                 excluded_entities=excluded,
                 device=snapshot.device,
                 directory="pending",
@@ -153,6 +155,12 @@ class TrainingService:
             or snapshot.backend != "mjlab"
         ):
             raise ValueError("This learning task requires a Menagerie Go2 or Go1 and mjlab.")
+        source = snapshot.scene.source_environment
+        if source and (source.split != "train" or request.task != "walk" or request.environment):
+            raise ValueError(
+                "Generated worlds support walk training on a train split, "
+                "without a terrain override."
+            )
         terrain = request.environment or snapshot.scene.terrain
         if request.task == "stairs" and terrain.kind != "stairs":
             raise ValueError(
@@ -167,7 +175,9 @@ class TrainingService:
             else ((-terrain.size / 2 + 0.6, 0) if terrain.kind == "rough" else entity.position[:2])
         )
         entities = tuple(
-            e.model_copy(update={"position": (*start_xy, 0.3)}) if e.id == entity_id else e
+            e.model_copy(update={"position": entity.position if source else (*start_xy, 0.3)})
+            if e.id == entity_id
+            else e
             for e in entities
         )
         # Vectorized worlds clone static geometry. Other robots/movable props
@@ -183,7 +193,38 @@ class TrainingService:
             terrain=terrain,
             entities=entities,
             cameras=(),
+            source_environment=source,
         ), excluded
+
+    def _evaluation_scene(self, scene):
+        source = scene.source_environment
+        if not source or self.environments is None:
+            return None
+        try:
+            job = self.environments.get(source.job_id)
+        except ValueError:
+            return None  # Portable saved scene; original external dataset is unavailable.
+        heldout = next((v for v in job.variants if v.split == "evaluation"), None)
+        if heldout is None:
+            return None
+        asset = self.environments.asset(job.id, heldout.seed)
+        actor = next(e for e in scene.entities if e.shape == "robot")
+        entities = tuple(e for e in scene.entities if e.shape not in ("robot", "mesh"))
+        return scene.model_copy(
+            update={
+                "entities": (
+                    *entities,
+                    *asset.entities,
+                    actor.model_copy(
+                        update={
+                            "position": asset.source.spawn_points[0],
+                            "quaternion": (1, 0, 0, 0),
+                        }
+                    ),
+                ),
+                "source_environment": asset.source,
+            }
+        )
 
     def _launch_and_monitor(self, job_id):
         # Linux's parent-death signal follows the spawning thread. The durable

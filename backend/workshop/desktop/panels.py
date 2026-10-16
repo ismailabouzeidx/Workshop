@@ -39,7 +39,7 @@ class Outliner(QTreeWidget):
         for entity in entities:
             item = QTreeWidgetItem(collection, [entity.name])
             item.setData(0, Qt.ItemDataRole.UserRole, entity.id)
-            item.setIcon(0, icon("cube" if entity.shape == "box" else entity.shape))
+            item.setIcon(0, icon("cube" if entity.shape in ("box", "mesh") else entity.shape))
             self._items[entity.id] = item
         self.expandAll()
         self.blockSignals(False)

@@ -16,6 +16,7 @@ from ..contracts import (
 from ..robots import robot_catalog
 from ..training.models import TrainingRequest
 from ..training.service import TrainingService
+from .asset_tools import compact_snapshot
 from .models import CaptureRequest, SelectRobotRequest
 
 EDIT_TYPES = {
@@ -36,7 +37,7 @@ def invoke_extension(runtime, name, arguments):
         if name == "remove_object" and request.entity_id == runtime.selected_id:
             raise ValueError("Select another robot or world before removing the selected robot.")
         snapshot = runtime._edit(request)
-        return snapshot.model_dump(mode="json")
+        return compact_snapshot(snapshot)
     if name == "select_robot":
         request = SelectRobotRequest.model_validate(arguments)
         runtime.environment.capabilities(request.entity_id)
@@ -44,7 +45,7 @@ def invoke_extension(runtime, name, arguments):
             runtime._adopt(snapshot, request.entity_id)
         return {
             "selected_entity_id": runtime.selected_id,
-            "snapshot": snapshot.model_dump(mode="json"),
+            "snapshot": compact_snapshot(snapshot),
         }
     if name == "capture_camera":
         request = CaptureRequest.model_validate(arguments)

@@ -10,7 +10,9 @@ from ..scene import EntityDefinition, EntityState, SceneDefinition, Snapshot
 from .viewport import SceneView
 
 
-def policy_scene(job=None):
+def policy_scene(job=None, *, evaluation=False):
+    if job and evaluation and job.evaluation_scene:
+        return job.evaluation_scene
     if job and job.training_scene:
         return job.training_scene
     return SceneDefinition(

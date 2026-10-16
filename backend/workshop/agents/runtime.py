@@ -32,9 +32,12 @@ class AgentRuntime:
     The worker waits off the GUI and physics threads. It never steps an engine.
     """
 
-    def __init__(self, environment: Environment, *, model_factory=None, training=None):
+    def __init__(
+        self, environment: Environment, *, model_factory=None, training=None, environments=None
+    ):
         self.environment = environment
         self.training = training
+        self.environments = environments
         self._lock = threading.Lock()
         self._lifecycle = threading.Lock()
         self._context = threading.RLock()
@@ -48,6 +51,7 @@ class AgentRuntime:
         self._run: AgentRun | None = None
         self._owned_action = None
         self._owned_training = None
+        self._owned_environment = None
         self._model_factory = model_factory
         self._connection = None
         self.connection: ModelConnection | None = None
@@ -95,6 +99,7 @@ class AgentRuntime:
         self._user_cancel.clear()
         self._owned_action = None
         self._owned_training = None
+        self._owned_environment = None
         self._identity = TaskIdentity.model_validate(
             request.model_dump(include={"scene_id", "scene_version", "episode", "entity_id"})
         )
@@ -387,6 +392,8 @@ class AgentRuntime:
         finally:
             if self._user_cancel.is_set() and self._owned_training is not None:
                 self.training.cancel(self._owned_training)
+            if self._cancel.is_set() and self._owned_environment is not None:
+                self.environments.cancel(self._owned_environment)
             cleanup_error = self._cleanup()
             if cleanup_error:
                 status, message = "failed", f"{message} {cleanup_error}"

@@ -20,6 +20,7 @@ from .models import DiscoverRequest, SimulateRequest, Stage, ToolDiscovery
 from .runtime import RunCancelled
 from .tools import (
     ALL_TOOL_CONTRACTS,
+    ASSET_CONTRACTS,
     EXTENSION_CONTRACTS,
     LANGUAGE_CONTRACTS,
     TOOL_CONTRACTS,
@@ -35,8 +36,8 @@ in the robots group and use its returned asset IDs and titles. Discovery describ
 tools, not the installed robot catalog. Never present the selected instance as that catalog.
 observe and list_training_runs take exactly {}: never add robot or entity_id arguments.
 discover_tools({}) loads core tools. Use discover_tools with group='world', 'robots',
-'cameras' or 'training' to load a focused group. Discovery can be repeated; only that group
-is bound at once. Inspect its actual schemas before acting. Do not invent tools or fields.
+'cameras', 'training' or 'assets' to load a focused group. Only that group is bound at once.
+Discovery can be repeated. Inspect its schemas before acting. Do not invent tools or fields.
 World edits require the returned scene_version. They reset all objects to saved poses.
 Use returned version/episode for the next operation. spawn_robot selects the new robot.
 select_robot can bind an existing entity_id; select 'world' before removing your selected robot.
@@ -61,6 +62,18 @@ actual state. Do not poll repeatedly or simulate waiting. The native Training ta
 After starting training, observe and simulate cannot show its progress: they inspect the editor.
 Read training_status at most once and finish this model turn. Do not wait for learning to finish.
 Never claim walking learned until evaluation.passed is true. Finished jobs can still fail that gate.
+The assets group supports genuine Blender authoring. Write authoring_code using bpy,
+seed and seeded random. authoring_code ONLY builds Blender mesh objects. Workshop tools
+such as validate_environment and load_environment are separate JSON tool calls afterwards;
+they are NOT Python functions available inside Blender. Never call them in authoring_code.
+Use the provided seed, never replace it with a fixed training seed. Generate solids and a floor.
+Choose spawn_points
+with free space around robot roots (typical z=.55 above a z=0 floor). Use seed to vary
+physical geometry for distinct training/evaluation layouts. After generation returns ready,
+validate_environment for each seed, then load_environment with current scene_version.
+Loading replaces static props/terrain, preserving robots at the validated spawn points.
+Generation is an external job, never a physics action. Failed generation is not a created world.
+No shell/network/host files are available to authoring code. Do not claim collision-aware planning.
 RGB-D cameras can be created/captured using the cameras group; a text-only model cannot
 see their pixels. Continuous demonstration recording, grasping, IK and motion planning
 are not implemented. Camera and scene tools do not imply those capabilities.
@@ -103,6 +116,11 @@ class LanguageTools:
     def group_contracts(self):
         contracts = TOOL_GROUPS.get(self.group, ())
         snapshot = self.runtime.environment.observe()
+        if self.group == "assets":
+            if self.runtime.environments is None:
+                return ()
+            if not self.runtime.environments.available()[0]:
+                return tuple(t for t in contracts if t.name != "generate_environment")
         if self.group == "cameras" and not snapshot.device.startswith("cuda:"):
             return tuple(t for t in contracts if t.name == "list_cameras")
         if self.group == "training":
@@ -205,6 +223,8 @@ class LanguageTools:
                     "scene_id": snapshot.scene.id,
                     "scene_version": snapshot.scene.version,
                     "episode": snapshot.episode,
+                    "groups": ("core", "world", "robots", "cameras", "training")
+                    + (("assets",) if self.runtime.environments is not None else ()),
                     "units": "meters; Z-up; quaternion wxyz; joints rad and rad/s",
                     "capabilities": caps.model_dump(mode="json"),
                     "tools": [
@@ -219,6 +239,14 @@ class LanguageTools:
                     "Returns a snapshot; the trace retains completion measurements.",
                 }
             ).model_dump(mode="json")
+        if name in {t.name for t in ASSET_CONTRACTS}:
+            from .asset_tools import invoke_assets
+
+            result = invoke_assets(self.runtime, name, arguments)
+            if name == "generate_environment" and result["status"] != "ready":
+                self.runtime._stage(key, status="failed", result=result)
+                raise RuntimeError(result["message"])
+            return result
         if name in {t.name for t in EXTENSION_CONTRACTS}:
             from .world_tools import invoke_extension
 
@@ -235,7 +263,13 @@ class LanguageTools:
             elif name == "list_training_runs":
                 EmptyRequest.model_validate(arguments)
                 jobs = [
-                    j.model_dump(mode="json")
+                    j.model_dump(
+                        mode="json",
+                        exclude={
+                            "training_scene": {"entities": {"__all__": {"mesh"}}},
+                            "evaluation_scene": {"entities": {"__all__": {"mesh"}}},
+                        },
+                    )
                     for j in self.runtime.training.jobs()
                     if j.scene_id == snapshot.scene.id and j.entity_id == self.runtime.selected_id
                 ]
@@ -252,7 +286,13 @@ class LanguageTools:
             self.runtime._stage(
                 key, message=f"{job.status} · iteration {job.iteration}/{job.request.iterations}"
             )
-            return job.model_dump(mode="json")
+            return job.model_dump(
+                mode="json",
+                exclude={
+                    "training_scene": {"entities": {"__all__": {"mesh"}}},
+                    "evaluation_scene": {"entities": {"__all__": {"mesh"}}},
+                },
+            )
         if name == "observe":
             EmptyRequest.model_validate(arguments)
         elif name == "simulate":
@@ -298,7 +338,9 @@ class LanguageTools:
             message=(snapshot.action.message if name == "move_joints" else None)
             or f"Step {snapshot.steps} · {snapshot.time:.3f} s",
         )
-        return snapshot.model_dump(mode="json")
+        from .asset_tools import compact_snapshot
+
+        return compact_snapshot(snapshot)
 
     def bindings(self):
         return [self._binding(contract) for contract in ALL_TOOL_CONTRACTS]

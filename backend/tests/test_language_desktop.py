@@ -95,6 +95,13 @@ def test_native_language_prompt_tool_feedback_stop_and_model_setup(qt_app, tmp_p
         QTest.mouseClick(panel.run_button, Qt.MouseButton.LeftButton)
         wait_for(lambda: editor.snapshot.action is not None and editor.snapshot.action.active)
         action_id = editor.snapshot.action.id
+        run_id = panel.runtime.snapshot().id
+        QTest.mouseClick(editor.workspace_buttons["scene"], Qt.MouseButton.LeftButton)
+        QTest.mouseClick(editor.workspace_buttons["agent"], Qt.MouseButton.LeftButton)
+        assert editor.bridge.session is session
+        assert panel.runtime.snapshot().id == run_id
+        assert editor.snapshot.action.id == action_id
+        assert not editor.actions["reset"].isEnabled()
         QTest.mouseClick(panel.stop_button, Qt.MouseButton.LeftButton)
         wait_for(lambda: not panel.runtime.working)
         editor.bridge.refresh()

@@ -71,8 +71,10 @@ No model is needed to establish this behavior.
 Workshop supplies the environment/action harness. The scripted runner is its
 reference client; model policies will use the same contracts.
 
-The native workspace now centers the scene with an entity rail and a dedicated
-agent task section. A Go2 project template makes the flow available directly.
+The native workspace opens in Agent with an introductory task prompt and a live
+scene preview. Scene navigation opens the larger viewport and entity rail using
+the same owner. Starter prompts never execute automatically, and Activity exposes
+existing run evidence and artifacts. A Go2 project template makes the flow available directly.
 A typed engine-independent environment port injects the existing session into
 a LangGraph reference workflow: inspect, settle, reach, return, verify.
 The UI exposes configuration, progress, actual tool traces, physical evidence,
@@ -149,7 +151,7 @@ confirmed a stepping gait with the torso clear of the ground. See
 Next: grow the command/disturbance curriculum.
 The expanded tasks accept terrain, exact mini-batch size, rollout length and
 learning rate. Native scene/robot/camera edits and configuration validation use
-focused discovery within the 22-tool catalog. CUDA smoke runs produced real
+focused discovery within the 29-tool catalog. CUDA smoke runs produced real
 checkpoints and failed locomotion evaluations for new profiles, as expected from
 ten iterations. Learned rough/stair skills still need full training and measured
 evaluation before their gates can be marked passed. See [tool guide](harness-tools.md).
@@ -161,3 +163,15 @@ Gate: results are tied to their task, scene, policy, seed, and configuration.
 Training progresses independently of the UI while the studio can inspect it.
 
 Every phase follows the [library-first policy](../.cursor/rules/library-first.mdc).
+
+## External environment authoring
+
+Implemented: isolated Blender Python authoring, seeded train/evaluation variants,
+Trimesh solid validation, CoACD convex collisions, managed artifacts and hashes,
+MuJoCo spawn/support probes, portable scene import through the existing owner,
+and native Environments inspection/validation/loading. Generated-world Go1/Go2
+velocity learning can evaluate on a distinct validated held-out layout. This
+extends the harness's tools; it does not implement a new navigation task,
+collision-aware planner or demonstration recorder. Multi-layout curricula,
+texture/material import and further providers need concrete library adapters and
+physical verification. See [generated environments](blender-environments.md).

@@ -55,7 +55,9 @@ def environment_cfg(num_envs=256, *, evaluation=False, seed=42, asset_id="unitre
     from ..controller import MenageriePdActuatorCfg
     from ..robots import robot_asset, robot_spec
 
-    nonflat = scene is not None and scene.terrain.kind != "flat"
+    nonflat = scene is not None and (
+        scene.terrain.kind != "flat" or scene.source_environment is not None
+    )
     cfg = (unitree_go1_rough_env_cfg if nonflat else unitree_go1_flat_env_cfg)(play=evaluation)
     cfg.seed = seed
     cfg.scene.num_envs = num_envs
@@ -116,6 +118,12 @@ def environment_cfg(num_envs=256, *, evaluation=False, seed=42, asset_id="unitre
         cfg.rewards.pop(name, None)
     cfg.terminations.pop("illegal_contact", None)
     for sensor in cfg.scene.sensors:
+        if (
+            scene
+            and scene.source_environment
+            and sensor.name in ("terrain_scan", "foot_height_scan")
+        ):
+            sensor.include_geom_groups = (0, 5)
         if sensor.name == "feet_ground_contact":
             sensor.primary = ContactMatch(
                 mode="geom", pattern=("FL", "FR", "RL", "RR"), entity="robot"

@@ -4,17 +4,23 @@ An agent harness for robotics: environment observations, validated tools, physic
 execution, and measurable feedback. Its native workspace uses Python, Qt (PySide6),
 MuJoCo OpenGL rendering, and mjlab physics.
 
-Open or create a local project from the project hub. The workspace keeps the
-scene central, with a compact entity list and an agent section for task setup,
-execution stages, tool traces, and measured results. Playback controls float
-inside the viewport; detailed entity properties open on demand.
+Open or create a local project from the project hub. Projects open in **Agent**:
+A rotating greeting such as "What are we building?" leads into a task prompt,
+with starter prompts and a live
+scene preview beside it. **Scene** in the header opens the larger viewport,
+entity list and inspector. Both views share the same world and active task;
+switching never resets physics. Playback controls float inside the viewport.
 
-![Native language task workspace with a physically settled Go2](docs/images/workshop-language.png)
+![Native Agent workspace with a physically settled Go2](docs/images/workshop-agent-home.png)
 
-Describe a task in **Agent** and connect a local Ollama model. The model discovers
-available tools and joint limits, chooses operations, and receives actual physics
-results. This screenshot shows a settled Go2 and the prompt interface, before
-connecting a model. The robot uses the original Menagerie model and motor limits.
+Describe a task, choose a local Ollama model, and click **Start task**. Starter
+buttons only fill the editable prompt. Greetings change when opening a project
+or returning with **Back to task**, and stay fixed while typing. Execution details
+appear when a task starts; **Activity** opens execution, traces, evidence, training, cameras and
+managed environments at any time. **Inspect tools** exposes current contracts.
+The model discovers available tools and receives actual physical results.
+The screenshot shows a Go2 settled with four contacts, before submitting a task;
+its original Menagerie model and motor limits are preserved.
 
 ## Build and run from a fresh checkout
 
@@ -265,9 +271,9 @@ Inspection is read-only and works before physics preparation.
 Play, Pause, Step, and Reset are harness lifecycle controls. The scripted Go2
 runner exercises these contracts as a reference client; the language policy
 uses the same environment and execution boundary. The catalog now contains
-**22 tools**: terrain creation, primitive edits, Go1/Go2 spawning and selection,
+**29 tools**: terrain creation, primitive edits, Go1/Go2 spawning and selection,
 calibrated RGB-D camera captures, joint actions, and configurable learning jobs.
-Language discovery loads focused `world`, `robots`, `cameras`, and `training`
+Language discovery loads focused `world`, `robots`, `cameras`, `training`, and `assets`
 groups. Inspect tools shows the complete catalog and current availability.
 See [tool reference and prompt examples](docs/harness-tools.md).
 
@@ -288,6 +294,25 @@ calibrated RGB-D and validates a learning configuration through the same tools.
 Both robots settled under mjlab physics with eight world contacts. The camera
 panel shows an actual 320 × 240 RGB-D capture at the displayed physics step;
 this is a scene/sensor check, before connecting a language model.
+
+## Generate environments with Blender
+
+The `assets` group can author new static environments with Blender Python,
+validate mesh collisions and physical spawn/support, and load a seed variant
+into the same simulation owner. Install Blender, Bubblewrap and util-linux;
+set `WORKSHOP_BLENDER=/absolute/path/to/blender` in `.env`, then launch normally.
+The native **Environments** tab shows jobs, seeds, validation and load controls.
+Saved geometry reopens without running Blender.
+
+Try: “Generate a warehouse in Blender with a wide doorway and seeded obstacles.
+Use training seed 42 and evaluation seed 1042, leave a Go2 spawn at (-3, 0, 0.55),
+validate both layouts and load the training variant.”
+
+[Setup, contracts, library choices and limits](docs/blender-environments.md)
+explain the full pipeline and held-out-layout learning. Training still uses the
+implemented velocity task; environment generation does not invent new rewards.
+
+![Go2 in a physically generated Blender environment](docs/images/workshop-blender-environment.png)
 
 ## Run a language task with Ollama
 
@@ -327,7 +352,7 @@ The task and observations go to the configured Ollama server; remote tracing is 
 2. Keep **Language task** selected, choose the robot, and enter a task such as:
    “Let the Go2 settle, move its front-right hip to 0.08 radians, then return it
    to its starting target and report the measured results.”
-3. Click **Run task**. The model initially sees only `discover_tools`. Discovery
+3. Click **Start task**. The model initially sees only `discover_tools`. Discovery
    returns implemented schemas, current scene/episode identity, and source joint limits.
 4. Follow **Execution**, **Trace**, and **Evidence** for actual tool choices,
    arguments, action IDs, and measurements. **Export run** saves the report as JSON.
@@ -440,15 +465,18 @@ The evaluation viewer displays measured poses from the real physics rollout.
 
 ## Run the reference workflow
 
-Choose **Reference joint check** in Agent, keep the hip target at `0.080 rad`, and
-click **Run task**. This local scripted baseline needs no Ollama server or model.
+Choose **Reference check** in Agent, keep the hip target at `0.080 rad`, and
+click **Start task**. This local scripted baseline needs no Ollama server or model.
 It uses LangGraph to inspect, settle for two simulation seconds, reach, return,
 and verify through the same environment. It captures the held starting target
 and requires measured error ≤0.030 rad and speed ≤0.1 rad/s for both movements.
 Actual GPU runs passed with four world contacts. This provides a comparison for
 model-selected operations without changing the physics or action implementation.
 
-The native layout draws on [NVIDIA Isaac Sim's scene workspace](https://docs.isaacsim.omniverse.nvidia.com/latest/gui/index.html)
+The native layout uses an opening task prompt inspired by
+[Codex](https://openai.com/codex/) and a task/result split inspired by
+[Claude artifacts](https://support.claude.com/en/articles/17153992-what-are-artifacts-and-how-do-i-use-them).
+Its Scene view draws on [NVIDIA Isaac Sim's scene workspace](https://docs.isaacsim.omniverse.nvidia.com/latest/gui/index.html)
 and [LangSmith Studio's execution inspection](https://docs.langchain.com/langsmith/studio).
 
 ## Architecture
@@ -484,7 +512,7 @@ and [LangSmith Studio's execution inspection](https://docs.langchain.com/langsmi
 - `backend/workshop/desktop/bridge.py`: asynchronous Qt client of the session.
 - `backend/workshop/desktop/render_model.py`: shared-model construction and body/joint mapping.
 - `backend/workshop/desktop/viewport.py`: native OpenGL view of published articulated state.
-- `backend/workshop/desktop/window.py`: scene workspace, selection, and controls.
+- `backend/workshop/desktop/window.py`: Agent/Scene navigation, selection, and controls.
 - `backend/workshop/app.py`: optional headless HTTP/WebSocket adapter.
 
 Physics advances on one dedicated thread. The editor enqueues commands and reads

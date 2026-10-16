@@ -1,7 +1,7 @@
 """Scene definitions and immutable physics observations, in meters and Z-up."""
 
 from typing import Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -61,6 +61,44 @@ class BodyPose(BaseModel):
     quaternion: Quaternion
 
 
+class TriangleMesh(BaseModel):
+    """Portable geometry; asset files and SDK handles never enter the owner port."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    vertices: tuple[Vector3, ...] = Field(min_length=4, max_length=4096)
+    faces: tuple[tuple[int, int, int], ...] = Field(min_length=4, max_length=8192)
+
+    @model_validator(mode="after")
+    def indices(self):
+        if any(min(f) < 0 or max(f) >= len(self.vertices) or len(set(f)) != 3 for f in self.faces):
+            raise ValueError("Mesh faces must reference three distinct existing vertices.")
+        return self
+
+
+class MeshGeometry(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    visual: TriangleMesh
+    colliders: tuple[TriangleMesh, ...] = Field(min_length=1, max_length=16)
+
+
+class EnvironmentSource(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    job_id: UUID
+    seed: int
+    split: Literal["train", "evaluation"]
+    description: str
+    content_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    manifest_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    spawn_points: tuple[Vector3, ...] = Field(min_length=1, max_length=4)
+    bounds: tuple[Vector3, Vector3]
+
+    @model_validator(mode="after")
+    def region(self):
+        if any(a >= b for a, b in zip(*self.bounds)):
+            raise ValueError("Environment bounds need positive extent on each axis.")
+        return self
+
+
 class EntityDefinition(BaseModel):
     """An asset/primitive and its saved starting configuration; never live state."""
 
@@ -68,7 +106,7 @@ class EntityDefinition(BaseModel):
 
     id: str
     name: str
-    shape: Literal["box", "sphere", "plane", "robot"]
+    shape: Literal["box", "sphere", "plane", "robot", "mesh"]
     size: Vector3  # Full box dimensions; sphere radius in size[0].
     position: Vector3
     quaternion: Quaternion = (1, 0, 0, 0)
@@ -77,6 +115,7 @@ class EntityDefinition(BaseModel):
     asset_id: str | None = None
     initial_joints: tuple[JointPose, ...] = ()
     controller: Literal["passive", "home_hold", "source_position"] = "passive"
+    mesh: MeshGeometry | None = None
 
 
 class EntityState(BaseModel):
@@ -100,6 +139,7 @@ class SceneDefinition(BaseModel):
     entities: tuple[EntityDefinition, ...]
     terrain: TerrainDefinition = Field(default_factory=TerrainDefinition)
     cameras: tuple[CameraDefinition, ...] = Field(default=(), max_length=4)
+    source_environment: EnvironmentSource | None = None
 
     def initial_states(self) -> tuple[EntityState, ...]:
         return tuple(

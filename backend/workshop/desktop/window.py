@@ -1,4 +1,4 @@
-"""Scene-first native workspace with a compact entity rail and agent runs."""
+"""Agent and scene views sharing one native viewport and simulation owner."""
 
 from PySide6.QtCore import QSettings, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
@@ -61,6 +61,8 @@ class WorkshopWindow(QMainWindow):
         self._remember_layout = remember_layout
         self._viewport_error: str | None = None
         self._settings = QSettings("Workshop", "Workshop")
+        self.workspace_mode = None
+        self._workspace_sizes = {}
         self.snapshot = session.snapshot()
         self.selected_id = self._initial_selection()
         self.bridge = SessionBridge(session, self)
@@ -93,11 +95,9 @@ class WorkshopWindow(QMainWindow):
         )
         if remember_layout:
             geometry = self._settings.value("geometry")
-            state = self._settings.value("scene_workspace")
             if geometry is not None:
                 self.restoreGeometry(geometry)
-            if state is not None:
-                self.splitter.restoreState(state)
+        self.set_workspace_mode("agent")
 
     def _action(self, key, text, callback, *, shortcut=None, image=None, checkable=False):
         action = QAction(text, self)
@@ -161,20 +161,27 @@ class WorkshopWindow(QMainWindow):
         view_icon = QLabel()
         view_icon.setPixmap(icon("viewport").pixmap(16, 16))
         row.addWidget(view_icon)
-        label = QLabel("Viewport")
-        label.setObjectName("headerLabel")
-        row.addWidget(label)
+        self.viewport_title = QLabel("Scene preview")
+        self.viewport_title.setObjectName("headerLabel")
+        row.addWidget(self.viewport_title)
         row.addStretch()
         projection = QComboBox()
+        self.projection = projection
         projection.setAccessibleName("Viewport projection")
         projection.addItems(["Perspective", "Orthographic"])
         projection.currentIndexChanged.connect(lambda index: self.view.set_orthographic(index == 1))
         row.addWidget(projection)
+        self.viewport_tools = []
         for key in ("grid", "focus", "camera"):
             button = QToolButton()
             button.setDefaultAction(self.actions[key])
             button.setIconSize(QSize(16, 16))
             row.addWidget(button)
+            self.viewport_tools.append(button)
+        self.expand_scene = QToolButton()
+        self.expand_scene.setText("Open scene")
+        self.expand_scene.clicked.connect(lambda: self.set_workspace_mode("scene"))
+        row.addWidget(self.expand_scene)
         layout.addWidget(header)
         layout.addWidget(self.view, 1)
         self.playback = ViewportTransport(self.view, self.actions)
@@ -197,6 +204,7 @@ class WorkshopWindow(QMainWindow):
         self.splitter = QSplitter(Qt.Orientation.Horizontal)
         self.splitter.setChildrenCollapsible(False)
         rail = QFrame()
+        self.entity_rail = rail
         rail.setObjectName("entityRail")
         rail.setMinimumWidth(170)
         rail.setMaximumWidth(280)
@@ -291,9 +299,16 @@ class WorkshopWindow(QMainWindow):
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         toolbar.addWidget(spacer)
-        scene = QLabel("SCENE  /  AGENT WORKSPACE")
-        scene.setObjectName("eyebrow")
-        toolbar.addWidget(scene)
+        self.workspace_buttons = {}
+        for mode, title in (("agent", "Agent"), ("scene", "Scene")):
+            button = QToolButton()
+            button.setObjectName("workspaceTab")
+            button.setText(title)
+            button.setCheckable(True)
+            button.setAccessibleName(f"{title} workspace")
+            button.clicked.connect(lambda checked=False, mode=mode: self.set_workspace_mode(mode))
+            toolbar.addWidget(button)
+            self.workspace_buttons[mode] = button
         if "save_project" in self.actions:
             button = QToolButton()
             button.setDefaultAction(self.actions["save_project"])
@@ -450,7 +465,7 @@ class WorkshopWindow(QMainWindow):
             for entity in self.snapshot.scene.entities
         )
         active = self.snapshot.action is not None and self.snapshot.action.active
-        task_active = self.agent.runtime.working
+        task_active = self.agent.working
         editable = (
             not disabled
             and not running
@@ -505,7 +520,64 @@ class WorkshopWindow(QMainWindow):
         self._log(error, True)
 
     def _reset_layout(self) -> None:
-        self.splitter.setSizes([195, max(400, self.width() - 595), 400])
+        self._workspace_sizes.pop(self.workspace_mode, None)
+        self.splitter.setSizes(self._default_sizes())
+
+    def _default_sizes(self):
+        if self.workspace_mode == "agent":
+            return [max(500, self.width() - 480), 0, 480]
+        return [195, max(350, self.width() - 595), 400]
+
+    def set_workspace_mode(self, mode):
+        if mode not in ("agent", "scene"):
+            raise ValueError("Choose the Agent or Scene workspace.")
+        if self.workspace_mode == mode:
+            self.workspace_buttons[mode].setChecked(True)
+            return
+        if self.workspace_mode is not None:
+            self._workspace_sizes[self.workspace_mode] = self.splitter.sizes()
+            if self._remember_layout:
+                self._settings.setValue(
+                    f"{self.workspace_mode}_workspace", self.splitter.saveState()
+                )
+        self.workspace_mode = mode
+        primary = mode == "agent"
+        if primary:
+            self.splitter.insertWidget(0, self.agent)
+            self.entity_rail.hide()
+        else:
+            self.splitter.insertWidget(0, self.entity_rail)
+            self.splitter.insertWidget(1, self.viewport_workspace)
+            self.entity_rail.show()
+        self.agent.set_primary_mode(primary)
+        self.viewport_title.setText("Scene preview" if primary else "Viewport")
+        self.expand_scene.setVisible(primary)
+        self.projection.setVisible(not primary)
+        for button in self.viewport_tools:
+            button.setVisible(not primary)
+        for name, button in self.workspace_buttons.items():
+            button.setChecked(name == mode)
+        for index in range(self.splitter.count()):
+            self.splitter.setStretchFactor(
+                index,
+                1
+                if self.splitter.widget(index)
+                is (self.agent if primary else self.viewport_workspace)
+                else 0,
+            )
+        if mode in self._workspace_sizes:
+            self.splitter.setSizes(self._workspace_sizes[mode])
+        elif (
+            self._remember_layout
+            and (state := self._settings.value(f"{mode}_workspace")) is not None
+        ):
+            self.splitter.restoreState(state)
+        else:
+            self.splitter.setSizes(self._default_sizes())
+        if primary and self.agent.mode.currentIndex() == 0 and not self.agent.working:
+            self.agent.prompt.setFocus(Qt.FocusReason.OtherFocusReason)
+        elif not primary:
+            self.view.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _shortcuts(self) -> None:
         QMessageBox.information(
@@ -516,6 +588,7 @@ class WorkshopWindow(QMainWindow):
             "Left click — Select\nMiddle / right drag — Orbit\n"
             "Shift + middle / right drag — Pan\nWheel — Zoom\n\n"
             "Run task owns playback until completion. Stop holds the last target.\n"
+            "Switch Agent / Scene in the header. Both views share the same world.\n"
             "Resize the scene and agent panel at their borders.",
         )
 
@@ -549,7 +622,7 @@ class WorkshopWindow(QMainWindow):
                 return
         if self._remember_layout:
             self._settings.setValue("geometry", self.saveGeometry())
-            self._settings.setValue("scene_workspace", self.splitter.saveState())
+            self._settings.setValue(f"{self.workspace_mode}_workspace", self.splitter.saveState())
         self.agent.close_runtime()
         self.bridge.close()
         self.view.release()

@@ -2,9 +2,11 @@
 
 import json
 from pathlib import Path
+from random import SystemRandom
 
 from PySide6.QtCore import QSignalBlocker, QTimer, Signal
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QComboBox,
     QDoubleSpinBox,
     QFileDialog,
@@ -12,10 +14,14 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QMenu,
     QPlainTextEdit,
     QPushButton,
+    QSizePolicy,
+    QSpacerItem,
     QTabWidget,
     QTextEdit,
+    QToolButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -26,11 +32,38 @@ from ..agents.environment import SessionEnvironment
 from ..agents.models import LanguageRequest, RunRequest
 from ..agents.provider import ModelConnection
 from ..agents.runtime import JOINT, AgentRuntime
+from ..external.service import EnvironmentService
 from ..training.service import TrainingService
 from .camera_panel import CameraPanel
+from .environment_panel import EnvironmentPanel
 from .model_connection import ModelConnectionDialog
 from .tool_inspector import ToolInspector
 from .training_panel import TrainingPanel
+
+WELCOME_QUIPS = (
+    "What are we building?",
+    "What should we teach a robot?",
+    "Got a world in mind?",
+    "What should move next?",
+    "Where do we start?",
+    "What are we trying today?",
+)
+
+STARTER_PROMPTS = (
+    (
+        "Train a policy",
+        "Train a walking policy for the selected robot. If no robot is selected, "
+        "discover the installed robots and spawn a Unitree Go2 first.",
+    ),
+    (
+        "Build a world",
+        "Create seeded rough terrain for locomotion and inspect its training configuration.",
+    ),
+    (
+        "Explore tools",
+        "Inspect the current scene and summarize the tools available for this project.",
+    ),
+)
 
 
 class AgentPanel(QFrame):
@@ -41,8 +74,12 @@ class AgentPanel(QFrame):
         super().__init__(parent)
         self.setObjectName("agentPanel")
         self.setMinimumWidth(300)
-        training = TrainingService(training_root or Path("artifacts/training"))
-        self.runtime = AgentRuntime(SessionEnvironment(session), training=training)
+        root = training_root or Path("artifacts/training")
+        environments = EnvironmentService(root.parent / "environments")
+        training = TrainingService(root, environments=environments)
+        self.runtime = AgentRuntime(
+            SessionEnvironment(session), training=training, environments=environments
+        )
         self._snapshot = session.snapshot()
         self._blocked = False
         self._record = None
@@ -50,14 +87,22 @@ class AgentPanel(QFrame):
         self._start_error = ""
         self._shown_training = set()
         self._shown_captures = set()
+        self._primary = True
+        self._details_open = False
+        self._appearance_key = None
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 22, 22, 16)
+        layout.setContentsMargins(24, 20, 24, 16)
         layout.setSpacing(12)
         heading = QHBoxLayout()
         title = QLabel("Agent")
         title.setObjectName("panelHeading")
         heading.addWidget(title)
         heading.addStretch()
+        self.activity_button = QToolButton()
+        self.activity_button.setText("Activity")
+        self.activity_button.setAccessibleName("Open task activity and artifacts")
+        self.activity_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        heading.addWidget(self.activity_button)
         self.inspect_tools = QPushButton("Inspect tools")
         self.inspect_tools.setAccessibleName("Inspect agent tools")
         self.inspect_tools.clicked.connect(self._inspect_tools)
@@ -66,28 +111,86 @@ class AgentPanel(QFrame):
         self.model_button.clicked.connect(self._configure_model)
         heading.addWidget(self.model_button)
         layout.addLayout(heading)
+
+        body = QWidget()
+        body.setObjectName("agentBody")
+        center = QHBoxLayout(body)
+        center.setContentsMargins(0, 0, 0, 0)
+        center.addStretch()
+        self.surface = QFrame()
+        self.surface.setObjectName("taskSurface")
+        self.surface.setMaximumWidth(760)
+        self.task_layout = QVBoxLayout(self.surface)
+        self.task_layout.setContentsMargins(0, 0, 0, 0)
+        self.task_layout.setSpacing(16)
+        self._welcome_top = QSpacerItem(
+            0, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding
+        )
+        self.task_layout.addItem(self._welcome_top)
+        self.hero = QWidget()
+        self.hero.setObjectName("agentHero")
+        intro = QVBoxLayout(self.hero)
+        intro.setContentsMargins(0, 0, 0, 6)
+        intro.setSpacing(10)
+        self.welcome_title = QLabel(SystemRandom().choice(WELCOME_QUIPS))
+        self.welcome_title.setObjectName("agentWelcomeTitle")
+        self.welcome_title.setWordWrap(True)
+        intro.addWidget(self.welcome_title)
+        subtitle = QLabel("Describe the robot, the world, and what you want it to do.")
+        subtitle.setObjectName("muted")
+        subtitle.setWordWrap(True)
+        intro.addWidget(subtitle)
+        self.task_layout.addWidget(self.hero)
+
+        composer = QFrame()
+        composer.setObjectName("agentComposer")
+        compose = QVBoxLayout(composer)
+        compose.setContentsMargins(14, 14, 14, 12)
+        compose.setSpacing(10)
+        self.prompt = QPlainTextEdit()
+        self.prompt.setObjectName("taskPrompt")
+        self.prompt.setAccessibleName("Agent task prompt")
+        self.prompt.setPlaceholderText("Ask Workshop to build, train, or explore…")
+        self.prompt.setFixedHeight(120)
+        self.prompt.textChanged.connect(self._clear_start_error)
+        compose.addWidget(self.prompt)
+        options = QHBoxLayout()
+        self.options_layout = options
+        options.setSpacing(8)
+        context = QHBoxLayout()
+        context.setContentsMargins(0, 0, 0, 0)
+        options.addLayout(context, 1)
         self.mode = QComboBox()
         self.mode.setAccessibleName("Agent task mode")
-        self.mode.addItems(["Language task", "Reference joint check"])
-        self.mode.currentIndexChanged.connect(self._mode_changed)
-        layout.addWidget(self.mode)
-        self.model_label = QLabel()
-        self.model_label.setObjectName("muted")
-        self.model_label.setWordWrap(True)
-        layout.addWidget(self.model_label)
-        self.prompt = QPlainTextEdit()
-        self.prompt.setAccessibleName("Agent task prompt")
-        self.prompt.setPlaceholderText(
-            "Describe a task…\nFor example: train a policy to teach the Go2 to walk."
+        self.mode.addItems(["Language task", "Reference check"])
+        self.mode.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
-        self.prompt.setFixedHeight(90)
-        self.prompt.textChanged.connect(self._clear_start_error)
-        layout.addWidget(self.prompt)
-        form = QFormLayout()
-        form.setVerticalSpacing(8)
+        self.mode.setMinimumContentsLength(10)
+        self.mode.currentIndexChanged.connect(self._mode_changed)
+        context.addWidget(self.mode)
         self.robot = QComboBox()
         self.robot.setAccessibleName("Task robot")
+        self.robot.setPlaceholderText("Scene")
+        self.robot.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.robot.setMinimumContentsLength(10)
         self.robot.currentIndexChanged.connect(self._robot_changed)
+        context.addWidget(self.robot)
+        context.addStretch()
+        submission = QHBoxLayout()
+        submission.addStretch()
+        options.addLayout(submission)
+        self.run_button = QPushButton("Start task")
+        self.run_button.setObjectName("primaryButton")
+        self.run_button.setAccessibleName("Run agent task")
+        self.run_button.clicked.connect(self._start)
+        self.stop_button = QPushButton("Stop")
+        self.stop_button.clicked.connect(self.runtime.cancel)
+        submission.addWidget(self.run_button)
+        submission.addWidget(self.stop_button)
+        compose.addLayout(options)
         self.target = QDoubleSpinBox()
         self.target.setAccessibleName("Task joint target")
         self.target.setRange(0.05, 0.12)
@@ -96,37 +199,52 @@ class AgentPanel(QFrame):
         self.target.setSuffix(" rad")
         self.target.setValue(0.08)
         self.target.setKeyboardTracking(False)
-        form.addRow("Robot", self.robot)
-        form.addRow("Hip target", self.target)
-        self.form = form
-        layout.addLayout(form)
-        buttons = QHBoxLayout()
-        self.run_button = QPushButton("Run task")
-        self.run_button.setObjectName("primaryButton")
-        self.run_button.setAccessibleName("Run agent task")
-        self.run_button.clicked.connect(self._start)
-        self.stop_button = QPushButton("Stop")
-        self.stop_button.clicked.connect(self.runtime.cancel)
-        buttons.addWidget(self.run_button, 1)
-        buttons.addWidget(self.stop_button)
-        layout.addLayout(buttons)
+        self.form = QFormLayout()
+        self.form.addRow("Hip target", self.target)
+        compose.addLayout(self.form)
+        self.model_label = QLabel()
+        self.model_label.setObjectName("muted")
+        self.model_label.setWordWrap(True)
+        compose.addWidget(self.model_label)
+        self.task_layout.addWidget(composer)
 
-        self.summary = QLabel("Spawn a Unitree Go2 to start.")
+        self.starters = QWidget()
+        self.starters.setObjectName("taskStarters")
+        starters = QHBoxLayout(self.starters)
+        starters.setContentsMargins(0, 0, 0, 0)
+        starters.setSpacing(8)
+        self.starter_buttons = []
+        for title, prompt in STARTER_PROMPTS:
+            button = QPushButton(title)
+            button.setObjectName("taskStarter")
+            button.setToolTip(prompt)
+            button.setAccessibleDescription("Fill the task prompt without starting execution.")
+            button.clicked.connect(lambda checked=False, prompt=prompt: self._use_starter(prompt))
+            self.starter_buttons.append(button)
+            starters.addWidget(button)
+        starters.addStretch()
+        self.task_layout.addWidget(self.starters)
+        self.summary = QLabel()
         self.summary.setWordWrap(True)
         self.summary.setObjectName("runSummary")
-        self.summary.setMinimumHeight(56)
-        layout.addWidget(self.summary)
+        self.task_layout.addWidget(self.summary)
+
+        self.activity = QWidget()
+        self.activity.setObjectName("taskActivity")
+        activity = QVBoxLayout(self.activity)
+        activity.setContentsMargins(0, 0, 0, 0)
+        activity.setSpacing(8)
         self.tabs = QTabWidget()
         self.tabs.setObjectName("agentTabs")
         execution = QWidget()
         flow = QVBoxLayout(execution)
-        flow.setContentsMargins(0, 14, 0, 0)
+        flow.setContentsMargins(0, 10, 0, 0)
         flow.setSpacing(0)
         self.execution = QTreeWidget()
         self.execution.setAccessibleName("Agent execution steps")
         self.execution.setHeaderLabels(["Execution", "Status"])
         self.execution.setRootIsDecorated(False)
-        self.execution.setColumnWidth(0, 210)
+        self.execution.setColumnWidth(0, 250)
         flow.addWidget(self.execution, 1)
         self.response = QTextEdit()
         self.response.setReadOnly(True)
@@ -139,12 +257,10 @@ class AgentPanel(QFrame):
         self.measurement.setObjectName("measurement")
         flow.addWidget(self.measurement)
         self.tabs.addTab(execution, "Execution")
-
         self.trace = QTreeWidget()
         self.trace.setAccessibleName("Agent tool trace")
         self.trace.setHeaderLabels(["Tool / result", "Step"])
-        self.trace.setColumnWidth(0, 245)
-        self.trace.setRootIsDecorated(True)
+        self.trace.setColumnWidth(0, 300)
         self.tabs.addTab(self.trace, "Trace")
         self.details = QTextEdit()
         self.details.setReadOnly(True)
@@ -154,23 +270,94 @@ class AgentPanel(QFrame):
         self.tabs.addTab(self.training_panel, "Training")
         self.camera_panel = CameraPanel(self)
         self.tabs.addTab(self.camera_panel, "Cameras")
-        layout.addWidget(self.tabs, 1)
+        self.environment_panel = EnvironmentPanel(environments, session, self)
+        self.environment_panel.activity_changed.connect(self.refresh)
+        self.tabs.addTab(self.environment_panel, "Environments")
+        activity.addWidget(self.tabs, 1)
         footer = QHBoxLayout()
-        self.run_id = QLabel("LangGraph  ·  observe / move / cancel")
+        self.run_id = QLabel("Task activity")
         self.run_id.setObjectName("eyebrow")
+        self.back_to_prompt = QPushButton("Back to task")
+        self.back_to_prompt.clicked.connect(self._back_to_prompt)
         self.export = QPushButton("Export run")
         self.export.clicked.connect(self._export)
         self.export.setEnabled(False)
         footer.addWidget(self.run_id, 1)
+        footer.addWidget(self.back_to_prompt)
         footer.addWidget(self.export)
-        layout.addLayout(footer)
+        activity.addLayout(footer)
+        self.task_layout.addWidget(self.activity, 1)
+        self._welcome_bottom = QSpacerItem(
+            0, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding
+        )
+        self.task_layout.addItem(self._welcome_bottom)
+        center.addWidget(self.surface, 1)
+        center.addStretch()
+        layout.addWidget(body, 1)
+        menu = QMenu(self.activity_button)
+        for index in range(self.tabs.count()):
+            action = menu.addAction(self.tabs.tabText(index))
+            action.triggered.connect(lambda checked=False, index=index: self._show_details(index))
+        self.activity_button.setMenu(menu)
+        self.tabs.currentChanged.connect(self._show_details)
         self._timer = QTimer(self)
         self._timer.setInterval(50)
         self._timer.timeout.connect(self.refresh)
         self._timer.start()
         self._mode_changed()
         self.update_environment(self._snapshot)
-        self.tool_inspector = ToolInspector(self, training=training)
+        self.tool_inspector = ToolInspector(self, training=training, environments=environments)
+
+    def set_primary_mode(self, primary):
+        self._primary = primary
+        self.surface.setMaximumWidth(760 if primary else 16777215)
+        self.options_layout.setDirection(
+            QBoxLayout.Direction.LeftToRight if primary else QBoxLayout.Direction.TopToBottom
+        )
+        self._presentation()
+
+    def _show_details(self, index):
+        self._details_open = True
+        self.tabs.setCurrentIndex(index)
+        self._presentation()
+
+    def _back_to_prompt(self):
+        self._details_open = False
+        alternatives = tuple(q for q in WELCOME_QUIPS if q != self.welcome_title.text())
+        self.welcome_title.setText(SystemRandom().choice(alternatives))
+        self._presentation()
+        self.prompt.setFocus()
+
+    def _use_starter(self, prompt):
+        self.prompt.setPlainText(prompt)
+        self.prompt.setFocus()
+
+    def _presentation(self):
+        expanded = not self._primary or self._details_open or self.working
+        language = self.mode.currentIndex() == 0
+        key = (
+            expanded,
+            self._primary,
+            language,
+            bool(self._start_error),
+            self._snapshot.ready,
+            self.working,
+        )
+        if key == self._appearance_key:
+            return
+        self._appearance_key = key
+        landing = self._primary and not expanded
+        self.hero.setVisible(landing and language)
+        self.starters.setVisible(landing and language)
+        self.activity.setVisible(expanded)
+        self.back_to_prompt.setVisible(self._primary)
+        self.back_to_prompt.setEnabled(not self.working)
+        self.summary.setVisible(expanded or bool(self._start_error) or not self._snapshot.ready)
+        self.prompt.setFixedHeight(120 if landing else 82)
+        policy = QSizePolicy.Policy.Expanding if landing else QSizePolicy.Policy.Fixed
+        for spacer in (self._welcome_top, self._welcome_bottom):
+            spacer.changeSize(0, 0, QSizePolicy.Policy.Minimum, policy)
+        self.task_layout.invalidate()
 
     def _configure_model(self):
         dialog = ModelConnectionDialog(
@@ -190,7 +377,7 @@ class AgentPanel(QFrame):
             (
                 f"Ollama · {connection.model}"
                 if connection.model
-                else "Choose an Ollama model to run language tasks"
+                else "Choose a model to run language tasks"
             )
             if language
             else "Local · scripted verification baseline"
@@ -208,7 +395,7 @@ class AgentPanel(QFrame):
         self.tool_inspector.raise_()
 
     def _refresh_tools(self):
-        entity_id = self.robot.currentData()
+        entity_id = self.robot.currentData() or "world"
         try:
             capabilities = self.runtime.environment.capabilities(entity_id) if entity_id else None
         except ValueError:
@@ -256,8 +443,12 @@ class AgentPanel(QFrame):
         if hasattr(self, "tool_inspector") and self.tool_inspector.isVisible():
             self._refresh_tools()
 
+    @property
+    def working(self):
+        return self.runtime.working or self.environment_panel.busy
+
     def _controls(self):
-        working = self.runtime.working
+        working = self.working
         action = self._snapshot.action
         available = (
             not working
@@ -271,24 +462,30 @@ class AgentPanel(QFrame):
         self.run_button.setEnabled(
             available and (not language or bool(self.prompt.toPlainText().strip()))
         )
-        self.stop_button.setEnabled(working)
+        self.stop_button.setEnabled(self.runtime.working)
+        self.stop_button.setVisible(self.runtime.working)
         self.robot.setEnabled(not working)
         self.target.setEnabled(not working)
         self.prompt.setEnabled(not working)
         self.mode.setEnabled(not working)
         self.model_button.setEnabled(not working)
         self.export.setEnabled(self._record is not None and not working)
+        self.environment_panel.blocked = self.runtime.working or self._blocked
         if self._record is None:
             self.summary.setText(
                 self._start_error
                 if self._start_error
-                else "Describe a task. The agent discovers tools and reports physical results."
-                if language and available
-                else "Ready to run the reference joint check."
-                if available
-                else "Spawn a Unitree Go2 to start."
-                if not self.robot.count()
-                else "Prepare and pause the scene to run this task."
+                else self._snapshot.error
+                if self._snapshot.error
+                else "Preparing the simulation… You can write your task while it loads."
+                if self._snapshot.status == "initializing"
+                else "Prepare the scene to start a task."
+                if not self._snapshot.ready
+                else "Pause the simulation to start a task."
+                if self._snapshot.status != "paused"
+                else "Select a robot for the reference check."
+                if not language and not self.robot.count()
+                else "Ready when you are."
             )
         elif not working and (
             str((self._record.current_identity or self._record.request).scene_id)
@@ -302,6 +499,8 @@ class AgentPanel(QFrame):
                 f"Previous episode · {self._record.status}. Run again to check the current scene."
             )
             self.summary.setStyleSheet("")
+
+        self._presentation()
 
     def _start(self):
         try:
@@ -322,11 +521,11 @@ class AgentPanel(QFrame):
             self._start_error = str(error)
             self.summary.setText(str(error))
             return
-        self.tabs.setCurrentIndex(0)
+        self._show_details(0)
         self.refresh()
 
     def refresh(self):
-        working = self.runtime.working
+        working = self.working
         if working != self._working:
             self._working = working
             self.activity_changed.emit()
@@ -427,4 +626,5 @@ class AgentPanel(QFrame):
         self.tool_inspector.close()
         self._timer.stop()
         self.runtime.close()
+        self.environment_panel.close_service()
         self.training_panel.close_service()

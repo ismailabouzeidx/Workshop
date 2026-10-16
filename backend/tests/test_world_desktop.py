@@ -117,7 +117,9 @@ def test_native_world_robot_camera_and_training_configuration(qt_app, tmp_path, 
         assert editor.grab().save(str(output / "world-camera.png"))
         panel._inspect_tools()
         inspector = panel.tool_inspector
-        assert inspector.tools.topLevelItemCount() == 22
+        from workshop.agents.tools import ALL_TOOL_CONTRACTS
+
+        assert inspector.tools.topLevelItemCount() == len(ALL_TOOL_CONTRACTS)
         inspector.tools.setCurrentItem(inspector._items["create_environment"])
         QTest.qWait(100)
         assert inspector.grab().save(str(output / "expanded-tools.png"))

@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from ..actions import JointTarget, MoveJoints
 from ..agents.tools import (
     ALL_TOOL_CONTRACTS,
+    ASSET_CONTRACTS,
     EXTENSION_CONTRACTS,
     TOOL_CONTRACTS,
     TRAINING_CONTRACTS,
@@ -27,11 +28,15 @@ from ..contracts import Command
 
 
 class ToolInspector(QDialog):
-    def __init__(self, parent=None, *, training=None):
+    def __init__(self, parent=None, *, training=None, environments=None):
         super().__init__(parent)
         self.training = training
+        self.environments = environments
         self.contracts = tuple(
-            t for t in ALL_TOOL_CONTRACTS if training is not None or t not in TRAINING_CONTRACTS
+            t
+            for t in ALL_TOOL_CONTRACTS
+            if (training is not None or t not in TRAINING_CONTRACTS)
+            and (environments is not None or t not in ASSET_CONTRACTS)
         )
         self.setWindowTitle("Inspect tools — Workshop")
         self.resize(1000, 700)
@@ -108,7 +113,7 @@ class ToolInspector(QDialog):
         layout.addWidget(controls)
         discovery = QLabel(
             "Language tasks begin with discover_tools. The model then receives supported "
-            "robot tools and simulate. Discover world, robots, cameras or training groups."
+            "robot tools and simulate. Discover world, robots, cameras, training or assets groups."
         )
         discovery.setObjectName("muted")
         discovery.setWordWrap(True)
@@ -136,6 +141,7 @@ class ToolInspector(QDialog):
             f"{len(supported)} / {len(TOOL_CONTRACTS)} robot tools · 2 harness utilities"
             f" · {len(EXTENSION_CONTRACTS)} world/sensor/setup tools"
             + (" · 4 training tools" if self.training is not None else "")
+            + (" · 7 external asset tools" if self.environments is not None else "")
             + "\n"
             "Live availability follows the current environment. Inspection submits no commands."
         )
@@ -146,6 +152,17 @@ class ToolInspector(QDialog):
         self._show_tool()
 
     def _availability(self, name):
+        if name in {t.name for t in ASSET_CONTRACTS}:
+            if name == "generate_environment":
+                available, reason = self.environments.available()
+                return ("Available" if available else "Setup required"), reason
+            if name == "load_environment" and self._snapshot and self._snapshot.status != "paused":
+                return "Pause scene", "Pause before loading a physically validated variant."
+            return (
+                "Available",
+                "Managed external job; inspect actual variant validation before loading.",
+            )
+
         if name in {t.name for t in TRAINING_CONTRACTS}:
             entity = next(
                 (e for e in self._snapshot.scene.entities if e.id == self._entity_id), None

@@ -129,7 +129,22 @@ def test_scene_workspace_and_floating_controls_resize(qt_app, monkeypatch, tmp_p
         window.show()
         wait_for(lambda: window.view.isValid())
         assert not window.findChildren(QDockWidget)
+        assert window.workspace_mode == "agent"
+        assert window.splitter.widget(0) is window.agent
+        assert window.agent.hero.isVisible() and not window.agent.activity.isVisible()
+        before = window.bridge.session.snapshot()
+        QTest.mouseClick(window.agent.starter_buttons[0], Qt.MouseButton.LeftButton)
+        assert "walking policy" in window.agent.prompt.toPlainText()
+        assert window.agent.runtime.snapshot() is None
+        assert window.bridge.session.snapshot() == before
+        window.agent.prompt.clear()
+        QTest.keyClicks(window.agent.prompt, "Train a robot. Run it for a while.")
+        assert window.agent.prompt.toPlainText() == "Train a robot. Run it for a while."
+        assert window.bridge.session.snapshot() == before
+        QTest.mouseClick(window.workspace_buttons["scene"], Qt.MouseButton.LeftButton)
         assert window.splitter.widget(2) is window.agent
+        assert window.entity_rail.isVisible()
+        assert window.bridge.session.snapshot() == before
         assert not window.inspector.isVisible()
         assert window.playback.parentWidget() is window.view
         assert not window.agent.run_button.isEnabled()
@@ -165,6 +180,8 @@ def test_scene_workspace_and_floating_controls_resize(qt_app, monkeypatch, tmp_p
     try:
         restored.show()
         QTest.qWait(50)
+        assert restored.workspace_mode == "agent"
+        restored.set_workspace_mode("scene")
         assert restored.splitter.sizes() == pytest.approx(expected, abs=3)
         restored.actions["layout"].trigger()
         assert restored.splitter.sizes()[0] == pytest.approx(195, abs=2)

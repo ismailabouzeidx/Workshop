@@ -31,7 +31,7 @@ class EvaluationReplay(QDialog):
         self.frames = data["frames"]
         if not self.frames or len(self.frames) > 5000:
             raise ValueError("Invalid evaluation rollout.")
-        self.scene = policy_scene(job)
+        self.scene = policy_scene(job, evaluation=True)
         self.index = 0
         self.job = job
         layout = QVBoxLayout(self)

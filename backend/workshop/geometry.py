@@ -8,7 +8,10 @@ import mujoco
 from .scene import EntityDefinition
 
 
-def add_geometry(body, entity: EntityDefinition, name: str = "visual") -> None:
+def add_geometry(body, entity: EntityDefinition, name: str = "visual", *, spec=None) -> None:
+    if entity.shape == "mesh":
+        add_mesh_geometry(spec, body, entity, name)
+        return
     kinds = {
         "box": mujoco.mjtGeom.mjGEOM_BOX,
         "sphere": mujoco.mjtGeom.mjGEOM_SPHERE,
@@ -28,6 +31,32 @@ def add_geometry(body, entity: EntityDefinition, name: str = "visual") -> None:
         mass=entity.mass,
         friction=[0.8, 0.005, 0.0001],
     )
+
+
+def add_mesh_geometry(spec, body, entity, name):
+    if spec is None:
+        raise ValueError("Mesh geometry needs the shared world specification.")
+    color = [int(entity.color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    for index, mesh in enumerate((entity.mesh.visual, *entity.mesh.colliders)):
+        mesh_name = f"{entity.id}_mesh_{index}"
+        spec.add_mesh(
+            name=mesh_name,
+            uservert=[x for v in mesh.vertices for x in v],
+            userface=[x for f in mesh.faces for x in f],
+        )
+        body.add_geom(
+            name=name if index == 0 else f"{name}_collision_{index}",
+            type=mujoco.mjtGeom.mjGEOM_MESH,
+            meshname=mesh_name,
+            # MuJoCo ray sensors skip fully transparent geometry. Keep physical
+            # hulls opaque in hidden group 5, separate from visible group 2.
+            group=2 if index == 0 else 5,
+            contype=0 if index == 0 else 1,
+            conaffinity=0 if index == 0 else 1,
+            rgba=[*color, 1],
+            mass=0,
+            friction=[0.8, 0.005, 0.0001],
+        )
 
 
 def entity_spec(entity: EntityDefinition) -> mujoco.MjSpec:

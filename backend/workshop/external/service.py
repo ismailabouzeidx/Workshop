@@ -1,0 +1,275 @@
+"""Persistent external-job owner, separate from agent turns and the editor clock."""
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from uuid import UUID
+
+from ..contracts import LoadEnvironment
+from ..projects import ProjectDocument
+from ..training.files import write_json
+from .models import EnvironmentAsset, EnvironmentJob, EnvironmentVariant, GenerateEnvironment
+from .providers import BlenderProvider, ProviderRegistry
+from .validation import validate_asset
+from .worker import digest
+
+
+class EnvironmentService:
+    def __init__(self, root: Path, *, registry=None):
+        self.root = Path(root).resolve()
+        self.registry = registry or ProviderRegistry((BlenderProvider.from_environment(),))
+        self._lock = threading.RLock()
+        self._validation_lock = threading.Lock()
+        self._jobs = {}
+        self._process = None
+        self._thread = None
+        self._closed = False
+        for path in self.root.glob("*/job.json"):
+            try:
+                job = EnvironmentJob.model_validate_json(path.read_bytes())
+                if str(job.id) != path.parent.name:
+                    continue
+                if job.active:
+                    job = job.model_copy(
+                        update={
+                            "status": "failed",
+                            "message": "External worker was interrupted before completion.",
+                        }
+                    )
+                self._jobs[job.id] = job
+            except (ValueError, OSError):
+                continue
+
+    def available(self):
+        return self.registry.get("blender").availability()
+
+    def jobs(self):
+        with self._lock:
+            return tuple(self._jobs.values())
+
+    def get(self, job_id):
+        with self._lock:
+            try:
+                return self._jobs[UUID(str(job_id))]
+            except KeyError:
+                raise ValueError("Unknown environment job in this project.") from None
+
+    def _update(self, job):
+        self._jobs[job.id] = job
+        write_json(self.root / str(job.id) / "job.json", job.model_dump(mode="json"))
+
+    def start(self, request: GenerateEnvironment):
+        request = GenerateEnvironment.model_validate(request.model_dump())
+        available, reason = self.available()
+        if not available:
+            raise ValueError(reason)
+        with self._lock:
+            if self._closed or any(j.active for j in self._jobs.values()):
+                raise ValueError(
+                    "External service is closed or a generation job is already active."
+                )
+            job = EnvironmentJob(request=request)
+            directory = self.root / str(job.id)
+            directory.mkdir(parents=True)
+            write_json(directory / "request.json", request.model_dump(mode="json"))
+            (directory / "authoring.py").write_text(request.authoring_code)
+            self._update(job)
+            self._thread = threading.Thread(
+                target=self._run, args=(job.id,), daemon=True, name="workshop-external"
+            )
+            self._thread.start()
+            return job
+
+    def _run(self, job_id):
+        directory = self.root / str(job_id)
+        try:
+            with (directory / "worker.log").open("wb") as log, self._lock:
+                if self.get(job_id).status == "cancelled":
+                    return
+                provider = self.registry.get("blender")
+                environment = dict(os.environ)
+                environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
+                self._process = subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-m",
+                        "workshop.external.worker",
+                        str(directory),
+                        str(provider.executable),
+                    ],
+                    stdout=log,
+                    stdin=subprocess.DEVNULL,
+                    stderr=subprocess.STDOUT,
+                    env=environment,
+                    start_new_session=True,
+                )
+                process = self._process
+            deadline = time.monotonic() + 240
+            while process.poll() is None:
+                with self._lock:
+                    job = self.get(job_id)
+                    if job.status == "cancelled" or time.monotonic() > deadline:
+                        self._terminate(process)
+                        if job.status != "cancelled":
+                            self._update(
+                                job.model_copy(
+                                    update={
+                                        "status": "failed",
+                                        "message": "Generation exceeded its 240-second budget.",
+                                    }
+                                )
+                            )
+                        return
+                    try:
+                        phase = json.loads((directory / "phase.json").read_text())
+                        if phase["status"] in ("generating", "processing"):
+                            message = str(phase.get("message", ""))[:2000]
+                            if (job.status, job.message) != (phase["status"], message):
+                                self._update(
+                                    job.model_copy(
+                                        update={"status": phase["status"], "message": message}
+                                    )
+                                )
+                    except (ValueError, OSError):
+                        pass
+                time.sleep(0.1)
+            process.wait()
+            with self._lock:
+                job = self.get(job_id)
+                if job.status == "cancelled":
+                    return
+                if process.returncode:
+                    error = (
+                        json.loads((directory / "error.json").read_text())
+                        if (directory / "error.json").is_file()
+                        else {"message": "External worker failed; inspect worker.log."}
+                    )
+                    raise RuntimeError(error["message"])
+                result = json.loads((directory / "result.json").read_text())
+                variants = tuple(EnvironmentVariant.model_validate(v) for v in result["variants"])
+                if tuple(v.seed for v in variants) != (
+                    *job.request.train_seeds,
+                    *job.request.evaluation_seeds,
+                ):
+                    raise ValueError("Generated seeds do not match the accepted job.")
+                self._update(
+                    job.model_copy(
+                        update={
+                            "status": "ready",
+                            "message": "Assets generated; validate a variant before loading.",
+                            "variants": variants,
+                            "versions": result["versions"],
+                        }
+                    )
+                )
+        except Exception as error:
+            with self._lock:
+                job = self.get(job_id)
+                if job.status != "cancelled":
+                    self._update(job.model_copy(update={"status": "failed", "message": str(error)}))
+        finally:
+            with self._lock:
+                if self._process:
+                    if self._process.poll() is None:
+                        self._terminate(self._process)
+                    self._process.wait()
+                self._process = None
+
+    @staticmethod
+    def _terminate(process):
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+
+    def cancel(self, job_id):
+        with self._lock:
+            job = self.get(job_id)
+            if job.active:
+                job = job.model_copy(
+                    update={
+                        "status": "cancelled",
+                        "message": "Cancelled; partial artifacts retained.",
+                    }
+                )
+                self._update(job)
+                if self._process:
+                    self._terminate(self._process)
+            return job
+
+    def asset(self, job_id, seed, *, require_validated=True):
+        job = self.get(job_id)
+        variant = next((v for v in job.variants if v.seed == seed), None)
+        if job.status != "ready" or variant is None:
+            raise ValueError("Choose a generated variant from a ready job.")
+        if require_validated and (not variant.validation or not variant.validation.passed):
+            raise ValueError("Validate physical spawn/support before loading this variant.")
+        file = self.root / str(job.id) / "variants" / str(seed) / "asset.json"
+        if (
+            file.is_symlink()
+            or file.resolve() != file.absolute()
+            or not file.is_file()
+            or file.stat().st_size > 8 * 1024 * 1024
+        ):
+            raise ValueError("Invalid managed asset file.")
+        asset = EnvironmentAsset.model_validate_json(file.read_bytes())
+        if (
+            asset.source.job_id != job.id
+            or asset.source.seed != seed
+            or asset.source.split != variant.split
+            or asset.source.manifest_sha256 != variant.manifest_sha256
+            or asset.source.content_sha256 != variant.content_sha256
+            or digest([e.model_dump(mode="json") for e in asset.entities])
+            != variant.manifest_sha256
+        ):
+            raise ValueError("Managed asset provenance/geometry checksum mismatch.")
+        if (
+            asset.source.spawn_points != job.request.spawn_points
+            or asset.source.bounds != variant.bounds
+        ):
+            raise ValueError("Managed asset spawn/bounds mismatch.")
+        from ..scene import SceneDefinition, drop_scene
+
+        ProjectDocument.supported_scene(
+            SceneDefinition(
+                entities=(drop_scene().entities[0], *asset.entities),
+                source_environment=asset.source,
+            )
+        )
+        return asset
+
+    def validate(self, job_id, seed):
+        with self._validation_lock:
+            asset = self.asset(job_id, seed, require_validated=False)
+            report = validate_asset(asset)
+            with self._lock:
+                job = self.get(job_id)
+                variants = tuple(
+                    v.model_copy(update={"validation": report}) if v.seed == seed else v
+                    for v in job.variants
+                )
+                self._update(job.model_copy(update={"variants": variants}))
+            return report
+
+    def load_command(self, job_id, seed, scene_version):
+        asset = self.asset(job_id, seed)
+        return LoadEnvironment(
+            scene_version=scene_version, source=asset.source, entities=asset.entities
+        )
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            for job in self.jobs():
+                if job.active:
+                    self.cancel(job.id)
+        if self._thread:
+            self._thread.join(timeout=5)

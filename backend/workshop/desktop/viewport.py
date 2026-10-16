@@ -35,6 +35,7 @@ class SceneView(QOpenGLWidget):
         self.scene = mujoco.MjvScene(self.model, maxgeom=1024)
         self.options = mujoco.MjvOption()
         self.options.geomgroup[3] = 0  # Hide collision proxies, retain visual meshes.
+        self.options.geomgroup[5] = 0  # Imported collision hulls remain available to terrain rays.
         self.camera = mujoco.MjvCamera()
         self._renderer = None
         self._mesh_outline = None

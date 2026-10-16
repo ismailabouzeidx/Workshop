@@ -16,11 +16,12 @@ def evaluate(checkpoint, directory, device, *, seed, capture=False, job=None):
     from mjlab.envs import ManagerBasedRlEnv
     from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 
+    scene = (job.evaluation_scene or job.training_scene) if job else None
     cfg = environment_cfg(
         8,
         evaluation=True,
         seed=seed,
-        **({"asset_id": job.asset_id, "scene": job.training_scene} if job else {}),
+        **({"asset_id": job.asset_id, "scene": scene} if job else {}),
     )
     env = RslRlVecEnvWrapper(ManagerBasedRlEnv(cfg, device=device))
     try:
@@ -42,7 +43,7 @@ def evaluate(checkpoint, directory, device, *, seed, capture=False, job=None):
             goal = torch.tensor(terrain_goal(job.training_scene.terrain), device=device)
         velocities, errors, lifts, heights = [], [], [], []
         clearances, terrain_samples = [], []
-        rough = job and job.training_scene and job.training_scene.terrain.kind == "rough"
+        rough = scene and (scene.terrain.kind == "rough" or scene.source_environment is not None)
         frames = []
         # Failed episodes stay failed even though mjlab automatically resets them.
         # Evaluate from rest for 20 seconds; only the first episode counts.
@@ -65,9 +66,17 @@ def evaluate(checkpoint, directory, device, *, seed, capture=False, job=None):
                     nearest = distances.masked_fill(scan.distances < 0, float("inf")).argmin(1)
                     ground_z = scan.hit_pos_w[:, :, 2].gather(1, nearest[:, None]).squeeze(1)
                     clearances.append((root[:, 2] - ground_z).clone())
-                    terrain_samples.append(
-                        (root[:, :2].abs() < job.training_scene.terrain.size / 2).all(1).float()
-                    )
+                    if scene.source_environment:
+                        low, high = scene.source_environment.bounds
+                        inside = (
+                            (root[:, 0] >= low[0])
+                            & (root[:, 0] <= high[0])
+                            & (root[:, 1] >= low[1])
+                            & (root[:, 1] <= high[1])
+                        )
+                    else:
+                        inside = (root[:, :2].abs() < scene.terrain.size / 2).all(1)
+                    terrain_samples.append(inside.float())
                 max_height = torch.maximum(max_height, robot.data.root_link_pos_w[:, 2])
                 errors.append((velocity - 0.5).abs())
                 contact = env.unwrapped.scene["feet_ground_contact"].data.found
@@ -146,7 +155,17 @@ def evaluate(checkpoint, directory, device, *, seed, capture=False, job=None):
             foot_lift_fraction=lift,
             mean_body_height=height,
             passed=gate,
-            terrain=job.training_scene.terrain.kind if job and job.training_scene else "flat",
+            terrain="generated"
+            if scene and scene.source_environment
+            else scene.terrain.kind
+            if scene
+            else "flat",
+            environment_seed=scene.source_environment.seed
+            if scene and scene.source_environment
+            else None,
+            environment_sha256=scene.source_environment.content_sha256
+            if scene and scene.source_environment
+            else None,
             top_reached_fraction=top_fraction,
             mean_ascent=ascent,
             mean_body_clearance=clearance,

@@ -1,0 +1,188 @@
+"""Native inspection of managed Blender jobs and their physically validated variants."""
+
+import threading
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+
+class EnvironmentPanel(QWidget):
+    activity_changed = Signal()
+    _finished = Signal(str)
+
+    def __init__(self, service, session, parent=None):
+        super().__init__(parent)
+        self.service, self.session = service, session
+        self.busy = False
+        self.blocked = False
+        self._closing = False
+        self._key = None
+        layout = QVBoxLayout(self)
+        self.summary = QLabel(
+            "Generate environments from a language task using the assets tool group."
+        )
+        self.summary.setWordWrap(True)
+        layout.addWidget(self.summary)
+        self.jobs = QTreeWidget()
+        self.jobs.setAccessibleName("Generated environment variants")
+        self.jobs.setHeaderLabels(["Environment / seed", "Status"])
+        self.jobs.setColumnWidth(0, 210)
+        self.jobs.currentItemChanged.connect(self._controls)
+        layout.addWidget(self.jobs, 1)
+        self.details = QLabel()
+        self.details.setWordWrap(True)
+        self.details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        layout.addWidget(self.details)
+        actions = QHBoxLayout()
+        self.validate_button = QPushButton("Validate")
+        self.load_button = QPushButton("Load into scene")
+        self.cancel_button = QPushButton("Cancel generation")
+        self.validate_button.clicked.connect(lambda: self._operation("validate"))
+        self.load_button.clicked.connect(lambda: self._operation("load"))
+        self.cancel_button.clicked.connect(self._cancel)
+        for button in (self.validate_button, self.load_button, self.cancel_button):
+            actions.addWidget(button)
+        layout.addLayout(actions)
+        self._finished.connect(self._finish)
+        self.timer = QTimer(self)
+        self.timer.setInterval(250)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start()
+        self.refresh()
+
+    def _selection(self):
+        item = self.jobs.currentItem()
+        return item.data(0, Qt.ItemDataRole.UserRole) if item else None
+
+    def refresh(self):
+        jobs = self.service.jobs()
+        if jobs != self._key:
+            self._key = jobs
+            selected = self._selection()
+            self.jobs.clear()
+            for job in reversed(jobs):
+                parent = QTreeWidgetItem(self.jobs, [job.request.description[:45], job.status])
+                parent.setData(0, Qt.ItemDataRole.UserRole, (job.id, None))
+                parent.setToolTip(0, job.message)
+                for variant in job.variants:
+                    validation = (
+                        "Validated"
+                        if variant.validation and variant.validation.passed
+                        else "Validation failed"
+                        if variant.validation
+                        else "Needs validation"
+                    )
+                    item = QTreeWidgetItem(
+                        parent, [f"{variant.split} · seed {variant.seed}", validation]
+                    )
+                    item.setData(0, Qt.ItemDataRole.UserRole, (job.id, variant.seed))
+                    if selected == (job.id, variant.seed):
+                        self.jobs.setCurrentItem(item)
+                parent.setExpanded(True)
+                if selected == (job.id, None):
+                    self.jobs.setCurrentItem(parent)
+            active = next((j for j in jobs if j.active), None)
+            if active:
+                self.summary.setText(f"{active.status.capitalize()} · {active.message}")
+            elif jobs:
+                self.summary.setText(jobs[-1].message)
+            else:
+                available, reason = self.service.available()
+                self.summary.setText(
+                    "Ask the agent to generate a scene in Blender." if available else reason
+                )
+        self._controls()
+
+    def _controls(self, *_):
+        selected = self._selection()
+        job = self.service.get(selected[0]) if selected else None
+        variant = next((v for v in job.variants if v.seed == selected[1]), None) if job else None
+        snapshot = self.session.snapshot()
+        idle = not self.busy and not self.blocked
+        self.validate_button.setEnabled(bool(idle and variant and job.status == "ready"))
+        self.load_button.setEnabled(
+            bool(
+                idle
+                and variant
+                and variant.validation
+                and variant.validation.passed
+                and snapshot.ready
+                and snapshot.status == "paused"
+                and not (snapshot.action and snapshot.action.active)
+            )
+        )
+        self.cancel_button.setEnabled(bool(idle and job and job.active))
+        if variant:
+            text = (
+                f"{variant.objects} solids · {variant.collision_hulls} collision hulls\n"
+                f"Geometry {variant.content_sha256[:16]}"
+            )
+            if variant.validation:
+                text += "\n" + variant.validation.message
+                for probe in variant.validation.probes:
+                    text += (
+                        f"\nSupport Z {probe.settled_position[2]:.3f} m · "
+                        f"speed {probe.speed:.4f} m/s · {probe.contacts} contacts"
+                    )
+            self.details.setText(text)
+        elif job:
+            self.details.setText(f"{job.message}\n{self.service.root / str(job.id)}")
+        else:
+            self.details.setText(
+                "Select a variant to validate or load it. "
+                "Generation never changes the scene automatically."
+            )
+
+    def _operation(self, operation):
+        job_id, seed = self._selection()
+        version = self.session.snapshot().scene.version
+        self.busy = True
+        self.activity_changed.emit()
+        self._controls()
+        self.summary.setText(
+            "Checking physical spawn/support…"
+            if operation == "validate"
+            else "Preparing generated world…"
+        )
+
+        def work():
+            try:
+                if operation == "validate":
+                    message = self.service.validate(job_id, seed).message
+                else:
+                    command = self.service.load_command(job_id, seed, version)
+                    self.session.submit(command).result(timeout=180)
+                    message = (
+                        "Loaded generated world. Save the project to keep its portable geometry."
+                    )
+            except Exception as error:
+                message = str(error)
+            if not self._closing:
+                self._finished.emit(message)
+
+        threading.Thread(target=work, daemon=True, name="workshop-asset-ui").start()
+
+    def _finish(self, message):
+        self.busy = False
+        self.refresh()
+        self.summary.setText(message)
+        self.activity_changed.emit()
+
+    def _cancel(self):
+        selected = self._selection()
+        if selected:
+            self.service.cancel(selected[0])
+            self.refresh()
+
+    def close_service(self):
+        self._closing = True
+        self.timer.stop()
+        self.service.close()

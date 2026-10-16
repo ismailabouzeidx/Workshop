@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .scene import SceneDefinition, drop_scene
 
 PROJECT_FILENAME = "project.workshop"
-MAX_PROJECT_BYTES = 1024 * 1024
+MAX_PROJECT_BYTES = 8 * 1024 * 1024
 Template = Literal["playground", "empty", "go2_check"]
 
 
@@ -62,8 +62,21 @@ class ProjectDocument(BaseModel):
                     raise ValueError("Robot entity IDs are reserved for robot instances.")
                 if entity.asset_id or entity.initial_joints or entity.controller != "passive":
                     raise ValueError("Primitive entities cannot reference robot assets or joints.")
+                if entity.shape == "mesh":
+                    if entity.mass or entity.mesh is None:
+                        raise ValueError(
+                            "Imported mesh geometry must be static and carry colliders."
+                        )
+                    from .meshes import validate_geometry
+
+                    validate_geometry(entity.mesh)
+                elif entity.mesh is not None:
+                    raise ValueError("Only mesh entities can carry mesh geometry.")
                 continue
             from .robots import robot_asset, robot_spec
+
+            if entity.mesh is not None:
+                raise ValueError("Robot meshes come from their catalog asset.")
 
             match = re.fullmatch(r"go[12]_([1-9][0-9]*)", entity.id)
             if not match or int(match[1]) >= scene.next_robot:
@@ -157,7 +170,7 @@ def open_project(path: Path) -> Project:
     with path.open("rb") as stream:
         contents = stream.read(MAX_PROJECT_BYTES + 1)
     if len(contents) > MAX_PROJECT_BYTES:
-        raise ValueError("The project file exceeds the supported size of 1 MiB.")
+        raise ValueError("The project file exceeds the supported size of 8 MiB.")
     document = ProjectDocument.model_validate_json(contents)
     return Project(path, document)
 
@@ -172,6 +185,9 @@ def save_project(project: Project, scene: SceneDefinition) -> Project:
 def _write(project: Project) -> None:
     temporary = None
     try:
+        contents = project.document.model_dump_json(indent=2) + "\n"
+        if len(contents.encode()) > MAX_PROJECT_BYTES:
+            raise ValueError("The project exceeds the supported geometry size of 8 MiB.")
         with tempfile.NamedTemporaryFile(
             mode="w",
             encoding="utf-8",
@@ -181,7 +197,7 @@ def _write(project: Project) -> None:
             delete=False,
         ) as stream:
             temporary = Path(stream.name)
-            stream.write(project.document.model_dump_json(indent=2) + "\n")
+            stream.write(contents)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, project.file)

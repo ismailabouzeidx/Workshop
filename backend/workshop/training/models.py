@@ -64,6 +64,8 @@ class Evaluation(BaseModel):
     mean_ascent: float = 0
     mean_body_clearance: float | None = None
     terrain_fraction: float | None = None
+    environment_seed: int | None = None
+    environment_sha256: str | None = None
 
 
 class PreviewJointPose(JointPose):
@@ -107,6 +109,7 @@ class TrainingJob(BaseModel):
     episode: int
     request: TrainingRequest
     training_scene: SceneDefinition | None = None
+    evaluation_scene: SceneDefinition | None = None
     excluded_entities: tuple[str, ...] = ()
     device: str
     status: Literal["starting", "training", "evaluating", "succeeded", "failed", "cancelled"] = (

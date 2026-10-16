@@ -9,7 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field
 from .actions import CancelAction, MoveJoints
 from .scene import (
     CameraDefinition,
+    EntityDefinition,
     EntityState,
+    EnvironmentSource,
     Quaternion,
     SceneDefinition,
     TerrainDefinition,
@@ -72,6 +74,11 @@ class RemoveCamera(SceneOperation):
     camera_id: str
 
 
+class LoadEnvironment(SceneOperation):
+    source: EnvironmentSource
+    entities: tuple[EntityDefinition, ...] = Field(min_length=1, max_length=48)
+
+
 class CaptureCamera(SceneOperation):
     camera_id: str
 
@@ -102,6 +109,7 @@ SceneEdit = (
     | RemoveObject
     | AddCamera
     | RemoveCamera
+    | LoadEnvironment
 )
 SCENE_EDITS = (
     SpawnRobot,
@@ -112,6 +120,7 @@ SCENE_EDITS = (
     RemoveObject,
     AddCamera,
     RemoveCamera,
+    LoadEnvironment,
 )
 Operation = Command | SceneEdit | CaptureCamera | MoveJoints | CancelAction
 

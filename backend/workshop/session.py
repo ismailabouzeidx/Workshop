@@ -18,6 +18,7 @@ from .contracts import (
     Command,
     CreateEnvironment,
     EngineFactory,
+    LoadEnvironment,
     Operation,
     PhysicsEngine,
     RemoveCamera,
@@ -30,7 +31,7 @@ from .contracts import (
 from .engine import MjlabEngine
 from .execution import ActionRunner
 from .robots import robot_definition
-from .scene import EntityDefinition, SceneDefinition, Snapshot, drop_scene
+from .scene import EntityDefinition, SceneDefinition, Snapshot, TerrainDefinition, drop_scene
 
 # Separated spawn bays avoid the primitive drop test and one another.
 SPAWN_BAYS = ((-1.25, 1.5, 0.55), (1.25, 1.5, 0.55), (-1.25, 3.5, 0.55), (1.25, 3.5, 0.55))
@@ -106,7 +107,9 @@ class SimulationSession:
         if isinstance(operation, SpawnRobot):
             occupied = {entity.position for entity in scene.entities if entity.shape == "robot"}
             bays = (
-                tuple((-scene.terrain.size / 2 - 0.6, y, 0.55) for y in (0, 1.5, -1.5, 3))
+                scene.source_environment.spawn_points
+                if scene.source_environment
+                else tuple((-scene.terrain.size / 2 - 0.6, y, 0.55) for y in (0, 1.5, -1.5, 3))
                 if scene.terrain.kind == "stairs"
                 else SPAWN_BAYS
             )
@@ -118,6 +121,23 @@ class SimulationSession:
             prefix = operation.asset_id.removeprefix("unitree_")
             entity = robot_definition(operation.asset_id, f"{prefix}_{scene.next_robot}", bay)
             entities = (*scene.entities, entity)
+        elif isinstance(operation, LoadEnvironment):
+            robots = [e for e in scene.entities if e.shape == "robot"]
+            if len(robots) > len(operation.source.spawn_points):
+                raise ValueError("The environment needs a validated spawn point for each robot.")
+            entities = (
+                *(e for e in scene.entities if e.shape == "plane"),
+                *operation.entities,
+                *(
+                    e.model_copy(
+                        update={
+                            "position": operation.source.spawn_points[i],
+                            "quaternion": (1, 0, 0, 0),
+                        }
+                    )
+                    for i, e in enumerate(robots)
+                ),
+            )
         elif isinstance(operation, (RemoveRobot, RemoveObject)):
             entity = next((item for item in scene.entities if item.id == operation.entity_id), None)
             if (
@@ -180,8 +200,13 @@ class SimulationSession:
                 "terrain": operation.terrain
                 if isinstance(operation, CreateEnvironment)
                 else scene.terrain,
+                "source_environment": operation.source
+                if isinstance(operation, LoadEnvironment)
+                else scene.source_environment,
             }
         )
+        if isinstance(operation, LoadEnvironment):
+            candidate = candidate.model_copy(update={"terrain": TerrainDefinition()})
         from .projects import ProjectDocument
 
         return ProjectDocument.supported_scene(

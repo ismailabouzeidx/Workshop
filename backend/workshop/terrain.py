@@ -62,7 +62,14 @@ def add_world_geometry(spec, scene: SceneDefinition):
                     name=entity.id, pos=entity.position, quat=entity.quaternion
                 )
             )
-            add_geometry(body, entity, name=entity.id)
+            add_geometry(body, entity, name=entity.id, spec=spec)
+            if entity.shape == "plane" and scene.source_environment:
+                # Imported worlds provide their own physical floor. Retain the
+                # logical ground entity without adding an invisible flat fallback.
+                geom = spec.geom(entity.id)
+                geom.contype = geom.conaffinity = 0
+                geom.group = 5
+                geom.rgba = [0, 0, 0, 0]
 
 
 def terrain_goal(definition):

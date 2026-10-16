@@ -48,7 +48,7 @@ def compile_render_model(definition: SceneDefinition) -> RenderModel:
         else:
             geom_id = model.geom(entity.id).id
             owners[geom_id] = entity.id
-            if entity.shape == "plane":
+            if entity.shape == "plane" and not definition.source_environment:
                 model.geom_rgba[geom_id] = (0.16, 0.18, 0.21, 1)
     for index, body_id in enumerate(model.geom_bodyid):
         name = model.body(int(body_id)).name

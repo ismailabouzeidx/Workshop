@@ -88,7 +88,9 @@ def test_native_training_job_and_evaluation_replay(qt_app, tmp_path):
         assert panel.runtime.training.get(training.jobs.currentData()).active
         panel._inspect_tools()
         inspector = panel.tool_inspector
-        assert inspector.tools.topLevelItemCount() == 22
+        from workshop.agents.tools import ALL_TOOL_CONTRACTS
+
+        assert inspector.tools.topLevelItemCount() == len(ALL_TOOL_CONTRACTS)
         assert inspector._items["start_training"].text(1) == "Busy"
         inspector.tools.setCurrentItem(inspector._items["start_training"])
         QTest.qWait(100)

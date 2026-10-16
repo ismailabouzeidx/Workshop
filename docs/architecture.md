@@ -63,6 +63,7 @@ validated path; agents never receive engine objects.
 | Agent lifecycle | `backend/workshop/agents/runtime.py` | Shared run ownership, identity validation, cancellation, reference graph |
 | Language policy | `backend/workshop/agents/language.py` | LangChain agent, discovered tools, bounded physical feedback |
 | Model provider | `backend/workshop/agents/provider.py` | Native ChatOllama adapter, outside the environment port |
+| External jobs | `backend/workshop/external/` | Managed isolated Blender authorship, Trimesh/CoACD import, seed/provenance and independent physical probes |
 | Learning contracts | `backend/workshop/training/models.py` | Validated budgets, jobs, identities and physical evaluation |
 | Learning owner | `backend/workshop/training/service.py` | Worker launch/reaping, metrics, durable immutable job evidence |
 | Learning adapter | `backend/workshop/training/task.py`, `worker.py` | mjlab task configuration and RSL-RL execution |
@@ -125,11 +126,14 @@ buffers, clocks, and editor layout are not serialized into the project file.
 Each opening starts a fresh session at saved poses. Episode counters are local
 to that session; future demonstration datasets need their own run/session IDs.
 Recent-project paths and splitter widths are user preferences, independent of the
-project directory. The current file format references bundled catalog assets;
-project-specific assets and format migration are later extensions.
+project directory. The current file format references bundled robot catalog assets and embeds portable
+static mesh geometry for generated worlds. Format migration remains a later extension.
 
-The application is a native Qt process, with a compact entity rail, scene
-viewport, and agent section arranged in a splitter. Detailed properties and
+The application is a native Qt process. Agent is the default project view, with
+a centered task composer and the live scene beside it. Scene restores the compact
+entity rail and larger viewport. One QSplitter rearranges the existing widgets;
+the viewport, bridge, session and agent runtime are never replaced by navigation.
+Each view retains its own splitter widths. Detailed properties and
 manual joint controls open in an on-demand inspector. There is no browser, embedded web engine, Node.js, or
 required HTTP server. Qt owns the graphics context and GUI thread; the
 simulation session owns its existing physics thread and clock.
@@ -167,11 +171,17 @@ start a second world and present its state as the editor's world.
 
 ## Agent workspace and environment port
 
-The UI takes its scene-first composition from NVIDIA Isaac Sim and its task
-inspection approach from LangSmith Studio. It exposes the task configuration,
-a language prompt, model setup, actual execution steps, real tool IDs, measured results, and exportable evidence
-instead of conversational messages. The native project menu retains file and
-keyboard commands; the old docks and time ruler are no longer in the main view.
+The UI opens with a rotating greeting such as “What are we building?”, taking
+its prompt entry approach
+from Codex and its side-by-side task/artifact composition from Claude. The Scene
+view retains NVIDIA Isaac Sim's scene composition, while task inspection draws
+on LangSmith Studio. Starter buttons fill the editable language prompt and never
+submit actions. Starting a task reveals existing execution details. Activity can
+open execution, traces, evidence, training, cameras and environments before a run;
+Back to task returns to the composer while keeping the latest run evidence.
+It exposes model setup, actual tool IDs and measured results. Navigation preserves
+run identity, selection, camera and simulation state, including during movements.
+The native project menu retains file and keyboard commands; the old docks and time ruler are no longer in the main view.
 
 `Environment` is a Python protocol with `observe`, `capabilities`, and `submit`.
 It uses immutable domain snapshots, advertised named-joint limits, and the same
@@ -494,3 +504,20 @@ Pin and verify compatibility and licensing rather than writing replacement
 controllers, solvers, trajectory math, or dataset formats.
 
 See [the roadmap](roadmap.md) for commit-sized increments and completion gates.
+
+## External authoring boundary
+
+The optional `assets` group uses a persistent `EnvironmentService` and registered
+Blender SDK adapter. Authoring Python executes only in isolated external Blender;
+the editor and physics owner receive portable typed mesh definitions. Trimesh
+validates solids and CoACD supplies convex collision parts. Physical spawn probes
+run in an independent validation world; imports use `LoadEnvironment` on the
+existing owner and retain transactional warmup/rollback. The native Environments
+tab and language client inspect the same managed jobs and validation records.
+
+Seed/split, generator/geometry hashes, library versions, exported source and
+immutable training/evaluation scenes retain provenance. If present, a validated
+held-out variant is used for baseline and learned-policy evaluation/replay;
+training preview remains bound to the training layout. Mesh arrays stay in
+portable snapshots/project files and are omitted from text-model responses.
+See [contracts, setup and limits](blender-environments.md).

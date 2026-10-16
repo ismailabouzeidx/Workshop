@@ -59,7 +59,18 @@ QProgressBar#preparationProgress::chunk { background: #3477c9; }
 QLabel#headerLabel { color: #dce4ef; font-weight: 500; padding: 5px 6px; }
 QLabel#muted { color: #8795a6; }
 QFrame#entityRail, QFrame#agentPanel { background: #191e25; }
-QFrame#agentPanel QLabel { background: #191e25; }
+QWidget#agentBody, QFrame#taskSurface, QWidget#agentHero,
+QWidget#taskStarters, QWidget#taskActivity { background: #191e25; }
+QLabel#agentWelcomeTitle { font-size: 32px; font-weight: 600; color: #edf2f9; }
+QFrame#agentComposer { background: #232a33; border: 1px solid #3b4553;
+  border-radius: 12px; }
+QPlainTextEdit#taskPrompt { background: #232a33; border: 0; border-radius: 0;
+  font-size: 14px; padding: 2px; }
+QFrame#agentComposer QComboBox { background: #232a33; border: 0; padding: 5px 3px; }
+QPushButton#taskStarter { border: 1px solid #343e4b; border-radius: 7px;
+  padding: 8px 12px; color: #b6c1cf; }
+QToolButton#workspaceTab { padding: 7px 16px; border-radius: 6px; }
+QToolButton#workspaceTab:checked { background: #303844; color: #edf2f9; }
 QFrame#divider { background: #303742; }
 QLabel#panelHeading { font-size: 19px; font-weight: 600; color: #edf2f9; }
 QLabel#railHeading { font-size: 13px; font-weight: 600; color: #edf2f9; padding-left: 6px; }

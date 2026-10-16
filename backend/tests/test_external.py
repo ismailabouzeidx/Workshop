@@ -1,0 +1,405 @@
+"""External provenance, physical gating, rollback and actual Blender integration."""
+
+import os
+import time
+
+import pytest
+import trimesh
+from langchain_core.messages import AIMessage
+from test_agent import wait_for
+from test_language_agent import ToolModel, call
+from test_session import TestEngine
+from workshop.agents.environment import SessionEnvironment
+from workshop.agents.models import LanguageRequest
+from workshop.agents.runtime import AgentRuntime
+from workshop.external.models import (
+    EnvironmentAsset,
+    EnvironmentJob,
+    EnvironmentVariant,
+    GenerateEnvironment,
+)
+from workshop.external.providers import BlenderProvider, ProviderRegistry
+from workshop.external.service import EnvironmentService
+from workshop.external.validation import validate_asset
+from workshop.external.worker import digest
+from workshop.meshes import triangle_mesh
+from workshop.projects import create_project, open_project, save_project
+from workshop.scene import (
+    EntityDefinition,
+    EnvironmentSource,
+    MeshGeometry,
+)
+from workshop.session import SimulationSession
+from workshop.training.files import write_json
+from workshop.training.models import TrainingRequest
+from workshop.training.service import TrainingService
+
+
+def managed_asset(tmp_path, *, floor=True):
+    mesh = triangle_mesh(trimesh.creation.box((8, 8, 0.2)))
+    entity = EntityDefinition(
+        id="asset_0",
+        name="Floor",
+        shape="mesh",
+        size=(8, 8, 0.2),
+        position=(0, 0, -0.1 if floor else 3),
+        color="#445566",
+        mesh=MeshGeometry(visual=mesh, colliders=(mesh,)),
+    )
+    request = GenerateEnvironment(
+        description="Test floor", authoring_code="unused", spawn_points=((0, 0, 0.55),)
+    )
+    job = EnvironmentJob(request=request, status="ready")
+    source = EnvironmentSource(
+        job_id=job.id,
+        seed=42,
+        split="train",
+        description="Test floor",
+        content_sha256="a" * 64,
+        manifest_sha256=digest([entity.model_dump(mode="json")]),
+        spawn_points=request.spawn_points,
+        bounds=((-4, -4, -0.2), (4, 4, 3.1)),
+    )
+    asset = EnvironmentAsset(source=source, entities=(entity,))
+    variant = EnvironmentVariant(
+        seed=42,
+        split="train",
+        content_sha256=source.content_sha256,
+        manifest_sha256=source.manifest_sha256,
+        bounds=source.bounds,
+        objects=1,
+        collision_hulls=1,
+    )
+    job = job.model_copy(update={"variants": (variant,)})
+    root = tmp_path / "environments"
+    (root / str(job.id) / "variants" / "42").mkdir(parents=True)
+    write_json(root / str(job.id) / "job.json", job.model_dump(mode="json"))
+    write_json(root / str(job.id) / "variants" / "42" / "asset.json", asset.model_dump(mode="json"))
+    return EnvironmentService(root, registry=ProviderRegistry((BlenderProvider(None),))), job, asset
+
+
+def test_request_dataset_and_provider_validation():
+    with pytest.raises(ValueError, match="disjoint"):
+        GenerateEnvironment(
+            description="x", authoring_code="x", train_seeds=(1,), evaluation_seeds=(1,)
+        )
+    with pytest.raises(ValueError, match="one meter"):
+        GenerateEnvironment(
+            description="x", authoring_code="x", spawn_points=((0, 0, 0.5), (0.1, 0, 0.5))
+        )
+    provider = BlenderProvider(None)
+    assert not provider.availability()[0]
+    with pytest.raises(ValueError, match="unique"):
+        ProviderRegistry((provider, provider))
+    with pytest.raises(ValueError, match="Unknown"):
+        ProviderRegistry((provider,)).get("shell")
+
+
+def test_physical_gate_portable_mesh_and_owner_load(tmp_path):
+    service, job, asset = managed_asset(tmp_path)
+    session = SimulationSession(engine_factory=TestEngine)
+    try:
+        initial = session.submit("prepare").result(5)
+        with pytest.raises(ValueError, match="Validate physical"):
+            service.load_command(job.id, 42, 0)
+        report = service.validate(job.id, 42)
+        assert report.passed and report.probes[0].contacts == 1
+        assert report.probes[0].settled_position[2] == pytest.approx(0.08, abs=0.001)
+        changed = session.submit(service.load_command(job.id, 42, 0)).result(5)
+        assert changed.scene.source_environment == asset.source
+        assert changed.scene.version == 1 and changed.episode == 1 and changed.steps == 0
+        assert [e.shape for e in changed.scene.entities] == ["plane", "mesh"]
+        with pytest.raises(ValueError, match="version changed"):
+            session.submit(service.load_command(job.id, 42, 0)).result(5)
+        assert session.snapshot().scene == changed.scene
+        project = create_project(tmp_path, "Portable", "empty")
+        saved = save_project(project, changed.scene)
+        assert open_project(saved.file).document.scene == changed.scene
+        reopened = EnvironmentService(service.root)
+        assert reopened.asset(job.id, 42) == asset
+        assert initial.scene.source_environment is None
+    finally:
+        service.close()
+        session.close()
+
+
+def test_absent_floor_cannot_use_hidden_ground(tmp_path):
+    service, job, asset = managed_asset(tmp_path, floor=False)
+    try:
+        report = validate_asset(asset)
+        assert not report.passed and report.probes[0].contacts == 0
+        service.validate(job.id, 42)
+        with pytest.raises(ValueError, match="Validate physical"):
+            service.load_command(job.id, 42, 0)
+    finally:
+        service.close()
+
+
+def test_managed_geometry_tampering_rejected(tmp_path):
+    service, job, asset = managed_asset(tmp_path)
+    try:
+        service.validate(job.id, 42)
+        file = service.root / str(job.id) / "variants" / "42" / "asset.json"
+        changed = asset.model_copy(
+            update={"entities": (asset.entities[0].model_copy(update={"position": (1, 0, -0.1)}),)}
+        )
+        write_json(file, changed.model_dump(mode="json"))
+        with pytest.raises(ValueError, match="checksum"):
+            service.asset(job.id, 42)
+        file.unlink()
+        file.symlink_to(tmp_path / "outside")
+        with pytest.raises(ValueError, match="Invalid managed"):
+            service.asset(job.id, 42)
+    finally:
+        service.close()
+
+
+def test_asset_tools_load_adopts_identity_without_mesh_tokens(tmp_path):
+    service, job, _ = managed_asset(tmp_path)
+    service.validate(job.id, 42)
+    session = SimulationSession(engine_factory=TestEngine)
+    initial = session.submit("prepare").result(5)
+    model = ToolModel(
+        responses=[
+            call("discover_tools", {"group": "assets"}),
+            call("list_environments"),
+            call("load_environment", {"job_id": str(job.id), "seed": 42, "scene_version": 0}),
+            AIMessage(content="Loaded physically validated geometry."),
+        ]
+    )
+    runtime = AgentRuntime(
+        SessionEnvironment(session), model_factory=lambda: model, environments=service
+    )
+    try:
+        runtime.start(
+            LanguageRequest(
+                scene_id=initial.scene.id,
+                scene_version=0,
+                episode=0,
+                entity_id="world",
+                prompt="Load the generated floor.",
+            )
+        )
+        wait_for(lambda: not runtime.working, timeout=30)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        assert record.current_identity.scene_version == 1 and record.request.scene_version == 0
+        assert "mesh" not in record.stages[-1].result["scene"]["entities"][1]
+        assert "load_environment" in model.bindings[1]
+        assert (
+            "generate_environment" not in model.bindings[1]
+        )  # No executable installed in fixture.
+        assert session.snapshot().steps == 0
+    finally:
+        runtime.close()
+        session.close()
+        service.close()
+
+
+def test_generated_training_preserves_floor_and_rejects_eval(tmp_path):
+    service, job, asset = managed_asset(tmp_path)
+    project = create_project(tmp_path, "Go2", "go2_check")
+    scene = project.document.scene.model_copy(
+        update={
+            "entities": (*project.document.scene.entities, *asset.entities),
+            "source_environment": asset.source,
+        }
+    )
+    from workshop.scene import Snapshot
+
+    state = Snapshot(scene=scene, entities=scene.initial_states(), device="cuda:0", ready=True)
+    config, _ = TrainingService.validate(TrainingRequest(), state, "go2_1")
+    assert config.source_environment == asset.source
+    assert config.entities[1].position == (0, 0, 0.55)
+    eval_scene = scene.model_copy(
+        update={"source_environment": asset.source.model_copy(update={"split": "evaluation"})}
+    )
+    with pytest.raises(ValueError, match="train split"):
+        TrainingService.validate(
+            TrainingRequest(), state.model_copy(update={"scene": eval_scene}), "go2_1"
+        )
+    service.close()
+
+
+BLENDER = os.getenv("WORKSHOP_TEST_BLENDER") == "1"
+CODE = """import bpy, random
+assert not __import__('pathlib').Path('/home').exists()
+random.seed(seed)
+def box(name, location, dimensions):
+ bpy.ops.mesh.primitive_cube_add(size=1,location=location)
+ o=bpy.context.object; o.name=name; o.scale=dimensions
+box('Floor',(0,0,-.1),(8,8,.2))
+box('Obstacle',(random.uniform(1,2),2,.5),(1,1,1))
+"""
+
+
+def wait_job(service, job):
+    deadline = time.monotonic() + 240
+    while service.get(job.id).active and time.monotonic() < deadline:
+        time.sleep(0.05)
+    return service.get(job.id)
+
+
+@pytest.mark.skipif(not BLENDER, reason="Requires installed Blender and Bubblewrap")
+def test_real_blender_dataset_reproducibility_and_duplicate_rejection(tmp_path):
+    service = EnvironmentService(tmp_path / "external")
+    try:
+        request = GenerateEnvironment(
+            description="Seeded floor",
+            authoring_code=CODE,
+            train_seeds=(42,),
+            evaluation_seeds=(1042,),
+            spawn_points=((0, 0, 0.55),),
+        )
+        first = wait_job(service, service.start(request))
+        assert first.status == "ready", first.message
+        assert first.variants[0].content_sha256 != first.variants[1].content_sha256
+        assert service.validate(first.id, 42).passed and service.validate(first.id, 1042).passed
+        repeat = wait_job(service, service.start(request))
+        assert repeat.status == "ready", repeat.message
+        assert repeat.variants[0].content_sha256 == first.variants[0].content_sha256
+        assert repeat.variants[0].manifest_sha256 == first.variants[0].manifest_sha256
+        duplicate = wait_job(
+            service,
+            service.start(
+                request.model_copy(
+                    update={"authoring_code": CODE.replace("random.uniform(1,2)", "1")}
+                )
+            ),
+        )
+        assert duplicate.status == "failed" and "identical" in duplicate.message
+        assert (service.root / str(first.id) / "variants" / "42" / "environment.blend").is_file()
+    finally:
+        service.close()
+
+
+@pytest.mark.skipif(not BLENDER, reason="Requires installed Blender and Bubblewrap")
+def test_real_blender_cancel_reaps_worker(tmp_path):
+    service = EnvironmentService(tmp_path / "external")
+    try:
+        job = service.start(
+            GenerateEnvironment(
+                description="Cancel authoring", authoring_code="import time\ntime.sleep(60)"
+            )
+        )
+        wait_for(lambda: service.get(job.id).status == "generating", timeout=20)
+        service.cancel(job.id)
+        wait_for(lambda: service._process is None, timeout=10)
+        assert service.get(job.id).status == "cancelled"
+        assert not service._thread.is_alive()
+    finally:
+        service.close()
+
+
+@pytest.mark.skipif(os.getenv("WORKSHOP_TEST_PHYSICS") != "1", reason="Requires real CUDA physics")
+def test_generated_floor_ray_clearance_uses_physical_hulls(tmp_path):
+    import torch
+    from mjlab.envs import ManagerBasedRlEnv
+    from workshop.robots import robot_definition
+    from workshop.scene import SceneDefinition, drop_scene
+    from workshop.training.task import environment_cfg
+
+    service, job, asset = managed_asset(tmp_path)
+    actor = robot_definition("unitree_go2", "go2_1", (0, 0, 0.3))
+    scene = SceneDefinition(
+        entities=(drop_scene().entities[0], *asset.entities, actor),
+        next_robot=2,
+        source_environment=asset.source,
+    )
+    cfg = environment_cfg(2, evaluation=True, scene=scene)
+    env = ManagerBasedRlEnv(cfg, device="cuda:0")
+    try:
+        env.reset()
+        for _ in range(60):
+            env.step(torch.zeros((2, 12), device="cuda:0"))
+        scan = env.scene["terrain_scan"].data
+        root = env.scene["robot"].data.root_link_pos_w
+        distance = (scan.hit_pos_w[:, :, :2] - root[:, None, :2]).square().sum(-1)
+        nearest = distance.masked_fill(scan.distances < 0, float("inf")).argmin(1)
+        ground_z = scan.hit_pos_w[:, :, 2].gather(1, nearest[:, None]).squeeze(1)
+        assert bool((scan.distances >= 0).any(1).all())
+        assert torch.allclose(ground_z, torch.zeros_like(ground_z), atol=0.002)
+        assert bool((root[:, 2] - ground_z > 0.23).all())
+    finally:
+        env.close()
+        service.close()
+
+
+@pytest.mark.skipif(not BLENDER, reason="Requires installed Blender and Bubblewrap")
+def test_language_authorship_validation_and_import_complete_workflow(tmp_path):
+    service = EnvironmentService(tmp_path / "external")
+    session = SimulationSession(engine_factory=TestEngine)
+    first = session.submit("prepare").result(5)
+
+    class AuthoringModel(ToolModel):
+        async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+            index = len(self.inputs)
+            if index in (2, 3, 4):
+                # Explicit test model chooses the next call from the actual
+                # returned job identity, never a production phrase matcher.
+                job = service.jobs()[-1]
+                args = {"job_id": str(job.id), "seed": 1042 if index == 3 else 42}
+                if index == 4:
+                    args["scene_version"] = 0
+                self.responses[index] = call(
+                    "load_environment" if index == 4 else "validate_environment", args
+                )
+            return await super()._agenerate(messages, stop, run_manager, **kwargs)
+
+    model = AuthoringModel(
+        responses=[
+            call("discover_tools", {"group": "assets"}),
+            call(
+                "generate_environment",
+                GenerateEnvironment(
+                    description="Language-authored fixture",
+                    authoring_code=CODE,
+                    train_seeds=(42,),
+                    evaluation_seeds=(1042,),
+                    spawn_points=((0, 0, 0.55),),
+                ).model_dump(mode="json"),
+            ),
+            AIMessage(content="placeholder"),
+            AIMessage(content="placeholder"),
+            AIMessage(content="placeholder"),
+            AIMessage(
+                content="Generated distinct layouts, checked support and loaded training geometry."
+            ),
+        ]
+    )
+    runtime = AgentRuntime(
+        SessionEnvironment(session), model_factory=lambda: model, environments=service
+    )
+    try:
+        runtime.start(
+            LanguageRequest(
+                scene_id=first.scene.id,
+                scene_version=0,
+                episode=0,
+                entity_id="world",
+                prompt="Generate a new seeded Blender scene, validate both layouts and load it.",
+            )
+        )
+        wait_for(lambda: not runtime.working, timeout=240)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        assert [s.title for s in record.stages] == [
+            "discover_tools",
+            "generate_environment",
+            "validate_environment",
+            "validate_environment",
+            "load_environment",
+        ]
+        assert all(s.status == "succeeded" for s in record.stages)
+        assert (
+            session.snapshot().steps == 0 and session.snapshot().scene.source_environment.seed == 42
+        )
+        assert record.current_identity.scene_version == 1 and record.request.scene_version == 0
+        assert "assets" in record.stages[0].result["groups"]
+        assert service.jobs()[0].variants[0].validation.passed
+        assert service.jobs()[0].variants[1].validation.passed
+        assert "authoring_code" not in record.stages[1].result["request"]
+    finally:
+        runtime.close()
+        service.close()
+        session.close()

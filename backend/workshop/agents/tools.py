@@ -15,6 +15,14 @@ from ..contracts import (
     SpawnRobot,
     UpdateObject,
 )
+from ..external.models import (
+    EnvironmentJob,
+    EnvironmentRequest,
+    EnvironmentValidation,
+    GenerateEnvironment,
+    LoadEnvironmentRequest,
+    VariantRequest,
+)
 from ..scene import Snapshot
 from ..training.models import JobRequest, TrainingJob, TrainingRequest
 from .models import (
@@ -99,7 +107,7 @@ LANGUAGE_CONTRACTS = (
         title="Discover this robot's tools",
         request_model=DiscoverRequest,
         description="Discover implemented tools and world identity. {} loads core tools. "
-        "Use group='world', 'robots', 'cameras', or 'training' to load that tool group.",
+        "Use group='world', 'robots', 'cameras', 'training' or 'assets' to load that group.",
         rules=(
             "The language policy initially receives only this tool.",
             "Discovery unlocks implemented tools advertised by the selected backend.",
@@ -316,3 +324,86 @@ ALL_TOOL_CONTRACTS = (
     *TRAINING_CONTRACTS,
     *EXTENSION_CONTRACTS,
 )
+
+# External jobs belong to the harness; physics imports still use its scene command boundary.
+
+
+ASSET_CONTRACTS = (
+    ToolContract(
+        "list_external_tools",
+        "Inspect external providers",
+        "List registered external tool providers and their actual setup availability.",
+        None,
+        ("Read-only; never exposes executable paths or shell access.",),
+        None,
+    ),
+    ToolContract(
+        "generate_environment",
+        "Author an environment in Blender",
+        "Create genuine new mesh environments using Blender Python. authoring_code runs "
+        "in isolated background Blender with bpy, seed and seeded random available. "
+        "Author 1–48 closed mesh solids including a floor, in meters/Z-up within 32 m. "
+        "authoring_code only builds meshes; never call Workshop tools inside Blender. "
+        "Use the provided seed to vary geometry. "
+        "bpy.ops.mesh.primitive_cube_add(size=1, location=...) "
+        "then obj=bpy.context.object; obj.scale=(sx,sy,sz) sets box dimensions. "
+        "Never use Python's built-in object as a Blender object. Modifiers apply at export. "
+        "Materials: mat=bpy.data.materials.new(name); mat.diffuse_color=(r,g,b,1); "
+        "obj.data.materials.append(mat). Materials belong to obj.data, not obj. "
+        "No host files/network/packages. Trimesh validates; CoACD builds convex colliders. "
+        "Provide train_seeds/evaluation_seeds and clear spawn_points at robot root height. "
+        "Waits for generation; read status/message. Validate before loading.",
+        GenerateEnvironment,
+        (
+            "One generation per run; no implicit retry. Stop terminates the owned job.",
+            "Identical train/evaluation geometry is rejected. "
+            "Seed labels alone do not create unseen worlds.",
+            "Visuals use solid colors; no textures, animation, or dynamic Blender objects.",
+        ),
+        EnvironmentJob,
+    ),
+    ToolContract(
+        "environment_status",
+        "Inspect generation",
+        "Read a managed environment job by its returned UUID.",
+        EnvironmentRequest,
+        ("Job records and authoring source survive project reopening.",),
+        EnvironmentJob,
+    ),
+    ToolContract(
+        "list_environments",
+        "Find generated environments",
+        "List this project's generated jobs, variants, hashes and validation.",
+        None,
+        ("Read-only. Use returned IDs and seeds; never invent them.",),
+        None,
+    ),
+    ToolContract(
+        "cancel_environment",
+        "Stop generation",
+        "Stop a managed generation job and retain partial artifacts.",
+        EnvironmentRequest,
+        ("Cancels external authoring, without changing the editor world.",),
+        EnvironmentJob,
+    ),
+    ToolContract(
+        "validate_environment",
+        "Validate physical geometry",
+        "Compile a generated variant in a headless MuJoCo probe world. "
+        "Checks clear spawn volume, physical floor support and settling at each spawn.",
+        VariantRequest,
+        ("Does not step the editor or certify a complete locomotion task.",),
+        EnvironmentValidation,
+    ),
+    ToolContract(
+        "load_environment",
+        "Load a generated variant",
+        "Load a physically validated variant through the shared scene owner. "
+        "Replaces props/terrain, preserves robots/cameras, "
+        "and places robots at validated spawn points.",
+        LoadEnvironmentRequest,
+        SCENE_RULES,
+    ),
+)
+TOOL_GROUPS["assets"] = ASSET_CONTRACTS
+ALL_TOOL_CONTRACTS = (*ALL_TOOL_CONTRACTS, *ASSET_CONTRACTS)

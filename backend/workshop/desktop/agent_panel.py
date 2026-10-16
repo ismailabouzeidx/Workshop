@@ -375,7 +375,7 @@ class AgentPanel(QFrame):
         connection = self.runtime.connection or ModelConnection.from_environment()
         self.model_label.setText(
             (
-                f"Ollama · {connection.model}"
+                f"{connection.label} · {connection.model}"
                 if connection.model
                 else "Choose a model to run language tasks"
             )

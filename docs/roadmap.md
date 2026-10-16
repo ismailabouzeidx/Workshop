@@ -109,7 +109,7 @@ must use a suitable established planner, not a bespoke solver.
 
 ## Phase 5 — Agent integration
 
-Implemented: language prompts, native Ollama model setup, LangChain's agent/tool
+Implemented: language prompts, native Ollama/OpenRouter model setup, LangChain's agent/tool
 loop, initial tool discovery, capability-filtered bindings, actual arguments/results
 in the trace, physical movement completion feedback, and bounded simulation waits.
 The reference workflow remains available for comparison. Agents share the existing

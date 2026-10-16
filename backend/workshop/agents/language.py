@@ -459,11 +459,22 @@ async def execute_language(runtime):
     except Exception as error:
         import httpx
         from ollama import ResponseError
+        from openrouter.errors import OpenRouterError, ResponseValidationError
+
+        if isinstance(error, ResponseValidationError):
+            raise RuntimeError(
+                "OpenRouter returned an invalid response. Try another model."
+            ) from None
+        if isinstance(error, OpenRouterError):
+            raise RuntimeError(
+                f"OpenRouter request failed (HTTP {error.status_code}). "
+                "Check the API key, credit balance, model ID and tool support in Model setup."
+            ) from None
 
         if isinstance(error, (ResponseError, httpx.HTTPError, ConnectionError)):
             raise RuntimeError(
-                f"Ollama connection failed ({type(error).__name__}). "
-                "Start Ollama, pull the selected model, and retry."
+                f"{runtime._connection.label} connection failed ({type(error).__name__}). "
+                "Check Model setup and server availability, then retry."
             ) from None
         raise
     finally:

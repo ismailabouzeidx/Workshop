@@ -13,7 +13,7 @@ switching never resets physics. Playback controls float inside the viewport.
 
 ![Native Agent workspace with a physically settled Go2](docs/images/workshop-agent-home.png)
 
-Describe a task, choose a local Ollama model, and click **Start task**. Starter
+Describe a task, choose an Ollama or OpenRouter model, and click **Start task**. Starter
 buttons only fill the editable prompt. Greetings change when opening a project
 or returning with **Back to task**, and stay fixed while typing. Execution details
 appear when a task starts; **Activity** opens execution, traces, evidence, training, cameras and
@@ -314,6 +314,34 @@ implemented velocity task; environment generation does not invent new rewards.
 
 ![Go2 in a physically generated Blender environment](docs/images/workshop-blender-environment.png)
 
+## Run a language task with OpenRouter
+
+Open **Agent → Model**, choose **OpenRouter**, enter a tool-capable model ID from
+OpenRouter and your API key, then accept. Enter a task and click **Start task**.
+The same discovery, world, Blender and training tools are available to either provider.
+The dialog retains these settings for this application session. For later launches,
+set these values in your local `.env`:
+
+```dotenv
+WORKSHOP_AGENT_PROVIDER=openrouter
+WORKSHOP_AGENT_MODEL=provider/model-id
+OPENROUTER_API_KEY=your-key
+```
+
+Replace `provider/model-id` with an actual OpenRouter model ID that supports tools.
+Tasks and environment observations go to OpenRouter and its selected model provider;
+OpenRouter bills API usage. The key is masked in setup and is not written to project
+files or agent run records. `WORKSHOP_AGENT_BASE_URL` applies only to Ollama.
+Switch back using **Agent → Model → Ollama**, or set `WORKSHOP_AGENT_PROVIDER=ollama`.
+
+The adapter uses [LangChain's native ChatOpenRouter integration](https://reference.langchain.com/python/langchain-openrouter/chat_models/ChatOpenRouter)
+(`langchain-openrouter` 0.2.8, MIT; OpenRouter SDK 0.10.8, Apache-2.0). Both support
+Workshop’s Python 3.11–3.13 range. Requests have a 90-second
+timeout and a 2048-token output limit, with SDK retries explicitly disabled.
+Verification covers SDK tool-call serialization, tool results, authentication/server
+failures and native provider switching using local HTTP fixtures; it does not claim
+a live paid-model task has been verified.
+
 ## Run a language task with Ollama
 
 Install [Ollama](https://docs.ollama.com/linux), then start its server if your
@@ -490,7 +518,7 @@ and [LangSmith Studio's execution inspection](https://docs.langchain.com/langsmi
 - `backend/workshop/desktop/tool_inspector.py`: read-only tool availability and contract inspection.
 - `backend/workshop/agents/runtime.py`: shared run ownership, validation, cancellation, and reference workflow.
 - `backend/workshop/agents/language.py`: library agent, capability filtering, and physical tool adapters.
-- `backend/workshop/agents/provider.py`: native Ollama model connection.
+- `backend/workshop/agents/provider.py`: native Ollama and OpenRouter model connections.
 - `backend/workshop/training/models.py`: shared training requests, jobs and evaluation evidence.
 - `backend/workshop/training/service.py`: asynchronous training owner and persisted job status.
 - `backend/workshop/training/task.py`, `worker.py`: library task configuration and fixed PPO worker.

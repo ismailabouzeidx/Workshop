@@ -356,3 +356,86 @@ def test_native_ollama_adapter_serializes_tools_and_surfaces_server_failure(worl
             assert requests[-1]["messages"][-1]["role"] == "tool"
     finally:
         runtime.close()
+
+
+@pytest.mark.parametrize("status", [200, 401, 500])
+def test_openrouter_sdk_tool_roundtrip_and_failure(world, monkeypatch, status):
+    """Actual provider SDK and agent loop against HTTP fixtures, with no paid requests."""
+    import httpx
+    import openrouter
+
+    sdk = openrouter.OpenRouter
+    requests = []
+
+    def respond(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        assert request.url == "https://openrouter.ai/api/v1/chat/completions"
+        assert request.headers["authorization"] == "Bearer test-secret"
+        if status != 200:
+            return httpx.Response(status, json={"error": {"code": status, "message": "fixture"}})
+        message = {"role": "assistant", "content": "Tools inspected."}
+        if len(requests) == 1:
+            message.update(
+                content=None,
+                tool_calls=[
+                    {
+                        "id": "discovery-1",
+                        "type": "function",
+                        "function": {"name": "discover_tools", "arguments": "{}"},
+                    }
+                ],
+            )
+        return httpx.Response(
+            200,
+            json={
+                "id": "fixture-response",
+                "object": "chat.completion",
+                "system_fingerprint": None,
+                "created": 1,
+                "model": "test/model",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": message,
+                        "finish_reason": "tool_calls" if len(requests) == 1 else "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+            },
+        )
+
+    def client(**kwargs):
+        assert kwargs["retry_config"] is None
+        assert kwargs["timeout_ms"] == 90_000
+        return sdk(
+            **kwargs,
+            async_client=httpx.AsyncClient(
+                transport=httpx.MockTransport(respond),
+                trust_env=False,
+            ),
+        )
+
+    monkeypatch.setattr(openrouter, "OpenRouter", client)
+    connection = ModelConnection(model="test/model", provider="openrouter", api_key="test-secret")
+    runtime = AgentRuntime(SessionEnvironment(world))
+    runtime.connection = connection
+    before = world.snapshot()
+    try:
+        runtime.start(language_request(world, "Inspect the available tools."))
+        wait_for(lambda: not runtime.working, timeout=20)
+        record = runtime.snapshot()
+        assert world.snapshot() == before
+        assert "test-secret" not in record.model_dump_json()
+        assert "test-secret" not in repr(connection)
+        assert requests[0]["tools"][0]["function"]["name"] == "discover_tools"
+        if status == 200:
+            assert record.status == "completed", record.message
+            assert len(requests) == 2
+            assert any(m["role"] == "tool" for m in requests[1]["messages"])
+        else:
+            assert record.status == "failed"
+            assert f"OpenRouter request failed (HTTP {status})" in record.message
+            assert len(requests) == 1
+    finally:
+        runtime.close()

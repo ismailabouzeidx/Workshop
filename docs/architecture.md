@@ -62,7 +62,7 @@ validated path; agents never receive engine objects.
 | Agent port | `backend/workshop/agents/environment.py` | Observations, capabilities, accepted typed tools |
 | Agent lifecycle | `backend/workshop/agents/runtime.py` | Shared run ownership, identity validation, cancellation, reference graph |
 | Language policy | `backend/workshop/agents/language.py` | LangChain agent, discovered tools, bounded physical feedback |
-| Model provider | `backend/workshop/agents/provider.py` | Native ChatOllama adapter, outside the environment port |
+| Model provider | `backend/workshop/agents/provider.py` | Native Ollama/OpenRouter adapters, outside the environment port |
 | External jobs | `backend/workshop/external/` | Managed isolated Blender authorship, Trimesh/CoACD import, seed/provenance and independent physical probes |
 | Learning contracts | `backend/workshop/training/models.py` | Validated budgets, jobs, identities and physical evaluation |
 | Learning owner | `backend/workshop/training/service.py` | Worker launch/reaping, metrics, durable immutable job evidence |
@@ -240,12 +240,14 @@ Project closure stops the task before releasing the session. A bounded latest
 record stores stages, sampled observations, action results, run ID and request;
 exporting it writes JSON. It is not a demonstration dataset or complete physics log.
 
-The default language mode sends a bounded prompt to an Ollama model through
-`langchain-ollama` 1.1.0 and SDK 0.6.3. LangChain 1.4.4 `create_agent` supplies the
+Language mode sends a bounded prompt to the selected provider: Ollama through
+`langchain-ollama` 1.1.0 and SDK 0.6.3, or OpenRouter through
+`langchain-openrouter` 0.2.8 and OpenRouter SDK 0.10.8. LangChain 1.4.4 `create_agent` supplies the
 model/tool loop, using the existing LangGraph runtime. Workshop does not implement
 sampling or a language parser. A model factory is injectable for verification;
-model/provider types never cross the environment port. These libraries are MIT
-licensed, support the project's Python range, and are pinned alongside LangGraph.
+model/provider types never cross the environment port. The LangChain integrations
+are MIT licensed; the OpenRouter SDK is Apache-2.0. They support the project's
+Python range and are pinned alongside LangGraph.
 
 The model initially receives only `discover_tools`. It returns a typed catalog,
 source joint limits, units, world identity and the available discovery groups.
@@ -295,7 +297,11 @@ and reaped by the training-owner thread, never the short-lived agent thread.
 
 Ollama installation, model downloads and server lifetime are external setup. The
 native Model dialog changes the connection for the current application session;
-`.env` configures later launches. No API key or remote tracing is used. Model
+`.env` configures later launches. Ollama requires no API key. OpenRouter uses a
+masked session key or `OPENROUTER_API_KEY`; it is excluded from project/run records
+and connection repr. Hosted tasks and tool observations are sent to OpenRouter
+and the selected model provider. SDK retries are explicitly disabled. Remote
+tracing remains disabled. Provider selection never changes the tool contracts. Model
 memory is additional to the physics process. Tests execute the real agent framework,
 SDK serialization and native GPU workflow against explicit model/HTTP fixtures.
 The Go2 training prompt also ran through a live local Ollama `qwen3:1.7b` model,

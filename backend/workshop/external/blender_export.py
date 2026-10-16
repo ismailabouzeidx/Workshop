@@ -2,6 +2,7 @@
 
 import json
 import random
+import resource
 import sys
 from pathlib import Path
 
@@ -24,7 +25,42 @@ def hex_color(linear):
     return "#" + "".join(channels)
 
 
-def surface(obj):
+BAKE_SIZE = 512
+
+
+def bake_swatch(material, path, size):
+    """Bake a procedural Base Color over one unit square of its texture coordinates.
+
+    Workshop makes the swatch tile seamlessly and repeats it every `workshop_scale`
+    meters (default 2) when it imports the environment.
+    """
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 4
+    bpy.ops.mesh.primitive_plane_add(size=1)
+    plane = bpy.context.object
+    swatch = material.copy()
+    plane.data.materials.append(swatch)
+    image = bpy.data.images.new(path.stem, size, size, alpha=False)
+    target = swatch.node_tree.nodes.new("ShaderNodeTexImage")
+    target.image = image
+    swatch.node_tree.nodes.active = target
+    bpy.ops.object.select_all(action="DESELECT")
+    plane.select_set(True)
+    bpy.context.view_layer.objects.active = plane
+    try:
+        bpy.ops.object.bake(type="DIFFUSE", pass_filter={"COLOR"}, margin=0, use_clear=True)
+        image.filepath_raw = str(path)
+        image.file_format = "PNG"
+        image.save()
+    finally:
+        bpy.data.objects.remove(plane, do_unlink=True)
+        bpy.data.materials.remove(swatch)
+        bpy.data.images.remove(image)
+
+
+def surface(obj, directory, index):
     """The requested surface; Workshop validates it again outside the sandbox."""
     material = obj.active_material
     if material is None:
@@ -43,6 +79,16 @@ def surface(obj):
         else None
     )
     base = principled.inputs["Base Color"] if principled else None
+    if base is not None and base.is_linked:
+        name = f"bake-{index:016x}.png"
+        size = int(material.get("workshop_resolution", BAKE_SIZE))
+        bake_swatch(material, directory / name, min(1024, max(64, size)))
+        return {
+            "kind": "baked",
+            "file": name,
+            "scale": float(material.get("workshop_scale", 2.0)),
+            "tint": [1.0, 1.0, 1.0],
+        }, None
     if (
         base is not None
         and not base.is_linked
@@ -89,11 +135,19 @@ for seed in (*request["train_seeds"], *request["evaluation_seeds"]):
             forward_axis="Y",
             up_axis="Z",
         )
-        request_surface, color = surface(obj)
+        request_surface, color = surface(obj, directory, index)
         parts.append(
             {"file": filename, "name": obj.name[:80], "color": color, "surface": request_surface}
         )
     bpy.ops.wm.save_as_mainfile(filepath=str(directory / "environment.blend"), compress=True)
+    # CPU-seconds so far (all threads), against the sandbox's --cpu limit.
+    usage = resource.getrusage(resource.RUSAGE_SELF)
     (directory / "export.json").write_text(
-        json.dumps({"parts": parts, "blender": bpy.app.version_string})
+        json.dumps(
+            {
+                "parts": parts,
+                "blender": bpy.app.version_string,
+                "cpu_seconds": round(usage.ru_utime + usage.ru_stime, 2),
+            }
+        )
     )

@@ -85,6 +85,7 @@ SMOOTH_ANGLE = np.radians(35)
 MAX_LIBRARY_TEXTURES = 8  # 8 x 1024^2 texels: the scene texture budget.
 MAX_BLOB_BYTES = 256 * 1024 * 1024
 HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
+BAKED_FILE = re.compile(r"bake-[0-9a-f]{16}\.png")
 
 
 def surface_obj(solid, center, scale):
@@ -127,27 +128,68 @@ def store_blob(blobs, data, media_type, **texture):
     return AssetRef(sha256=sha, size=len(data), media_type=media_type)
 
 
+def scale_and_tint(request, default_scale):
+    scale = float(request.get("scale") or default_scale)
+    tint = tuple(float(value) for value in request.get("tint", (1.0, 1.0, 1.0)))
+    if not 0.2 <= scale <= 20 or not np.isfinite(scale):
+        raise ValueError("Material scale must be 0.2–20 meters per tile.")
+    if len(tint) != 3 or not all(0 <= value <= 1 for value in tint):
+        raise ValueError("Material tint needs three channels within [0, 1].")
+    return scale, tint
+
+
+def tinted_hex(rgb, tint):
+    return "#" + "".join(f"{round(channel * t):02x}" for channel, t in zip(rgb, tint, strict=True))
+
+
 def library_surface(request):
     """Validate a sandbox's library request; the texture comes from the host's library."""
     available, reason = library_status()
     if not available:
         raise ValueError(reason)
     material = load_manifest().get(str(request.get("id")))
-    scale = float(request.get("scale") or material.tile_m)
-    tint = tuple(float(value) for value in request.get("tint", (1.0, 1.0, 1.0)))
-    if not 0.2 <= scale <= 20 or not np.isfinite(scale):
-        raise ValueError("Library material scale must be 0.2–20 meters per tile.")
-    if len(tint) != 3 or not all(0 <= value <= 1 for value in tint):
-        raise ValueError("Library material tint needs three channels within [0, 1].")
+    scale, tint = scale_and_tint(request, material.tile_m)
     data = (library_root() / f"{material.id}.jpg").read_bytes()
     if hashlib.sha256(data).hexdigest() != material.sha256:
         raise ValueError(
             f"Texture library file {material.id}.jpg changed; rerun fetch_materials.py."
         )
-    color = "#" + "".join(
-        f"{round(int(material.color[i : i + 2], 16) * t):02x}" for i, t in zip((1, 3, 5), tint)
-    )
-    return material, scale, tint, data, color
+    rgb = [int(material.color[i : i + 2], 16) for i in (1, 3, 5)]
+    return material, scale, tint, data, tinted_hex(rgb, tint)
+
+
+def tileable(pixels):
+    """Make a baked swatch repeat without seams, one axis at a time.
+
+    Each pass cross-fades with a copy rolled by half along that axis. The rolled
+    copy wraps continuously at the borders, where it takes over, and the original
+    covers the rolled copy's own seam in the middle along the whole other axis.
+    """
+    result = pixels.astype(float)
+    for axis in (1, 0):
+        size = result.shape[axis]
+        ramp = np.clip((1 - np.abs(np.linspace(-1, 1, size))) * 4, 0, 1)
+        weight = ramp[None, :, None] if axis == 1 else ramp[:, None, None]
+        result = result * weight + np.roll(result, size // 2, axis=axis) * (1 - weight)
+    return result.round().astype(np.uint8)
+
+
+def baked_surface(directory, request):
+    """Check a sandbox swatch before decoding, then re-encode a seamless copy."""
+    from PIL import Image
+
+    name = str(request.get("file", ""))
+    if not BAKED_FILE.fullmatch(name):
+        raise ValueError("Unexpected baked texture file in the Blender export.")
+    scale, tint = scale_and_tint(request, 2.0)
+    with Image.open(safe_file(directory, name)) as image:
+        if image.format != "PNG" or not 64 <= image.width == image.height <= 1024:
+            raise ValueError("Baked textures must be square PNGs of 64–1024 pixels.")
+        pixels = tileable(np.asarray(image.convert("RGB")))
+    buffer = io.BytesIO()
+    Image.fromarray(pixels).save(buffer, format="PNG", optimize=True)
+    rgb = [round(value) for value in pixels.reshape(-1, 3).mean(axis=0)]
+    return scale, tint, buffer.getvalue(), pixels.shape[0], tinted_hex(rgb, tint)
 
 
 def process_variant(directory, request, job_id, seed, blobs):
@@ -209,7 +251,30 @@ def process_variant(directory, request, job_id, seed, blobs):
             materials.add(material.id)
             if len(textures) > MAX_LIBRARY_TEXTURES:
                 raise ValueError(
-                    f"Use at most {MAX_LIBRARY_TEXTURES} different library materials per "
+                    f"Use at most {MAX_LIBRARY_TEXTURES} different textured materials per "
+                    "environment."
+                )
+            appearance = MeshAppearance(
+                mesh=store_blob(blobs, surface_obj(mesh, center, scale), "model/obj"),
+                triangles=len(mesh.faces),
+                texture=texture,
+                tint=(*tint, 1.0),
+            )
+        elif surface.get("kind") == "baked":
+            scale, tint, data, size, color = baked_surface(directory, surface)
+            texture = store_blob(
+                blobs,
+                data,
+                "image/png",
+                width=size,
+                height=size,
+                source=f"bake/{hashlib.sha256(data).hexdigest()[:12]}",
+                license="Generated in this job",
+            )
+            textures.add(texture.sha256)
+            if len(textures) > MAX_LIBRARY_TEXTURES:
+                raise ValueError(
+                    f"Use at most {MAX_LIBRARY_TEXTURES} different textured materials per "
                     "environment."
                 )
             appearance = MeshAppearance(

@@ -152,9 +152,11 @@ def library(tmp_path, monkeypatch):
     return manifest
 
 
-def process(tmp_path, surfaces):
+def process(tmp_path, surfaces, files=None):
     directory = tmp_path / "job" / "variants" / "42"
     fake_export(directory, surfaces)
+    for name, data in (files or {}).items():
+        (directory / name).write_bytes(data)
     blobs = tmp_path / "job" / "blobs"
     blobs.mkdir()
     request = GenerateEnvironment(description="t", authoring_code="pass")
@@ -233,6 +235,57 @@ def test_sandbox_cannot_plant_render_files(tmp_path, library, monkeypatch):
         worker.run(directory, "/usr/bin/true")
 
 
+def png(width, height, kind="PNG", seed=0):
+    pixels = (np.random.default_rng(seed).random((height, width, 3)) * 255).astype(np.uint8)
+    buffer = io.BytesIO()
+    Image.fromarray(pixels).save(buffer, format=kind)
+    return buffer.getvalue()
+
+
+def test_tileable_removes_wrap_seams_without_new_ones():
+    ramp = np.repeat(np.linspace(0, 255, 256)[None, :, None], 256, axis=0).repeat(3, axis=2)
+    pixels = worker.tileable((ramp + ramp.transpose(1, 0, 2)) / 2)
+    gray = pixels.mean(axis=2)
+    steps = np.abs(np.diff(gray, axis=1)).max(), np.abs(np.diff(gray, axis=0)).max()
+    wraps = np.abs(gray[:, 0] - gray[:, -1]).max(), np.abs(gray[0] - gray[-1]).max()
+    assert max(wraps) <= max(steps) + 1  # The repeat is as smooth as the interior.
+    assert max(steps) < 8  # No hard seam replaces the original 127-level wrap jump.
+
+
+BAKED = {"kind": "baked", "file": "bake-0000000000000001.png", "scale": 3, "tint": [1, 1, 1]}
+
+
+def test_baked_swatches_are_checked_and_reencoded(tmp_path, library):
+    source = png(128, 128)
+    asset, blobs = process(
+        tmp_path,
+        [({"kind": "color"}, "#808080"), (BAKED, None)],
+        {BAKED["file"]: source},
+    )
+    texture = asset.entities[1].mesh.appearance.texture
+    assert texture.media_type == "image/png" and (texture.width, texture.height) == (128, 128)
+    assert texture.source.startswith("bake/") and texture.license == "Generated in this job"
+    stored = (blobs / f"{texture.sha256}.png").read_bytes()
+    assert stored != source and Image.open(io.BytesIO(stored)).format == "PNG"
+
+
+@pytest.mark.parametrize(
+    "name,make,message",
+    [
+        ("../escape.png", lambda: png(64, 64), "Unexpected baked texture"),
+        (BAKED["file"], lambda: png(128, 64), "square PNGs"),
+        (BAKED["file"], lambda: png(64, 64, kind="JPEG"), "square PNGs"),
+        (BAKED["file"], lambda: png(2048, 2048), "oversized|square PNGs"),
+    ],
+    ids=["escape", "not-square", "jpeg", "oversized"],
+)
+def test_untrusted_baked_files_are_rejected(tmp_path, library, name, make, message):
+    request = {**BAKED, "file": name}
+    files = {BAKED["file"]: make()} if name == BAKED["file"] else {}
+    with pytest.raises(ValueError, match=message):
+        process(tmp_path, [({"kind": "color"}, "#808080"), (request, None)], files)
+
+
 BLENDER = os.getenv("WORKSHOP_TEST_BLENDER") == "1"
 LIBRARY_CODE = """
 import bpy
@@ -279,5 +332,61 @@ def test_real_blender_library_material_is_reproducible(tmp_path):
         assert floor.mesh.appearance.texture.source.startswith("polyhaven/leafy_grass@")
         assert block.color == "#ff0000" and block.mesh.appearance is None
         assert store.read(floor.mesh.appearance.texture)  # Ingested into the project store.
+    finally:
+        service.close()
+
+
+PROCEDURAL_CODE = """
+import bpy
+bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, -0.1))
+floor = bpy.context.object
+floor.scale = (8, 8, 0.2)
+soil = bpy.data.materials.new("Soil")
+soil.use_nodes = True
+tree = soil.node_tree
+noise = tree.nodes.new("ShaderNodeTexNoise")
+noise.inputs["Scale"].default_value = 6
+ramp = tree.nodes.new("ShaderNodeValToRGB")
+ramp.color_ramp.elements[0].color = (0.08, 0.04, 0.02, 1)
+ramp.color_ramp.elements[1].color = (0.35, 0.22, 0.1, 1)
+tree.links.new(noise.outputs["Fac"], ramp.inputs["Fac"])
+tree.links.new(ramp.outputs["Color"], tree.nodes["Principled BSDF"].inputs["Base Color"])
+soil["workshop_scale"] = 3.0
+floor.data.materials.append(soil)
+"""
+
+
+@pytest.mark.skipif(not BLENDER, reason="Requires Blender")
+def test_real_blender_bakes_procedural_materials_reproducibly(tmp_path):
+    from workshop.external.service import EnvironmentService
+
+    service = EnvironmentService(tmp_path / "environments")
+    request = GenerateEnvironment(
+        description="Procedural soil",
+        authoring_code=PROCEDURAL_CODE,
+        train_seeds=(42, 43, 44),
+        spawn_points=((0, 0, 0.55),),
+    )
+    try:
+        jobs = []
+        for _ in range(2):
+            job = service.start(request)
+            while service.get(job.id).active:
+                time.sleep(0.1)
+            jobs.append(service.get(job.id))
+        assert [j.status for j in jobs] == ["ready", "ready"], jobs[0].message
+        assert [v.manifest_sha256 for v in jobs[0].variants] == [
+            v.manifest_sha256 for v in jobs[1].variants
+        ]
+        directory = service.root / str(jobs[0].id)
+        export = json.loads((directory / "variants" / "44" / "export.json").read_text())
+        assert export["cpu_seconds"] < 240
+        floor = service.asset(jobs[0].id, 42, require_validated=False).entities[0]
+        texture = floor.mesh.appearance.texture
+        assert texture.source.startswith("bake/")
+        pixels = np.asarray(Image.open(directory / "blobs" / f"{texture.sha256}.png"))
+        assert pixels.std() > 5  # A real pattern, not a flat color.
+        # The same material on three seeds produced one shared swatch.
+        assert len(list((directory / "blobs").glob("*.png"))) == 1
     finally:
         service.close()

@@ -356,7 +356,10 @@ ASSET_CONTRACTS = (
         "Photographic surfaces: from workshop_blender import use_material; "
         "use_material(obj, id, scale=None, tint=(r,g,b)) applies a CC0 texture from "
         "list_materials, tiled every scale meters (default its real size), at most 8 "
-        "different ones per environment. Flat colors: mat=bpy.data.materials.new(name); "
+        "different textures per environment. Procedural node materials linked into the "
+        "Principled Base Color are baked to a seamless swatch repeating every "
+        "mat['workshop_scale'] meters (default 2). Flat colors: "
+        "mat=bpy.data.materials.new(name); "
         "mat.diffuse_color=(r,g,b,1); obj.data.materials.append(mat). One material per "
         "object; materials belong to obj.data, not obj. "
         "No host files/network/packages. Trimesh validates; CoACD builds convex colliders. "
@@ -368,8 +371,8 @@ ASSET_CONTRACTS = (
             "Stop terminates the owned job.",
             "Identical train/evaluation geometry is rejected. "
             "Seed labels alone do not create unseen worlds.",
-            "Library textures (box-mapped at import) and flat colors only; other "
-            "procedural materials show their viewport color. No animation, lights or "
+            "Library textures, baked procedural Base Color and flat colors, box-mapped at "
+            "import; normal and roughness maps are not used. No animation, lights or "
             "dynamic Blender objects.",
         ),
         EnvironmentJob,

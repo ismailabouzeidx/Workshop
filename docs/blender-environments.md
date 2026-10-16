@@ -87,8 +87,20 @@ edges under 35°. Model-written UVs and sandbox image files are never used: the 
 bytes come from the verified library. Both go into the job's `blobs/` folder, created
 by the host after Blender exits, and into the project's `assets/` folder when a variant
 is loaded. Flat colors use the Principled Base Color when set, otherwise the viewport
-color, converted from Blender's linear values to sRGB. Other procedural materials show
-their viewport color.
+color, converted from Blender's linear values to sRGB.
+
+A procedural node tree linked into the Principled Base Color (Noise, Voronoi, color
+ramps and so on) is baked inside the sandbox with Cycles on the CPU: its color over
+one unit square of its texture coordinates, 512 px by default
+(`material["workshop_resolution"]`, 64–1024). The host accepts only square PNGs
+named by the runner, checks their size before decoding, makes them repeat without
+seams by cross-fading with half-offset copies one axis at a time, re-encodes them,
+and maps them like library textures every `material["workshop_scale"]` meters
+(default 2). Baking is deterministic, so identical materials across seeds share one
+file. A bake costs well under a CPU-second; `export.json` records the runner's
+CPU-seconds against the 240 CPU-second limit. Library and baked textures together
+are limited to 8 per environment. Normal, roughness and other maps are not baked:
+neither MuJoCo renderer uses them.
 
 ## Contracts and ownership
 

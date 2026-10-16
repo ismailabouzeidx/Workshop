@@ -99,7 +99,8 @@ def add_appearance(spec, body, entity, name, assets) -> bool:
         inertia=mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL,
     )
     material = f"surface_{texture or 'plain'}_{''.join(f'{v:.3f}' for v in appearance.tint)}"
-    if spec.material(material) is None:
+    # MjSpec.material() misses elements added after spec.attach in MuJoCo 3.8.1.
+    if not any(existing.name == material for existing in spec.materials):
         added = spec.add_material(
             name=material, rgba=list(appearance.tint), specular=0.08, shininess=0.1
         )
@@ -126,7 +127,7 @@ def add_texture(spec, ref, data: bytes) -> str:
     from PIL import Image
 
     name = f"texture_{ref.sha256[:16]}"
-    if spec.texture(name) is not None:
+    if any(existing.name == name for existing in spec.textures):
         return name
     with Image.open(io.BytesIO(data)) as image:
         if image.format not in ("PNG", "JPEG") or image.size != (ref.width, ref.height):

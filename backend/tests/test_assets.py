@@ -140,6 +140,23 @@ def test_textured_appearance_compiles_and_missing_files_fall_back(tmp_path):
     np.testing.assert_allclose(fallback.model.geom_rgba[proxy.id][:3], [128 / 255] * 3)
 
 
+def test_shared_surfaces_compile_beside_attached_robots(tmp_path):
+    from workshop.robots import robot_definition
+
+    store = AssetStore(tmp_path / "assets")
+    first = textured_tile(store, tmp_path, "tile")
+    second = first.model_copy(update={"id": "tile2", "position": (2, 0, 0.01)})
+    robot = robot_definition("unitree_go2", "go2_1", (-2, 0, 0.45))
+    base = drop_scene()
+    scene = base.model_copy(
+        update={"entities": (base.entities[0], first, second, robot), "next_robot": 2}
+    )
+    model = compile_render_model(scene, store).model
+    # Both tiles share one texture and one material, even after a robot is attached.
+    assert model.geom("tile").matid == model.geom("tile2").matid
+    assert sum(model.tex_type == mujoco.mjtTexture.mjTEXTURE_2D) >= 1
+
+
 def test_physics_only_compiles_never_load_appearance(tmp_path):
     store = AssetStore(tmp_path / "assets")
     scene = tile_scene(textured_tile(store, tmp_path))

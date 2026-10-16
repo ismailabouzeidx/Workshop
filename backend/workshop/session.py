@@ -103,7 +103,13 @@ class SimulationSession:
         if running:
             raise ValueError("Pause the simulation before changing the scene.")
         if operation.scene_version != scene.version:
-            raise ValueError("Scene version changed. Refresh before editing.")
+            raise ValueError(
+                f"Scene version changed: the current scene_version is {scene.version}, "
+                f"not {operation.scene_version}. Use {scene.version} for this edit."
+            )
+        if isinstance(operation, CreateEnvironment) and operation.terrain == scene.terrain:
+            # A no-op rebuild would still reset every object to its saved pose.
+            raise ValueError("The scene already uses this terrain; nothing to change.")
         if isinstance(operation, SpawnRobot):
             occupied = {entity.position for entity in scene.entities if entity.shape == "robot"}
             bays = (
@@ -148,6 +154,12 @@ class SimulationSession:
                 raise ValueError("Select an existing object or robot; ground cannot be removed.")
             entities = tuple(item for item in scene.entities if item.id != entity.id)
         elif isinstance(operation, AddObject):
+            existing = [e.id for e in scene.entities]
+            if operation.id in existing:
+                raise ValueError(
+                    f"Entity ID '{operation.id}' already exists. Choose an unused ID; "
+                    f"existing IDs: {', '.join(existing)}."
+                )
             entity = EntityDefinition.model_validate(
                 {**operation.model_dump(exclude={"scene_version"}), "name": operation.id}
             )
@@ -313,7 +325,10 @@ class SimulationSession:
                                     "Prepare and pause the world before camera capture."
                                 )
                             if command.scene_version != self._snapshot.scene.version:
-                                raise ValueError("Scene version changed. Refresh before capture.")
+                                raise ValueError(
+                                    "Scene version changed: the current scene_version is "
+                                    f"{self._snapshot.scene.version}. Use it for this capture."
+                                )
                             frame = CameraFrame(
                                 **engine.capture_camera(command.camera_id),
                                 scene_id=self._snapshot.scene.id,

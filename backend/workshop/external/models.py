@@ -12,17 +12,42 @@ from ..scene import EntityDefinition, EnvironmentSource, Vector3
 class GenerateEnvironment(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     description: str = Field(min_length=1, max_length=2000)
-    authoring_code: str = Field(min_length=1, max_length=24000)
-    train_seeds: tuple[int, ...] = Field(default=(42,), min_length=1, max_length=8)
-    evaluation_seeds: tuple[int, ...] = Field(default=(), max_length=8)
-    spawn_points: tuple[Vector3, ...] = Field(default=((-3, 0, 0.55),), min_length=1, max_length=4)
+    authoring_code: str = Field(
+        min_length=1,
+        max_length=24000,
+        description="Blender Python that builds mesh objects with bpy, seed and random.",
+    )
+    train_seeds: tuple[int, ...] = Field(
+        default=(42,),
+        min_length=1,
+        max_length=8,
+        description="Seeds for training layouts, e.g. [42].",
+    )
+    evaluation_seeds: tuple[int, ...] = Field(
+        default=(),
+        max_length=8,
+        description="Optional held-out seeds, none shared with train_seeds, e.g. [1042].",
+    )
+    spawn_points: tuple[Vector3, ...] = Field(
+        default=((-3, 0, 0.55),),
+        min_length=1,
+        max_length=4,
+        description="Free robot root positions [x, y, z] in meters, at least 1 m apart.",
+    )
     collision_threshold: float = Field(default=0.03, ge=0.01, le=0.1)
 
     @model_validator(mode="after")
     def dataset(self):
         seeds = (*self.train_seeds, *self.evaluation_seeds)
-        if len(set(seeds)) != len(seeds) or any(s < 0 or s > 2**31 - 1 for s in seeds):
-            raise ValueError("Use unique, disjoint training/evaluation seeds in [0, 2^31-1].")
+        if any(s < 0 or s > 2**31 - 1 for s in seeds):
+            raise ValueError("Seeds must be in [0, 2^31-1].")
+        if len(set(seeds)) != len(seeds):
+            shared = sorted(set(self.train_seeds) & set(self.evaluation_seeds))
+            raise ValueError(
+                f"evaluation_seeds must not repeat train_seeds (both contain {shared})."
+                if shared
+                else "Seeds must not repeat within train_seeds or evaluation_seeds."
+            )
         if any(abs(v) > 32 for p in self.spawn_points for v in p):
             raise ValueError("Spawn coordinates must be within 32 meters of the origin.")
         if any(

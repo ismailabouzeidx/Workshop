@@ -191,24 +191,85 @@ def test_missing_configuration_does_not_start_or_change_physics(world, monkeypat
     "arguments,reason",
     [
         ({"entity_id": "another_robot"}, "selected robot"),
-        ({"episode": 100}, "changed"),
+        ({"episode": 100}, "does not match the world"),
         ({"targets": [{"name": "FR_hip_joint", "position": 99}]}, "limit"),
-        ({"extra_argument": "invalid"}, "Extra inputs"),
+        ({"extra_argument": "invalid"}, "extra_argument: not an argument of this tool"),
     ],
 )
-def test_invalid_model_tool_arguments_preserve_world(world, arguments, reason):
+def test_invalid_model_tool_arguments_are_returned_and_preserve_world(world, arguments, reason):
     model = ToolModel(
-        responses=[call("discover_tools"), call("move_joints", movement(world, 0.08, **arguments))]
+        responses=[
+            call("discover_tools"),
+            call("move_joints", movement(world, 0.08, **arguments)),
+            AIMessage(content="The movement was rejected, so nothing moved."),
+        ]
     )
     runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
     before = world.snapshot()
     try:
         runtime.start(language_request(world))
         wait_for(lambda: not runtime.working)
-        assert runtime.snapshot().status == "failed"
-        assert reason.lower() in runtime.snapshot().message.lower()
-        assert runtime.snapshot().stages[-1].status == "failed"
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        rejection = model.inputs[-1][-1]
+        assert isinstance(rejection, ToolMessage) and rejection.status == "error"
+        assert rejection.content.startswith("Rejected:")
+        assert reason.lower() in rejection.content.lower()
+        assert "https://errors.pydantic.dev" not in rejection.content
+        assert record.stages[-1].status == "rejected" and "1 rejected" in record.message
         assert world.snapshot() == before
+    finally:
+        runtime.close()
+
+
+def test_repeated_rejections_end_the_run(world):
+    bad = movement(world, 0.08, entity_id="another_robot")
+    model = ToolModel(responses=[call("discover_tools"), call("move_joints", bad)])
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    before = world.snapshot()
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert record.status == "failed"
+        assert "Stopped after 5 rejected tool calls" in record.message
+        assert sum(s.status == "rejected" for s in record.stages) == 5
+        assert world.snapshot() == before
+    finally:
+        runtime.close()
+
+
+def test_conversation_without_tools_leaves_world_untouched(world):
+    model = ToolModel(responses=[AIMessage(content="Hi! What should we build?")])
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    before = world.snapshot()
+    try:
+        runtime.start(language_request(world, prompt="hi"))
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert record.status == "completed" and record.message == "Replied without tools."
+        assert record.model_response == "Hi! What should we build?" and not record.stages
+        assert world.snapshot() == before
+    finally:
+        runtime.close()
+
+
+def test_undiscovered_tool_is_rejected_with_its_group(world):
+    model = ToolModel(
+        responses=[
+            call("discover_tools"),
+            call("list_robots"),
+            AIMessage(content="I need the robots group first."),
+        ]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        assert runtime.snapshot().status == "completed", runtime.snapshot().message
+        rejection = model.inputs[-1][-1]
+        assert "discover_tools(group='robots')" in rejection.content
+        assert runtime.snapshot().stages[-1].status == "rejected"
     finally:
         runtime.close()
 
@@ -228,6 +289,9 @@ def test_unadvertised_model_calls_never_execute(world):
         wait_for(lambda: not runtime.working)
         assert runtime.snapshot().status == "failed"
         assert "unsupported" in runtime.snapshot().message
+        assert {s.status for s in runtime.snapshot().stages if s.title == "move_joints"} == {
+            "rejected"
+        }
         assert "move_joints" not in model.bindings[-1]
         assert world.snapshot() == before
     finally:
@@ -244,7 +308,7 @@ def test_extra_model_arguments_cannot_redirect_an_observation_to_physics(world):
         runtime.start(language_request(world))
         wait_for(lambda: not runtime.working)
         record = runtime.snapshot()
-        assert record.status == "failed" and "Extra inputs" in record.message
+        assert record.status == "failed" and "_name: not an argument of this tool" in record.message
         assert record.stages[-1].title == "observe" and world.snapshot() == before
     finally:
         runtime.close()
@@ -266,6 +330,7 @@ def test_parallel_model_calls_never_execute(world):
         runtime.start(language_request(world))
         wait_for(lambda: not runtime.working)
         assert runtime.snapshot().status == "failed" and "parallel" in runtime.snapshot().message
+        assert all(s.status == "rejected" for s in runtime.snapshot().stages)
         assert world.snapshot() == before
     finally:
         runtime.close()
@@ -437,5 +502,52 @@ def test_openrouter_sdk_tool_roundtrip_and_failure(world, monkeypatch, status):
             assert record.status == "failed"
             assert f"OpenRouter request failed (HTTP {status})" in record.message
             assert len(requests) == 1
+    finally:
+        runtime.close()
+
+
+def test_empty_model_reply_is_asked_again_once(world):
+    model = ToolModel(
+        responses=[AIMessage(content=""), call("discover_tools"), AIMessage(content="Ready.")]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        assert "previous reply was empty" in model.inputs[1][-1].content
+        assert "discover_tools" in model.inputs[1][-1].content
+        assert [s.title for s in record.stages] == ["discover_tools"]
+    finally:
+        runtime.close()
+
+
+def test_repeated_empty_model_reply_fails_instead_of_completing(world):
+    model = ToolModel(responses=[AIMessage(content="")])
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    before = world.snapshot()
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert record.status == "failed" and "no usable reply" in record.message
+        assert len(model.inputs) == 2 and world.snapshot() == before
+    finally:
+        runtime.close()
+
+
+def test_tool_call_written_as_text_is_asked_again(world):
+    text_call = AIMessage(content='{"name": "discover_tools", "arguments": {"group": "world"}}')
+    model = ToolModel(responses=[text_call, call("discover_tools"), AIMessage(content="Ready.")])
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        assert "tool call written as text" in model.inputs[1][-1].content
+        assert [s.title for s in record.stages] == ["discover_tools"]
+        assert record.model_response == "Ready."
     finally:
         runtime.close()

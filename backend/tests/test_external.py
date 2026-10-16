@@ -21,7 +21,7 @@ from workshop.external.models import (
 from workshop.external.providers import BlenderProvider, ProviderRegistry
 from workshop.external.service import EnvironmentService
 from workshop.external.validation import validate_asset
-from workshop.external.worker import digest
+from workshop.external.worker import blender_failure, digest
 from workshop.meshes import triangle_mesh
 from workshop.projects import create_project, open_project, save_project
 from workshop.scene import (
@@ -79,7 +79,7 @@ def managed_asset(tmp_path, *, floor=True):
 
 
 def test_request_dataset_and_provider_validation():
-    with pytest.raises(ValueError, match="disjoint"):
+    with pytest.raises(ValueError, match=r"must not repeat train_seeds \(both contain \[1\]\)"):
         GenerateEnvironment(
             description="x", authoring_code="x", train_seeds=(1,), evaluation_seeds=(1,)
         )
@@ -270,6 +270,69 @@ def test_real_blender_dataset_reproducibility_and_duplicate_rejection(tmp_path):
         assert duplicate.status == "failed" and "identical" in duplicate.message
         assert (service.root / str(first.id) / "variants" / "42" / "environment.blend").is_file()
     finally:
+        service.close()
+
+
+def test_blender_failure_reports_author_traceback_without_runner_frames(tmp_path):
+    log = tmp_path / "blender.log"
+    log.write_text(
+        "startup noise\nTraceback (most recent call last):\n"
+        '  File "/runner.py", line 18, in <module>\n    exec(compile(code))\n    ~~~~^^^^\n'
+        '  File "authoring.py", line 3, in <module>\n    obj.scale = (1, 1)\n'
+        "ValueError: sequences should contain 3 items, not 2\n\n"
+        "Error: script failed, file: '/runner.py', exiting.\nBlender quit\n"
+    )
+    message = blender_failure(log, 1)
+    assert message.startswith("Blender authoring failed:")
+    assert 'File "authoring.py", line 3' in message and "not 2" in message
+    assert "/runner.py" not in message and "Blender quit" not in message
+    log.write_text("Segmentation fault\n")
+    assert blender_failure(log, 139) == "Blender exited 139; inspect blender.log."
+
+
+@pytest.mark.skipif(not BLENDER, reason="Requires installed Blender and Bubblewrap")
+def test_failed_generation_is_returned_so_the_model_can_correct_its_code(tmp_path):
+    service = EnvironmentService(tmp_path / "external")
+    session = SimulationSession(engine_factory=TestEngine)
+    initial = session.submit("prepare").result(5)
+    request = {"description": "Seeded floor", "spawn_points": [[0, 0, 0.55]]}
+    model = ToolModel(
+        responses=[
+            call("discover_tools", {"group": "assets"}),
+            call(
+                "generate_environment",
+                {**request, "authoring_code": CODE.replace("(8,8,.2)", "(8,8)")},
+            ),
+            call("generate_environment", {**request, "authoring_code": CODE}),
+            call("generate_environment", {**request, "authoring_code": CODE}),
+            AIMessage(content="The corrected floor generated."),
+        ]
+    )
+    runtime = AgentRuntime(
+        SessionEnvironment(session), model_factory=lambda: model, environments=service
+    )
+    try:
+        runtime.start(
+            LanguageRequest(
+                scene_id=initial.scene.id,
+                scene_version=0,
+                episode=0,
+                entity_id="world",
+                prompt="Generate a floor.",
+            )
+        )
+        wait_for(lambda: not runtime.working, timeout=300)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        failed, ready, repeat = record.stages[1:]
+        assert failed.status == "failed" and failed.result["status"] == "failed"
+        assert 'File "authoring.py"' in failed.result["message"]
+        assert ready.status == "succeeded" and ready.result["status"] == "ready"
+        assert repeat.status == "rejected" and "Validate and load" in repeat.message
+        assert session.snapshot().scene == initial.scene
+    finally:
+        runtime.close()
+        session.close()
         service.close()
 
 

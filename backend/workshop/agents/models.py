@@ -107,7 +107,10 @@ class Stage(BaseModel):
     model_config = ConfigDict(frozen=True)
     key: str
     title: str
-    status: Literal["pending", "running", "succeeded", "failed", "cancelled"] = "pending"
+    # Rejected calls changed nothing; their reason is returned to the model.
+    status: Literal["pending", "running", "succeeded", "failed", "rejected", "cancelled"] = (
+        "pending"
+    )
     message: str = ""
     observation: Observation | None = None
     action: ActionExecution | None = None

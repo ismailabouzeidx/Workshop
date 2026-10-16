@@ -260,6 +260,11 @@ Every invocation revalidates the run identity; movements additionally validate
 selected-robot ownership and the existing `MoveJoints` model. Parallel tool calls
 are rejected before execution. Model/tool-call limits belong to LangChain middleware.
 
+A call refused before any effect (invalid arguments, a stale scene version, a
+duplicate ID or an undiscovered tool) is recorded as `rejected` and returned to the
+model as an error result, so it can correct the call. Five rejections end the run.
+A changed world, cancellation and execution failures still end it immediately.
+
 The language movement adapter captures acceptance and its action ID, coordinates
 Play, waits for the executor's terminal state, records completion measurements,
 and pauses. The model receives actual physical success or failure, including timeout

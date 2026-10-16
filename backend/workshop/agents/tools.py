@@ -107,7 +107,11 @@ LANGUAGE_CONTRACTS = (
         title="Discover this robot's tools",
         request_model=DiscoverRequest,
         description="Discover implemented tools and world identity. {} loads core tools. "
-        "Use group='world', 'robots', 'cameras', 'training' or 'assets' to load that group.",
+        "Use group='world', 'robots', 'cameras', 'training' or 'assets' to load that group. "
+        "core: observe, simulate, move_joints and cancel_action for the selected robot, "
+        "and training jobs. world: terrain and box/sphere objects. robots: list, spawn and "
+        "select robots. cameras: RGB-D cameras. training: tasks and configuration checks. "
+        "assets: environments authored in Blender.",
         rules=(
             "The language policy initially receives only this tool.",
             "Discovery unlocks implemented tools advertised by the selected backend.",
@@ -189,8 +193,9 @@ WORLD_CONTRACTS = (
     ToolContract(
         "create_environment",
         "Configure terrain",
-        "Create flat, stair or rough terrain with mjlab generators. Preserves scene "
-        "entities and cameras.",
+        "Replace the ground with flat, stair or rough terrain from mjlab generators. "
+        "Use only when the user asks for terrain; it does not build structures. "
+        "Preserves scene entities and cameras.",
         CreateEnvironment,
         SCENE_RULES,
     ),
@@ -351,11 +356,12 @@ ASSET_CONTRACTS = (
         "Materials: mat=bpy.data.materials.new(name); mat.diffuse_color=(r,g,b,1); "
         "obj.data.materials.append(mat). Materials belong to obj.data, not obj. "
         "No host files/network/packages. Trimesh validates; CoACD builds convex colliders. "
-        "Provide train_seeds/evaluation_seeds and clear spawn_points at robot root height. "
-        "Waits for generation; read status/message. Validate before loading.",
+        "Provide train_seeds, optional distinct evaluation_seeds, and clear spawn_points at "
+        "robot root height. Waits for generation; read status/message. Validate before loading.",
         GenerateEnvironment,
         (
-            "One generation per run; no implicit retry. Stop terminates the owned job.",
+            "Up to three attempts per run, each after a failed job; no implicit retry. "
+            "Stop terminates the owned job.",
             "Identical train/evaluation geometry is rejected. "
             "Seed labels alone do not create unseen worlds.",
             "Visuals use solid colors; no textures, animation, or dynamic Blender objects.",

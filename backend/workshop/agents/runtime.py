@@ -21,6 +21,27 @@ class RunCancelled(Exception):
     pass
 
 
+class EnvironmentChanged(ValueError):
+    """Another client changed the bound world; the run cannot continue in it."""
+
+
+def describe_error(error: Exception) -> str:
+    """Readable text for people and models, without Pydantic's documentation URLs."""
+    from pydantic import ValidationError
+
+    if isinstance(error, ValidationError):
+        return "; ".join(
+            (".".join(str(p) for p in e["loc"]) + ": " if e["loc"] else "")
+            + (
+                "not an argument of this tool; remove it"
+                if e["type"] == "extra_forbidden"
+                else e["msg"].removeprefix("Value error, ")
+            )
+            for e in error.errors(include_url=False)
+        )
+    return str(error)
+
+
 class WorkflowState(TypedDict, total=False):
     starting_target: float
 
@@ -52,6 +73,7 @@ class AgentRuntime:
         self._owned_action = None
         self._owned_training = None
         self._owned_environment = None
+        self._generations = 0
         self._model_factory = model_factory
         self._connection = None
         self.connection: ModelConnection | None = None
@@ -100,6 +122,7 @@ class AgentRuntime:
         self._owned_action = None
         self._owned_training = None
         self._owned_environment = None
+        self._generations = 0
         self._identity = TaskIdentity.model_validate(
             request.model_dump(include={"scene_id", "scene_version", "episode", "entity_id"})
         )
@@ -146,7 +169,9 @@ class AgentRuntime:
             or request.scene_version != snapshot.scene.version
             or request.episode != snapshot.episode
         ):
-            raise ValueError("Environment changed. Start a new task in the current episode.")
+            raise EnvironmentChanged(
+                "Environment changed. Start a new task in the current episode."
+            )
 
     def _observe(self) -> Snapshot:
         if self._cancel.is_set():
@@ -388,7 +413,7 @@ class AgentRuntime:
         except RunCancelled as error:
             status, message = "cancelled", str(error)
         except Exception as error:
-            status, message = "failed", str(error)
+            status, message = "failed", describe_error(error)
         finally:
             if self._user_cancel.is_set() and self._owned_training is not None:
                 self.training.cancel(self._owned_training)

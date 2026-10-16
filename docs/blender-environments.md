@@ -32,7 +32,9 @@ Example language task:
 The result depends on the connected model's ability to author valid Blender
 code and follow the tools. Tool completion and physical validation are recorded
 independently of its final statement. Invalid code or unsupported geometry
-produces an explicit failed job.
+produces an explicit failed job. Its message, including the Python traceback from
+the authoring code, is returned to the model. After a failed job the model may submit
+corrected code, up to three generation attempts per run; nothing is retried implicitly.
 
 ## Contracts and ownership
 

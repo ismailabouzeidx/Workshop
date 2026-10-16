@@ -39,6 +39,24 @@ def safe_file(directory, name, limit=4 * 1024 * 1024):
     return path
 
 
+def blender_failure(log, returncode):
+    """The Python error from Blender's log, so the author can correct its code."""
+    text = log.read_text(errors="replace")
+    start = text.rfind("Traceback (most recent call last):")
+    if start < 0:
+        return f"Blender exited {returncode}; inspect blender.log."
+    lines, runner = [], False
+    for line in text[start:].split("\nError: script failed")[0].splitlines():
+        # Frames inside Workshop's trusted runner are noise for the author.
+        if line.startswith("  File "):
+            runner = line.startswith('  File "/runner.py"')
+        elif not line.startswith("    "):
+            runner = False
+        if not runner:
+            lines.append(line)
+    return "Blender authoring failed:\n" + "\n".join(lines)[-1500:]
+
+
 def process_variant(directory, request, job_id, seed):
     raw = json.loads(safe_file(directory, "export.json").read_text())
     parts = raw["parts"]
@@ -166,7 +184,7 @@ def run(directory, executable):
                     raise RuntimeError("Blender exceeded its 140-second authoring budget.")
                 time.sleep(0.1)
             if process.returncode != 0:
-                raise RuntimeError(f"Blender exited {process.returncode}; inspect blender.log.")
+                raise RuntimeError(blender_failure(directory / "blender.log", process.returncode))
         finally:
             if process.poll() is None:
                 process.kill()
@@ -189,7 +207,8 @@ def run(directory, executable):
     training_hashes = {v.content_sha256 for v in variants if v.split == "train"}
     if any(v.content_sha256 in training_hashes for v in variants if v.split == "evaluation"):
         raise ValueError(
-            "Training/evaluation layouts are identical. Use seed to vary physical geometry."
+            "Training/evaluation layouts are identical. Make authoring_code use seed or random "
+            "to change object positions or sizes, or omit evaluation_seeds."
         )
     write_json(
         directory / "result.json",

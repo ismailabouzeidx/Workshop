@@ -8,9 +8,17 @@ from ..external.models import (
 )
 from .runtime import RunCancelled
 
+# A failed job's error goes back to the model, which may correct its code.
+# Accepted jobs are never retried implicitly; each attempt is a new job.
+MAX_GENERATIONS = 3
+
 
 def compact_snapshot(snapshot):
-    return snapshot.model_dump(mode="json", exclude={"scene": {"entities": {"__all__": {"mesh"}}}})
+    # Small models miss the version nested in scene; edits need it at the top.
+    return {
+        "scene_version": snapshot.scene.version,
+        **snapshot.model_dump(mode="json", exclude={"scene": {"entities": {"__all__": {"mesh"}}}}),
+    }
 
 
 def job_receipt(job):
@@ -32,9 +40,20 @@ def invoke_assets(runtime, name, arguments):
     if name == "generate_environment":
         request = GenerateEnvironment.model_validate(arguments)
         if runtime._owned_environment is not None:
-            raise ValueError("One generation job per agent run; inspect the accepted job.")
+            owned = service.get(runtime._owned_environment)
+            if owned.status != "failed":
+                raise ValueError(
+                    f"This run already generated job {owned.id} ({owned.status}). "
+                    "Validate and load its variants instead of generating again."
+                )
+        if runtime._generations >= MAX_GENERATIONS:
+            raise ValueError(
+                f"This run already used its {MAX_GENERATIONS} generation attempts. "
+                "Report the last failure."
+            )
         job = service.start(request)
         runtime._owned_environment = job.id
+        runtime._generations += 1
         # Durable owner performs generation. This tool waits off the GUI thread
         # and can be cancelled; accepted jobs are never implicitly retried.
         while job.active:

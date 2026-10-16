@@ -1,6 +1,7 @@
 """LangChain policy and validated tool adapters to the existing environment."""
 
 import asyncio
+import re
 import time
 from contextlib import suppress
 
@@ -8,8 +9,10 @@ from langchain.agents import create_agent
 from langchain.agents.middleware import (
     AgentMiddleware,
     ModelCallLimitMiddleware,
+    ModelResponse,
     ToolCallLimitMiddleware,
 )
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict
 
@@ -17,7 +20,7 @@ from ..actions import CancelAction, MoveJoints
 from ..contracts import Command
 from ..training.models import JobRequest, TrainingRequest
 from .models import DiscoverRequest, SimulateRequest, Stage, ToolDiscovery
-from .runtime import RunCancelled
+from .runtime import EnvironmentChanged, RunCancelled, describe_error
 from .tools import (
     ALL_TOOL_CONTRACTS,
     ASSET_CONTRACTS,
@@ -29,7 +32,13 @@ from .tools import (
 )
 
 SYSTEM_PROMPT = """You operate a robotics simulation through Workshop's harness.
-First discover_tools. Observe before interactive movements. Use only discovered capabilities.
+Do only what the user asks. For a greeting, small talk, or a question you can answer without
+the simulation, reply in text and call no tools. Never change the scene, robots, cameras or
+training unless the user asked for that change.
+Before using other tools, call discover_tools. Observe before interactive movements.
+Use only discovered capabilities.
+A tool result starting with "Rejected:" changed nothing. Read its reason, then correct the
+arguments and retry, or explain why the request cannot be done. Do not repeat a rejected call.
 The harness already binds the selected entity instance. An instance such as go2_1 is
 not a spawnable asset name. To answer which robots can be spawned, call list_robots
 in the robots group and use its returned asset IDs and titles. Discovery describes
@@ -39,6 +48,7 @@ discover_tools({}) loads core tools. Use discover_tools with group='world', 'rob
 'cameras', 'training' or 'assets' to load a focused group. Only that group is bound at once.
 Discovery can be repeated. Inspect its schemas before acting. Do not invent tools or fields.
 World edits require the returned scene_version. They reset all objects to saved poses.
+add_object needs a new id that no existing entity uses; observe lists the existing IDs.
 Use returned version/episode for the next operation. spawn_robot selects the new robot.
 select_robot can bind an existing entity_id; select 'world' before removing your selected robot.
 start_training accepts task, environment, algorithm, rollout_steps, minibatch_size,
@@ -67,6 +77,9 @@ seed and seeded random. authoring_code ONLY builds Blender mesh objects. Worksho
 such as validate_environment and load_environment are separate JSON tool calls afterwards;
 they are NOT Python functions available inside Blender. Never call them in authoring_code.
 Use the provided seed, never replace it with a fixed training seed. Generate solids and a floor.
+train_seeds and evaluation_seeds must not share any value. Leave evaluation_seeds empty unless
+the user asks for held-out evaluation or training. If generation fails, its message holds the
+Blender error: fix authoring_code and call generate_environment again (3 attempts per run).
 Choose spawn_points
 with free space around robot roots (typical z=.55 above a z=0 floor). Use seed to vary
 physical geometry for distinct training/evaluation layouts. After generation returns ready,
@@ -87,6 +100,20 @@ class EmptyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+# Rejected calls are returned to the model so it can correct them. A model that
+# keeps sending invalid calls ends the run instead of spending its whole budget.
+MAX_REJECTIONS = 5
+
+
+# A tool call written into the reply text instead of the tool interface never runs.
+TOOL_NAMES = "|".join(t.name for t in ALL_TOOL_CONTRACTS)
+TEXT_TOOL_CALL = re.compile(rf'"name"\s*:\s*"(?:{TOOL_NAMES})"')
+
+
+class ToolRejected(Exception):
+    """The tool refused its arguments before any effect on the world."""
+
+
 class LanguageTools:
     def __init__(self, runtime):
         self.runtime = runtime
@@ -94,6 +121,7 @@ class LanguageTools:
         self.started_training = False
         self.read_training_status = False
         self.group = "core"
+        self.rejections = 0
 
     def available_names(self):
         if not self.discovered:
@@ -112,6 +140,19 @@ class LanguageTools:
             *caps.tools,
             *(t.name for t in self.training_contracts()),
         }
+
+    def unavailable(self, name):
+        groups = [g for g, tools in TOOL_GROUPS.items() if name in {t.name for t in tools}]
+        if name in {t.name for t in (*TOOL_CONTRACTS, *LANGUAGE_CONTRACTS, *TRAINING_CONTRACTS)}:
+            groups.insert(0, "core")
+        if not groups:
+            return f"There is no tool named {name}."
+        if self.discovered and self.group in groups:
+            return f"{name} is unsupported for the selected entity, device or setup."
+        load = (
+            "discover_tools({})" if groups[0] == "core" else f"discover_tools(group='{groups[0]}')"
+        )
+        return f"{name} is not loaded. Call {load} first."
 
     def group_contracts(self):
         contracts = TOOL_GROUPS.get(self.group, ())
@@ -179,20 +220,46 @@ class LanguageTools:
             result = self._invoke(name, arguments, key)
             action = result.get("action") if name == "move_joints" else None
             status = action["status"] if action else "succeeded"
-            self.runtime._stage(key, status=status, result=result)
+            changes = {}
+            if name == "generate_environment" and result["status"] != "ready":
+                # Returned to the model, which may submit corrected authoring code.
+                status, changes = "failed", {"message": result["message"]}
+            self.runtime._stage(key, status=status, result=result, **changes)
             return result
         except Exception as error:
+            # Validation errors are raised before any effect. A changed world,
+            # cancellation or an execution failure still ends the run.
+            rejected = isinstance(error, ValueError) and not isinstance(error, EnvironmentChanged)
+            message = describe_error(error)
             self.runtime._stage(
                 key,
-                status="cancelled" if isinstance(error, RunCancelled) else "failed",
-                message=str(error),
+                status="cancelled"
+                if isinstance(error, RunCancelled)
+                else "rejected"
+                if rejected
+                else "failed",
+                message=message,
             )
+            if rejected:
+                raise ToolRejected(message) from error
             raise
+
+    def reject(self, name, arguments, reason):
+        """Record a call that never ran and return its reason to the model."""
+        key = self._append(name, arguments)
+        self.runtime._stage(key, status="rejected", message=reason)
+        return self.count_rejection(reason)
+
+    def count_rejection(self, reason):
+        self.rejections += 1
+        if self.rejections >= MAX_REJECTIONS:
+            raise RuntimeError(f"Stopped after {self.rejections} rejected tool calls. {reason}")
+        return f"Rejected: {reason} Nothing changed."
 
     def _invoke(self, name, arguments, key):
         snapshot = self.runtime._observe()
         if name not in self.available_names():
-            raise ValueError("Tool is not discovered or supported by this robot.")
+            raise ValueError(self.unavailable(name))
         if name == "discover_tools":
             request = DiscoverRequest.model_validate(arguments)
             self.group = request.group
@@ -242,11 +309,7 @@ class LanguageTools:
         if name in {t.name for t in ASSET_CONTRACTS}:
             from .asset_tools import invoke_assets
 
-            result = invoke_assets(self.runtime, name, arguments)
-            if name == "generate_environment" and result["status"] != "ready":
-                self.runtime._stage(key, status="failed", result=result)
-                raise RuntimeError(result["message"])
-            return result
+            return invoke_assets(self.runtime, name, arguments)
         if name in {t.name for t in EXTENSION_CONTRACTS}:
             from .world_tools import invoke_extension
 
@@ -304,7 +367,14 @@ class LanguageTools:
             snapshot = self.runtime._submit(Command.PAUSE)
         elif name == "move_joints":
             request = MoveJoints.model_validate(arguments)
-            self.runtime._validate_identity(snapshot, request)
+            try:
+                self.runtime._validate_identity(snapshot, request)
+            except EnvironmentChanged:
+                raise ValueError(
+                    "move_joints identity does not match the world. Use scene_id "
+                    f"{snapshot.scene.id}, scene_version {snapshot.scene.version} "
+                    f"and episode {snapshot.episode}."
+                ) from None
             if request.entity_id != self.runtime.selected_id:
                 raise ValueError("This run can move only its selected robot.")
             accepted = self.runtime._submit(request)
@@ -365,6 +435,7 @@ class CapabilityGate(AgentMiddleware):
 
     def __init__(self, toolkit):
         self.toolkit = toolkit
+        self.parallel = False
 
     async def awrap_model_call(self, request, handler):
         self.toolkit.runtime._observe()
@@ -379,18 +450,57 @@ class CapabilityGate(AgentMiddleware):
         if failed:
             raise RuntimeError(failed.message)
         allowed = self.toolkit.available_names()
-        tools = [tool for tool in request.tools if tool.name in allowed]
-        return await handler(request.override(tools=tools))
+        request = request.override(tools=[tool for tool in request.tools if tool.name in allowed])
+        response = await handler(request)
+        if not self._unusable(response):
+            return response
+        # Small local models sometimes emit a malformed tool call that the provider
+        # drops, or write the call as plain text. Ask once more, naming bound tools.
+        nudge = HumanMessage(
+            "Your previous reply was empty or a tool call written as text, so nothing ran. "
+            f"Available tools now: {', '.join(sorted(allowed)) or 'none'}. "
+            "Make exactly one tool call through the tool interface, or answer in text."
+        )
+        response = await handler(
+            request.override(messages=[*request.messages, AIMessage(content=""), nudge])
+        )
+        if self._unusable(response):
+            raise RuntimeError(
+                "The model twice returned no usable reply (empty, or a tool call written as "
+                "text). Try a larger tool-capable model, such as qwen3:8b."
+            )
+        return response
+
+    @staticmethod
+    def _unusable(response):
+        message = response.result[-1] if isinstance(response, ModelResponse) else response
+        if not isinstance(message, AIMessage) or message.tool_calls:
+            return False
+        text = message.text.strip()
+        return not text or bool(TEXT_TOOL_CALL.search(text))
 
     async def aafter_model(self, state, runtime):
         self.toolkit.runtime._observe()
-        calls = getattr(state["messages"][-1], "tool_calls", ())
-        if len(calls) > 1:
-            raise ValueError(
-                "Model returned parallel tools. This environment requires one at a time."
-            )
-        if any(call["name"] not in self.toolkit.available_names() for call in calls):
-            raise ValueError("Model requested an undiscovered or unsupported tool.")
+        self.parallel = len(getattr(state["messages"][-1], "tool_calls", ())) > 1
+
+    async def awrap_tool_call(self, request, handler):
+        call = request.tool_call
+        if self.parallel:
+            reason = "Model returned parallel tools; none of them ran. Make one tool call per turn."
+        elif call["name"] not in self.toolkit.available_names():
+            reason = self.toolkit.unavailable(call["name"])
+        else:
+            try:
+                return await handler(request)
+            except ToolRejected as error:
+                return self._rejection(call, self.toolkit.count_rejection(str(error)))
+        return self._rejection(call, self.toolkit.reject(call["name"], call["args"], reason))
+
+    @staticmethod
+    def _rejection(call, content):
+        return ToolMessage(
+            content=content, name=call["name"], tool_call_id=call["id"], status="error"
+        )
 
 
 async def execute_language(runtime):
@@ -434,27 +544,29 @@ async def execute_language(runtime):
         response = result["messages"][-1].text[:8000]
         with runtime._lock:
             runtime._run = runtime._run.model_copy(update={"model_response": response})
-        count = sum(
-            s.action is not None and s.action.status == "succeeded"
-            for s in runtime.snapshot().stages
-        )
-        failures = sum(
-            s.action is not None and s.action.status != "succeeded"
-            for s in runtime.snapshot().stages
+        stages = runtime.snapshot().stages
+        movements = [s.action for s in stages if s.action is not None]
+        count = sum(a.status == "succeeded" for a in movements)
+        failures = len(movements) - count
+        rejected = sum(s.status == "rejected" for s in stages)
+        # Movements report their own outcome below; this counts other failed jobs.
+        failed = sum(s.status == "failed" and s.action is None for s in stages)
+        summary = (
+            f"{len(stages)} tool call{'s' if len(stages) != 1 else ''}"
+            + (f" · {failed} failed" if failed else "")
+            + (f" · {rejected} rejected" if rejected else "")
+            if stages
+            else "Replied without tools"
         )
         if runtime._owned_training is not None:
             job = runtime.training.get(runtime._owned_training)
-            return (
-                f"{len(runtime.snapshot().stages)} tool calls · "
-                f"Submitted training {str(job.id)[:8]}. Follow the Training tab."
-            )
-        return (
-            f"{len(runtime.snapshot().stages)} tool calls · {count} physical movements verified."
-            + (
-                f" {failures} movement{'s' if failures != 1 else ''} did not succeed."
-                if failures
-                else ""
-            )
+            return f"{summary} · Submitted training {str(job.id)[:8]}. Follow the Training tab."
+        if not movements:
+            return summary + "."
+        return f"{summary} · {count} physical movements verified." + (
+            f" {failures} movement{'s' if failures != 1 else ''} did not succeed."
+            if failures
+            else ""
         )
     except Exception as error:
         import httpx

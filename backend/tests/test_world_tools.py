@@ -84,6 +84,55 @@ def test_owned_scene_edits_and_robot_rebinding_in_language(tmp_path):
         session.close()
 
 
+def test_duplicate_object_id_is_returned_to_model_with_existing_ids():
+    session = SimulationSession(engine_factory=TestEngine)
+    initial = session.submit("prepare").result(5)
+    box = {"scene_version": 0, "shape": "box", "size": [0.6, 0.6, 0.6], "position": [1, 0, 0.3]}
+    model = ToolModel(
+        responses=[
+            call("discover_tools", {"group": "world"}),
+            call("add_object", {**box, "id": "cube"}),
+            call("add_object", {**box, "id": "cube_2"}),
+            AIMessage(content="Added cube_2."),
+        ]
+    )
+    runtime = AgentRuntime(SessionEnvironment(session), model_factory=lambda: model)
+    try:
+        runtime.start(
+            LanguageRequest(
+                scene_id=initial.scene.id,
+                scene_version=0,
+                episode=0,
+                entity_id="world",
+                prompt="Add a box.",
+            )
+        )
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        assert [s.status for s in record.stages] == ["succeeded", "rejected", "succeeded"]
+        assert "'cube' already exists" in record.stages[1].message
+        assert "ground, cube, sphere" in record.stages[1].message
+        assert session.snapshot().scene.entities[-1].id == "cube_2"
+    finally:
+        runtime.close()
+        session.close()
+
+
+def test_unchanged_terrain_is_rejected_without_a_rebuild():
+    session = SimulationSession(engine_factory=TestEngine)
+    try:
+        initial = session.submit("prepare").result(5)
+        with pytest.raises(ValueError, match="already uses this terrain"):
+            session.submit(
+                CreateEnvironment(scene_version=0, terrain=initial.scene.terrain)
+            ).result(5)
+        assert session.snapshot().scene == initial.scene
+        assert session.snapshot().episode == initial.episode
+    finally:
+        session.close()
+
+
 def test_stopping_during_accepted_scene_edit_retains_its_receipt():
     entered, release = threading.Event(), threading.Event()
 

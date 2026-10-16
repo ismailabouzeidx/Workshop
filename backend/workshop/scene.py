@@ -75,10 +75,56 @@ class TriangleMesh(BaseModel):
         return self
 
 
+MAX_ASSET_BYTES = 16 * 1024 * 1024
+MAX_TEXTURE_SIZE = 1024
+
+
+class AssetRef(BaseModel):
+    """A content-addressed file in the project's `assets/` folder."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    size: int = Field(gt=0, le=MAX_ASSET_BYTES)
+    media_type: Literal["model/obj", "image/png", "image/jpeg"]
+
+
+class TextureRef(AssetRef):
+    """An albedo image, with where it came from and its license."""
+
+    media_type: Literal["image/png", "image/jpeg"]
+    width: int = Field(ge=1, le=MAX_TEXTURE_SIZE)
+    height: int = Field(ge=1, le=MAX_TEXTURE_SIZE)
+    source: str = Field(min_length=1, max_length=200)
+    license: str = Field(min_length=1, max_length=64)
+
+
+class MeshAppearance(BaseModel):
+    """Render-only surface: a UV-mapped mesh and optional albedo texture.
+
+    Physics, validation and training keep using the inline welded `visual` and
+    convex `colliders`; this layer only changes what renderers draw.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    mesh: AssetRef
+    triangles: int = Field(ge=1, le=65536)
+    texture: TextureRef | None = None
+    tint: tuple[float, float, float, float] = (1, 1, 1, 1)
+
+    @model_validator(mode="after")
+    def kinds(self):
+        if self.mesh.media_type != "model/obj":
+            raise ValueError("Appearance meshes are OBJ files.")
+        if any(not 0 <= value <= 1 for value in self.tint):
+            raise ValueError("Appearance tint channels must be within [0, 1].")
+        return self
+
+
 class MeshGeometry(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     visual: TriangleMesh
     colliders: tuple[TriangleMesh, ...] = Field(min_length=1, max_length=16)
+    appearance: MeshAppearance | None = None
 
 
 class EnvironmentSource(BaseModel):

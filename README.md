@@ -173,6 +173,11 @@ robot references, and robot ID allocator. The bundled Menagerie assets are
 referenced by catalog ID, so copying or moving a project folder within the same
 Workshop installation keeps it usable.
 
+Textured surfaces of generated environments live beside it in `assets/`, as
+files named by their SHA-256 hash; the project file stores only those references.
+Copy the whole folder to keep textures. If a file is missing or altered, Workshop
+shows plain geometry and says so; physics never depends on these files.
+
 **Save Project** (**Ctrl+S**) writes scene edits such as Spawn and Remove.
 Simulation motion does not mark a project as modified. Reopening starts paused
 at time zero with the saved starting poses; this is not a runtime checkpoint.

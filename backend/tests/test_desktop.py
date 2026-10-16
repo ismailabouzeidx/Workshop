@@ -84,12 +84,12 @@ def test_failed_viewport_rebuild_can_be_retried_without_replacing_physics(qt_app
     compile_model = viewport.compile_render_model
     failed_once = False
 
-    def transient_failure(definition):
+    def transient_failure(definition, assets=None):
         nonlocal failed_once
         if definition.version == 1 and not failed_once:
             failed_once = True
             raise RuntimeError("Render model temporarily unavailable")
-        return compile_model(definition)
+        return compile_model(definition, assets)
 
     monkeypatch.setattr(viewport, "compile_render_model", transient_failure)
     session = SimulationSession(engine_factory=TestEngine)

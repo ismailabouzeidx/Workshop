@@ -266,7 +266,7 @@ class AgentPanel(QFrame):
         self.details.setReadOnly(True)
         self.details.setAccessibleName("Agent run evidence")
         self.tabs.addTab(self.details, "Evidence")
-        self.training_panel = TrainingPanel(training, self)
+        self.training_panel = TrainingPanel(training, self, assets=session.assets)
         self.tabs.addTab(self.training_panel, "Training")
         self.camera_panel = CameraPanel(self)
         self.tabs.addTab(self.camera_panel, "Cameras")

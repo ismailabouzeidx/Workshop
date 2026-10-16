@@ -3,15 +3,21 @@
 This module builds model descriptions only. It never advances physical state.
 """
 
+import logging
+
 import mujoco
 
 from .scene import EntityDefinition
 
+logger = logging.getLogger(__name__)
 
-def add_geometry(body, entity: EntityDefinition, name: str = "visual", *, spec=None) -> None:
+
+def add_geometry(
+    body, entity: EntityDefinition, name: str = "visual", *, spec=None, assets=None
+) -> bool:
+    """Add an entity's geometry; False when its stored appearance could not be shown."""
     if entity.shape == "mesh":
-        add_mesh_geometry(spec, body, entity, name)
-        return
+        return add_mesh_geometry(spec, body, entity, name, assets)
     kinds = {
         "box": mujoco.mjtGeom.mjGEOM_BOX,
         "sphere": mujoco.mjtGeom.mjGEOM_SPHERE,
@@ -31,13 +37,20 @@ def add_geometry(body, entity: EntityDefinition, name: str = "visual", *, spec=N
         mass=entity.mass,
         friction=[0.8, 0.005, 0.0001],
     )
+    return True
 
 
-def add_mesh_geometry(spec, body, entity, name):
+def add_mesh_geometry(spec, body, entity, name, assets=None) -> bool:
     if spec is None:
         raise ValueError("Mesh geometry needs the shared world specification.")
+    appearance = entity.mesh.appearance
+    shown = appearance is not None and assets is not None
+    if shown:
+        shown = add_appearance(spec, body, entity, name, assets)
     color = [int(entity.color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
     for index, mesh in enumerate((entity.mesh.visual, *entity.mesh.colliders)):
+        if index == 0 and shown:
+            continue  # The textured surface replaces the welded proxy on screen.
         mesh_name = f"{entity.id}_mesh_{index}"
         spec.add_mesh(
             name=mesh_name,
@@ -57,6 +70,79 @@ def add_mesh_geometry(spec, body, entity, name):
             mass=0,
             friction=[0.8, 0.005, 0.0001],
         )
+    # Only a requested-but-unavailable appearance is incomplete; physics-only
+    # compiles (training, validation) never request one.
+    return appearance is None or assets is None or shown
+
+
+def add_appearance(spec, body, entity, name, assets) -> bool:
+    from .assets import MissingAsset
+
+    appearance = entity.mesh.appearance
+    try:
+        mesh = assets.read(appearance.mesh)
+        texture = appearance.texture and add_texture(
+            spec, appearance.texture, assets.read(appearance.texture)
+        )
+    except (MissingAsset, ValueError) as error:
+        logger.warning("Showing %s without its appearance: %s", entity.id, error)
+        return False
+    # MuJoCo parses OBJ normals and UVs itself; in-memory vertex arrays would
+    # drop per-face normals in 3.8.1. One file per content hash is shared.
+    mesh_file = f"{appearance.mesh.sha256}.obj"
+    if mesh_file not in spec.assets:
+        spec.assets = {**spec.assets, mesh_file: mesh}
+    spec.add_mesh(
+        name=f"{entity.id}_surface",
+        file=mesh_file,
+        # Render surfaces are split at UV seams, so they are not closed solids.
+        inertia=mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL,
+    )
+    material = f"surface_{texture or 'plain'}_{''.join(f'{v:.3f}' for v in appearance.tint)}"
+    if spec.material(material) is None:
+        added = spec.add_material(
+            name=material, rgba=list(appearance.tint), specular=0.08, shininess=0.1
+        )
+        if texture:
+            added.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = texture
+    # Leave the geom color at MuJoCo's default so both renderers use the material.
+    body.add_geom(
+        name=name,
+        type=mujoco.mjtGeom.mjGEOM_MESH,
+        meshname=f"{entity.id}_surface",
+        material=material,
+        group=2,
+        contype=0,
+        conaffinity=0,
+        mass=0,
+    )
+    return True
+
+
+def add_texture(spec, ref, data: bytes) -> str:
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    name = f"texture_{ref.sha256[:16]}"
+    if spec.texture(name) is not None:
+        return name
+    with Image.open(io.BytesIO(data)) as image:
+        if image.format not in ("PNG", "JPEG") or image.size != (ref.width, ref.height):
+            raise ValueError(f"Texture {ref.sha256[:12]} is not the recorded image.")
+        pixels = np.asarray(image.convert("RGB"))
+    texture = spec.add_texture(
+        name=name,
+        type=mujoco.mjtTexture.mjTEXTURE_2D,
+        width=ref.width,
+        height=ref.height,
+        nchannel=3,
+        # Classic OpenGL and mujoco_warp interpret linear data identically.
+        colorspace=mujoco.mjtColorSpace.mjCOLORSPACE_LINEAR,
+    )
+    texture.data = pixels.tobytes()
+    return name
 
 
 def entity_spec(entity: EntityDefinition) -> mujoco.MjSpec:

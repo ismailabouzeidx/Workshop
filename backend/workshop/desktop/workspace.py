@@ -69,7 +69,9 @@ class DesktopWorkspace(QObject):
 
     def _open(self, project: Project):
         session = self._session_factory(
-            device=os.getenv("WORKSHOP_DEVICE", "cuda:0"), scene=project.document.scene
+            device=os.getenv("WORKSHOP_DEVICE", "cuda:0"),
+            scene=project.document.scene,
+            assets=project.assets(),
         )
         try:
             editor = WorkshopWindow(session, project=project, remember_layout=self._remember_layout)

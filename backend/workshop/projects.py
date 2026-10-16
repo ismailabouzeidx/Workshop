@@ -15,6 +15,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .scene import SceneDefinition, drop_scene
 
 PROJECT_FILENAME = "project.workshop"
+# Version 2 adds content-addressed render assets; version 1 files open unchanged.
+SCHEMA_VERSION = 2
+MAX_TEXTURES = 16
+MAX_TEXELS = 8 * 1024 * 1024
 MAX_PROJECT_BYTES = 8 * 1024 * 1024
 Template = Literal["playground", "empty", "go2_check"]
 
@@ -23,7 +27,7 @@ class ProjectDocument(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
 
     format: Literal["workshop-project"]
-    schema_version: Literal[1]
+    schema_version: Literal[1, 2]
     id: UUID = Field(default_factory=uuid4)
     name: str = Field(min_length=1, max_length=80)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
@@ -98,6 +102,19 @@ class ProjectDocument(BaseModel):
                     raise ValueError(f"Saved joint target outside limits: {joint.name}.")
                 if joint.velocity != 0:
                     raise ValueError("Saved starting joint velocities must be zero.")
+        textures = {
+            entity.mesh.appearance.texture.sha256: entity.mesh.appearance.texture
+            for entity in scene.entities
+            if entity.mesh and entity.mesh.appearance and entity.mesh.appearance.texture
+        }
+        # Robot cameras keep every texture as float RGBA on the GPU.
+        if (
+            len(textures) > MAX_TEXTURES
+            or sum(t.width * t.height for t in textures.values()) > MAX_TEXELS
+        ):
+            raise ValueError(
+                f"A scene supports at most {MAX_TEXTURES} textures and 8 million texels."
+            )
         camera_ids = [camera.id for camera in scene.cameras]
         if len(set(camera_ids)) != len(camera_ids) or set(camera_ids) & set(ids):
             raise ValueError("Camera IDs must be unique and separate from entity IDs.")
@@ -117,6 +134,11 @@ class Project:
     @property
     def name(self) -> str:
         return self.document.name
+
+    def assets(self):
+        from .assets import AssetStore
+
+        return AssetStore(self.file.parent / "assets")
 
 
 def create_project(parent: Path, name: str, template: Template = "playground") -> Project:
@@ -147,7 +169,9 @@ def create_project(parent: Path, name: str, template: Template = "playground") -
         scene = scene.model_copy(update={"entities": scene.entities[:1]})
     elif template != "playground":
         raise ValueError("Unknown project template.")
-    document = ProjectDocument(format="workshop-project", schema_version=1, name=name, scene=scene)
+    document = ProjectDocument(
+        format="workshop-project", schema_version=SCHEMA_VERSION, name=name, scene=scene
+    )
     parent = parent.expanduser().resolve()
     parent.mkdir(parents=True, exist_ok=True)
     folder = parent / name
@@ -176,7 +200,9 @@ def open_project(path: Path) -> Project:
 
 
 def save_project(project: Project, scene: SceneDefinition) -> Project:
-    document = ProjectDocument.model_validate({**project.document.model_dump(), "scene": scene})
+    document = ProjectDocument.model_validate(
+        {**project.document.model_dump(), "scene": scene, "schema_version": SCHEMA_VERSION}
+    )
     saved = Project(project.file, document)
     _write(saved)
     return saved

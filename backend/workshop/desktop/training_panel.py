@@ -22,7 +22,7 @@ from .viewport import SceneView
 
 
 class EvaluationReplay(QDialog):
-    def __init__(self, job, parent=None):
+    def __init__(self, job, parent=None, *, assets=None):
         super().__init__(parent)
         self.setWindowTitle(f"{job.asset_id} policy evaluation — Workshop")
         self.resize(1050, 720)
@@ -41,7 +41,7 @@ class EvaluationReplay(QDialog):
         )
         label.setWordWrap(True)
         layout.addWidget(label)
-        self.view = SceneView(self._snapshot(self.frames[0]))
+        self.view = SceneView(self._snapshot(self.frames[0]), assets)
         self.view.set_selection(job.entity_id if job.training_scene else "go2_1")
         self.view.frame_selection()
         layout.addWidget(self.view, 1)
@@ -102,9 +102,10 @@ class EvaluationReplay(QDialog):
 
 
 class TrainingPanel(QWidget):
-    def __init__(self, service, parent=None):
+    def __init__(self, service, parent=None, *, assets=None):
         super().__init__(parent)
         self.service = service
+        self.assets = assets
         self._last = None
         self._replay = None
         self._watch = None
@@ -244,7 +245,9 @@ class TrainingPanel(QWidget):
             if self._replay:
                 self._replay.raise_()
                 return
-            self._replay = EvaluationReplay(self.service.get(self.jobs.currentData()), self)
+            self._replay = EvaluationReplay(
+                self.service.get(self.jobs.currentData()), self, assets=self.assets
+            )
             self._replay.destroyed.connect(lambda: setattr(self, "_replay", None))
             self._replay.show()
         except (OSError, ValueError) as error:
@@ -257,7 +260,7 @@ class TrainingPanel(QWidget):
             return
         if self._watch:
             self._watch.close()
-        self._watch = TrainingView(self.service, job_id, self)
+        self._watch = TrainingView(self.service, job_id, self, assets=self.assets)
         self._watch.destroyed.connect(lambda _, window=self._watch: self._watch_closed(window))
         self._watch.show()
 

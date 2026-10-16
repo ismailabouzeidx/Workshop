@@ -66,7 +66,7 @@ class WorkshopWindow(QMainWindow):
         self.snapshot = session.snapshot()
         self.selected_id = self._initial_selection()
         self.bridge = SessionBridge(session, self)
-        self.view = SceneView(self.snapshot)
+        self.view = SceneView(self.snapshot, session.assets)
         self.actions: dict[str, QAction] = {}
         self._create_actions()
         self._create_viewport()
@@ -454,6 +454,12 @@ class WorkshopWindow(QMainWindow):
                 else "Preparing simulation… You can look around while this finishes."
             )
             self.viewport_message.setStyleSheet("")
+        elif self.view.missing_appearance:
+            self.viewport_message.setText(
+                "Some textures are missing from this project's assets folder; "
+                "showing plain geometry for " + ", ".join(self.view.missing_appearance[:4])
+            )
+            self.viewport_message.setStyleSheet("color: #e4c48a")
         else:
             self.viewport_message.setText(NAVIGATION_HINT)
             self.viewport_message.setStyleSheet("")

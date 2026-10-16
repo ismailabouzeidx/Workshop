@@ -76,6 +76,7 @@ validated path; agents never receive engine objects.
 | Reference trajectory | `backend/workshop/motion.py` | Bounded joint trajectories delegated to Ruckig |
 | Render model | `backend/workshop/desktop/render_model.py` | Model compilation and stable body/joint/geometry mappings |
 | Render look | `backend/workshop/render_look.py` | Shared sky, sun shadows, haze and matte finish for classic renders |
+| Render assets | `backend/workshop/assets.py` | Content-addressed project textures and render meshes, verified on read |
 
 The engine is called only from its owner thread. The editor does not contain
 physics logic. API validation and direct Python clients share the same command
@@ -108,6 +109,15 @@ The application starts at a native project hub. No simulation owner or GPU
 world is created while browsing projects. Creating a project writes a versioned
 `project.workshop` document inside a new directory. Opening validates it before
 closing an existing project, then injects its saved scene into a new session.
+Format version 2 adds optional render appearance to generated meshes: a UV-mapped
+OBJ and an albedo texture, referenced by SHA-256 from the project's `assets/`
+folder (`backend/workshop/assets.py`). Version 1 files open unchanged and save as
+version 2. Reads verify each file's hash once per on-disk state. The viewport,
+robot cameras and replays load appearance through the shared compile path
+(`geometry.add_mesh_geometry`); training and validation compile only the inline
+physics geometry, so textures never use training GPU memory. A missing or altered
+file falls back to the physics proxy with a viewport notice, and camera captures
+record `appearance_complete`. A scene holds at most 16 textures and 8 M texels.
 The editor submits Prepare immediately after showing, keeping compilation and
 controller warmup off the GUI thread. Indeterminate progress and preparation
 messages explain the wait, with Play disabled until readiness. Warp's normal

@@ -17,15 +17,17 @@ class RenderModel:
     roots: dict[str, int]
     joints: dict[str, dict[str, int]]
     geom_entities: dict[int, str]
+    # Entities drawn without their stored appearance (missing or altered files).
+    missing: tuple[str, ...] = ()
 
 
-def compile_render_model(definition: SceneDefinition) -> RenderModel:
+def compile_render_model(definition: SceneDefinition, assets=None) -> RenderModel:
     spec = mujoco.MjSpec()
     for entity in definition.entities:
         if entity.mass:
             frame = spec.worldbody.add_frame()
             spec.attach(entity_spec(entity), prefix=f"{entity.id}/", frame=frame)
-    add_world_geometry(spec, definition)
+    missing = add_world_geometry(spec, definition, assets)
     apply_look(spec)
     model = spec.compile()
     roots, joints, owners = {}, {}, {}
@@ -47,4 +49,4 @@ def compile_render_model(definition: SceneDefinition) -> RenderModel:
             owners[index] = name.split("/", 1)[0]
         elif name == "terrain":
             owners[index] = "ground"
-    return RenderModel(definition, model, roots, joints, owners)
+    return RenderModel(definition, model, roots, joints, owners, missing)

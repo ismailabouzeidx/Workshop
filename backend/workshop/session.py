@@ -5,6 +5,7 @@ import threading
 import time
 from concurrent.futures import Future
 from enum import Enum, auto
+from functools import partial
 
 from pydantic import ValidationError
 
@@ -46,11 +47,15 @@ class SimulationSession:
     def __init__(
         self,
         device: str = "cuda:0",
-        engine_factory: EngineFactory = MjlabEngine,
+        engine_factory: EngineFactory | None = None,
         *,
         scene: SceneDefinition | None = None,
+        assets=None,
     ):
-        self._factory = engine_factory
+        # The project's asset store reaches the real engine so robot cameras
+        # see stored textures. Injected engine factories keep their signature.
+        self.assets = assets
+        self._factory = engine_factory or partial(MjlabEngine, assets=assets)
         scene = scene if scene is not None else drop_scene()
         self._snapshot = Snapshot(device=device, scene=scene, entities=scene.initial_states())
         self._lock = threading.Lock()

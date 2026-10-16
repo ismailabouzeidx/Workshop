@@ -28,7 +28,7 @@ class SceneView(QOpenGLWidget):
     model_changed = Signal()
     _model_ready = Signal(object, str, int)
 
-    def __init__(self, snapshot: Snapshot):
+    def __init__(self, snapshot: Snapshot, assets=None):
         super().__init__()
         surface = QSurfaceFormat.defaultFormat()
         # MuJoCo multisamples offscreen; this widget only displays the result.
@@ -37,11 +37,12 @@ class SceneView(QOpenGLWidget):
         self.setMinimumSize(400, 250)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._latest = snapshot
+        self.assets = assets
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workshop-render")
         self._closing = False
         self._loading_version = None
         self._model_ready.connect(self._accept_model)
-        self._built = compile_render_model(snapshot.scene)
+        self._built = compile_render_model(snapshot.scene, assets)
         self.model = self._built.model
         self.data = mujoco.MjData(self.model)
         self.scene = mujoco.MjvScene(self.model, maxgeom=1024)
@@ -63,6 +64,10 @@ class SceneView(QOpenGLWidget):
         self.apply_snapshot(snapshot)
 
     @property
+    def missing_appearance(self) -> tuple[str, ...]:
+        return self._built.missing
+
+    @property
     def loading(self) -> bool:
         return self._built.definition.version != self._latest.scene.version
 
@@ -71,7 +76,7 @@ class SceneView(QOpenGLWidget):
         if snapshot.scene.version != self._built.definition.version:
             if self._loading_version != snapshot.scene.version:
                 self._loading_version = snapshot.scene.version
-                future = self._executor.submit(compile_render_model, snapshot.scene)
+                future = self._executor.submit(compile_render_model, snapshot.scene, self.assets)
 
                 def completed(result):
                     try:

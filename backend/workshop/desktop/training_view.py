@@ -52,7 +52,7 @@ def policy_snapshot(job, scene, frame):
 
 
 class TrainingView(QDialog):
-    def __init__(self, service, job_id, parent=None):
+    def __init__(self, service, job_id, parent=None, *, assets=None):
         super().__init__(parent)
         self.service, self.job_id = service, job_id
         self.job = service.get(job_id)
@@ -67,7 +67,10 @@ class TrainingView(QDialog):
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.view = SceneView(
-            Snapshot(scene=self.scene, device=self.job.device, entities=self.scene.initial_states())
+            Snapshot(
+                scene=self.scene, device=self.job.device, entities=self.scene.initial_states()
+            ),
+            assets,
         )
         self.view.set_selection(self.job.entity_id if self.job.training_scene else "go2_1")
         self.view.frame_selection()

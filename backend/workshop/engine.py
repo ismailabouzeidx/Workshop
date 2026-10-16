@@ -4,7 +4,7 @@ from .scene import BodyPose, EntityState, JointPose, SceneDefinition
 
 
 class MjlabEngine:
-    def __init__(self, definition: SceneDefinition, device: str, timestep: float):
+    def __init__(self, definition: SceneDefinition, device: str, timestep: float, *, assets=None):
         from mjlab.actuator import XmlActuatorCfg
         from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
         from mjlab.scene import Scene, SceneCfg
@@ -17,6 +17,7 @@ class MjlabEngine:
 
         self.entities = definition.entities
         entities = definition.entities
+        self._missing: list[str] = []
         self.device = device
         self.timestep = timestep
         robot_count = sum(entity.shape == "robot" for entity in entities)
@@ -50,7 +51,9 @@ class MjlabEngine:
                 num_envs=1,
                 entities=configs,
                 sensors=tuple(camera_sensor_cfg(camera) for camera in definition.cameras),
-                spec_fn=lambda spec: add_world_geometry(spec, definition),
+                spec_fn=lambda spec: self._missing.extend(
+                    add_world_geometry(spec, definition, assets)
+                ),
             ),
             device,
         )
@@ -229,6 +232,8 @@ class MjlabEngine:
             "intrinsics": (focal, 0, camera.width / 2, 0, focal, camera.height / 2, 0, 0, 1),
             "rgb_png": rgb.getvalue(),
             "depth_npy": depth.getvalue() if depth else None,
+            # Robot-camera datasets must not be silently degraded by missing textures.
+            "appearance_complete": not self._missing,
         }
 
     def close(self) -> None:

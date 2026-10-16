@@ -33,7 +33,8 @@ def terrain_generator_cfg(definition: TerrainDefinition):
     )
 
 
-def add_world_geometry(spec, scene: SceneDefinition):
+def add_world_geometry(spec, scene: SceneDefinition, assets=None) -> tuple[str, ...]:
+    """Add world geometry; returns IDs of entities shown without their appearance."""
     import mujoco
 
     from .geometry import add_geometry
@@ -53,6 +54,7 @@ def add_world_geometry(spec, scene: SceneDefinition):
         terrain_body = spec.body("terrain")
     else:
         terrain_body = spec.worldbody.add_body(name="terrain")
+    missing = []
     for entity in scene.entities:
         if not entity.mass:
             body = (
@@ -62,7 +64,8 @@ def add_world_geometry(spec, scene: SceneDefinition):
                     name=entity.id, pos=entity.position, quat=entity.quaternion
                 )
             )
-            add_geometry(body, entity, name=entity.id, spec=spec)
+            if not add_geometry(body, entity, name=entity.id, spec=spec, assets=assets):
+                missing.append(entity.id)
             if entity.shape == "plane" and scene.source_environment:
                 # Imported worlds provide their own physical floor. Retain the
                 # logical ground entity without adding an invisible flat fallback.
@@ -70,6 +73,7 @@ def add_world_geometry(spec, scene: SceneDefinition):
                 geom.contype = geom.conaffinity = 0
                 geom.group = 5
                 geom.rgba = [0, 0, 0, 0]
+    return tuple(missing)
 
 
 def terrain_goal(definition):

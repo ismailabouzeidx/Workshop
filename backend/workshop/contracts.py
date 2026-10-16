@@ -98,6 +98,7 @@ class CameraFrame(BaseModel):
     intrinsics: tuple[float, ...] = Field(min_length=9, max_length=9)
     rgb_png: bytes = Field(exclude=True)
     depth_npy: bytes | None = Field(default=None, exclude=True)
+    appearance_complete: bool = True
 
 
 SceneEdit = (

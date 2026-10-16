@@ -6,11 +6,19 @@ from itertools import product
 import mujoco
 import numpy as np
 from PySide6.QtCore import QPointF, Qt, Signal
+from PySide6.QtGui import QSurfaceFormat
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
+from ..render_look import focus_shadows, scene_flags
 from ..scene import Snapshot
 from .render_model import RenderModel, compile_render_model
 from .selection import MeshOutline
+
+GL_FRAMEBUFFER = 0x8D40
+GL_READ_FRAMEBUFFER = 0x8CA8
+GL_DRAW_FRAMEBUFFER = 0x8CA9
+GL_COLOR = 0x4000
+GL_NEAREST = 0x2600
 
 
 class SceneView(QOpenGLWidget):
@@ -22,6 +30,10 @@ class SceneView(QOpenGLWidget):
 
     def __init__(self, snapshot: Snapshot):
         super().__init__()
+        surface = QSurfaceFormat.defaultFormat()
+        # MuJoCo multisamples offscreen; this widget only displays the result.
+        surface.setSamples(0)
+        self.setFormat(surface)
         self.setMinimumSize(400, 250)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._latest = snapshot
@@ -44,6 +56,7 @@ class SceneView(QOpenGLWidget):
         self.states = snapshot.entities
         self.selected_id = "cube"
         self.show_grid = True
+        self.show_shadows = True
         self._last_mouse = QPointF()
         self._press_mouse = QPointF()
         self.reset_camera()
@@ -82,6 +95,9 @@ class SceneView(QOpenGLWidget):
                 for joint in entity.joints:
                     self.data.qpos[addresses[joint.name]] = joint.position
         mujoco.mj_kinematics(self.model, self.data)
+        # Kinematics alone leaves lights at the origin with no direction.
+        mujoco.mj_comPos(self.model, self.data)
+        mujoco.mj_camlight(self.model, self.data)
         self.update()
 
     def _accept_model(self, built: RenderModel | None, error: str, version: int) -> None:
@@ -160,6 +176,10 @@ class SceneView(QOpenGLWidget):
         self.show_grid = enabled
         self.update()
 
+    def set_shadows(self, enabled: bool) -> None:
+        self.show_shadows = enabled
+        self.update()
+
     def initializeGL(self) -> None:
         try:
             self._renderer = mujoco.MjrContext(self.model, mujoco.mjtFontScale.mjFONTSCALE_100)
@@ -182,33 +202,55 @@ class SceneView(QOpenGLWidget):
                 mujoco.mjtCatBit.mjCAT_ALL,
                 self.scene,
             )
-            self.scene.flags[mujoco.mjtRndFlag.mjRND_SHADOW] = False
-            self.scene.flags[mujoco.mjtRndFlag.mjRND_REFLECTION] = False
-            self.scene.flags[mujoco.mjtRndFlag.mjRND_FOG] = False
+            scene_flags(self.scene, shadows=self.show_shadows)
+            focus_shadows(self.scene, self._renderer, self.camera.lookat, self.camera.distance)
             if self.show_grid:
                 self._grid()
             self._selection_outline()
             scale = self.devicePixelRatio()
             rect = mujoco.MjrRect(0, 0, int(self.width() * scale), int(self.height() * scale))
-            # MjrContext creation can bind framebuffer 0. Qt owns this widget's
-            # framebuffer and replaces it on resize, so bind its current ID.
-            self.context().functions().glBindFramebuffer(0x8D40, self.defaultFramebufferObject())
-            mujoco.mjr_render(rect, self.scene, self._renderer)
-            # MuJoCo restores its window framebuffer on return. The outline
-            # and Qt composition must continue in the widget's framebuffer.
-            self.context().functions().glBindFramebuffer(0x8D40, self.defaultFramebufferObject())
+            context = self._renderer
+            if (context.offWidth, context.offHeight) != (rect.width, rect.height):
+                mujoco.mjr_resizeOffscreen(rect.width, rect.height, context)
+            # After its shadow pass MuJoCo rebinds window framebuffer 0, which is
+            # not this widget's framebuffer. Render and outline in MuJoCo's own
+            # multisampled buffer (its depth/stencil), then copy the finished image.
+            mujoco.mjr_setBuffer(mujoco.mjtFramebuffer.mjFB_OFFSCREEN, context)
+            mujoco.mjr_render(rect, self.scene, context)
             if any(item.id == self.selected_id and item.shape == "robot" for item in self.entities):
                 self._mesh_outline.draw(
                     self.scene,
-                    self._renderer,
+                    context,
                     self._built.geom_entities,
                     self.selected_id,
                     rect,
                     scale,
                 )
+            self._present(rect)
         except Exception as error:
             self._failed = True
             self.render_failed.emit(str(error))
+
+    def _present(self, rect) -> None:
+        gl = self.context().extraFunctions()
+        context = self._renderer
+        source = context.offFBO
+        if context.offSamples:
+            # Resolve samples between MuJoCo's own buffers, whose formats match.
+            gl.glBindFramebuffer(GL_READ_FRAMEBUFFER, context.offFBO)
+            gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, context.offFBO_r)
+            gl.glBlitFramebuffer(
+                0, 0, rect.width, rect.height, 0, 0, rect.width, rect.height, GL_COLOR, GL_NEAREST
+            )
+            source = context.offFBO_r
+        # Qt replaces this widget's framebuffer on resize, so bind its current ID.
+        target = self.defaultFramebufferObject()
+        gl.glBindFramebuffer(GL_READ_FRAMEBUFFER, source)
+        gl.glBindFramebuffer(GL_DRAW_FRAMEBUFFER, target)
+        gl.glBlitFramebuffer(
+            0, 0, rect.width, rect.height, 0, 0, rect.width, rect.height, GL_COLOR, GL_NEAREST
+        )
+        gl.glBindFramebuffer(GL_FRAMEBUFFER, target)
 
     def _line(self, start, end, color, width=1) -> None:
         if self.scene.ngeom >= self.scene.maxgeom:

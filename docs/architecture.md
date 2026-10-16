@@ -75,6 +75,7 @@ validated path; agents never receive engine objects.
 | Robot actions | `backend/workshop/actions.py`, `execution.py` | Typed goals, execution IDs, convergence, cancellation, timeouts |
 | Reference trajectory | `backend/workshop/motion.py` | Bounded joint trajectories delegated to Ruckig |
 | Render model | `backend/workshop/desktop/render_model.py` | Model compilation and stable body/joint/geometry mappings |
+| Render look | `backend/workshop/render_look.py` | Shared sky, sun shadows, haze and matte finish for classic renders |
 
 The engine is called only from its owner thread. The editor does not contain
 physics logic. API validation and direct Python clients share the same command
@@ -147,21 +148,30 @@ resources with the graphics context current.
 The viewport owns a separate CPU MuJoCo model/data for visualization. Shared
 primitive/Menagerie construction keeps shapes, body hierarchy, and joint identity
 aligned. Published root and joint poses update the render data; `mj_kinematics`
-refreshes derived transforms. The viewport never calls `mj_step`, reads GPU buffers, or mutates the engine's data.
+refreshes derived transforms and `mj_camlight` places the lights. The viewport never calls `mj_step`, reads GPU buffers, or mutates the engine's data.
 Render-model rebuilds compile on a separate worker, then install with the Qt
 OpenGL context current. Results for superseded scene versions are discarded.
 Collision group 3 is hidden in rendering and retained in physics. Picking maps
 mesh geometry to its owning entity. Grid, selection outlines, camera, and editor
 layout are local presentation state.
 The viewport is a `QOpenGLWidget`, allowing ordinary Qt playback buttons to
-float over the scene. It binds Qt's current framebuffer before MuJoCo renders
-and again after MuJoCo restores its own target. The robot selection outline
-uses the rendered mesh transforms and stencil/depth tests to draw a two-pixel
-border around visible articulated surfaces. It changes neither model geometry
+float over the scene. MuJoCo's shadow pass rebinds window framebuffer 0, which is
+not the widget's framebuffer, so MuJoCo renders into its own multisampled
+offscreen buffer and the finished color image is copied into Qt's framebuffer.
+Every classic render shares `render_look.py`: a gradient sky, a shadow-casting
+sun, haze and a matte default finish. Each frame fits the sun's shadow map around
+the camera's focus, and ground planes do not cast shadows, which avoids
+self-shadowing speckle. **Sun Shadows** in the viewport header turns them off.
+The robot RGB-D camera (mujoco_warp) also renders hard shadows; it ignores the
+classic sky, haze and material finish. The robot selection outline
+uses the rendered mesh transforms and stencil/depth tests in MuJoCo's buffer to
+draw a two-pixel border around visible articulated surfaces. It changes neither model geometry
 nor physics state. Viewport and Outliner clicks share one selection handler.
 Viewport errors remain separate from physics faults. Reset View (Home) retries
 the renderer/model without changing the physical world. The editor camera is
 not a robot sensor camera.
+
+![Go2 with a sun shadow in the editor viewport](images/workshop-viewport-shadows.png)
 
 The existing HTTP/WebSocket adapter remains optional for headless clients. Its
 standalone launcher creates a separate session. Before an external agent controls

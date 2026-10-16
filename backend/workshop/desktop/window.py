@@ -137,6 +137,10 @@ class WorkshopWindow(QMainWindow):
         self._action("camera", "Reset View", self.view.reset_camera, shortcut="Home", image="reset")
         grid = self._action("grid", "Floor Grid", self.view.set_grid, image="grid", checkable=True)
         grid.setChecked(True)
+        shadows = self._action(
+            "shadows", "Sun Shadows", self.view.set_shadows, image="sun", checkable=True
+        )
+        shadows.setChecked(True)
         self._action(
             "quit",
             "Quit",
@@ -172,7 +176,7 @@ class WorkshopWindow(QMainWindow):
         projection.currentIndexChanged.connect(lambda index: self.view.set_orthographic(index == 1))
         row.addWidget(projection)
         self.viewport_tools = []
-        for key in ("grid", "focus", "camera"):
+        for key in ("grid", "shadows", "focus", "camera"):
             button = QToolButton()
             button.setDefaultAction(self.actions[key])
             button.setIconSize(QSize(16, 16))

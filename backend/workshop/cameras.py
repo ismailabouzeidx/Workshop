@@ -22,7 +22,7 @@ def camera_sensor_cfg(camera):
         height=camera.height,
         data_types=("rgb", "depth") if camera.depth else ("rgb",),
         use_textures=True,
-        use_shadows=False,
+        use_shadows=True,
     )
 
 

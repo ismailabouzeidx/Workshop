@@ -865,3 +865,44 @@ def test_native_spawn_articulation_contacts_and_remove(qt_app):
     finally:
         window.close()
         assert not session._thread.is_alive()
+
+
+def test_viewport_renders_sky_and_sun_shadows_into_its_own_framebuffer(qt_app):
+    from PySide6.QtGui import QImage
+    from PySide6.QtTest import QTest
+    from workshop.desktop.viewport import SceneView
+    from workshop.robots import robot_definition
+    from workshop.scene import Snapshot, drop_scene
+
+    base = drop_scene()
+    robot = robot_definition("unitree_go2", "go2_1", (-1.25, 1.5, 0.55))
+    scene = base.model_copy(update={"entities": (*base.entities, robot), "next_robot": 2})
+    view = SceneView(
+        Snapshot(device="cpu", scene=scene, entities=scene.initial_states(), ready=True)
+    )
+    view.set_grid(False)
+    view.resize(640, 360)
+
+    def frame():
+        QTest.qWait(50)
+        image = view.grabFramebuffer().convertToFormat(QImage.Format.Format_RGB888)
+        rows = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(image.height(), -1)
+        return rows[:, : image.width() * 3].reshape(image.height(), image.width(), 3).astype(int)
+
+    try:
+        view.show()
+        wait_for(lambda: view.isValid() and view._renderer is not None)
+        view.camera.lookat[:] = (-1.25, 1.5, 0.3)
+        view.camera.distance, view.camera.azimuth, view.camera.elevation = 2.2, 135, -18
+        lit = frame()
+        view.set_shadows(False)
+        unshadowed = frame()
+        # MuJoCo's shadow pass rebinds window framebuffer 0; the sky must still
+        # reach this widget's framebuffer rather than leaving it black.
+        assert lit[5].mean() > 40
+        assert not view._failed
+        # The Go2's shadow darkens a patch of floor only while shadows are on.
+        darker = (unshadowed - lit).sum(axis=2) > 45
+        assert darker.sum() > 500
+    finally:
+        view.close()

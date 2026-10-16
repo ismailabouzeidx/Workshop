@@ -125,6 +125,8 @@ class EnvironmentPanel(QWidget):
                 f"{variant.objects} solids · {variant.collision_hulls} collision hulls\n"
                 f"Geometry {variant.content_sha256[:16]}"
             )
+            if variant.textures:
+                text += f"\nTextures: {', '.join(variant.textures)} · Poly Haven, CC0"
             if variant.validation:
                 text += "\n" + variant.validation.message
                 for probe in variant.validation.probes:

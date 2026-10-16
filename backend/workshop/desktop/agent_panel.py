@@ -75,7 +75,7 @@ class AgentPanel(QFrame):
         self.setObjectName("agentPanel")
         self.setMinimumWidth(300)
         root = training_root or Path("artifacts/training")
-        environments = EnvironmentService(root.parent / "environments")
+        environments = EnvironmentService(root.parent / "environments", assets=session.assets)
         training = TrainingService(root, environments=environments)
         self.runtime = AgentRuntime(
             SessionEnvironment(session), training=training, environments=environments

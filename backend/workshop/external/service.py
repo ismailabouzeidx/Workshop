@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from uuid import UUID
 
+from ..assets import AssetStore, MissingAsset
 from ..contracts import LoadEnvironment
 from ..projects import ProjectDocument
 from ..training.files import write_json
@@ -20,8 +21,10 @@ from .worker import digest
 
 
 class EnvironmentService:
-    def __init__(self, root: Path, *, registry=None):
+    def __init__(self, root: Path, *, registry=None, assets=None):
         self.root = Path(root).resolve()
+        # The project's asset store; loaded variants copy their render files into it.
+        self.assets = assets
         self.registry = registry or ProviderRegistry((BlenderProvider.from_environment(),))
         self._lock = threading.RLock()
         self._validation_lock = threading.Lock()
@@ -244,6 +247,21 @@ class EnvironmentService:
                 source_environment=asset.source,
             )
         )
+        refs = [
+            ref
+            for entity in asset.entities
+            if entity.mesh and entity.mesh.appearance
+            for ref in (entity.mesh.appearance.mesh, entity.mesh.appearance.texture)
+            if ref is not None
+        ]
+        blobs = AssetStore(self.root / str(job.id) / "blobs")
+        try:
+            for ref in refs:
+                blobs.read(ref)  # Hash-checked; symbolic links are rejected.
+                if require_validated and self.assets is not None:
+                    self.assets.ingest(blobs.path(ref), ref)
+        except MissingAsset as error:
+            raise ValueError(f"Managed render files are incomplete: {error}") from None
         return asset
 
     def validate(self, job_id, seed):

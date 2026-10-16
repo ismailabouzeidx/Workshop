@@ -7,6 +7,54 @@ from pathlib import Path
 
 import bpy
 
+# Read-only authoring helpers: `from workshop_blender import MATERIALS, use_material`.
+sys.path.insert(0, "/opt/workshop")
+# Blender's default Principled Base Color and viewport color.
+DEFAULT_BASE = (0.8, 0.8, 0.8)
+UNPAINTED = (0.55, 0.6, 0.65)
+
+
+def hex_color(linear):
+    """Blender stores scene-linear color; hex colors are sRGB."""
+    channels = []
+    for value in linear[:3]:
+        value = max(0.0, min(1.0, float(value)))
+        value = 12.92 * value if value <= 0.0031308 else 1.055 * value ** (1 / 2.4) - 0.055
+        channels.append(f"{round(value * 255):02x}")
+    return "#" + "".join(channels)
+
+
+def surface(obj):
+    """The requested surface; Workshop validates it again outside the sandbox."""
+    material = obj.active_material
+    if material is None:
+        return {"kind": "color"}, hex_color(UNPAINTED)
+    if material.get("workshop_material"):
+        tint = list(material.get("workshop_tint", (1.0, 1.0, 1.0)))[:3]
+        return {
+            "kind": "library",
+            "id": str(material["workshop_material"]),
+            "scale": float(material.get("workshop_scale", 0.0)),
+            "tint": [float(value) for value in tint],
+        }, None
+    principled = (
+        next((n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if material.use_nodes and material.node_tree
+        else None
+    )
+    base = principled.inputs["Base Color"] if principled else None
+    if (
+        base is not None
+        and not base.is_linked
+        and any(
+            abs(value - default) > 1e-3
+            for value, default in zip(base.default_value[:3], DEFAULT_BASE, strict=True)
+        )
+    ):
+        return {"kind": "color"}, hex_color(base.default_value)
+    return {"kind": "color"}, hex_color(material.diffuse_color)
+
+
 request = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text())
 root = Path("/workspace")
 for seed in (*request["train_seeds"], *request["evaluation_seeds"]):
@@ -41,9 +89,10 @@ for seed in (*request["train_seeds"], *request["evaluation_seeds"]):
             forward_axis="Y",
             up_axis="Z",
         )
-        rgba = obj.active_material.diffuse_color if obj.active_material else (0.55, 0.6, 0.65, 1)
-        color = "#" + "".join(f"{int(max(0, min(1, v)) * 255):02x}" for v in rgba[:3])
-        parts.append({"file": filename, "name": obj.name[:80], "color": color})
+        request_surface, color = surface(obj)
+        parts.append(
+            {"file": filename, "name": obj.name[:80], "color": color, "surface": request_surface}
+        )
     bpy.ops.wm.save_as_mainfile(filepath=str(directory / "environment.blend"), compress=True)
     (directory / "export.json").write_text(
         json.dumps({"parts": parts, "blender": bpy.app.version_string})

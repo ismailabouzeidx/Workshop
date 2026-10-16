@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import re
 import subprocess
 import sys
 import time
@@ -14,9 +15,24 @@ import coacd
 import numpy as np
 import trimesh
 
+from ..assets import SUFFIXES
 from ..meshes import triangle_mesh, validate_geometry
-from ..scene import EntityDefinition, EnvironmentSource, MeshGeometry
+from ..scene import (
+    AssetRef,
+    EntityDefinition,
+    EnvironmentSource,
+    MeshAppearance,
+    MeshGeometry,
+    TextureRef,
+)
 from ..training.files import write_json
+from .materials import (
+    MANIFEST,
+    library_root,
+    library_status,
+    load_manifest,
+    manifest_sha256,
+)
 from .models import EnvironmentAsset, EnvironmentVariant, GenerateEnvironment
 from .providers import BlenderProvider
 
@@ -64,13 +80,84 @@ def blender_failure(log, returncode):
     return "Blender authoring failed:\n" + "\n".join(lines)[-1500:]
 
 
-def process_variant(directory, request, job_id, seed):
+# Smooth normals across shallow edges only; boxes keep crisp corners.
+SMOOTH_ANGLE = np.radians(35)
+MAX_LIBRARY_TEXTURES = 8  # 8 x 1024^2 texels: the scene texture budget.
+MAX_BLOB_BYTES = 256 * 1024 * 1024
+HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
+
+
+def surface_obj(solid, center, scale):
+    """Canonical render OBJ: world-aligned box-projected UVs and crease-aware normals.
+
+    UVs come from world coordinates, so a texture tiles continuously across
+    neighbouring objects at `scale` meters per repeat. Model-written UVs are ignored.
+    """
+    faces = solid.faces
+    corners = solid.vertices[faces]
+    normals = solid.face_normals
+    axis = np.abs(normals).argmax(axis=1)[:, None]
+    sign = np.where(normals[np.arange(len(faces)), axis[:, 0]] < 0, -1.0, 1.0)[:, None]
+    x, y, z = corners[..., 0], corners[..., 1], corners[..., 2]
+    # Right and up as seen from outside each face, so textures are never mirrored.
+    u = np.where(axis == 0, y * sign, np.where(axis == 1, -x * sign, x * sign))
+    v = np.where(axis == 2, y, z)
+    uv = np.stack([u, v], axis=-1) / scale
+    smooth = solid.vertex_normals[faces]
+    flat = np.repeat(normals[:, None, :], 3, axis=1)
+    keep = (smooth * flat).sum(axis=-1) > np.cos(SMOOTH_ANGLE)
+    corner_normals = np.where(keep[..., None], smooth, flat)
+    lines = [f"v {a:.6f} {b:.6f} {c:.6f}" for a, b, c in (corners - center).reshape(-1, 3)]
+    lines += [f"vt {a:.6f} {b:.6f}" for a, b in uv.reshape(-1, 2)]
+    lines += [f"vn {a:.6f} {b:.6f} {c:.6f}" for a, b, c in corner_normals.reshape(-1, 3)]
+    lines += [
+        f"f {i}/{i}/{i} {i + 1}/{i + 1}/{i + 1} {i + 2}/{i + 2}/{i + 2}"
+        for i in range(1, 3 * len(faces), 3)
+    ]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def store_blob(blobs, data, media_type, **texture):
+    sha = hashlib.sha256(data).hexdigest()
+    path = blobs / f"{sha}{SUFFIXES[media_type]}"
+    if not path.exists():
+        path.write_bytes(data)
+    if texture:
+        return TextureRef(sha256=sha, size=len(data), media_type=media_type, **texture)
+    return AssetRef(sha256=sha, size=len(data), media_type=media_type)
+
+
+def library_surface(request):
+    """Validate a sandbox's library request; the texture comes from the host's library."""
+    available, reason = library_status()
+    if not available:
+        raise ValueError(reason)
+    material = load_manifest().get(str(request.get("id")))
+    scale = float(request.get("scale") or material.tile_m)
+    tint = tuple(float(value) for value in request.get("tint", (1.0, 1.0, 1.0)))
+    if not 0.2 <= scale <= 20 or not np.isfinite(scale):
+        raise ValueError("Library material scale must be 0.2–20 meters per tile.")
+    if len(tint) != 3 or not all(0 <= value <= 1 for value in tint):
+        raise ValueError("Library material tint needs three channels within [0, 1].")
+    data = (library_root() / f"{material.id}.jpg").read_bytes()
+    if hashlib.sha256(data).hexdigest() != material.sha256:
+        raise ValueError(
+            f"Texture library file {material.id}.jpg changed; rerun fetch_materials.py."
+        )
+    color = "#" + "".join(
+        f"{round(int(material.color[i : i + 2], 16) * t):02x}" for i, t in zip((1, 3, 5), tint)
+    )
+    return material, scale, tint, data, color
+
+
+def process_variant(directory, request, job_id, seed, blobs):
     raw = json.loads(safe_file(directory, "export.json").read_text())
     parts = raw["parts"]
     if not 1 <= len(parts) <= 48:
         raise ValueError("Export needs 1–48 solid mesh objects.")
     entities, signatures = [], []
     world_bounds = []
+    textures, materials = set(), set()
     for index, part in enumerate(parts):
         filename = f"part-{index:03}.obj"
         if part["file"] != filename:
@@ -105,6 +192,36 @@ def process_variant(directory, request, job_id, seed):
             )
         )
         center = mesh.bounds.mean(axis=0)
+        appearance, color = None, part.get("color")
+        surface = part.get("surface") or {"kind": "color"}
+        if surface.get("kind") == "library":
+            material, scale, tint, data, color = library_surface(surface)
+            texture = store_blob(
+                blobs,
+                data,
+                "image/jpeg",
+                width=material.width,
+                height=material.height,
+                source=f"polyhaven/{material.id}@{material.sha256[:12]}",
+                license=load_manifest().license,
+            )
+            textures.add(texture.sha256)
+            materials.add(material.id)
+            if len(textures) > MAX_LIBRARY_TEXTURES:
+                raise ValueError(
+                    f"Use at most {MAX_LIBRARY_TEXTURES} different library materials per "
+                    "environment."
+                )
+            appearance = MeshAppearance(
+                mesh=store_blob(blobs, surface_obj(mesh, center, scale), "model/obj"),
+                triangles=len(mesh.faces),
+                texture=texture,
+                tint=(*tint, 1.0),
+            )
+        elif surface.get("kind") != "color":
+            raise ValueError("Unknown surface request in the Blender export.")
+        if not isinstance(color, str) or not HEX_COLOR.fullmatch(color):
+            raise ValueError("Exported colors must be six-digit hex colors.")
         mesh.apply_translation(-center)
         if mesh.is_convex:
             hulls = [mesh.convex_hull]
@@ -123,7 +240,9 @@ def process_variant(directory, request, job_id, seed):
             hulls = [trimesh.Trimesh(vertices=v, faces=f, process=True) for v, f in result]
         geometry = validate_geometry(
             MeshGeometry(
-                visual=triangle_mesh(mesh), colliders=tuple(triangle_mesh(h) for h in hulls)
+                visual=triangle_mesh(mesh),
+                colliders=tuple(triangle_mesh(h) for h in hulls),
+                appearance=appearance,
             )
         )
         entities.append(
@@ -133,7 +252,7 @@ def process_variant(directory, request, job_id, seed):
                 shape="mesh",
                 size=tuple(mesh.extents),
                 position=tuple(center),
-                color=part["color"],
+                color=color,
                 mesh=geometry,
             )
         )
@@ -160,7 +279,15 @@ def process_variant(directory, request, job_id, seed):
         bounds=source.bounds,
         objects=len(entities),
         collision_hulls=sum(len(e.mesh.colliders) for e in entities),
+        textures=tuple(sorted(materials)),
     ), raw["blender"]
+
+
+def runner_sha256():
+    digest = hashlib.sha256()
+    for name in ("blender_export.py", "workshop_blender.py"):
+        digest.update(Path(__file__).with_name(name).read_bytes())
+    return digest.hexdigest()
 
 
 def run(directory, executable):
@@ -205,12 +332,19 @@ def run(directory, executable):
         directory / "phase.json",
         {"status": "processing", "message": "Validating meshes and decomposing collision solids."},
     )
+    # Render files are written by this trusted process only, never by the sandbox.
+    blobs = directory / "blobs"
+    if blobs.exists():
+        raise ValueError("Unexpected blobs folder in the Blender export.")
+    blobs.mkdir()
     variants = []
     for seed in (*request.train_seeds, *request.evaluation_seeds):
         variant, blender_version = process_variant(
-            directory / "variants" / str(seed), request, job_id, seed
+            directory / "variants" / str(seed), request, job_id, seed, blobs
         )
         variants.append(variant)
+    if sum(p.stat().st_size for p in blobs.iterdir()) > MAX_BLOB_BYTES:
+        raise ValueError("Render data exceeds 256 MiB; use fewer seeds or simpler meshes.")
     training_hashes = {v.content_sha256 for v in variants if v.split == "train"}
     if any(v.content_sha256 in training_hashes for v in variants if v.split == "evaluation"):
         raise ValueError(
@@ -226,6 +360,8 @@ def run(directory, executable):
                 "trimesh": version("trimesh"),
                 "coacd": version("coacd"),
                 "generator_sha256": hashlib.sha256(request.authoring_code.encode()).hexdigest(),
+                "runner_sha256": runner_sha256(),
+                "materials_manifest_sha256": manifest_sha256(MANIFEST),
             },
         },
     )

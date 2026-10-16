@@ -33,6 +33,18 @@ def invoke_assets(runtime, name, arguments):
         if arguments:
             raise ValueError("list_external_tools takes {}.")
         return {"providers": service.registry.describe()}
+    if name == "list_materials":
+        if arguments:
+            raise ValueError("list_materials takes {}.")
+        from ..external.materials import catalogue, library_status, load_manifest
+
+        available, message = library_status()
+        return {
+            "available": available,
+            "message": message,
+            "attribution": load_manifest().attribution,
+            "materials": catalogue() if available else [],
+        }
     if name == "list_environments":
         if arguments:
             raise ValueError("list_environments takes {}.")

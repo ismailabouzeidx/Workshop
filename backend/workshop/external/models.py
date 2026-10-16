@@ -99,6 +99,8 @@ class EnvironmentVariant(BaseModel):
     bounds: tuple[Vector3, Vector3]
     objects: int
     collision_hulls: int
+    # Library material IDs used by this variant (Poly Haven, CC0).
+    textures: tuple[str, ...] = ()
     validation: EnvironmentValidation | None = None
 
 

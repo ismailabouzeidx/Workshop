@@ -58,11 +58,44 @@ produces an explicit failed job. Its message, including the Python traceback fro
 the authoring code, is returned to the model. After a failed job the model may submit
 corrected code, up to three generation attempts per run; nothing is retried implicitly.
 
+## Textures
+
+`resources/materials/manifest.json` pins 35 CC0 textures from
+[Poly Haven](https://polyhaven.com) (grass, soil, rock, sand, snow, thatch, wood,
+concrete, brick, plaster, tiles, asphalt, metal and rubber) by direct 1K JPEG URL,
+SHA-256, size, real-world tile size and mean color. `scripts/fetch_materials.py`
+downloads them once to `artifacts/materials` (or `WORKSHOP_MATERIALS`) with a
+Workshop User-Agent, as Poly Haven's API terms ask, and rejects any file whose hash
+differs. Textures are credited to Poly Haven wherever they are listed.
+
+The sandbox mounts that folder read-only at `/materials`, only when it holds exactly
+the pinned files. Authoring code applies one per object:
+
+```python
+from workshop_blender import use_material
+
+use_material(floor, "leafy_grass")                 # tiles at its real 2 m size
+use_material(crate, "weathered_brown_planks", scale=1.0, tint=(1.0, 0.9, 0.8))
+```
+
+`list_materials` returns the IDs, names, tile sizes, mean colors and tags. The runner
+records each object's request; the host worker checks the ID against the manifest, the
+scale (0.2–20 m per tile) and tint, and allows at most 8 different textures per
+environment. It then writes a canonical render OBJ with world-aligned box-projected
+UVs, so textures continue across neighbouring objects, and smooth normals only across
+edges under 35°. Model-written UVs and sandbox image files are never used: the texture
+bytes come from the verified library. Both go into the job's `blobs/` folder, created
+by the host after Blender exits, and into the project's `assets/` folder when a variant
+is loaded. Flat colors use the Principled Base Color when set, otherwise the viewport
+color, converted from Blender's linear values to sRGB. Other procedural materials show
+their viewport color.
+
 ## Contracts and ownership
 
 | Tool | Result |
 |---|---|
 | `list_external_tools` | Registered provider IDs, setup availability and adapter descriptions. |
+| `list_materials` | Pinned CC0 texture IDs, names, real tile sizes, mean colors and tags, with Poly Haven attribution. |
 | `generate_environment` | Managed job UUID, variants, hashes and library versions. Waits off the GUI thread; Stop cancels its owned job. |
 | `environment_status`, `list_environments` | Actual job status, variant inventory and validation evidence. |
 | `cancel_environment` | Terminates and reaps the generation process, retaining partial artifacts. |
@@ -73,8 +106,8 @@ corrected code, up to three generation attempts per run; nothing is retried impl
 `train_seeds`/`evaluation_seeds`, 1–4 separated `spawn_points` and CoACD collision
 tolerance. Blender receives `bpy`, `seed` and seeded `random`. Use meters, Z-up,
 and robot-root spawn heights. Author closed mesh solids, including a physical
-floor. Modifiers are applied during export. Visual material support is flat RGB
-color; textures, animation, lights and dynamic Blender objects are not imported.
+floor. Modifiers are applied during export. Surfaces are library textures or flat
+colors (see Textures); animation, lights and dynamic Blender objects are not imported.
 
 The durable `EnvironmentService` owns a background worker separately from the
 agent turn, Qt and the interactive physics clock. `ProviderRegistry` resolves
@@ -155,6 +188,7 @@ work. Other robots/movable props/cameras are excluded as in existing tasks.
 |---|---|---|
 | Blender | 5.2.1 LTS verified / GPL-3.0-or-later | Optional external executable; background `bpy` authoring and built-in OBJ export. Not embedded in Qt. |
 | Trimesh | 4.8.3 / MIT | Portable mesh import/topology/normal/hull validation; Python >=3.8. |
+| Poly Haven textures | 35 × 1K JPEG, pinned by SHA-256 / CC0-1.0 | Optional albedo library fetched by `scripts/fetch_materials.py`; credited in `list_materials` and the Environments tab. |
 | CoACD | 1.0.14 / MIT | Convex decomposition of concave solids; Python >=3.9, Linux ABI3 wheel works on the supported Python range. |
 | NumPy | 2.3.4 / BSD-3-Clause | Geometry arrays; pinned to retain compatibility with mjlab's media dependencies. |
 | Bubblewrap | System executable / LGPL-2.0-or-later | Linux process/filesystem/network isolation. |

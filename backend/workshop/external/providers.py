@@ -78,21 +78,36 @@ class BlenderProvider:
         sandbox, reason = sandbox_available(shutil.which("bwrap"))
         if not sandbox:
             return False, reason
+        from .materials import library_status
+
+        _, library = library_status()
         return (
             True,
-            "Blender Python authoring, Trimesh validation and CoACD collision decomposition.",
+            "Blender Python authoring, Trimesh validation and CoACD collision "
+            f"decomposition. Texture library: {library}",
         )
 
     def command(self, directory):
         available, reason = self.availability()
         if not available:
             raise ValueError(reason)
+        from .materials import MANIFEST, library_root, library_status
+
         exporter = Path(__file__).with_name("blender_export.py").resolve()
+        helper = Path(__file__).with_name("workshop_blender.py").resolve()
+        # Mount the texture library only when it exactly matches the pinned manifest.
+        library = (
+            ["--ro-bind", str(library_root().resolve()), "/materials"]
+            + ["--ro-bind", str(MANIFEST), "/opt/workshop/materials.json"]
+            if library_status()[0]
+            else []
+        )
         return [
             shutil.which("prlimit"),
             "--data=4294967296",
             "--fsize=1073741824",
-            "--cpu=120",
+            # CPU-seconds across all threads and seeds, including texture baking.
+            "--cpu=240",
             "--",
             shutil.which("bwrap"),
             "--unshare-all",
@@ -119,6 +134,10 @@ class BlenderProvider:
             "--ro-bind",
             str(exporter),
             "/runner.py",
+            "--ro-bind",
+            str(helper),
+            "/opt/workshop/workshop_blender.py",
+            *library,
             "--bind",
             str(directory),
             "/workspace",

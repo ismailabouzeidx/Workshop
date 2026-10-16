@@ -276,7 +276,7 @@ Inspection is read-only and works before physics preparation.
 Play, Pause, Step, and Reset are harness lifecycle controls. The scripted Go2
 runner exercises these contracts as a reference client; the language policy
 uses the same environment and execution boundary. The catalog now contains
-**29 tools**: terrain creation, primitive edits, Go1/Go2 spawning and selection,
+**30 tools**: terrain creation, primitive edits, Go1/Go2 spawning and selection,
 calibrated RGB-D camera captures, joint actions, and configurable learning jobs.
 Language discovery loads focused `world`, `robots`, `cameras`, `training`, and `assets`
 groups. Inspect tools shows the complete catalog and current availability.
@@ -308,6 +308,17 @@ into the same simulation owner. Install Blender, Bubblewrap and util-linux;
 set `WORKSHOP_BLENDER=/absolute/path/to/blender` in `.env`, then launch normally.
 The native **Environments** tab shows jobs, seeds, validation and load controls.
 Saved geometry reopens without running Blender.
+
+For photographic surfaces, install the pinned texture library once (about 24 MB of
+CC0 textures from [Poly Haven](https://polyhaven.com), verified by SHA-256):
+
+```bash
+python scripts/fetch_materials.py
+```
+
+The agent then lists them with `list_materials` and applies them in Blender with
+`use_material(obj, "leafy_grass")`; Workshop maps them onto the meshes when it
+imports the environment.
 
 Try: “Generate a warehouse in Blender with a wide doorway and seeded obstacles.
 Use training seed 42 and evaluation seed 1042, leave a Go2 spawn at (-3, 0, 0.55),

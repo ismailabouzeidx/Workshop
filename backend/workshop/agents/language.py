@@ -73,7 +73,9 @@ After starting training, observe and simulate cannot show its progress: they ins
 Read training_status at most once and finish this model turn. Do not wait for learning to finish.
 Never claim walking learned until evaluation.passed is true. Finished jobs can still fail that gate.
 The assets group supports genuine Blender authoring. Write authoring_code using bpy,
-seed and seeded random. authoring_code ONLY builds Blender mesh objects. Workshop tools
+seed and seeded random. For realistic surfaces call list_materials first, then use
+`from workshop_blender import use_material` and use_material(obj, id) on floors, walls
+and props. authoring_code ONLY builds Blender mesh objects. Workshop tools
 such as validate_environment and load_environment are separate JSON tool calls afterwards;
 they are NOT Python functions available inside Blender. Never call them in authoring_code.
 Use the provided seed, never replace it with a fixed training seed. Generate solids and a floor.

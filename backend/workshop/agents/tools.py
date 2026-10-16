@@ -353,8 +353,12 @@ ASSET_CONTRACTS = (
         "bpy.ops.mesh.primitive_cube_add(size=1, location=...) "
         "then obj=bpy.context.object; obj.scale=(sx,sy,sz) sets box dimensions. "
         "Never use Python's built-in object as a Blender object. Modifiers apply at export. "
-        "Materials: mat=bpy.data.materials.new(name); mat.diffuse_color=(r,g,b,1); "
-        "obj.data.materials.append(mat). Materials belong to obj.data, not obj. "
+        "Photographic surfaces: from workshop_blender import use_material; "
+        "use_material(obj, id, scale=None, tint=(r,g,b)) applies a CC0 texture from "
+        "list_materials, tiled every scale meters (default its real size), at most 8 "
+        "different ones per environment. Flat colors: mat=bpy.data.materials.new(name); "
+        "mat.diffuse_color=(r,g,b,1); obj.data.materials.append(mat). One material per "
+        "object; materials belong to obj.data, not obj. "
         "No host files/network/packages. Trimesh validates; CoACD builds convex colliders. "
         "Provide train_seeds, optional distinct evaluation_seeds, and clear spawn_points at "
         "robot root height. Waits for generation; read status/message. Validate before loading.",
@@ -364,9 +368,20 @@ ASSET_CONTRACTS = (
             "Stop terminates the owned job.",
             "Identical train/evaluation geometry is rejected. "
             "Seed labels alone do not create unseen worlds.",
-            "Visuals use solid colors; no textures, animation, or dynamic Blender objects.",
+            "Library textures (box-mapped at import) and flat colors only; other "
+            "procedural materials show their viewport color. No animation, lights or "
+            "dynamic Blender objects.",
         ),
         EnvironmentJob,
+    ),
+    ToolContract(
+        "list_materials",
+        "Browse the texture library",
+        "List photographic CC0 textures that authoring code can apply with "
+        "use_material: id, name, real tile size in meters, mean color and tags.",
+        None,
+        ("Read-only. Textures by Poly Haven (polyhaven.com), CC0.",),
+        None,
     ),
     ToolContract(
         "environment_status",

@@ -78,11 +78,13 @@ class ModelConnectionDialog(QDialog):
         self.form.setRowVisible(self.api_key, remote)
         self.model.setPlaceholderText("provider/model-id" if remote else "Ollama model tag")
         self.description.setText(
-            "Connect a tool-capable OpenRouter model. Tasks and environment observations "
-            "are sent to OpenRouter and the model provider. API usage is billed by OpenRouter."
+            "Connect a tool-capable OpenRouter model. Tasks and environment observations, "
+            "including rendered environment previews when the model accepts images, are "
+            "sent to OpenRouter and the model provider. API usage is billed by OpenRouter."
             if remote
             else "Connect a tool-capable model running in Ollama. "
-            "Tasks and environment observations are sent to this server."
+            "Tasks and environment observations, including rendered environment previews "
+            "when the model accepts images, are sent to this server."
         )
 
     def _accept(self):

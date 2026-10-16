@@ -115,12 +115,31 @@ variant; the service refuses an altered file. The **Environments** tab shows bot
 thumbnails for the selected variant. A host without offscreen OpenGL still gets a
 ready job, with the reason on the variant.
 
+## Looking and revising
+
+At the start of a language run Workshop asks whether the connected model accepts
+images: OpenRouter's public model metadata (`input_modalities`, no key or task content
+sent) or Ollama's `/api/show` capabilities. `WORKSHOP_AGENT_VISION=1` or `0` overrides
+the answer; an unreachable probe means text only. For an image-capable model, a ready
+`generate_environment` result is followed by one user message carrying the first
+training seed's two previews, and `preview_environment(job_id, seed)` shows any other
+variant. The images ride only on the next model call, so they are not resent. Earlier
+attempts' `authoring_code` is shortened in the history; the newest stays in full for
+the model to revise.
+
+Such a model may then revise a ready job, generating a corrected one, up to 2 times
+and only after it has been shown that job's previews; together with retries after
+failed jobs, a run makes at most three jobs. Text-only models validate and load the
+ready job instead. Every attempt is a separate recorded job. Language runs now allow
+1200 seconds and 4096 output tokens, so three generations and longer authoring code fit.
+
 ## Contracts and ownership
 
 | Tool | Result |
 |---|---|
 | `list_external_tools` | Registered provider IDs, setup availability and adapter descriptions. |
 | `list_materials` | Pinned CC0 texture IDs, names, real tile sizes, mean colors and tags, with Poly Haven attribution. |
+| `preview_environment` | For image-capable models: the overview and robot-eye previews of a ready variant, sent as images on the next call. |
 | `generate_environment` | Managed job UUID, variants, hashes and library versions. Waits off the GUI thread; Stop cancels its owned job. |
 | `environment_status`, `list_environments` | Actual job status, variant inventory and validation evidence. |
 | `cancel_environment` | Terminates and reaps the generation process, retaining partial artifacts. |

@@ -1,0 +1,292 @@
+"""Image-capable models see rendered previews once and may revise ready environments."""
+
+import base64
+import hashlib
+import io
+import json
+import threading
+from types import SimpleNamespace
+from uuid import uuid4
+
+import httpx
+import pytest
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from PIL import Image
+from test_agent import wait_for
+from test_external import managed_asset
+from test_language_agent import ToolModel, call
+from test_session import TestEngine
+from workshop.agents import asset_tools, provider
+from workshop.agents.environment import SessionEnvironment
+from workshop.agents.language import preview_message, shorten_earlier_code
+from workshop.agents.models import LanguageRequest
+from workshop.agents.provider import ModelConnection
+from workshop.agents.runtime import AgentRuntime
+from workshop.external.models import EnvironmentJob, Preview
+from workshop.external.previews import PREVIEW_VIEWS
+from workshop.session import SimulationSession
+
+
+def jpeg(size, color=(200, 120, 40)):
+    buffer = io.BytesIO()
+    Image.new("RGB", size, color).save(buffer, format="JPEG")
+    return buffer.getvalue()
+
+
+def job_with_previews(tmp_path):
+    service, job, _ = managed_asset(tmp_path)
+    directory = service.root / str(job.id) / "previews"
+    directory.mkdir()
+    refs = []
+    for view, size in PREVIEW_VIEWS.items():
+        data = jpeg(size)
+        (directory / f"42-{view}.jpg").write_bytes(data)
+        refs.append(
+            Preview(
+                view=view,
+                file=f"42-{view}.jpg",
+                sha256=hashlib.sha256(data).hexdigest(),
+                width=size[0],
+                height=size[1],
+            )
+        )
+    variant = job.variants[0].model_copy(update={"previews": tuple(refs)})
+    job = job.model_copy(update={"variants": (variant,)})
+    service._update(job)
+    return service, job
+
+
+def run(service, model, vision):
+    session = SimulationSession(engine_factory=TestEngine)
+    initial = session.submit("prepare").result(5)
+    runtime = AgentRuntime(
+        SessionEnvironment(session), model_factory=lambda: model, environments=service
+    )
+    runtime.vision = vision
+    runtime.start(
+        LanguageRequest(
+            scene_id=initial.scene.id,
+            scene_version=0,
+            episode=0,
+            entity_id="world",
+            prompt="Check the generated environment.",
+        )
+    )
+    wait_for(lambda: not runtime.working, timeout=30)
+    return runtime, session
+
+
+def images_in(messages):
+    return [
+        block
+        for message in messages
+        if isinstance(message.content, list)
+        for block in message.content
+        if isinstance(block, dict) and block.get("type") == "image_url"
+    ]
+
+
+def test_previews_reach_image_models_once(tmp_path):
+    service, job = job_with_previews(tmp_path)
+    model = ToolModel(
+        responses=[
+            call("discover_tools", {"group": "assets"}),
+            call("preview_environment", {"job_id": str(job.id), "seed": 42}),
+            call("list_environments"),
+            AIMessage(content="The layout matches the request."),
+        ]
+    )
+    runtime, session = run(service, model, vision=True)
+    try:
+        assert runtime.snapshot().status == "completed", runtime.snapshot().message
+        assert "preview_environment" in model.bindings[1]
+        shown = model.inputs[2]
+        assert isinstance(shown[-1], HumanMessage) and len(images_in(shown)) == 2
+        assert isinstance(shown[-2], ToolMessage)  # Images follow the tool result.
+        url = images_in(shown)[0]["image_url"]["url"]
+        data = base64.b64decode(url.removeprefix("data:image/jpeg;base64,"))
+        assert data == service.preview(job.id, 42, "overview")
+        assert images_in(model.inputs[3]) == []  # Not resent on later calls.
+        assert job.id in runtime._previews_shown
+    finally:
+        runtime.close()
+        session.close()
+        service.close()
+
+
+def test_text_models_never_get_the_preview_tool(tmp_path):
+    service, job = job_with_previews(tmp_path)
+    model = ToolModel(
+        responses=[
+            call("discover_tools", {"group": "assets"}),
+            call("preview_environment", {"job_id": str(job.id), "seed": 42}),
+            AIMessage(content="No images."),
+        ]
+    )
+    runtime, session = run(service, model, vision=False)
+    try:
+        assert "preview_environment" not in model.bindings[1]
+        assert runtime.snapshot().stages[-1].status == "rejected"
+        assert all(images_in(inputs) == [] for inputs in model.inputs)
+    finally:
+        runtime.close()
+        session.close()
+        service.close()
+
+
+class Jobs:
+    """Generation service double: every job finishes ready immediately."""
+
+    def __init__(self):
+        self.jobs = {}
+
+    def start(self, request):
+        job = EnvironmentJob(request=request, status="ready")
+        self.jobs[job.id] = job
+        return job
+
+    def get(self, job_id):
+        return self.jobs[job_id]
+
+
+def generation_runtime(vision):
+    return SimpleNamespace(
+        environments=Jobs(),
+        _owned_environment=None,
+        _generations=0,
+        _revisions=0,
+        _previews_shown=set(),
+        _vision=vision,
+        _cancel=threading.Event(),
+        _observe=lambda: None,
+    )
+
+
+REQUEST = {"description": "Yard", "authoring_code": "pass"}
+
+
+def test_revisions_require_seen_previews_and_stay_bounded():
+    runtime = generation_runtime(vision=True)
+    first = asset_tools.invoke_assets(runtime, "generate_environment", REQUEST)
+    with pytest.raises(ValueError, match="previews"):
+        asset_tools.invoke_assets(runtime, "generate_environment", REQUEST)
+    for _ in range(2):
+        runtime._previews_shown.add(runtime._owned_environment)
+        asset_tools.invoke_assets(runtime, "generate_environment", REQUEST)
+    assert (runtime._generations, runtime._revisions) == (3, 2)
+    runtime._previews_shown.add(runtime._owned_environment)
+    with pytest.raises(ValueError, match="2 revisions"):
+        asset_tools.invoke_assets(runtime, "generate_environment", REQUEST)
+    assert first["status"] == "ready"
+
+
+def test_text_models_cannot_revise_ready_jobs():
+    runtime = generation_runtime(vision=False)
+    asset_tools.invoke_assets(runtime, "generate_environment", REQUEST)
+    runtime._previews_shown.add(runtime._owned_environment)
+    with pytest.raises(ValueError, match="Validate and load"):
+        asset_tools.invoke_assets(runtime, "generate_environment", REQUEST)
+
+
+def test_only_the_newest_authoring_code_is_kept_in_full():
+    def attempt(code):
+        return AIMessage(
+            content="",
+            tool_calls=[
+                {
+                    "name": "generate_environment",
+                    "args": {**REQUEST, "authoring_code": code},
+                    "id": str(uuid4()),
+                }
+            ],
+        )
+
+    history = [HumanMessage("Build"), attempt("a" * 5000), attempt("b" * 300)]
+    shortened = shorten_earlier_code(history)
+    assert shortened[1].tool_calls[0]["args"]["authoring_code"].startswith("<5000 characters")
+    assert shortened[2].tool_calls[0]["args"]["authoring_code"] == "b" * 300
+    assert history[1].tool_calls[0]["args"]["authoring_code"] == "a" * 5000  # Unchanged.
+
+
+def test_providers_receive_preview_images():
+    import openrouter
+    from langchain_ollama import ChatOllama
+    from langchain_openrouter import ChatOpenRouter
+
+    message = preview_message(str(uuid4()), 42, [("overview", jpeg((32, 18)))])
+    bodies = []
+
+    def ollama(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={"model": "m", "done": True, "message": {"role": "assistant", "content": "ok"}},
+        )
+
+    ChatOllama(
+        model="m",
+        base_url="http://127.0.0.1:11434",
+        client_kwargs={"transport": httpx.MockTransport(ollama), "trust_env": False},
+    ).invoke([message])
+    assert bodies[0]["messages"][-1]["images"]
+
+    def router(request):
+        bodies.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            json={
+                "id": "r",
+                "object": "chat.completion",
+                "created": 1,
+                "model": "m",
+                "system_fingerprint": None,
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            },
+        )
+
+    client = openrouter.OpenRouter(
+        api_key="k",
+        server_url="https://openrouter.ai/api/v1",
+        client=httpx.Client(transport=httpx.MockTransport(router), trust_env=False),
+    )
+    ChatOpenRouter(
+        model="m", api_key="k", base_url="https://openrouter.ai/api/v1", client=client
+    ).invoke([message])
+    content = bodies[1]["messages"][-1]["content"]
+    assert any(part.get("type") == "image_url" for part in content)
+
+
+def test_capability_probes_and_override(monkeypatch):
+    responses = {
+        "get": {"data": {"architecture": {"input_modalities": ["text", "image"]}}},
+        "post": {"capabilities": ["completion", "tools"]},
+    }
+
+    def fake(kind):
+        def request(url, **kwargs):
+            return httpx.Response(200, json=responses[kind], request=httpx.Request("GET", url))
+
+        return request
+
+    monkeypatch.setattr(httpx, "get", fake("get"))
+    monkeypatch.setattr(httpx, "post", fake("post"))
+    assert provider.probe_vision("openrouter", "anthropic/claude", "")
+    assert not provider.probe_vision("ollama", "qwen3:1.7b", "http://127.0.0.1:11434")
+    monkeypatch.delenv("WORKSHOP_AGENT_VISION")
+    provider._VISION.clear()
+
+    def unreachable(url, **kwargs):
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(httpx, "get", unreachable)
+    connection = ModelConnection(model="a/b", provider="openrouter", api_key="k")
+    assert not connection.vision() and not provider._VISION  # Failures are not cached.
+    monkeypatch.setenv("WORKSHOP_AGENT_VISION", "1")
+    assert connection.vision()

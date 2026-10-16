@@ -2,7 +2,7 @@
 
 import os
 from dataclasses import dataclass, field
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 
 @dataclass(frozen=True)
@@ -40,6 +40,21 @@ class ModelConnection:
         if parsed.username or parsed.password or parsed.query or parsed.fragment:
             raise ValueError("Use a plain Ollama server URL without credentials or query strings.")
 
+    def vision(self) -> bool:
+        """Whether the model accepts images. Probed on the agent thread, never the GUI."""
+        override = os.getenv("WORKSHOP_AGENT_VISION", "").strip().lower()
+        if override in ("1", "true", "yes"):
+            return True
+        if override in ("0", "false", "no"):
+            return False
+        key = (self.provider, self.model, self.base_url)
+        if key not in _VISION:
+            try:
+                _VISION[key] = probe_vision(*key)
+            except (OSError, ValueError, KeyError, TypeError):
+                return False  # Unknown: send text only; retry on the next run.
+        return _VISION[key]
+
     def build(self):
         self.validate()
         if self.provider == "openrouter":
@@ -51,7 +66,7 @@ class ModelConnection:
                 api_key=self.api_key,
                 base_url="https://openrouter.ai/api/v1",
                 temperature=0,
-                max_tokens=2048,
+                max_tokens=4096,
                 timeout=90_000,
                 max_retries=0,
                 # Explicitly disable SDK retries as well as adapter retries.
@@ -71,7 +86,34 @@ class ModelConnection:
             base_url=self.base_url,
             temperature=0,
             reasoning=False,
-            num_predict=2048,
+            num_predict=4096,
             num_ctx=16384,
             client_kwargs={"timeout": 90, "trust_env": False},
         )
+
+
+_VISION: dict[tuple[str, str, str], bool] = {}
+
+
+def probe_vision(provider, model, base_url) -> bool:
+    import httpx
+
+    try:
+        return _probe_vision(httpx, provider, model, base_url)
+    except httpx.HTTPError as error:
+        raise ValueError(f"Could not read model capabilities: {error}") from error
+
+
+def _probe_vision(httpx, provider, model, base_url) -> bool:
+    if provider == "openrouter":
+        # Public model metadata; no API key or task content is sent.
+        response = httpx.get(
+            f"https://openrouter.ai/api/v1/models/{quote(model, safe='/')}/endpoints",
+            headers={"User-Agent": "Workshop/1.0"},
+            timeout=10,
+        )
+        response.raise_for_status()
+        return "image" in response.json()["data"]["architecture"]["input_modalities"]
+    response = httpx.post(f"{base_url.rstrip('/')}/api/show", json={"model": model}, timeout=10)
+    response.raise_for_status()
+    return "vision" in response.json().get("capabilities", [])

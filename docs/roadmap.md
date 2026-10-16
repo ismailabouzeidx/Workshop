@@ -151,7 +151,7 @@ confirmed a stepping gait with the torso clear of the ground. See
 Next: grow the command/disturbance curriculum.
 The expanded tasks accept terrain, exact mini-batch size, rollout length and
 learning rate. Native scene/robot/camera edits and configuration validation use
-focused discovery within the 30-tool catalog. CUDA smoke runs produced real
+focused discovery within the 31-tool catalog. CUDA smoke runs produced real
 checkpoints and failed locomotion evaluations for new profiles, as expected from
 ten iterations. Learned rough/stair skills still need full training and measured
 evaluation before their gates can be marked passed. See [tool guide](harness-tools.md).

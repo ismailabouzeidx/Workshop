@@ -276,7 +276,7 @@ Inspection is read-only and works before physics preparation.
 Play, Pause, Step, and Reset are harness lifecycle controls. The scripted Go2
 runner exercises these contracts as a reference client; the language policy
 uses the same environment and execution boundary. The catalog now contains
-**30 tools**: terrain creation, primitive edits, Go1/Go2 spawning and selection,
+**31 tools**: terrain creation, primitive edits, Go1/Go2 spawning and selection,
 calibrated RGB-D camera captures, joint actions, and configurable learning jobs.
 Language discovery loads focused `world`, `robots`, `cameras`, `training`, and `assets`
 groups. Inspect tools shows the complete catalog and current availability.

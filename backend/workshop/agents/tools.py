@@ -367,7 +367,8 @@ ASSET_CONTRACTS = (
         "robot root height. Waits for generation; read status/message. Validate before loading.",
         GenerateEnvironment,
         (
-            "Up to three attempts per run, each after a failed job; no implicit retry. "
+            "Up to three jobs per run: after a failed job, or (for image-capable models "
+            "that saw its previews) up to two revisions of a ready job. No implicit retry. "
             "Stop terminates the owned job.",
             "Identical train/evaluation geometry is rejected. "
             "Seed labels alone do not create unseen worlds.",
@@ -384,6 +385,19 @@ ASSET_CONTRACTS = (
         "use_material: id, name, real tile size in meters, mean color and tags.",
         None,
         ("Read-only. Textures by Poly Haven (polyhaven.com), CC0.",),
+        None,
+    ),
+    ToolContract(
+        "preview_environment",
+        "Look at a generated variant",
+        "Show rendered previews of a ready variant: an overview with a Go2 for scale and "
+        "the view from the first spawn point along +X. Images follow as the next message.",
+        VariantRequest,
+        (
+            "Only for models that accept images. Ready jobs show their first training "
+            "seed automatically.",
+            "Rendered with Workshop's own renderer: exactly what the editor shows.",
+        ),
         None,
     ),
     ToolContract(

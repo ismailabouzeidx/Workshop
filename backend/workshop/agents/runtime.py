@@ -74,6 +74,11 @@ class AgentRuntime:
         self._owned_training = None
         self._owned_environment = None
         self._generations = 0
+        self._revisions = 0
+        self._previews_shown: set = set()
+        # None probes the connected model; tests and setup may force it.
+        self.vision: bool | None = None
+        self._vision = False
         self._model_factory = model_factory
         self._connection = None
         self.connection: ModelConnection | None = None
@@ -123,6 +128,9 @@ class AgentRuntime:
         self._owned_training = None
         self._owned_environment = None
         self._generations = 0
+        self._revisions = 0
+        self._previews_shown = set()
+        self._vision = False
         self._identity = TaskIdentity.model_validate(
             request.model_dump(include={"scene_id", "scene_version", "episode", "entity_id"})
         )

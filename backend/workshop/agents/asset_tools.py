@@ -11,6 +11,8 @@ from .runtime import RunCancelled
 # A failed job's error goes back to the model, which may correct its code.
 # Accepted jobs are never retried implicitly; each attempt is a new job.
 MAX_GENERATIONS = 3
+# A model that can see previews may revise a ready job this many times.
+MAX_REVISIONS = 2
 
 
 def compact_snapshot(snapshot):
@@ -51,9 +53,23 @@ def invoke_assets(runtime, name, arguments):
         return {"jobs": [job_receipt(j) for j in service.jobs()]}
     if name == "generate_environment":
         request = GenerateEnvironment.model_validate(arguments)
+        revision = False
         if runtime._owned_environment is not None:
             owned = service.get(runtime._owned_environment)
-            if owned.status != "failed":
+            if owned.status == "ready" and runtime._vision:
+                # A revision must respond to what the model actually saw.
+                if owned.id not in runtime._previews_shown:
+                    raise ValueError(
+                        f"Look at job {owned.id}'s previews (preview_environment) before "
+                        "revising it."
+                    )
+                if runtime._revisions >= MAX_REVISIONS:
+                    raise ValueError(
+                        f"This run already used its {MAX_REVISIONS} revisions. Validate and "
+                        "load the best ready job."
+                    )
+                revision = True
+            elif owned.status != "failed":
                 raise ValueError(
                     f"This run already generated job {owned.id} ({owned.status}). "
                     "Validate and load its variants instead of generating again."
@@ -61,11 +77,12 @@ def invoke_assets(runtime, name, arguments):
         if runtime._generations >= MAX_GENERATIONS:
             raise ValueError(
                 f"This run already used its {MAX_GENERATIONS} generation attempts. "
-                "Report the last failure."
+                "Validate and load a ready job, or report the last failure."
             )
         job = service.start(request)
         runtime._owned_environment = job.id
         runtime._generations += 1
+        runtime._revisions += revision
         # Durable owner performs generation. This tool waits off the GUI thread
         # and can be cancelled; accepted jobs are never implicitly retried.
         while job.active:
@@ -75,6 +92,20 @@ def invoke_assets(runtime, name, arguments):
             runtime._observe()
             job = service.get(job.id)
         return job_receipt(job)
+    if name == "preview_environment":
+        request = VariantRequest.model_validate(arguments)
+        job = service.get(request.job_id)
+        variant = next((v for v in job.variants if v.seed == request.seed), None)
+        if variant is None or not variant.previews:
+            raise ValueError(
+                (variant.preview_note if variant else "") or "This variant has no previews."
+            )
+        return {
+            "job_id": str(job.id),
+            "seed": variant.seed,
+            "views": [p.view for p in variant.previews],
+            "note": "The rendered images follow in the next message.",
+        }
     if name in ("environment_status", "cancel_environment"):
         request = EnvironmentRequest.model_validate(arguments)
         job = (

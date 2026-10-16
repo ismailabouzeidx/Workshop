@@ -4,6 +4,7 @@ import asyncio
 import re
 import time
 from contextlib import suppress
+from uuid import UUID
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
@@ -88,6 +89,10 @@ physical geometry for distinct training/evaluation layouts. After generation ret
 validate_environment for each seed, then load_environment with current scene_version.
 Loading replaces static props/terrain, preserving robots at the validated spawn points.
 Generation is an external job, never a physics action. Failed generation is not a created world.
+When generate_environment is ready and your model accepts images, rendered previews of the
+first training seed follow as a user message: compare them with the request (layout,
+materials, scale, a clear path ahead of the robot) and, if something is wrong, call
+generate_environment again with corrected code (at most 2 revisions), else validate and load.
 No shell/network/host files are available to authoring code. Do not claim collision-aware planning.
 RGB-D cameras can be created/captured using the cameras group; a text-only model cannot
 see their pixels. Continuous demonstration recording, grasping, IK and motion planning
@@ -124,6 +129,8 @@ class LanguageTools:
         self.read_training_status = False
         self.group = "core"
         self.rejections = 0
+        # (job ID, seed, [(view, JPEG bytes)]) to show the model on its next call.
+        self.pending_images = None
 
     def available_names(self):
         if not self.discovered:
@@ -162,6 +169,8 @@ class LanguageTools:
         if self.group == "assets":
             if self.runtime.environments is None:
                 return ()
+            if not self.runtime._vision:
+                contracts = tuple(t for t in contracts if t.name != "preview_environment")
             if not self.runtime.environments.available()[0]:
                 return tuple(t for t in contracts if t.name != "generate_environment")
         if self.group == "cameras" and not snapshot.device.startswith("cuda:"):
@@ -246,6 +255,28 @@ class LanguageTools:
                 raise ToolRejected(message) from error
             raise
 
+    def queue_previews(self, name, result):
+        """Show ready variants to an image-capable model on its next call."""
+        if name == "generate_environment" and result.get("status") == "ready":
+            job_id, seed = result["id"], result["request"]["train_seeds"][0]
+        elif name == "preview_environment":
+            job_id, seed = result["job_id"], result["seed"]
+        else:
+            return
+        service = self.runtime.environments
+        variant = next(v for v in service.get(UUID(job_id)).variants if v.seed == seed)
+        try:
+            images = [
+                (p.view, service.preview(UUID(job_id), seed, p.view)) for p in variant.previews
+            ]
+        except (ValueError, OSError) as error:
+            # The job itself succeeded; only its pictures cannot be shown.
+            result["previews"] = f"Previews unavailable: {error}"
+            return
+        if images:
+            self.pending_images = (job_id, seed, images)
+            result["previews"] = "Rendered previews follow as the next message."
+
     def reject(self, name, arguments, reason):
         """Record a call that never ran and return its reason to the model."""
         key = self._append(name, arguments)
@@ -311,7 +342,10 @@ class LanguageTools:
         if name in {t.name for t in ASSET_CONTRACTS}:
             from .asset_tools import invoke_assets
 
-            return invoke_assets(self.runtime, name, arguments)
+            result = invoke_assets(self.runtime, name, arguments)
+            if self.runtime._vision:
+                self.queue_previews(name, result)
+            return result
         if name in {t.name for t in EXTENSION_CONTRACTS}:
             from .world_tools import invoke_extension
 
@@ -432,6 +466,55 @@ class LanguageTools:
         )
 
 
+def preview_message(job_id, seed, images):
+    import base64
+
+    blocks = [
+        {
+            "type": "text",
+            "text": f"Rendered previews of job {job_id}, seed {seed}, drawn exactly as Workshop "
+            "shows them: " + " and ".join(PREVIEW_CAPTIONS[view] for view, _ in images) + ".",
+        }
+    ]
+    for _, data in images:
+        url = "data:image/jpeg;base64," + base64.b64encode(data).decode()
+        blocks.append({"type": "image_url", "image_url": {"url": url}})
+    return HumanMessage(content=blocks)
+
+
+PREVIEW_CAPTIONS = {
+    "overview": "an overview with a Go2 at the first spawn point for scale",
+    "robot": "the view from that spawn point along +X, where the robot faces",
+}
+
+
+def shorten_earlier_code(messages):
+    """Keep only the newest authoring_code in full; earlier attempts are long and stale."""
+    attempts = [
+        index
+        for index, message in enumerate(messages)
+        if isinstance(message, AIMessage)
+        and any(call["name"] == "generate_environment" for call in message.tool_calls)
+    ]
+    messages = list(messages)
+    for index in attempts[:-1]:
+        calls = [
+            {
+                **call,
+                "args": {
+                    **call["args"],
+                    "authoring_code": f"<{len(call['args'].get('authoring_code', ''))} characters "
+                    "of an earlier attempt omitted>",
+                },
+            }
+            if call["name"] == "generate_environment"
+            else call
+            for call in messages[index].tool_calls
+        ]
+        messages[index] = messages[index].model_copy(update={"tool_calls": calls})
+    return messages
+
+
 class CapabilityGate(AgentMiddleware):
     """Filter bindings after discovery and reject unsupported or parallel operations."""
 
@@ -452,7 +535,16 @@ class CapabilityGate(AgentMiddleware):
         if failed:
             raise RuntimeError(failed.message)
         allowed = self.toolkit.available_names()
-        request = request.override(tools=[tool for tool in request.tools if tool.name in allowed])
+        messages = shorten_earlier_code(request.messages)
+        pending, self.toolkit.pending_images = self.toolkit.pending_images, None
+        if pending:
+            # Only this request carries the images: they are not stored in the
+            # conversation, so later calls do not resend them.
+            messages = [*messages, preview_message(*pending)]
+            self.toolkit.runtime._previews_shown.add(UUID(pending[0]))
+        request = request.override(
+            tools=[tool for tool in request.tools if tool.name in allowed], messages=messages
+        )
         response = await handler(request)
         if not self._unusable(response):
             return response
@@ -506,6 +598,12 @@ class CapabilityGate(AgentMiddleware):
 
 
 async def execute_language(runtime):
+    # Probe on this agent thread; injected test models default to text only.
+    runtime._vision = (
+        runtime.vision
+        if runtime.vision is not None
+        else not runtime._model_factory and runtime._connection.vision()
+    )
     toolkit = LanguageTools(runtime)
     model = runtime._model_factory() if runtime._model_factory else runtime._connection.build()
     graph = create_agent(
@@ -534,13 +632,14 @@ async def execute_language(runtime):
             config={"recursion_limit": 160},
         )
     )
-    deadline = time.monotonic() + 900
+    # Three generation jobs of up to 240 s each must fit, plus model and tool time.
+    deadline = time.monotonic() + 1200
     try:
         while not task.done():
             await asyncio.wait({task}, timeout=0.05)
             runtime._observe()
             if time.monotonic() >= deadline:
-                raise TimeoutError("Language task exceeded its 900 second wall-clock limit.")
+                raise TimeoutError("Language task exceeded its 1200 second wall-clock limit.")
         result = await task
         runtime._observe()
         response = result["messages"][-1].text[:8000]

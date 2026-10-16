@@ -6,14 +6,16 @@ so every view of a scene matches. Physics and robot cameras do not depend on the
 
 import mujoco
 
-ZENITH = (0.07, 0.09, 0.12)
-HORIZON = (0.27, 0.31, 0.36)
+# The editor keeps a dark studio backdrop; generated worlds sit under a daylight sky.
+STUDIO = ((0.07, 0.09, 0.12), (0.27, 0.31, 0.36))
+DAYLIGHT = ((0.25, 0.42, 0.68), (0.72, 0.8, 0.88))
 FLOOR = (0.16, 0.18, 0.21)
 # Shadow casters must lie between the light and its focus; scenes stay below this.
 SUN_DISTANCE = 30.0
 
 
-def apply_look(spec: mujoco.MjSpec) -> None:
+def apply_look(spec: mujoco.MjSpec, *, outdoor: bool = False) -> None:
+    zenith, horizon = DAYLIGHT if outdoor else STUDIO
     visual = spec.visual
     visual.global_.fovy = 45
     # A dim headlight keeps faces readable; the sun provides shape and shadows.
@@ -24,14 +26,14 @@ def apply_look(spec: mujoco.MjSpec) -> None:
     visual.map.shadowclip = 3
     visual.map.fogstart = 1.5
     visual.map.fogend = 6
-    visual.rgba.fog = [*HORIZON, 1]
-    visual.rgba.haze = [*HORIZON, 1]
+    visual.rgba.fog = [*horizon, 1]
+    visual.rgba.haze = [*horizon, 1]
     spec.add_texture(
         name="background",
         type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,
         builtin=mujoco.mjtBuiltin.mjBUILTIN_GRADIENT,
-        rgb1=ZENITH,
-        rgb2=HORIZON,
+        rgb1=zenith,
+        rgb2=horizon,
         width=256,
         height=1536,
     )

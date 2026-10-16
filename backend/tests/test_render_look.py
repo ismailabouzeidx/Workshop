@@ -65,3 +65,25 @@ def test_sun_shadows_follow_the_camera_focus_and_planes_cast_none():
     close = SimpleNamespace(shadowClip=0.0)
     focus_shadows(scene, close, camera.lookat, 0.5)
     assert close.shadowClip == 2.5  # A close camera keeps a minimum shadow area.
+
+
+def test_generated_worlds_get_a_daylight_sky(tmp_path):
+    from test_external import managed_asset
+
+    service, _, asset = managed_asset(tmp_path)
+    service.close()
+    base = drop_scene()
+    outdoor = base.model_copy(
+        update={"entities": (base.entities[0], *asset.entities), "source_environment": asset.source}
+    )
+
+    def sky(scene):
+        model = compile_render_model(scene).model
+        index = next(
+            i for i in range(model.ntex) if model.tex_type[i] == mujoco.mjtTexture.mjTEXTURE_SKYBOX
+        )
+        start, size = model.tex_adr[index], model.tex_width[index] * model.tex_height[index] * 3
+        return model.tex_data[start : start + size].reshape(-1, 3).mean(axis=0)
+
+    studio, daylight = sky(editor_scene()), sky(outdoor)
+    assert daylight[2] > studio[2] + 60  # Brighter and bluer than the studio backdrop.

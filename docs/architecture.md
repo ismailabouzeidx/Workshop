@@ -168,7 +168,8 @@ The viewport is a `QOpenGLWidget`, allowing ordinary Qt playback buttons to
 float over the scene. MuJoCo's shadow pass rebinds window framebuffer 0, which is
 not the widget's framebuffer, so MuJoCo renders into its own multisampled
 offscreen buffer and the finished color image is copied into Qt's framebuffer.
-Every classic render shares `render_look.py`: a gradient sky, a shadow-casting
+Every classic render shares `render_look.py`: a gradient sky (a dark studio backdrop
+in the editor, daylight over generated worlds), a shadow-casting
 sun, haze and a matte default finish. Each frame fits the sun's shadow map around
 the camera's focus, and ground planes do not cast shadows, which avoids
 self-shadowing speckle. **Sun Shadows** in the viewport header turns them off.

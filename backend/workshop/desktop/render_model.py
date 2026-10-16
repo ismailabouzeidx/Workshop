@@ -28,7 +28,7 @@ def compile_render_model(definition: SceneDefinition, assets=None) -> RenderMode
             frame = spec.worldbody.add_frame()
             spec.attach(entity_spec(entity), prefix=f"{entity.id}/", frame=frame)
     missing = add_world_geometry(spec, definition, assets)
-    apply_look(spec)
+    apply_look(spec, outdoor=definition.source_environment is not None)
     model = spec.compile()
     roots, joints, owners = {}, {}, {}
     for entity in definition.entities:

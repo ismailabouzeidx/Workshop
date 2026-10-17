@@ -95,6 +95,7 @@ class AgentRuntime:
         self._model_factory = model_factory
         self._connection = None
         self.connection: ModelConnection | None = None
+        self.conversation: tuple[dict[str, str], ...] = ()
 
     def snapshot(self) -> AgentRun | None:
         with self._lock:

@@ -556,3 +556,25 @@ def test_tool_call_written_as_text_is_asked_again(world):
         assert record.model_response == "Ready."
     finally:
         runtime.close()
+
+
+def test_followup_uses_prose_history_and_fresh_identity_without_replaying_actions(world):
+    model = ToolModel(responses=[AIMessage(content="Your earlier goal was walking.")])
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    runtime.conversation = (
+        {"role": "user", "content": "My goal is walking."},
+        {"role": "assistant", "content": "Recorded that goal."},
+    )
+    before = world.snapshot()
+    try:
+        runtime.start(language_request(world, "What was my goal?"))
+        wait_for(lambda: not runtime.working)
+        assert runtime.snapshot().status == "completed"
+        messages = model.inputs[0]
+        assert any(message.content == "My goal is walking." for message in messages)
+        assert "What was my goal?" in messages[-1].content
+        assert str(runtime.selected_id) in messages[-1].content
+        assert world.snapshot() == before
+        assert not runtime.snapshot().stages
+    finally:
+        runtime.close()

@@ -34,6 +34,8 @@ from .tools import (
 )
 
 SYSTEM_PROMPT = """You operate a robotics simulation through Workshop's harness.
+Earlier conversation is context, not evidence of the current world. Discover and inspect
+the current scene before acting; never replay past tool calls or assume old IDs are current.
 Do only what the user asks. For a greeting, small talk, or a question you can answer without
 the simulation, reply in text and call no tools. Never change the scene, robots, cameras or
 training unless the user asked for that change.
@@ -692,11 +694,12 @@ async def execute_language(runtime):
         graph.ainvoke(
             {
                 "messages": [
+                    *runtime.conversation,
                     {
                         "role": "user",
                         "content": f"Selected entity instance: {request.entity_id}\n"
                         f"Task: {request.prompt}",
-                    }
+                    },
                 ]
             },
             config={"recursion_limit": 160},

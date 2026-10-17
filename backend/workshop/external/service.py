@@ -226,15 +226,16 @@ class EnvironmentService:
             or file.stat().st_size > 8 * 1024 * 1024
         ):
             raise ValueError("Invalid managed asset file.")
-        asset = EnvironmentAsset.model_validate_json(file.read_bytes())
+        contents = file.read_bytes()
+        asset = EnvironmentAsset.model_validate_json(contents)
         if (
             asset.source.job_id != job.id
             or asset.source.seed != seed
             or asset.source.split != variant.split
             or asset.source.manifest_sha256 != variant.manifest_sha256
             or asset.source.content_sha256 != variant.content_sha256
-            or digest([e.model_dump(mode="json") for e in asset.entities])
-            != variant.manifest_sha256
+            # The file as written, so older assets verify after schema additions.
+            or digest(json.loads(contents)["entities"]) != variant.manifest_sha256
         ):
             raise ValueError("Managed asset provenance/geometry checksum mismatch.")
         if (
@@ -253,8 +254,9 @@ class EnvironmentService:
         refs = [
             ref
             for entity in asset.entities
-            if entity.mesh and entity.mesh.appearance
-            for ref in (entity.mesh.appearance.mesh, entity.mesh.appearance.texture)
+            if entity.mesh
+            for surface in entity.mesh.surfaces
+            for ref in (surface.mesh, surface.texture)
             if ref is not None
         ]
         blobs = AssetStore(self.root / str(job.id) / "blobs")

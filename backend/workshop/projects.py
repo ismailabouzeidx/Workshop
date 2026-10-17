@@ -17,7 +17,7 @@ from .scene import SceneDefinition, drop_scene
 PROJECT_FILENAME = "project.workshop"
 # Version 2 adds content-addressed render assets; version 1 files open unchanged.
 SCHEMA_VERSION = 2
-MAX_TEXTURES = 16
+MAX_TEXTURES = 64
 MAX_TEXELS = 8 * 1024 * 1024
 MAX_PROJECT_BYTES = 8 * 1024 * 1024
 Template = Literal["playground", "empty", "go2_check"]
@@ -103,9 +103,11 @@ class ProjectDocument(BaseModel):
                 if joint.velocity != 0:
                     raise ValueError("Saved starting joint velocities must be zero.")
         textures = {
-            entity.mesh.appearance.texture.sha256: entity.mesh.appearance.texture
+            surface.texture.sha256: surface.texture
             for entity in scene.entities
-            if entity.mesh and entity.mesh.appearance and entity.mesh.appearance.texture
+            if entity.mesh
+            for surface in entity.mesh.surfaces
+            if surface.texture
         }
         # Robot cameras keep every texture as float RGBA on the GPU.
         if (

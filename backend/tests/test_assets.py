@@ -86,7 +86,7 @@ def textured_tile(store, tmp_path, entity_id="tile"):
         mesh=MeshGeometry(
             visual=solid,
             colliders=(solid,),
-            appearance=MeshAppearance(mesh=mesh, triangles=2, texture=texture),
+            surfaces=(MeshAppearance(mesh=mesh, triangles=2, texture=texture),),
         ),
     )
 
@@ -132,7 +132,7 @@ def test_textured_appearance_compiles_and_missing_files_fall_back(tmp_path):
     # The geom color stays default so both renderers use the material and texture.
     np.testing.assert_allclose(model.geom_rgba[surface.id], (0.5, 0.5, 0.5, 1))
 
-    store.path(scene.entities[1].mesh.appearance.texture).unlink()
+    store.path(scene.entities[1].mesh.surfaces[0].texture).unlink()
     fallback = compile_render_model(scene, AssetStore(tmp_path / "assets"))
     assert fallback.missing == ("tile",)
     proxy = fallback.model.geom("tile")
@@ -183,20 +183,25 @@ def test_v1_projects_open_and_save_as_v2_with_texture_limits(tmp_path):
     )
     saved = save_project(opened, scene)
     assert json.loads(saved.file.read_text())["schema_version"] == 2
-    assert open_project(saved.file).document.scene.entities[-1].mesh.appearance
+    assert open_project(saved.file).document.scene.entities[-1].mesh.surfaces
     many = []
-    for index in range(17):
+    for index in range(3):
         tile = textured_tile(store, tmp_path, f"many{index}")
-        texture = tile.mesh.appearance.texture.model_copy(
-            update={"sha256": hashlib.sha256(str(index).encode()).hexdigest()}
+        # Three 2048² textures exceed the 8 million texels robot cameras keep on the GPU.
+        texture = tile.mesh.surfaces[0].texture.model_copy(
+            update={
+                "sha256": hashlib.sha256(str(index).encode()).hexdigest(),
+                "width": 2048,
+                "height": 2048,
+            }
         )
-        appearance = tile.mesh.appearance.model_copy(update={"texture": texture})
+        surface = tile.mesh.surfaces[0].model_copy(update={"texture": texture})
         many.append(
             tile.model_copy(
-                update={"mesh": tile.mesh.model_copy(update={"appearance": appearance})}
+                update={"mesh": tile.mesh.model_copy(update={"surfaces": (surface,)})}
             )
         )
-    with pytest.raises(ValueError, match="16 textures"):
+    with pytest.raises(ValueError, match="8 million texels"):
         save_project(saved, scene.model_copy(update={"entities": (scene.entities[0], *many)}))
 
 
@@ -284,13 +289,13 @@ def test_physical_validation_ignores_appearance(tmp_path):
     service, _, asset = managed_asset(tmp_path)
     try:
         store = AssetStore(tmp_path / "assets")
-        appearance = textured_tile(store, tmp_path).mesh.appearance
+        surfaces = textured_tile(store, tmp_path).mesh.surfaces
         floor = asset.entities[0]
         textured = asset.model_copy(
             update={
                 "entities": (
                     floor.model_copy(
-                        update={"mesh": floor.mesh.model_copy(update={"appearance": appearance})}
+                        update={"mesh": floor.mesh.model_copy(update={"surfaces": surfaces})}
                     ),
                 )
             }

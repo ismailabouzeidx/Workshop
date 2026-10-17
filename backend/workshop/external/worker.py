@@ -307,7 +307,7 @@ def process_variant(directory, request, job_id, seed, blobs):
             MeshGeometry(
                 visual=triangle_mesh(mesh),
                 colliders=tuple(triangle_mesh(h) for h in hulls),
-                appearance=appearance,
+                surfaces=(appearance,) if appearance else (),
             )
         )
         entities.append(

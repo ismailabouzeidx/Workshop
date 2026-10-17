@@ -43,10 +43,13 @@ def compile_render_model(definition: SceneDefinition, assets=None) -> RenderMode
             owners[geom_id] = entity.id
             if entity.shape == "plane" and not definition.source_environment:
                 model.geom_rgba[geom_id] = (*FLOOR, 1)
+    static = {entity.id for entity in definition.entities if not entity.mass}
     for index, body_id in enumerate(model.geom_bodyid):
         name = model.body(int(body_id)).name
         if "/" in name:
             owners[index] = name.split("/", 1)[0]
         elif name == "terrain":
             owners[index] = "ground"
+        elif name in static:
+            owners[index] = name  # Every material surface of a static mesh entity.
     return RenderModel(definition, model, roots, joints, owners, missing)

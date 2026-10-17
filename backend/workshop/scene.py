@@ -76,7 +76,7 @@ class TriangleMesh(BaseModel):
 
 
 MAX_ASSET_BYTES = 16 * 1024 * 1024
-MAX_TEXTURE_SIZE = 1024
+MAX_TEXTURE_SIZE = 2048
 
 
 class AssetRef(BaseModel):
@@ -99,7 +99,7 @@ class TextureRef(AssetRef):
 
 
 class MeshAppearance(BaseModel):
-    """Render-only surface: a UV-mapped mesh and optional albedo texture.
+    """Render-only surface: a UV-mapped mesh, optional albedo texture and finish.
 
     Physics, validation and training keep using the inline welded `visual` and
     convex `colliders`; this layer only changes what renderers draw.
@@ -110,6 +110,11 @@ class MeshAppearance(BaseModel):
     triangles: int = Field(ge=1, le=65536)
     texture: TextureRef | None = None
     tint: tuple[float, float, float, float] = (1, 1, 1, 1)
+    # MuJoCo material finish: highlight strength and tightness, and light the
+    # surface gives off itself (lamps, or lighting already baked into its texture).
+    specular: float = Field(default=0.08, ge=0, le=1)
+    shininess: float = Field(default=0.1, ge=0, le=1)
+    emission: float = Field(default=0, ge=0, le=1)
 
     @model_validator(mode="after")
     def kinds(self):
@@ -123,8 +128,20 @@ class MeshAppearance(BaseModel):
 class MeshGeometry(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     visual: TriangleMesh
-    colliders: tuple[TriangleMesh, ...] = Field(min_length=1, max_length=16)
-    appearance: MeshAppearance | None = None
+    colliders: tuple[TriangleMesh, ...] = Field(min_length=1, max_length=64)
+    # One render surface per material; imported scenes mix several per entity.
+    surfaces: tuple[MeshAppearance, ...] = Field(default=(), max_length=32)
+
+    @model_validator(mode="before")
+    @classmethod
+    def single_appearance(cls, data):
+        # Earlier projects stored at most one surface as `appearance`.
+        if isinstance(data, dict) and "appearance" in data:
+            data = dict(data)
+            appearance = data.pop("appearance")
+            if appearance is not None and "surfaces" not in data:
+                data["surfaces"] = (appearance,)
+        return data
 
 
 class EnvironmentSource(BaseModel):

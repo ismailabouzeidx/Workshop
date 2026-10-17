@@ -180,15 +180,15 @@ def test_library_surfaces_get_box_mapped_render_files(tmp_path, library):
         ],
     )
     floor, crate, block = asset.entities
-    assert floor.mesh.appearance.texture.source.startswith("polyhaven/m0@")
-    assert floor.mesh.appearance.texture.license == "CC0-1.0"
-    assert crate.mesh.appearance.tint == (1, 0.5, 0.5, 1) and crate.color == "#803020"
-    assert block.mesh.appearance is None and block.color == "#ff0000"
-    obj = (blobs / f"{floor.mesh.appearance.mesh.sha256}.obj").read_text()
+    assert floor.mesh.surfaces[0].texture.source.startswith("polyhaven/m0@")
+    assert floor.mesh.surfaces[0].texture.license == "CC0-1.0"
+    assert crate.mesh.surfaces[0].tint == (1, 0.5, 0.5, 1) and crate.color == "#803020"
+    assert not block.mesh.surfaces and block.color == "#ff0000"
+    obj = (blobs / f"{floor.mesh.surfaces[0].mesh.sha256}.obj").read_text()
     uv = np.array([line.split()[1:] for line in obj.splitlines() if line.startswith("vt ")], float)
     # The 8 m floor at 2 m per tile spans four texture repeats in each direction.
     assert uv[:, 0].max() - uv[:, 0].min() == pytest.approx(4)
-    texture = floor.mesh.appearance.texture
+    texture = floor.mesh.surfaces[0].texture
     assert hashlib.sha256((blobs / f"{texture.sha256}.jpg").read_bytes()).hexdigest() == (
         texture.sha256
     )
@@ -262,7 +262,7 @@ def test_baked_swatches_are_checked_and_reencoded(tmp_path, library):
         [({"kind": "color"}, "#808080"), (BAKED, None)],
         {BAKED["file"]: source},
     )
-    texture = asset.entities[1].mesh.appearance.texture
+    texture = asset.entities[1].mesh.surfaces[0].texture
     assert texture.media_type == "image/png" and (texture.width, texture.height) == (128, 128)
     assert texture.source.startswith("bake/") and texture.license == "Generated in this job"
     stored = (blobs / f"{texture.sha256}.png").read_bytes()
@@ -329,9 +329,9 @@ def test_real_blender_library_material_is_reproducible(tmp_path):
         assert jobs[0].versions["runner_sha256"] and jobs[0].versions["materials_manifest_sha256"]
         assert service.validate(jobs[0].id, 42).passed
         floor, block = service.asset(jobs[0].id, 42).entities
-        assert floor.mesh.appearance.texture.source.startswith("polyhaven/leafy_grass@")
-        assert block.color == "#ff0000" and block.mesh.appearance is None
-        assert store.read(floor.mesh.appearance.texture)  # Ingested into the project store.
+        assert floor.mesh.surfaces[0].texture.source.startswith("polyhaven/leafy_grass@")
+        assert block.color == "#ff0000" and not block.mesh.surfaces
+        assert store.read(floor.mesh.surfaces[0].texture)  # Ingested into the project store.
         variant = service.get(jobs[0].id).variants[0]
         # The worker subprocess renders previews headless, or says why it could not.
         assert variant.previews or variant.preview_note
@@ -387,7 +387,7 @@ def test_real_blender_bakes_procedural_materials_reproducibly(tmp_path):
         export = json.loads((directory / "variants" / "44" / "export.json").read_text())
         assert export["cpu_seconds"] < 240
         floor = service.asset(jobs[0].id, 42, require_validated=False).entities[0]
-        texture = floor.mesh.appearance.texture
+        texture = floor.mesh.surfaces[0].texture
         assert texture.source.startswith("bake/")
         pixels = np.asarray(Image.open(directory / "blobs" / f"{texture.sha256}.png"))
         assert pixels.std() > 5  # A real pattern, not a flat color.

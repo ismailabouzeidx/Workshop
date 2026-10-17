@@ -43,10 +43,10 @@ def add_geometry(
 def add_mesh_geometry(spec, body, entity, name, assets=None) -> bool:
     if spec is None:
         raise ValueError("Mesh geometry needs the shared world specification.")
-    appearance = entity.mesh.appearance
-    shown = appearance is not None and assets is not None
+    surfaces = entity.mesh.surfaces
+    shown = bool(surfaces) and assets is not None
     if shown:
-        shown = add_appearance(spec, body, entity, name, assets)
+        shown = add_surfaces(spec, body, entity, name, assets)
     color = [int(entity.color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
     for index, mesh in enumerate((entity.mesh.visual, *entity.mesh.colliders)):
         if index == 0 and shown:
@@ -72,51 +72,62 @@ def add_mesh_geometry(spec, body, entity, name, assets=None) -> bool:
         )
     # Only a requested-but-unavailable appearance is incomplete; physics-only
     # compiles (training, validation) never request one.
-    return appearance is None or assets is None or shown
+    return not surfaces or assets is None or shown
 
 
-def add_appearance(spec, body, entity, name, assets) -> bool:
+def add_surfaces(spec, body, entity, name, assets) -> bool:
     from .assets import MissingAsset
 
-    appearance = entity.mesh.appearance
     try:
-        mesh = assets.read(appearance.mesh)
-        texture = appearance.texture and add_texture(
-            spec, appearance.texture, assets.read(appearance.texture)
-        )
+        # Read every file first: an entity is drawn either complete or as its proxy.
+        files = [
+            (
+                surface,
+                assets.read(surface.mesh),
+                surface.texture and (surface.texture, assets.read(surface.texture)),
+            )
+            for surface in entity.mesh.surfaces
+        ]
+        textures = [texture and add_texture(spec, *texture) for _, _, texture in files]
     except (MissingAsset, ValueError) as error:
         logger.warning("Showing %s without its appearance: %s", entity.id, error)
         return False
-    # MuJoCo parses OBJ normals and UVs itself; in-memory vertex arrays would
-    # drop per-face normals in 3.8.1. One file per content hash is shared.
-    mesh_file = f"{appearance.mesh.sha256}.obj"
-    if mesh_file not in spec.assets:
-        spec.assets = {**spec.assets, mesh_file: mesh}
-    spec.add_mesh(
-        name=f"{entity.id}_surface",
-        file=mesh_file,
-        # Render surfaces are split at UV seams, so they are not closed solids.
-        inertia=mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL,
-    )
-    material = f"surface_{texture or 'plain'}_{''.join(f'{v:.3f}' for v in appearance.tint)}"
-    # MjSpec.material() misses elements added after spec.attach in MuJoCo 3.8.1.
-    if not any(existing.name == material for existing in spec.materials):
-        added = spec.add_material(
-            name=material, rgba=list(appearance.tint), specular=0.08, shininess=0.1
+    for index, ((surface, mesh, _), texture) in enumerate(zip(files, textures, strict=True)):
+        # MuJoCo parses OBJ normals and UVs itself; in-memory vertex arrays would
+        # drop per-face normals in 3.8.1. One file per content hash is shared.
+        mesh_file = f"{surface.mesh.sha256}.obj"
+        if mesh_file not in spec.assets:
+            spec.assets = {**spec.assets, mesh_file: mesh}
+        spec.add_mesh(
+            name=f"{entity.id}_surface" + (f"_{index}" if index else ""),
+            file=mesh_file,
+            # Render surfaces are split at UV seams, so they are not closed solids.
+            inertia=mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL,
         )
-        if texture:
-            added.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = texture
-    # Leave the geom color at MuJoCo's default so both renderers use the material.
-    body.add_geom(
-        name=name,
-        type=mujoco.mjtGeom.mjGEOM_MESH,
-        meshname=f"{entity.id}_surface",
-        material=material,
-        group=2,
-        contype=0,
-        conaffinity=0,
-        mass=0,
-    )
+        finish = (*surface.tint, surface.specular, surface.shininess, surface.emission)
+        material = f"surface_{texture or 'plain'}_{''.join(f'{v:.3f}' for v in finish)}"
+        # MjSpec.material() misses elements added after spec.attach in MuJoCo 3.8.1.
+        if not any(existing.name == material for existing in spec.materials):
+            added = spec.add_material(
+                name=material,
+                rgba=list(surface.tint),
+                specular=surface.specular,
+                shininess=surface.shininess,
+                emission=surface.emission,
+            )
+            if texture:
+                added.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = texture
+        # Leave the geom color at MuJoCo's default so both renderers use the material.
+        body.add_geom(
+            name=name if not index else f"{name}_surface_{index}",
+            type=mujoco.mjtGeom.mjGEOM_MESH,
+            meshname=f"{entity.id}_surface" + (f"_{index}" if index else ""),
+            material=material,
+            group=2,
+            contype=0,
+            conaffinity=0,
+            mass=0,
+        )
     return True
 
 

@@ -151,6 +151,13 @@ cache and tiles it at Poly Haven's real-world size. A sky lights the Cycles bake
 photos. A scene without lamps also gets Workshop's default sun, so the editor has
 shadows. Each environment's notes credit the Poly Haven assets it uses.
 
+![A generated garage furnished with Poly Haven models](images/workshop-polyhaven-garage.jpg)
+
+A user-style run built this garage from "make a realistic garage for the robot to
+explore": the agent asked what kind of garage, fetched a workbench, drill press, tool
+and storage carts, barrels and boxes, wrote only the walls and floor itself, and the
+result generated, baked and validated in about a minute.
+
 Measured with a real 29,394-triangle tool cart, a downloaded concrete texture and a
 sky on an 8 m slab: generation took 12 s with live materials and 29 s baked on the CPU.
 The cart became 31 convex shapes, and a robot spawn was found beside it. A detailed

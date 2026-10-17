@@ -630,5 +630,74 @@
       ]
     },
     "capture_advanced_clock": false
+  },
+  "user_qa": {
+    "date": "2026-10-17",
+    "tool_count": 34,
+    "method": "The real desktop app (Go2 project, GPU physics, warp cameras, sandboxed Blender) was driven through its Agent panel: prompts typed into the task box, question options clicked, screenshots and scene state read back. No paid model key was available, so each model turn was answered through a file relay standing in for an image-capable model; every tool call ran through the real harness and its results were checked against the scene.",
+    "scenarios": [
+      {
+        "prompt": "add a camera",
+        "result": "Asked where (head / overhead / side); added head_cam on base; capture confirms a clear forward view.",
+        "found": [
+          "Question options were squeezed into one row and clipped on both sides.",
+          "A head camera at (0.30, 0, 0.05) sat inside the Go2's head shell (front at x = 0.332) and saw only its inside.",
+          "The model's answer and assumptions were hidden in a 76 px box behind the Cameras tab.",
+          "The viewport did not show where cameras were."
+        ]
+      },
+      {
+        "prompt": "put a box in front of the robot",
+        "result": "Placed a 0.4 m static box 1 m ahead (+X), listed size and color as assumptions; the head camera sees it."
+      },
+      {
+        "prompt": "add another robot",
+        "result": "Asked which robot; spawned a Go1 at Workshop's next bay and selected it.",
+        "found": [
+          "The Go1 file's own tracking camera was drawn as a large glyph."
+        ]
+      },
+      {
+        "prompt": "make a realistic garage for the robot to explore",
+        "result": "Asked what kind of garage; searched Poly Haven, fetched 7 assets (13 MB), generated 128,752 triangles with 165 convex shapes and baked lighting in about a minute, validated the spawn and loaded it.",
+        "found": [
+          "A 6-word synonym query returned nothing and 'shelf' missed a bookshelf.",
+          "One fetch per call used most of the 24 model calls a run allows.",
+          "Loading the garage selected one of its static parts (yellow outline across the scene)."
+        ]
+      },
+      {
+        "prompt": "train it to walk",
+        "result": "Started PPO with defaults stated as assumptions; Training tab showed progress; Cancel training stopped it at iteration 421 with checkpoints kept.",
+        "found": [
+          "With the answer shown, the Training tab got 185 px of its 258 px minimum and clipped its buttons."
+        ]
+      },
+      {
+        "prompt": "add a camera above the robot looking straight down at it",
+        "result": "World camera at 3 m; its capture shows the Go2 from above.",
+        "found": [
+          "A 3 cm camera glyph was invisible from a few meters away."
+        ]
+      },
+      {
+        "prompt": "lift the front left leg",
+        "result": "Settled for 2 s, folded the leg (thigh 1.309, knee -2.528 rad measured); contacts dropped from 4 to 3.",
+        "found": [
+          "The summary said '1 physical movements verified'."
+        ]
+      }
+    ],
+    "fixed_in": [
+      "cc7d255",
+      "47243c1",
+      "929f4d2",
+      "bb4a672",
+      "1806fbd",
+      "72ecb70",
+      "6786468",
+      "d761e8f",
+      "3d13c98"
+    ]
   }
 }

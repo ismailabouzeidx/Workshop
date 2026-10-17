@@ -143,8 +143,11 @@ class SearchAssets(BaseModel):
 
 class FetchAsset(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
-    asset_id: str = Field(
-        pattern=r"^[A-Za-z0-9_]{1,80}$", description="An id returned by search_assets."
+    asset_ids: tuple[Annotated[str, Field(pattern=r"^[A-Za-z0-9_]{1,80}$")], ...] = Field(
+        min_length=1,
+        max_length=12,
+        description="Ids returned by search_assets, e.g. ['tool_cart', "
+        "'concrete_floor_worn_001']; fetch everything a scene needs in one call.",
     )
 
 

@@ -87,7 +87,7 @@ seed and seeded random to build a complete scene: floor, walls with open doorway
 props, materials and lights (a SUN at least; AREA or POINT lights indoors). Use bevel and
 other modifiers for detail; there is no object-count limit. For realistic scenes, build only
 the architecture (floors, walls, openings) yourself: search_assets for real CC0 models of
-furniture, props, tools, plants and vehicles, fetch_asset each one you will use, then place
+furniture, props, tools, plants and vehicles, fetch_asset all you will use in one call, then place
 them in authoring_code with use_model(id, location, rotation) at their real sizes. For
 surfaces call list_materials or search_assets for textures, then use_material(obj, id); a
 fetched sky (use_sky) lights baked scenes realistically. All helpers come from

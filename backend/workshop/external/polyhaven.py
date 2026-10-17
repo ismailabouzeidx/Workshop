@@ -95,28 +95,49 @@ def meters(info):
     return None
 
 
+STOPWORDS = {"the", "and", "for", "with", "from", "that", "this", "some", "any", "old", "new"}
+
+
+def stems(text):
+    """Lowercase words without a plural ending, so "shelves" finds "shelf" in names."""
+    words = []
+    for word in re.findall(r"[a-z0-9]+", text.lower()):
+        if len(word) > 4 and word.endswith("ves"):
+            word = word[:-3] + "f"
+        elif len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+            word = word[:-1]
+        words.append(word)
+    return words
+
+
 def search(query, kind=None, limit=12, http=None):
-    """Assets whose name, tags, categories or description match the query words."""
-    words = re.findall(r"[a-z0-9]+", query.lower())
+    """Assets matching any query word in their name, tags, categories or description,
+    those matching the most words first: a query may list alternatives."""
+    words = set(stems(query))
+    words = {word for word in words if len(word) > 2 and word not in STOPWORDS} or words
     if not words:
         raise ValueError("Describe what to look for, e.g. 'wooden chair' or 'sunset sky'.")
     found = []
     for each in (kind,) if kind else KINDS:
         for asset_id, info in catalog(each, http).items():
             name = f"{asset_id} {info.get('name', '')}".lower().replace("_", " ")
-            labels = " ".join(map(str, (*info.get("tags", ()), *info.get("categories", ()))))
-            description = str(info.get("description", "")).lower()
+            tokens = set(stems(name))
+            labels = set(
+                stems(" ".join(map(str, (*info.get("tags", ()), *info.get("categories", ())))))
+            )
+            description = set(stems(str(info.get("description", ""))))
             score, matched = 0, 0
             for word in words:
+                # A whole word of the name counts most; "shelf" inside "bookshelf" less.
                 points = (
-                    3 * (word in name.split())
-                    + 2 * (word in labels.lower().split())
+                    (3 if word in tokens else 2 if word in name else 0)
+                    + 2 * (word in labels)
                     + (word in description)
                 )
                 score += points
                 matched += points > 0
-            if matched >= max(1, (len(words) + 1) // 2):
-                found.append((-score, info.get("name", asset_id), each, asset_id, info))
+            if matched:
+                found.append((-matched, -score, info.get("name", asset_id), each, asset_id, info))
     found.sort()
     return [
         {
@@ -129,7 +150,7 @@ def search(query, kind=None, limit=12, http=None):
             **({"polycount": info["polycount"]} if "polycount" in info else {}),
             "description": str(info.get("description", ""))[:200],
         }
-        for _, _, each, asset_id, info in found[:limit]
+        for _, _, _, each, asset_id, info in found[:limit]
     ]
 
 

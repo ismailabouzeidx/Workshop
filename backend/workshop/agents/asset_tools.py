@@ -61,10 +61,24 @@ def invoke_assets(runtime, name, arguments):
                 request = SearchAssets.model_validate(arguments)
                 return {"assets": polyhaven.search(request.query, request.kind, request.limit)}
             request = FetchAsset.model_validate(arguments)
-            if runtime._fetches >= MAX_FETCHES:
-                raise ValueError(f"This run already downloaded {MAX_FETCHES} assets.")
-            runtime._fetches += 1
-            return polyhaven.fetch(request.asset_id)
+            ids = list(dict.fromkeys(request.asset_ids))
+            if runtime._fetches + len(ids) > MAX_FETCHES:
+                raise ValueError(
+                    f"A run may fetch {MAX_FETCHES} assets; "
+                    f"{MAX_FETCHES - runtime._fetches} remain."
+                )
+            runtime._fetches += len(ids)
+            fetched, failed = [], []
+            for asset_id in ids:
+                try:
+                    fetched.append(polyhaven.fetch(asset_id))
+                except httpx.HTTPError as error:
+                    failed.append({"id": asset_id, "error": f"Poly Haven unreachable ({error})."})
+                except ValueError as error:
+                    failed.append({"id": asset_id, "error": str(error)})
+            if not fetched:
+                raise ValueError(" ".join(f"{f['id']}: {f['error']}" for f in failed))
+            return {"assets": fetched, **({"failed": failed} if failed else {})}
         except httpx.HTTPError as error:
             raise ValueError(f"Poly Haven could not be reached ({error}).") from None
     if name == "list_environments":

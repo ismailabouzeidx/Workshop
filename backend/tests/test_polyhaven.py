@@ -282,17 +282,29 @@ def test_agent_tools_search_fetch_cap_downloads_and_explain_outages(haven):
         runtime, "search_assets", {"query": "crate", "kind": "models"}
     )
     assert found["assets"][0]["id"] == "fake_crate"
-    fetched = asset_tools.invoke_assets(runtime, "fetch_asset", {"asset_id": "fake_crate"})
-    assert fetched["id"] == "fake_crate" and runtime._fetches == 1
-    runtime._fetches = asset_tools.MAX_FETCHES
-    with pytest.raises(ValueError, match="already downloaded"):
-        asset_tools.invoke_assets(runtime, "fetch_asset", {"asset_id": "fake_crate"})
+    # A query may list alternatives: any matching word finds an asset.
+    found = asset_tools.invoke_assets(runtime, "search_assets", {"query": "crates or concretes"})
+    assert {a["id"] for a in found["assets"]} == {"fake_crate", "fake_concrete"}
+    # One call fetches everything a scene needs; one bad id does not stop the rest.
+    fetched = asset_tools.invoke_assets(
+        runtime, "fetch_asset", {"asset_ids": ["fake_crate", "fake_sky", "missing", "fake_crate"]}
+    )
+    assert [a["id"] for a in fetched["assets"]] == ["fake_crate", "fake_sky"]
+    assert fetched["failed"] == [
+        {"id": "missing", "error": "Poly Haven has no asset 'missing'; call search_assets first."}
+    ]
+    assert runtime._fetches == 3
+    runtime._fetches = asset_tools.MAX_FETCHES - 1
+    with pytest.raises(ValueError, match="1 remain"):
+        asset_tools.invoke_assets(runtime, "fetch_asset", {"asset_ids": ["fake_crate", "fake_sky"]})
+    with pytest.raises(ValueError):
+        asset_tools.invoke_assets(runtime, "fetch_asset", {"asset_ids": ["x"] * 13})
     with pytest.raises(ValueError):
         asset_tools.invoke_assets(runtime, "search_assets", {"query": "x", "kind": "meshes"})
     haven.listings.clear()
     runtime._fetches = 0
-    with pytest.raises(ValueError, match="Poly Haven could not be reached"):
-        asset_tools.invoke_assets(runtime, "fetch_asset", {"asset_id": "fake_cart"})
+    with pytest.raises(ValueError, match="fake_cart: Poly Haven unreachable"):
+        asset_tools.invoke_assets(runtime, "fetch_asset", {"asset_ids": ["fake_cart"]})
 
 
 BLENDER = os.getenv("WORKSHOP_TEST_BLENDER") == "1"

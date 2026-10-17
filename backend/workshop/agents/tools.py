@@ -426,15 +426,17 @@ ASSET_CONTRACTS = (
     ToolContract(
         "fetch_asset",
         "Download a 3D asset",
-        "Download one asset found with search_assets into Workshop's local cache, checked "
-        "against Poly Haven's checksums, and return the line authoring_code uses: "
+        "Download assets found with search_assets (up to 12 per call) into Workshop's "
+        "local cache, checked against Poly Haven's checksums, and return for each the line "
+        "authoring_code uses: "
         "use_model(id, location=(x, y, z), rotation=radians about Z, scale=1.0, "
         "collision=True) places a model and returns its root object; use_material(obj, id) "
         "applies a texture; use_sky(id, strength=1.0) lights the scene with a sky. Fetch every "
         "asset before generate_environment.",
         FetchAsset,
         (
-            "At most 24 downloads per run; cached assets return immediately.",
+            "At most 24 assets per run; cached assets return immediately. Assets that "
+            "cannot be fetched are listed under failed.",
             "CC0 license; Workshop credits each asset a scene uses.",
         ),
         None,

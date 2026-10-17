@@ -67,7 +67,7 @@ class SceneView(QOpenGLWidget):
         self.entities = snapshot.scene.entities
         self.states = snapshot.entities
         self.selected_id = "cube"
-        self.show_grid = True
+        self.show_grid = False
         self.show_shadows = True
         self._last_mouse = QPointF()
         self._press_mouse = QPointF()

@@ -60,6 +60,10 @@ class DesktopWorkspace(QObject):
         except (OSError, ValueError) as error:
             self._error(error)
             return
+        if self.editor is not None and self.editor.project.file == project.file:
+            self.editor.raise_()
+            self.editor.activateWindow()
+            return
         if self.editor is not None and not self.editor.close():
             return
         if self._retiring is not None:
@@ -74,7 +78,12 @@ class DesktopWorkspace(QObject):
             assets=project.assets(),
         )
         try:
-            editor = WorkshopWindow(session, project=project, remember_layout=self._remember_layout)
+            editor = WorkshopWindow(
+                session,
+                project=project,
+                remember_layout=self._remember_layout,
+                recent=self.welcome.recent,
+            )
         except Exception as error:
             session.close()
             self._error(error)
@@ -83,11 +92,13 @@ class DesktopWorkspace(QObject):
         editor.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         editor.new_project_requested.connect(self.new_project)
         editor.open_project_requested.connect(self.browse_project)
+        editor.project_requested.connect(self.open_project)
         editor.quit_requested.connect(self.quit)
         editor.project_closed.connect(lambda: self._editor_closed(session))
         editor.show()
         editor.bridge.submit(Command.PREPARE)
         self.welcome.recent.opened(project)
+        editor.sidebar.refresh()
         self.welcome.search.clear()
         self.welcome.refresh()
         self.welcome.hide()

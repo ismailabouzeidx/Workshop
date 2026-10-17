@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
-    QFrame,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -27,6 +26,7 @@ from PySide6.QtWidgets import (
 
 from ..projects import Project, create_project
 from .icons import icon
+from .project_sidebar import ProjectSidebar
 from .recent import RecentProjects
 
 
@@ -135,36 +135,11 @@ class WelcomeWindow(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        sidebar = QFrame()
-        sidebar.setObjectName("hubSidebar")
-        sidebar.setFixedWidth(206)
-        side = QVBoxLayout(sidebar)
-        side.setContentsMargins(22, 36, 22, 24)
-        side.setSpacing(32)
-        brand = QHBoxLayout()
-        mark = QLabel()
-        mark.setPixmap(icon("viewport", "#c4d3e6").pixmap(28, 28))
-        brand.addWidget(mark)
-        title = QLabel("Workshop")
-        title.setObjectName("hubBrand")
-        brand.addWidget(title)
-        brand.addStretch()
-        side.addLayout(brand)
-        navigation = QFrame()
-        navigation.setObjectName("hubNavigation")
-        nav = QHBoxLayout(navigation)
-        nav.setContentsMargins(12, 12, 12, 12)
-        folder = QLabel()
-        folder.setPixmap(icon("folder", "#9bc1f2").pixmap(17, 17))
-        nav.addWidget(folder)
-        nav.addWidget(QLabel("Projects"))
-        nav.addStretch()
-        side.addWidget(navigation)
-        side.addStretch()
-        local = QLabel("Local workspace")
-        local.setObjectName("muted")
-        side.addWidget(local)
-        layout.addWidget(sidebar)
+        self.sidebar = ProjectSidebar(recent)
+        self.sidebar.new_requested.connect(self.new_requested)
+        self.sidebar.open_requested.connect(self.open_requested)
+        self.sidebar.project_requested.connect(self.project_requested)
+        layout.addWidget(self.sidebar)
 
         content = QWidget()
         main = QVBoxLayout(content)
@@ -184,7 +159,7 @@ class WelcomeWindow(QWidget):
         self.open_button = QPushButton(icon("folder"), "Open Project…")
         self.open_button.setObjectName("hubButton")
         self.open_button.clicked.connect(self.open_requested)
-        self.new_button = QPushButton(icon("add", "#f7fbff"), "New Project")
+        self.new_button = QPushButton(icon("add", "#18181b"), "New Project")
         self.new_button.setObjectName("primaryButton")
         self.new_button.clicked.connect(self.new_requested)
         for button in (self.open_button, self.new_button):
@@ -254,6 +229,7 @@ class WelcomeWindow(QWidget):
         self.refresh()
 
     def refresh(self):
+        self.sidebar.refresh()
         entries = self.recent.entries()
         self.search.setVisible(bool(entries))
         query = self.search.text().casefold()
@@ -296,6 +272,7 @@ class WelcomeWindow(QWidget):
         return self.recent.location(str(Path(documents or Path.home()) / "Workshop"))
 
     def set_closing(self, closing: bool):
+        self.sidebar.setEnabled(not closing)
         for widget in (self.new_button, self.open_button, self.projects):
             widget.setEnabled(not closing)
         for action in self.shortcuts[:2]:

@@ -33,12 +33,15 @@ from .bridge import SessionBridge
 from .controls import ViewportTransport
 from .icons import icon
 from .panels import Outliner, Properties
+from .project_sidebar import ProjectSidebar
+from .recent import RecentProjects
 from .viewport import SceneView
 
 NAVIGATION_HINT = "MMB orbit · Shift+MMB pan · Wheel zoom · F frame"
 
 
 class WorkshopWindow(QMainWindow):
+    project_requested = Signal(str)
     project_closed = Signal()
     new_project_requested = Signal()
     open_project_requested = Signal()
@@ -50,16 +53,18 @@ class WorkshopWindow(QMainWindow):
         *,
         project: Project | None = None,
         remember_layout: bool = True,
+        recent=None,
     ):
         super().__init__()
         self.setWindowTitle("Workshop — Scene")
         self.project = project
+        self.recent = recent if recent is not None else RecentProjects()
         if project is not None:
             self.setWindowTitle(f"{project.name}[*] — Workshop")
             self.setWindowFilePath(str(project.file))
         self.setWindowIcon(icon("viewport", "#e28b3a"))
         self.resize(1440, 900)
-        self.setMinimumSize(1000, 680)
+        self.setMinimumSize(1100, 680)
         self._remember_layout = remember_layout
         self._viewport_error: str | None = None
         self._settings = QSettings("Workshop", "Workshop")
@@ -101,6 +106,7 @@ class WorkshopWindow(QMainWindow):
             if geometry is not None:
                 self.restoreGeometry(geometry)
         self.set_workspace_mode("agent")
+        self.view.frame_selection()
 
     def _action(self, key, text, callback, *, shortcut=None, image=None, checkable=False):
         action = QAction(text, self)
@@ -139,7 +145,8 @@ class WorkshopWindow(QMainWindow):
         )
         self._action("camera", "Reset View", self.view.reset_camera, shortcut="Home", image="reset")
         grid = self._action("grid", "Floor Grid", self.view.set_grid, image="grid", checkable=True)
-        grid.setChecked(True)
+        grid.setChecked(False)
+        self.view.set_grid(False)
         shadows = self._action(
             "shadows", "Sun Shadows", self.view.set_shadows, image="sun", checkable=True
         )
@@ -169,7 +176,7 @@ class WorkshopWindow(QMainWindow):
         view_icon = QLabel()
         view_icon.setPixmap(icon("viewport").pixmap(16, 16))
         row.addWidget(view_icon)
-        self.viewport_title = QLabel("Scene preview")
+        self.viewport_title = QLabel("Scene")
         self.viewport_title.setObjectName("headerLabel")
         row.addWidget(self.viewport_title)
         row.addStretch()
@@ -187,7 +194,7 @@ class WorkshopWindow(QMainWindow):
             row.addWidget(button)
             self.viewport_tools.append(button)
         self.expand_scene = QToolButton()
-        self.expand_scene.setText("Open scene")
+        self.expand_scene.setText("Expand")
         self.expand_scene.clicked.connect(lambda: self.set_workspace_mode("scene"))
         row.addWidget(self.expand_scene)
         layout.addWidget(header)
@@ -261,7 +268,23 @@ class WorkshopWindow(QMainWindow):
         self.splitter.addWidget(self.agent)
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setSizes([195, 845, 400])
-        self.setCentralWidget(self.splitter)
+        shell = QWidget()
+        shell.setObjectName("workspaceShell")
+        shell_layout = QHBoxLayout(shell)
+        shell_layout.setContentsMargins(0, 0, 0, 0)
+        shell_layout.setSpacing(0)
+        self.sidebar = ProjectSidebar(self.recent, current=self.project)
+        self.sidebar.new_requested.connect(self.new_project_requested)
+        self.sidebar.open_requested.connect(self.open_project_requested)
+        self.sidebar.project_requested.connect(self.project_requested)
+        shell_layout.addWidget(self.sidebar)
+        content = QWidget()
+        self.workspace_layout = QVBoxLayout(content)
+        self.workspace_layout.setContentsMargins(0, 0, 0, 0)
+        self.workspace_layout.setSpacing(0)
+        self.workspace_layout.addWidget(self.splitter, 1)
+        shell_layout.addWidget(content, 1)
+        self.setCentralWidget(shell)
 
         # Detailed state and direct joint tools remain an on-demand native view.
         self.inspector = QDialog(self)
@@ -281,10 +304,6 @@ class WorkshopWindow(QMainWindow):
         toolbar.setObjectName("workspace")
         toolbar.setMovable(False)
         toolbar.setIconSize(QSize(18, 18))
-        brand = QLabel("Workshop")
-        brand.setObjectName("brandLabel")
-        toolbar.addWidget(brand)
-        toolbar.addSeparator()
         project_menu = QMenu(self)
         for key in (
             "new_project",
@@ -297,6 +316,8 @@ class WorkshopWindow(QMainWindow):
         ):
             if key in self.actions:
                 project_menu.addAction(self.actions[key])
+        self.sidebar.menu_button.setMenu(project_menu)
+        self.sidebar.menu_button.show()
         project_button = QToolButton()
         project_button.setText(self.project.name if self.project else "Untitled scene")
         project_button.setIcon(icon("folder"))
@@ -308,7 +329,7 @@ class WorkshopWindow(QMainWindow):
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         toolbar.addWidget(spacer)
         self.workspace_buttons = {}
-        for mode, title in (("agent", "Agent"), ("scene", "Scene")):
+        for mode, title in (("agent", "Chat + scene"), ("scene", "Scene")):
             button = QToolButton()
             button.setObjectName("workspaceTab")
             button.setText(title)
@@ -321,12 +342,12 @@ class WorkshopWindow(QMainWindow):
             button = QToolButton()
             button.setDefaultAction(self.actions["save_project"])
             toolbar.addWidget(button)
-        self.addToolBar(toolbar)
+        self.workspace_layout.insertWidget(0, toolbar)
 
     def _create_status(self) -> None:
         self.state_label = QLabel()
         self.statusBar().addWidget(self.state_label)
-        self.backend_label = QLabel(f"mjlab  |  {self.snapshot.device}  |  Z-up  |  meters")
+        self.backend_label = QLabel(f"mjlab · {self.snapshot.device}")
         self.statusBar().addPermanentWidget(self.backend_label)
 
     def select_entity(self, entity_id: str) -> None:
@@ -523,7 +544,7 @@ class WorkshopWindow(QMainWindow):
             play_text = "Play"
         self.agent.update_environment(self.snapshot, blocked=disabled)
         self.actions["play"].setText(play_text)
-        self.actions["play"].setIcon(icon("pause" if running else "play", "#f7fbff"))
+        self.actions["play"].setIcon(icon("pause" if running else "play", "#18181b"))
 
     def _log(self, message: str, error: bool) -> None:
         self.console.append(message)
@@ -541,9 +562,10 @@ class WorkshopWindow(QMainWindow):
         self.splitter.setSizes(self._default_sizes())
 
     def _default_sizes(self):
+        width = max(800, self.width() - self.sidebar.width())
         if self.workspace_mode == "agent":
-            return [max(500, self.width() - 480), 0, 480]
-        return [195, max(350, self.width() - 595), 400]
+            return [int(width * 0.48), 0, int(width * 0.52)]
+        return [195, width - 195, 0]
 
     def _render_photo(self) -> None:
         from ..external.photos import PhotoService
@@ -614,20 +636,21 @@ class WorkshopWindow(QMainWindow):
             self.splitter.insertWidget(0, self.entity_rail)
             self.splitter.insertWidget(1, self.viewport_workspace)
             self.entity_rail.show()
+        self.agent.setVisible(primary)
         self.agent.set_primary_mode(primary)
-        self.viewport_title.setText("Scene preview" if primary else "Viewport")
+        self.viewport_title.setText("Scene")
         self.expand_scene.setVisible(primary)
         self.projection.setVisible(not primary)
         for button in self.viewport_tools:
-            button.setVisible(not primary)
+            button.setVisible(True)
         for name, button in self.workspace_buttons.items():
             button.setChecked(name == mode)
         for index in range(self.splitter.count()):
             self.splitter.setStretchFactor(
                 index,
                 1
-                if self.splitter.widget(index)
-                is (self.agent if primary else self.viewport_workspace)
+                if self.splitter.widget(index) is self.viewport_workspace
+                or (primary and self.splitter.widget(index) is self.agent)
                 else 0,
             )
         if mode in self._workspace_sizes:
@@ -653,7 +676,7 @@ class WorkshopWindow(QMainWindow):
             "Left click — Select\nMiddle / right drag — Orbit\n"
             "Shift + middle / right drag — Pan\nWheel — Zoom\n\n"
             "Run task owns playback until completion. Stop holds the last target.\n"
-            "Switch Agent / Scene in the header. Both views share the same world.\n"
+            "Switch Chat + scene / Scene in the header. Both share the same world.\n"
             "Resize the scene and agent panel at their borders.",
         )
 

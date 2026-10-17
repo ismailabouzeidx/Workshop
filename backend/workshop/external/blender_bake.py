@@ -13,6 +13,10 @@ from collections import Counter
 
 import bpy
 import numpy as np
+from mathutils import Vector
+
+# Matches render_look.DEFAULT_SUN, the editor's sun when a scene brings none.
+DEFAULT_SUN = (0.3, -0.3, -1.0)
 
 # Texels per meter for the scene's middle and for far geometry, and atlas size limits.
 DENSITY = ((50, 256, 2048), (10, 64, 1024))
@@ -23,7 +27,7 @@ PACKING = 0.5
 def atlas_size(area, density, low, high):
     """The power-of-two side that gives `area` m² about `density` texels per meter."""
     side = math.sqrt(area * density**2 / PACKING)
-    return int(min(high, max(low, 2 ** math.ceil(math.log2(max(side, 1))))))
+    return int(min(high, max(low, 2 ** round(math.log2(max(side, 1))))))
 
 
 MESHLIKE = {"MESH", "CURVE", "SURFACE", "META", "FONT"}
@@ -147,6 +151,25 @@ def bake_mesh(name, parts, masks, materials, scale):
     return target, copies, count
 
 
+def light_scene(scene, notes):
+    """Give an unlit scene the editor's sun, and a scene without a world a sky."""
+    if scene.world is None:
+        world = bpy.data.worlds.new("Workshop sky")
+        background = world.node_tree.nodes.get("Background")
+        background.inputs["Color"].default_value = (0.55, 0.66, 0.85, 1.0)
+        background.inputs["Strength"].default_value = 0.8
+        scene.world = world
+    if not any(
+        obj.type == "LIGHT" and not obj.hide_render and obj.data.energy > 0 for obj in scene.objects
+    ):
+        light = bpy.data.lights.new("Workshop sun", "SUN")
+        light.energy, light.angle = 3.5, math.radians(2)
+        sun = bpy.data.objects.new("Workshop sun", light)
+        scene.collection.objects.link(sun)
+        sun.rotation_euler = Vector(DEFAULT_SUN).to_track_quat("-Z", "Y").to_euler()
+        notes.append("The scene has no lights; it was baked under Workshop's default sun.")
+
+
 def select_only(target):
     bpy.ops.object.select_all(action="DESELECT")
     target.select_set(True)
@@ -176,6 +199,7 @@ def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
     """
     started = time.monotonic()
     scene = bpy.context.scene
+    light_scene(scene, notes)
     # Glass and other see-through surfaces keep their own look and let light pass.
     excluded = [i for i, entry in enumerate(descriptions) if entry.get("alpha", 1) < 0.5]
     # Most texels go where most geometry is; far-reaching grounds and backdrops
@@ -186,8 +210,9 @@ def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
     groups = []
     for index, part in enumerate(parts):
         keep = ~np.isin(part["materials"], excluded) & bool(instances[index]["visible"])
-        middle = part["positions"].mean(axis=1)
-        inside = ((middle >= low) & (middle <= high)).all(axis=1)
+        # A triangle reaching past the middle (a big ground) belongs to the far atlas.
+        corners = part["positions"]
+        inside = ((corners >= low) & (corners <= high)).all(axis=(1, 2))
         groups.append(np.where(keep, np.where(inside, 0, 1), -1))
     targets = []
     for atlas, (density, smallest, largest) in enumerate(DENSITY):

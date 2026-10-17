@@ -84,9 +84,13 @@ Never claim walking learned until evaluation.passed is true. Finished jobs can s
 The assets group supports genuine Blender authoring. Write authoring_code using bpy,
 seed and seeded random to build a complete scene: floor, walls with open doorways, furniture,
 props, materials and lights (a SUN at least; AREA or POINT lights indoors). Use bevel and
-other modifiers for detail; there is no object-count limit. For realistic surfaces call
-list_materials first, then use `from workshop_blender import use_material` and
-use_material(obj, id) on floors, walls and props, or build Principled node materials.
+other modifiers for detail; there is no object-count limit. For realistic scenes, build only
+the architecture (floors, walls, openings) yourself: search_assets for real CC0 models of
+furniture, props, tools, plants and vehicles, fetch_asset each one you will use, then place
+them in authoring_code with use_model(id, location, rotation) at their real sizes. For
+surfaces call list_materials or search_assets for textures, then use_material(obj, id); a
+fetched sky (use_sky) lights baked scenes realistically. All helpers come from
+`from workshop_blender import use_material, use_model, use_sky`.
 authoring_code ONLY builds the Blender scene. Workshop tools
 such as validate_environment and load_environment are separate JSON tool calls afterwards;
 they are NOT Python functions available inside Blender. Never call them in authoring_code.

@@ -1,0 +1,350 @@
+"""Poly Haven assets an agent searches for and downloads, then places in Blender."""
+
+import hashlib
+import io
+import json
+import os
+from types import SimpleNamespace
+
+import httpx
+import numpy as np
+import pytest
+from PIL import Image
+from workshop.agents import asset_tools
+from workshop.external import polyhaven
+
+DOWNLOADS = "https://dl.polyhaven.org/file/ph-assets"
+
+
+def jpeg(color, size=64):
+    image = Image.new("RGB", (size, size), color)
+    image.putpixel((0, 0), (255, 255, 255))
+    stream = io.BytesIO()
+    image.save(stream, "JPEG", quality=95)
+    return stream.getvalue()
+
+
+def hdr(width=8, height=4):
+    """A flat Radiance sky; rows narrower than 8 pixels are stored uncompressed."""
+    header = f"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {height} +X {width}\n".encode()
+    return header + bytes([128, 160, 200, 129]) * (width * height)
+
+
+def crate(name):
+    """A textured 0.5 m box standing on z=0, as a Poly Haven glTF with its files."""
+    positions, normals, uvs, indices = [], [], [], []
+    for axis in range(3):
+        for sign in (-1.0, 1.0):
+            normal = np.zeros(3)
+            normal[axis] = sign
+            u, v = (a for a in range(3) if a != axis)
+            start = len(positions)
+            for du, dv in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                point = np.zeros(3)
+                point[axis], point[u], point[v] = sign, du, dv
+                positions.append(point * 0.25 + (0, 0, 0.25))
+                normals.append(normal)
+                uvs.append(((du + 1) / 2, (dv + 1) / 2))
+            a, b, c = positions[start : start + 3]
+            outward = np.cross(b - a, c - a) @ normal > 0
+            indices += [start + i for i in ((0, 1, 2, 0, 2, 3) if outward else (0, 2, 1, 0, 3, 2))]
+    to_gltf = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], float)  # Blender Z-up → glTF Y-up.
+    arrays = (
+        (np.array(positions) @ to_gltf.T).astype(np.float32),
+        (np.array(normals) @ to_gltf.T).astype(np.float32),
+        np.array(uvs, np.float32),
+        np.array(indices, np.uint16),
+    )
+    views, offset = [], 0
+    for array in arrays:
+        views.append({"buffer": 0, "byteOffset": offset, "byteLength": array.nbytes})
+        offset += array.nbytes
+    gltf = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0, "name": name}],
+        "meshes": [
+            {
+                "name": name,
+                "primitives": [
+                    {
+                        "attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2},
+                        "indices": 3,
+                        "material": 0,
+                    }
+                ],
+            }
+        ],
+        "materials": [
+            {
+                "name": f"{name}_paint",
+                "pbrMetallicRoughness": {
+                    "baseColorTexture": {"index": 0},
+                    "metallicFactor": 0.0,
+                    "roughnessFactor": 0.8,
+                },
+            }
+        ],
+        "textures": [{"source": 0}],
+        "images": [{"uri": f"textures/{name}_diff_1k.jpg"}],
+        "buffers": [{"uri": f"{name}.bin", "byteLength": offset}],
+        "bufferViews": views,
+        "accessors": [
+            {
+                "bufferView": 0,
+                "componentType": 5126,
+                "count": 24,
+                "type": "VEC3",
+                "min": arrays[0].min(axis=0).tolist(),
+                "max": arrays[0].max(axis=0).tolist(),
+            },
+            {"bufferView": 1, "componentType": 5126, "count": 24, "type": "VEC3"},
+            {"bufferView": 2, "componentType": 5126, "count": 24, "type": "VEC2"},
+            {"bufferView": 3, "componentType": 5123, "count": 36, "type": "SCALAR"},
+        ],
+    }
+    return {
+        f"{name}_1k.gltf": json.dumps(gltf).encode(),
+        f"{name}.bin": b"".join(array.tobytes() for array in arrays),
+        f"textures/{name}_diff_1k.jpg": jpeg((150, 90, 40)),
+    }
+
+
+def entry(url, data):
+    return {"url": url, "md5": hashlib.md5(data).hexdigest(), "size": len(data)}
+
+
+class FakeHaven:
+    """Poly Haven's API and download host, served from memory."""
+
+    def __init__(self):
+        self.catalogs = {kind: {} for kind in polyhaven.KINDS}
+        self.listings, self.downloads, self.requests = {}, {}, []
+
+    def add(self, kind, asset_id, info, files):
+        self.catalogs[kind][asset_id] = info
+        urls = {relative: f"{DOWNLOADS}/{kind}/{asset_id}/{relative}" for relative in files}
+        self.downloads.update({urls[relative]: data for relative, data in files.items()})
+        if kind == "models":
+            main = f"{asset_id}_1k.gltf"
+            included = {r: entry(urls[r], files[r]) for r in files if r != main}
+            listing = {
+                "gltf": {"1k": {"gltf": {**entry(urls[main], files[main]), "include": included}}}
+            }
+        elif kind == "textures":
+            listing = {
+                key: {"1k": {"jpg": entry(urls[name], files[name])}}
+                for key, name in (
+                    ("Diffuse", f"{asset_id}_diff_1k.jpg"),
+                    ("Rough", f"{asset_id}_rough_1k.jpg"),
+                )
+            }
+        else:
+            name = f"{asset_id}_1k.hdr"
+            listing = {"hdri": {"1k": {"hdr": entry(urls[name], files[name])}}}
+        self.listings[asset_id] = listing
+        return listing
+
+    def __call__(self, request):
+        self.requests.append(str(request.url))
+        assert request.headers["user-agent"] == polyhaven.USER_AGENT
+        if request.url.host == "api.polyhaven.com":
+            if request.url.path == "/assets":
+                return httpx.Response(200, json=self.catalogs[request.url.params["t"]])
+            listing = self.listings.get(request.url.path.removeprefix("/files/"))
+            return httpx.Response(200, json=listing) if listing else httpx.Response(404)
+        data = self.downloads.get(str(request.url))
+        return httpx.Response(200, content=data) if data is not None else httpx.Response(404)
+
+
+@pytest.fixture
+def haven(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORKSHOP_ASSET_CACHE", str(tmp_path / "cache"))
+    fake = FakeHaven()
+    fake.add(
+        "models",
+        "fake_crate",
+        {
+            "name": "Wooden Crate",
+            "tags": ["crate", "box", "storage"],
+            "categories": ["props"],
+            "dimensions": [500, 500, 500],
+            "polycount": 12,
+        },
+        crate("fake_crate"),
+    )
+    fake.add(
+        "models",
+        "fake_cart",
+        {"name": "Tool Cart", "tags": ["workshop"], "categories": ["props"], "polycount": 900},
+        crate("fake_cart"),
+    )
+    fake.add(
+        "textures",
+        "fake_concrete",
+        {"name": "Worn Concrete", "tags": ["floor"], "dimensions": [3000, 3000]},
+        {
+            "fake_concrete_diff_1k.jpg": jpeg((120, 120, 110)),
+            "fake_concrete_rough_1k.jpg": jpeg((200, 200, 200)),
+        },
+    )
+    fake.add(
+        "hdris", "fake_sky", {"name": "Clear Sky", "tags": ["sunny"]}, {"fake_sky_1k.hdr": hdr()}
+    )
+    fake.catalogs["models"]["../escape"] = {"name": "Escape crate"}
+    original = polyhaven.client
+
+    def mocked():
+        real = original()
+        real.close()
+        assert not real.follow_redirects
+        return httpx.Client(transport=httpx.MockTransport(fake), headers=real.headers)
+
+    monkeypatch.setattr(polyhaven, "client", mocked)
+    return fake
+
+
+def test_search_ranks_name_matches_and_reports_real_sizes(haven):
+    (crate_, *_) = found = polyhaven.search("wooden crate")
+    assert crate_["id"] == "fake_crate" and crate_["kind"] == "models"
+    assert crate_["dimensions_m"] == [0.5, 0.5, 0.5] and crate_["polycount"] == 12
+    assert all(item["id"] != "../escape" for item in found)  # Unsafe ids are dropped.
+    assert [a["id"] for a in polyhaven.search("concrete floor", "textures")] == ["fake_concrete"]
+    assert polyhaven.search("sky", "hdris")[0]["id"] == "fake_sky"
+    requests = len(haven.requests)
+    polyhaven.search("crate", "models")
+    assert len(haven.requests) == requests  # The catalog is cached for a week.
+    with pytest.raises(ValueError, match="Describe what to look for"):
+        polyhaven.search("  ?! ")
+
+
+def test_fetch_verifies_each_file_and_keeps_one_copy(haven):
+    result = polyhaven.fetch("fake_crate")
+    assert result["use"].endswith('use_model("fake_crate", location=(x, y, 0), rotation=0.0)')
+    assert result["license"] == "CC0-1.0" and result["dimensions_m"] == [0.5, 0.5, 0.5]
+    folder = polyhaven.cache_root() / "models" / "fake_crate"
+    manifest = json.loads((folder / "manifest.json").read_text())
+    assert set(manifest["files"]) == {
+        "fake_crate_1k.gltf",
+        "fake_crate.bin",
+        "textures/fake_crate_diff_1k.jpg",
+    }
+    assert manifest["source"] == "https://polyhaven.com/a/fake_crate"
+    requests = len(haven.requests)
+    assert polyhaven.fetch("fake_crate") == result
+    assert len(haven.requests) == requests  # Cached downloads are verified, not refetched.
+    assert polyhaven.fetch("fake_sky")["use"].endswith('use_sky("fake_sky")')
+    # A file changed after download is refused until fetched again.
+    (folder / "fake_crate.bin").write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="changed on disk"):
+        polyhaven.fetch("fake_crate")
+    with pytest.raises(ValueError, match="call search_assets first"):
+        polyhaven.fetch("no_such_asset")
+    with pytest.raises(ValueError, match="asset id returned by search_assets"):
+        polyhaven.fetch("../escape")
+
+
+@pytest.mark.parametrize(
+    "tamper, message",
+    [
+        (lambda listing: listing.update(md5="0" * 32), "checksum"),
+        (lambda listing: listing.update(url="https://example.com/fake.gltf"), "download host"),
+        (
+            lambda listing: listing["include"].update({"../x.bin": entry(DOWNLOADS, b"x")}),
+            "file path",
+        ),
+        (lambda listing: listing.update(size=200 * 2**20), "larger than 96 MiB"),
+    ],
+)
+def test_fetch_refuses_unexpected_files_and_leaves_nothing(haven, tamper, message):
+    tamper(haven.listings["fake_crate"]["gltf"]["1k"]["gltf"])
+    with pytest.raises(ValueError, match=message):
+        polyhaven.fetch("fake_crate")
+    models = polyhaven.cache_root() / "models"
+    assert not models.exists() or not any(models.iterdir())
+
+
+def test_a_downloaded_texture_is_a_library_material(haven):
+    with pytest.raises(ValueError, match="search_assets and fetch_asset"):
+        polyhaven.texture_material("fake_concrete")
+    polyhaven.fetch("fake_concrete")
+    material, data = polyhaven.texture_material("fake_concrete")
+    assert material.tile_m == 3.0 and (material.width, material.height) == (64, 64)
+    assert material.sha256 == hashlib.sha256(data).hexdigest()
+    red, green, blue = (int(material.color[i : i + 2], 16) for i in (1, 3, 5))
+    assert abs(red - 120) <= 3 and abs(blue - 110) <= 3
+
+
+def test_agent_tools_search_fetch_cap_downloads_and_explain_outages(haven):
+    runtime = SimpleNamespace(environments=object(), _fetches=0)
+    found = asset_tools.invoke_assets(
+        runtime, "search_assets", {"query": "crate", "kind": "models"}
+    )
+    assert found["assets"][0]["id"] == "fake_crate"
+    fetched = asset_tools.invoke_assets(runtime, "fetch_asset", {"asset_id": "fake_crate"})
+    assert fetched["id"] == "fake_crate" and runtime._fetches == 1
+    runtime._fetches = asset_tools.MAX_FETCHES
+    with pytest.raises(ValueError, match="already downloaded"):
+        asset_tools.invoke_assets(runtime, "fetch_asset", {"asset_id": "fake_crate"})
+    with pytest.raises(ValueError):
+        asset_tools.invoke_assets(runtime, "search_assets", {"query": "x", "kind": "meshes"})
+    haven.listings.clear()
+    runtime._fetches = 0
+    with pytest.raises(ValueError, match="Poly Haven could not be reached"):
+        asset_tools.invoke_assets(runtime, "fetch_asset", {"asset_id": "fake_cart"})
+
+
+BLENDER = os.getenv("WORKSHOP_TEST_BLENDER") == "1"
+SCENE = """import bpy
+from workshop_blender import use_material, use_model, use_sky
+bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, -0.1))
+floor = bpy.context.object
+floor.scale = (8, 8, 0.2)
+use_material(floor, "fake_concrete")
+use_model("fake_crate", location=(2.0, 1.0, 0.0), rotation=0.5)
+use_model("fake_crate", location=(2.0, -1.5, 0.0), collision=False)
+use_sky("fake_sky", strength=0.8)
+"""
+
+
+@pytest.mark.skipif(not BLENDER, reason="Requires installed Blender and Bubblewrap")
+def test_generated_scenes_place_fetched_models_textures_and_skies(haven, tmp_path):
+    from test_external import wait_job
+    from test_imports import inside
+    from workshop.external.models import GenerateEnvironment
+    from workshop.external.service import EnvironmentService
+
+    service = EnvironmentService(tmp_path / "external")
+    try:
+        request = GenerateEnvironment(
+            description="Crates on concrete", authoring_code=SCENE, look="materials"
+        )
+        job = wait_job(service, service.start(request))
+        assert job.status == "failed" and "fetch_asset" in job.message
+        for asset_id in ("fake_concrete", "fake_crate", "fake_sky"):
+            polyhaven.fetch(asset_id)
+        job = wait_job(service, service.start(request))
+        assert job.status == "ready", job.message
+        (variant,) = job.variants
+        assert "Assets by Poly Haven (polyhaven.com), CC0: fake_crate, fake_sky." in variant.notes
+        assert variant.triangles == 12 * 3
+        asset = service.asset(job.id, variant.seed, require_validated=False)
+        surfaces = [s for e in asset.entities for s in e.mesh.surfaces]
+        assert variant.textures == ("fake_concrete",)
+        assert any(
+            s.texture and s.texture.source.startswith("polyhaven/fake_concrete@") for s in surfaces
+        )
+        # Both crates share one imported material and texture.
+        crates = {s.texture.source for s in surfaces if s.texture and "crate" in s.texture.source}
+        assert crates == {"generated#fake_crate_paint"}
+        hulls = [
+            (np.asarray(c.vertices) + e.position, 0)
+            for e in asset.entities
+            for c in e.mesh.colliders
+        ]
+        assert inside(hulls, (2.0, 1.0, 0.25))  # The crate stands where it was placed.
+        assert not inside(hulls, (2.0, -1.5, 0.25))  # The decoration does not collide.
+        assert service.validate(job.id, variant.seed).passed
+    finally:
+        service.close()

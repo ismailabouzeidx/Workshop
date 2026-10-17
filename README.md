@@ -320,6 +320,13 @@ The agent then lists them with `list_materials` and applies them in Blender with
 `use_material(obj, "leafy_grass")`; Workshop maps them onto the meshes when it
 imports the environment.
 
+Beyond that library, the agent can search all of Poly Haven's CC0 catalog with
+`search_assets` and download models, textures and skies with `fetch_asset`: a real
+tool cart, workbench or sofa instead of boxes. Downloads are checked against Poly
+Haven's checksums, kept in `artifacts/polyhaven` (or `WORKSHOP_ASSET_CACHE`) and
+credited in the environment's notes. Authoring code places them with
+`use_model("tool_cart", location=(x, y, 0))`, `use_material(obj, id)` and `use_sky(id)`.
+
 Try: “Generate a cosy two-room house in Blender — a living room with a sofa, rug, table
 and chairs, and a bedroom, joined by an open doorway — with windows, library textures
 on the floor and walls, and warm afternoon sunlight. Validate it and load it.” The agent

@@ -180,7 +180,10 @@ def light_scene(scene, notes):
         sun = bpy.data.objects.new("Workshop sun", light)
         scene.collection.objects.link(sun)
         sun.rotation_euler = Vector(DEFAULT_SUN).to_track_quat("-Z", "Y").to_euler()
-        notes.append("The scene has no lights; it was baked under Workshop's default sun.")
+        notes.append(
+            "The scene has no lights; it was baked under Workshop's default sun"
+            + (" and its sky." if "workshop_sky" in scene.world else ".")
+        )
 
 
 def select_only(target):

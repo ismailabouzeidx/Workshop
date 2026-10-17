@@ -1,0 +1,284 @@
+"""Poly Haven's CC0 models, textures and skies, downloaded when an agent asks for them.
+
+Only Poly Haven's API (api.polyhaven.com) and download host (dl.polyhaven.org) are
+contacted, over HTTPS, from the host process; the Blender sandbox never touches the
+network. Every file is checked against the size and MD5 that Poly Haven lists before it
+is kept, and the cache records each file's SHA-256 so later uses can verify it. The
+sandbox mounts the cache read-only at /assets. Poly Haven asks API users for a
+descriptive User-Agent and credit; Workshop credits each asset it uses.
+"""
+
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import tempfile
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlparse
+
+from .materials import REPOSITORY, Material
+
+API = "https://api.polyhaven.com"
+DOWNLOAD_HOST = "dl.polyhaven.org"
+USER_AGENT = "Workshop/1.0 (asset library; github.com/ismailabouzeidx/Workshop)"
+LICENSE = "CC0-1.0"
+KINDS = ("models", "textures", "hdris")
+ASSET_ID = re.compile(r"[A-Za-z0-9_]{1,80}")
+SAFE_PATH = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*")
+CATALOG_SECONDS = 7 * 24 * 3600
+# Largest download per asset: a 1K model with its textures, three texture maps, a sky.
+MAX_BYTES = {"models": 96 * 2**20, "textures": 32 * 2**20, "hdris": 16 * 2**20}
+# The texture maps Workshop keeps: color for every renderer, roughness for Cycles.
+TEXTURE_MAPS = {"Diffuse": "diff", "Rough": "rough"}
+
+_lock = threading.Lock()
+_verified: dict[Path, tuple[int, int, int]] = {}
+
+
+def cache_root() -> Path:
+    configured = os.environ.get("WORKSHOP_ASSET_CACHE", "").strip()
+    return Path(configured).expanduser() if configured else REPOSITORY / "artifacts" / "polyhaven"
+
+
+def client():
+    import httpx
+
+    return httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=60, follow_redirects=False)
+
+
+def _json(http, url):
+    response = http.get(url)
+    response.raise_for_status()
+    return response.json()
+
+
+def catalog(kind, http=None):
+    """Poly Haven's list of `kind` assets, refreshed weekly."""
+    if kind not in KINDS:
+        raise ValueError("Choose models, textures or hdris.")
+    path = cache_root() / f"catalog-{kind}.json"
+    if path.is_file() and time.time() - path.stat().st_mtime < CATALOG_SECONDS:
+        return json.loads(path.read_text())
+    with client() if http is None else _borrow(http) as session:
+        data = _json(session, f"{API}/assets?t={kind}")
+    if not isinstance(data, dict) or not all(isinstance(v, dict) for v in data.values()):
+        raise ValueError("Poly Haven returned an unexpected asset list.")
+    data = {key: value for key, value in data.items() if ASSET_ID.fullmatch(key)}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(data))
+    temporary.replace(path)
+    return data
+
+
+class _borrow:
+    """Use a caller's HTTP client without closing it."""
+
+    def __init__(self, http):
+        self.http = http
+
+    def __enter__(self):
+        return self.http
+
+    def __exit__(self, *_):
+        return False
+
+
+def meters(info):
+    dimensions = info.get("dimensions")
+    if isinstance(dimensions, list) and len(dimensions) in (2, 3):
+        return [round(float(value) / 1000, 3) for value in dimensions]
+    return None
+
+
+def search(query, kind=None, limit=12, http=None):
+    """Assets whose name, tags, categories or description match the query words."""
+    words = re.findall(r"[a-z0-9]+", query.lower())
+    if not words:
+        raise ValueError("Describe what to look for, e.g. 'wooden chair' or 'sunset sky'.")
+    found = []
+    for each in (kind,) if kind else KINDS:
+        for asset_id, info in catalog(each, http).items():
+            name = f"{asset_id} {info.get('name', '')}".lower().replace("_", " ")
+            labels = " ".join(map(str, (*info.get("tags", ()), *info.get("categories", ()))))
+            description = str(info.get("description", "")).lower()
+            score, matched = 0, 0
+            for word in words:
+                points = (
+                    3 * (word in name.split())
+                    + 2 * (word in labels.lower().split())
+                    + (word in description)
+                )
+                score += points
+                matched += points > 0
+            if matched >= max(1, (len(words) + 1) // 2):
+                found.append((-score, info.get("name", asset_id), each, asset_id, info))
+    found.sort()
+    return [
+        {
+            "id": asset_id,
+            "kind": each,
+            "name": info.get("name", asset_id),
+            "categories": list(info.get("categories", ()))[:4],
+            "tags": list(info.get("tags", ()))[:6],
+            **({"dimensions_m": meters(info)} if each != "hdris" and meters(info) else {}),
+            **({"polycount": info["polycount"]} if "polycount" in info else {}),
+            "description": str(info.get("description", ""))[:200],
+        }
+        for _, _, each, asset_id, info in found[:limit]
+    ]
+
+
+def _plan(kind, asset_id, files):
+    """(relative path, url, md5, size) of each file Workshop keeps for an asset."""
+    plan = []
+    if kind == "models":
+        entry = files["gltf"]["1k"]["gltf"]
+        plan.append((Path(urlparse(entry["url"]).path).name, entry))
+        plan += list(entry.get("include", {}).items())
+    elif kind == "textures":
+        for key, short in TEXTURE_MAPS.items():
+            entry = files.get(key, {}).get("1k", {}).get("jpg")
+            if entry:
+                plan.append((f"{asset_id}_{short}_1k.jpg", entry))
+        if not plan or not plan[0][0].endswith("_diff_1k.jpg"):
+            raise ValueError("This texture has no color map at 1K.")
+    else:
+        plan.append((f"{asset_id}_1k.hdr", files["hdri"]["1k"]["hdr"]))
+    checked = []
+    for relative, entry in plan:
+        url = urlparse(str(entry["url"]))
+        if url.scheme != "https" or url.hostname != DOWNLOAD_HOST:
+            raise ValueError("Poly Haven listed a file outside its download host.")
+        if not SAFE_PATH.fullmatch(relative) or ".." in relative.split("/"):
+            raise ValueError("Poly Haven listed an unexpected file path.")
+        checked.append((relative, entry["url"], str(entry["md5"]), int(entry["size"])))
+    if sum(size for *_, size in checked) > MAX_BYTES[kind]:
+        raise ValueError(
+            f"This asset is larger than {MAX_BYTES[kind] // 2**20} MiB at 1K; choose another."
+        )
+    return checked
+
+
+def fetch(asset_id, http=None):
+    """Download an asset once into the cache; returns how authoring code can use it."""
+    if not ASSET_ID.fullmatch(asset_id or ""):
+        raise ValueError("Use an asset id returned by search_assets.")
+    kind = next((each for each in KINDS if asset_id in catalog(each, http)), None)
+    if kind is None:
+        raise ValueError(f"Poly Haven has no asset {asset_id!r}; call search_assets first.")
+    folder = cache_root() / kind / asset_id
+    with _lock:
+        if (folder / "manifest.json").is_file():
+            return summary(verified(kind, asset_id))
+        info = catalog(kind, http)[asset_id]
+        with client() if http is None else _borrow(http) as session:
+            plan = _plan(kind, asset_id, _json(session, f"{API}/files/{asset_id}"))
+            folder.parent.mkdir(parents=True, exist_ok=True)
+            staging = Path(tempfile.mkdtemp(prefix=".fetch-", dir=folder.parent))
+            try:
+                files = {}
+                for relative, url, md5, size in plan:
+                    response = session.get(url)
+                    response.raise_for_status()
+                    data = response.content
+                    if len(data) != size or hashlib.md5(data).hexdigest() != md5:
+                        raise ValueError(f"{relative} does not match Poly Haven's checksum.")
+                    target = staging / relative
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(data)
+                    files[relative] = {"sha256": hashlib.sha256(data).hexdigest(), "size": size}
+                manifest = {
+                    "id": asset_id,
+                    "kind": kind,
+                    "name": info.get("name", asset_id),
+                    "license": LICENSE,
+                    "source": f"https://polyhaven.com/a/{asset_id}",
+                    "files": files,
+                    "dimensions_m": meters(info),
+                    "polycount": info.get("polycount"),
+                }
+                (staging / "manifest.json").write_text(json.dumps(manifest, indent=1))
+                os.replace(staging, folder)
+            finally:
+                shutil.rmtree(staging, ignore_errors=True)
+    return summary(manifest)
+
+
+def verified(kind, asset_id):
+    """The cached asset's manifest, after checking every file's SHA-256 once."""
+    folder = cache_root() / kind / asset_id
+    manifest = json.loads((folder / "manifest.json").read_text())
+    for relative, recorded in manifest["files"].items():
+        path = folder / relative
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Downloaded asset {asset_id} is incomplete; fetch it again.")
+        stat = path.stat()
+        key = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+        if _verified.get(path) != key:
+            if hashlib.sha256(path.read_bytes()).hexdigest() != recorded["sha256"]:
+                raise ValueError(f"Downloaded asset {asset_id} changed on disk; fetch it again.")
+            _verified[path] = key
+    return manifest
+
+
+def tile_size(manifest):
+    """Meters one texture repeat covers, from Poly Haven's real-world size."""
+    size = (manifest.get("dimensions_m") or [2.0])[0]
+    return float(min(20.0, max(0.2, size)))
+
+
+def summary(manifest):
+    asset_id, kind = manifest["id"], manifest["kind"]
+    size = manifest.get("dimensions_m")
+    use = {
+        "models": f'use_model("{asset_id}", location=(x, y, 0), rotation=0.0)',
+        "textures": f'use_material(obj, "{asset_id}")',
+        "hdris": f'use_sky("{asset_id}")',
+    }[kind]
+    return {
+        "id": asset_id,
+        "kind": kind,
+        "name": manifest["name"],
+        "use": f"from workshop_blender import use_model, use_material, use_sky; {use}",
+        **({"dimensions_m": size} if size and kind != "hdris" else {}),
+        **({"polycount": manifest["polycount"]} if manifest.get("polycount") else {}),
+        "license": LICENSE,
+    }
+
+
+def texture_material(asset_id):
+    """A downloaded texture as a library Material, with its verified color map bytes."""
+    from PIL import Image
+
+    if (
+        not ASSET_ID.fullmatch(asset_id)
+        or not (cache_root() / "textures" / asset_id / "manifest.json").is_file()
+    ):
+        raise ValueError(
+            f"Unknown library material {asset_id!r}; call list_materials, or search_assets "
+            "and fetch_asset for a Poly Haven texture."
+        )
+    manifest = verified("textures", asset_id)
+    name = f"{asset_id}_diff_1k.jpg"
+    data = (cache_root() / "textures" / asset_id / name).read_bytes()
+    with Image.open(io.BytesIO(data)) as image:
+        width, height = image.size
+        mean = image.convert("RGB").resize((1, 1), Image.Resampling.BOX).getpixel((0, 0))
+    material = Material(
+        id=asset_id,
+        name=manifest["name"],
+        tile_m=tile_size(manifest),
+        color="#" + "".join(f"{channel:02x}" for channel in mean),
+        tags=(),
+        url=f"https://{DOWNLOAD_HOST}/{asset_id}",
+        sha256=manifest["files"][name]["sha256"],
+        bytes=len(data),
+        width=width,
+        height=height,
+    )
+    return material, data

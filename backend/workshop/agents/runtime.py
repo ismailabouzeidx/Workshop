@@ -84,6 +84,7 @@ class AgentRuntime:
         self._owned_environment = None
         self._generations = 0
         self._revisions = 0
+        self._fetches = 0
         self._answered = None
         self._answer = None
         self._waited = 0.0
@@ -141,6 +142,7 @@ class AgentRuntime:
         self._owned_environment = None
         self._generations = 0
         self._revisions = 0
+        self._fetches = 0
         self._answered = None
         self._answer = None
         self._waited = 0.0

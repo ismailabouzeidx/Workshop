@@ -126,6 +126,28 @@ EnvironmentRequestModel = Annotated[
 ]
 
 
+class SearchAssets(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    query: str = Field(
+        min_length=1,
+        max_length=120,
+        description="What to find, e.g. 'tool cart', 'wooden chair', 'overcast sky'.",
+    )
+    kind: Literal["models", "textures", "hdris"] | None = Field(
+        default=None,
+        description="models: 3D objects; textures: surface materials; hdris: skies that "
+        "light the scene. Omit to search all three.",
+    )
+    limit: int = Field(default=12, ge=1, le=25)
+
+
+class FetchAsset(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    asset_id: str = Field(
+        pattern=r"^[A-Za-z0-9_]{1,80}$", description="An id returned by search_assets."
+    )
+
+
 class EnvironmentRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     job_id: UUID

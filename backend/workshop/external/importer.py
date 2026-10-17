@@ -53,6 +53,7 @@ MAX_COORDINATE = 1000.0
 UNPAINTED = (0.55, 0.6, 0.65)
 IMAGE_FILE = re.compile(r"image-[0-9]{3}\.(png|jpg)")
 ATLAS_FILE = re.compile(r"lightmap-[0-9]{3}\.png")
+ASSET_NAME = re.compile(r"[A-Za-z0-9_]{1,80}")
 SWATCH_FILE = re.compile(r"bake-[0-9a-f]{16}\.png")
 SOURCE_LICENSE = "As licensed by the imported file"
 # Time for CoACD on concave solids; afterwards they fall back to their hull.
@@ -735,6 +736,9 @@ def build_variant(directory, request, seed, exported, blobs):
         f"{colliding} of {len(scene['instances'])} objects collide "
         f"({len(hulls)} convex shapes); the rest are visual only.",
     )
+    assets = [str(a) for a in scene.get("assets", [])[:64] if ASSET_NAME.fullmatch(str(a))]
+    if assets:
+        notes.append(f"Assets by Poly Haven (polyhaven.com), CC0: {', '.join(assets)}."[:300])
     variant = EnvironmentVariant(
         seed=seed,
         split=split,

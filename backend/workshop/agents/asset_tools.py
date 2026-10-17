@@ -2,8 +2,10 @@
 
 from ..external.models import (
     EnvironmentRequest,
+    FetchAsset,
     GenerateEnvironment,
     LoadEnvironmentRequest,
+    SearchAssets,
     VariantRequest,
 )
 from .runtime import RunCancelled
@@ -13,6 +15,8 @@ from .runtime import RunCancelled
 MAX_GENERATIONS = 3
 # A model that can see previews may revise a ready job this many times.
 MAX_REVISIONS = 2
+# Poly Haven downloads per run; already cached assets count too.
+MAX_FETCHES = 24
 
 
 def compact_snapshot(snapshot):
@@ -47,6 +51,22 @@ def invoke_assets(runtime, name, arguments):
             "attribution": load_manifest().attribution,
             "materials": catalogue() if available else [],
         }
+    if name in ("search_assets", "fetch_asset"):
+        import httpx
+
+        from ..external import polyhaven
+
+        try:
+            if name == "search_assets":
+                request = SearchAssets.model_validate(arguments)
+                return {"assets": polyhaven.search(request.query, request.kind, request.limit)}
+            request = FetchAsset.model_validate(arguments)
+            if runtime._fetches >= MAX_FETCHES:
+                raise ValueError(f"This run already downloaded {MAX_FETCHES} assets.")
+            runtime._fetches += 1
+            return polyhaven.fetch(request.asset_id)
+        except httpx.HTTPError as error:
+            raise ValueError(f"Poly Haven could not be reached ({error}).") from None
     if name == "list_environments":
         if arguments:
             raise ValueError("list_environments takes {}.")

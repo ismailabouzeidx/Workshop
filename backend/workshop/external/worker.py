@@ -103,11 +103,20 @@ def tinted_hex(rgb, tint):
 
 
 def library_surface(request):
-    """Validate a sandbox's library request; the texture comes from the host's library."""
+    """Validate a sandbox's library request; the texture comes from the host's library:
+    the pinned set, or a Poly Haven texture an agent downloaded with fetch_asset."""
+    from .polyhaven import texture_material
+
+    material_id = str(request.get("id"))
+    if not any(m.id == material_id for m in load_manifest().materials):
+        material, data = texture_material(material_id)
+        scale, tint = scale_and_tint(request, material.tile_m)
+        rgb = [int(material.color[i : i + 2], 16) for i in (1, 3, 5)]
+        return material, scale, tint, data, tinted_hex(rgb, tint)
     available, reason = library_status()
     if not available:
         raise ValueError(reason)
-    material = load_manifest().get(str(request.get("id")))
+    material = load_manifest().get(material_id)
     scale, tint = scale_and_tint(request, material.tile_m)
     data = (library_root() / f"{material.id}.jpg").read_bytes()
     if hashlib.sha256(data).hexdigest() != material.sha256:

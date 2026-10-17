@@ -134,6 +134,14 @@ class BlenderProvider:
             if library_status()[0]
             else []
         )
+        from .polyhaven import cache_root
+
+        # Assets an agent downloaded, for its generated scenes; never the network itself.
+        assets = (
+            ["--ro-bind", str(cache_root().resolve()), "/assets"]
+            if kind == "generate" and cache_root().is_dir()
+            else []
+        )
         # Imported files and environments to render are read-only in the workspace.
         source = (
             ["--ro-bind", str(Path(directory) / "source"), "/workspace/source"]
@@ -191,6 +199,7 @@ class BlenderProvider:
             str(reading),
             "/opt/workshop/blender_scene.py",
             *library,
+            *assets,
             "--bind",
             str(directory),
             "/workspace",

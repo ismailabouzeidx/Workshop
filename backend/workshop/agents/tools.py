@@ -19,8 +19,10 @@ from ..external.models import (
     EnvironmentJob,
     EnvironmentRequest,
     EnvironmentValidation,
+    FetchAsset,
     GenerateEnvironment,
     LoadEnvironmentRequest,
+    SearchAssets,
     VariantRequest,
 )
 from ..scene import Snapshot
@@ -379,7 +381,9 @@ ASSET_CONTRACTS = (
         "use_material` and use_material(obj, id, scale=None, tint=(r,g,b)) for a CC0 photo "
         "texture from list_materials, box-projected every scale meters. Put an Empty named "
         "workshop_spawn where a robot starts (about 0.55 m above the floor, open floor along "
-        "+X), pass spawn_points, or omit both to let Workshop find open floor. Never call "
+        "+X), pass spawn_points, or omit both to let Workshop find open floor. Place real "
+        "models fetched with fetch_asset via use_model(id, location, rotation) and light "
+        "with use_sky(id) instead of modelling props from boxes. Never call "
         "Workshop tools inside Blender; no host files, network or packages. Use seed and "
         "random to vary layouts between seeds. Waits for generation; read status/message. "
         "Validate before loading.",
@@ -403,6 +407,36 @@ ASSET_CONTRACTS = (
         "use_material: id, name, real tile size in meters, mean color and tags.",
         None,
         ("Read-only. Textures by Poly Haven (polyhaven.com), CC0.",),
+        None,
+    ),
+    ToolContract(
+        "search_assets",
+        "Search real 3D assets",
+        "Search Poly Haven's free CC0 library: 500+ real 3D models (furniture, shelves, "
+        "tools, appliances, plants, rocks, props, vehicles), 800+ textures and 900+ HDRI "
+        "skies. Returns ids, names, tags, real sizes in meters (width, depth, height) and "
+        "polycounts. Prefer real models over boxes for every object that is not architecture.",
+        SearchAssets,
+        (
+            "Read-only; contacts only Poly Haven's API. Results are cached for a week.",
+            "Keep the scene's total triangles in mind: polycount adds up.",
+        ),
+        None,
+    ),
+    ToolContract(
+        "fetch_asset",
+        "Download a 3D asset",
+        "Download one asset found with search_assets into Workshop's local cache, checked "
+        "against Poly Haven's checksums, and return the line authoring_code uses: "
+        "use_model(id, location=(x, y, z), rotation=radians about Z, scale=1.0, "
+        "collision=True) places a model and returns its root object; use_material(obj, id) "
+        "applies a texture; use_sky(id, strength=1.0) lights the scene with a sky. Fetch every "
+        "asset before generate_environment.",
+        FetchAsset,
+        (
+            "At most 24 downloads per run; cached assets return immediately.",
+            "CC0 license; Workshop credits each asset a scene uses.",
+        ),
         None,
     ),
     ToolContract(

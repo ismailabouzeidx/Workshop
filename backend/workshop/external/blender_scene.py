@@ -442,6 +442,11 @@ def extract(out, *, look, source_sha256, notes=None):
     }
     del texcoords
     sun, camera, spawns = reader.surroundings()
+    world = reader.scene.world
+    assets = sorted(
+        {str(o["workshop_asset"])[:80] for o in reader.scene.objects if "workshop_asset" in o}
+        | ({str(world["workshop_sky"])[:80]} if world and "workshop_sky" in world else set())
+    )[:64]
 
     # A self-contained copy for later photoreal renders, saved before baking
     # changes render settings.
@@ -491,6 +496,7 @@ def extract(out, *, look, source_sha256, notes=None):
                 "sun": sun,
                 "camera": camera,
                 "spawns": spawns,
+                "assets": assets,
                 "notes": notes[:20],
                 "cpu_seconds": round(usage.ru_utime + usage.ru_stime, 2),
             }

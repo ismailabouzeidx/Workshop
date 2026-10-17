@@ -108,6 +108,53 @@ procedural materials fail the job). Normal, roughness and other maps are not bak
 neither MuJoCo renderer uses them. With baked lighting (the default), surfaces show
 their lightmap instead, which already holds their textures' colors.
 
+## Models, textures and skies from Poly Haven
+
+The pinned library covers ground and wall surfaces; for furniture, props, vehicles,
+plants and skies the agent searches the rest of Poly Haven's CC0 catalog (about 500
+models, 870 textures and 1,000 skies) with `search_assets`, which returns IDs, names,
+tags, real sizes in meters and polygon counts. `fetch_asset` downloads one asset:
+
+- models as Poly Haven's 1K glTF with its textures (at most 96 MiB);
+- textures as their 1K color and roughness maps (32 MiB);
+- skies as a 1K HDR (16 MiB).
+
+Only `api.polyhaven.com` and `dl.polyhaven.org` are contacted, from the host process,
+with Workshop's User-Agent, and never with redirects. File paths are checked and every
+file must match the size and MD5 Poly Haven lists before it is kept. The cache
+(`artifacts/polyhaven`, or `WORKSHOP_ASSET_CACHE`) records each file's SHA-256, and a
+file that changes afterwards is refused. A run may fetch at most 24 assets. Catalogs are
+cached for a week, and an asset is downloaded once.
+
+Generation jobs mount the cache read-only at `/assets`; Blender itself still has no
+network. Authoring code places downloads with the same helpers:
+
+```python
+from workshop_blender import use_material, use_model, use_sky
+
+cart = use_model("tool_cart", location=(1.5, 2.6, 0.0), rotation=1.57)
+use_model("tool_cart", location=(-2.0, 2.6, 0.0))      # shares the first one's meshes
+use_model("hand_truck", location=(0.5, 3.0, 0.0), collision=False)  # decoration only
+use_material(floor, "concrete_floor_worn_001")          # a downloaded texture
+use_sky("kloofendal_48d_partly_cloudy")                 # lights bakes and photos
+```
+
+Models arrive at their real size with their base at z = 0, parented to an Empty that
+`location`, `rotation` (about Z) and `scale` move. Later copies of a model share the
+first one's meshes, materials and textures, so repeated chairs cost no extra texture
+budget. They collide like any other object unless `collision=False`. A downloaded
+texture becomes a library material: the host takes its color map from the verified
+cache and tiles it at Poly Haven's real-world size. A sky lights the Cycles bake and
+photos. A scene without lamps also gets Workshop's default sun, so the editor has
+shadows. Each environment's notes credit the Poly Haven assets it uses.
+
+Measured with a real 29,394-triangle tool cart, a downloaded concrete texture and a
+sky on an 8 m slab: generation took 12 s with live materials and 29 s baked on the CPU.
+The cart became 31 convex shapes, and a robot spawn was found beside it. A detailed
+model unwraps into many lightmap islands, so the atlas grows until their margins fit;
+here the whole scene took one 1024² atlas. Scene bounds and the far-atlas split weigh
+every object equally, so one finely modelled prop does not shrink them onto itself.
+
 ## Previews
 
 After a job's variants are imported, the worker renders two JPEG previews of each
@@ -252,6 +299,8 @@ on four CPU threads.
 |---|---|
 | `list_external_tools` | Registered provider IDs, setup availability and adapter descriptions. |
 | `list_materials` | Pinned CC0 texture IDs, names, real tile sizes, mean colors and tags, with Poly Haven attribution. |
+| `search_assets` | Poly Haven models, textures or skies matching a query: IDs, names, tags, real sizes and polygon counts. |
+| `fetch_asset` | Downloads and verifies one asset into the cache; returns how authoring code uses it. |
 | `preview_environment` | For image-capable models: the overview and robot-eye previews of a ready variant, sent as images on the next call. |
 | `generate_environment` | Managed job UUID, variants, hashes and library versions. Waits off the GUI thread; Stop cancels its owned job. |
 | `environment_status`, `list_environments` | Actual job status, variant inventory and validation evidence. |
@@ -350,6 +399,7 @@ work. Other robots/movable props/cameras are excluded as in existing tasks.
 | Blender | 5.2.1 LTS verified / GPL-3.0-or-later | Optional external executable; background `bpy` authoring and built-in OBJ export. Not embedded in Qt. |
 | Trimesh | 4.8.3 / MIT | Portable mesh import/topology/normal/hull validation; Python >=3.8. |
 | Poly Haven textures | 35 × 1K JPEG, pinned by SHA-256 / CC0-1.0 | Optional albedo library fetched by `scripts/fetch_materials.py`; credited in `list_materials` and the Environments tab. |
+| Poly Haven API | On demand, 1K files / CC0-1.0 | Models (glTF), textures and HDR skies an agent searches for and downloads; MD5-checked, SHA-256 cached, credited in notes. |
 | CoACD | 1.0.14 / MIT | Convex decomposition of concave solids; Python >=3.9, Linux ABI3 wheel works on the supported Python range. |
 | SciPy | 1.16.2 / BSD-3-Clause | Qhull convex hulls and half-spaces for imported collision shapes and floor search; distance transforms for spawn room. |
 | Rtree | 1.4.1 / MIT | Spatial index of neighbouring shapes while imported hulls merge. |

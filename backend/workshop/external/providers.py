@@ -88,7 +88,9 @@ class BlenderProvider:
 
     @classmethod
     def from_environment(cls):
-        configured = os.environ.get("WORKSHOP_BLENDER") or shutil.which("blender")
+        from .blender_install import executable
+
+        configured = os.environ.get("WORKSHOP_BLENDER") or shutil.which("blender") or executable()
         return cls(Path(configured).expanduser().resolve() if configured else None)
 
     def availability(self):
@@ -99,7 +101,8 @@ class BlenderProvider:
         ):
             return (
                 False,
-                "Set WORKSHOP_BLENDER to the Blender executable, or install Blender on PATH.",
+                "Blender is not installed: choose Download Blender… in the Environments tab, "
+                "set WORKSHOP_BLENDER to its executable, or put blender on PATH.",
             )
         if not shutil.which("bwrap") or not shutil.which("prlimit"):
             return False, "Blender authoring requires Linux Bubblewrap and util-linux prlimit."

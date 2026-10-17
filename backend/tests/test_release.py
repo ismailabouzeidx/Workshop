@@ -263,3 +263,46 @@ def test_setup_dialog_offers_what_this_machine_can_run(qt_app, runtimes, monkeyp
     assert runtime_install.active().flavor == "cpu"
     assert Path(runtime_install.active().site_packages).is_dir()
 
+
+def test_blender_downloads_on_request_and_becomes_workshops_blender(tmp_path, monkeypatch):
+    import shutil
+    import tarfile
+
+    from workshop.external import blender_install, providers
+
+    monkeypatch.setenv("WORKSHOP_DATA", str(tmp_path / "data"))
+    monkeypatch.delenv("WORKSHOP_BLENDER", raising=False)
+    monkeypatch.setattr(
+        providers.shutil, "which", lambda name: None if name == "blender" else shutil.which(name)
+    )
+    assert providers.BlenderProvider.from_environment().executable is None
+    stream = io.BytesIO()
+    with tarfile.open(fileobj=stream, mode="w:xz") as archive:
+        script = b"#!/bin/sh\necho Blender 5.2.1\n"
+        info = tarfile.TarInfo("blender-5.2.1-linux-x64/blender")
+        info.size, info.mode = len(script), 0o755
+        archive.addfile(info, io.BytesIO(script))
+    data = stream.getvalue()
+    fake = blender_install.ARCHIVE.__class__(
+        name="blender",
+        version="5.2.1",
+        url=blender_install.ARCHIVE.url,
+        sha256=hashlib.sha256(data).hexdigest(),
+        size=len(data),
+    )
+    monkeypatch.setattr(blender_install, "ARCHIVE", fake)
+    monkeypatch.setattr(blender_install, "NEEDED", 1)
+    monkeypatch.setattr(
+        runtime_install,
+        "client",
+        lambda: httpx.Client(
+            transport=httpx.MockTransport(lambda r: httpx.Response(200, content=data))
+        ),
+    )
+    executable = blender_install.install()
+    assert executable == data_root() / "blender" / "blender-5.2.1-linux-x64" / "blender"
+    assert os.access(executable, os.X_OK)
+    assert not (data_root() / "blender" / "blender-5.2.1-linux-x64.tar.xz").exists()
+    assert providers.BlenderProvider.from_environment().executable == executable
+    monkeypatch.setenv("WORKSHOP_BLENDER", "/opt/my/blender")
+    assert str(providers.BlenderProvider.from_environment().executable) == "/opt/my/blender"

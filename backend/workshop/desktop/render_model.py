@@ -30,6 +30,9 @@ def compile_render_model(definition: SceneDefinition, assets=None) -> RenderMode
     missing = add_world_geometry(spec, definition, assets)
     apply_look(spec, outdoor=definition.source_environment is not None)
     model = spec.compile()
+    # MuJoCo scales the near clipping plane with the model's extent; imported
+    # grounds reach tens of meters, which would clip the floor in front of a robot.
+    model.vis.map.znear = min(model.vis.map.znear, 0.02 / max(model.stat.extent, 1e-6))
     roots, joints, owners = {}, {}, {}
     for entity in definition.entities:
         if entity.mass:

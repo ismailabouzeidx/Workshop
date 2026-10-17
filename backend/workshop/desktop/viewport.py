@@ -19,6 +19,16 @@ GL_READ_FRAMEBUFFER = 0x8CA8
 GL_DRAW_FRAMEBUFFER = 0x8CA9
 GL_COLOR = 0x4000
 GL_NEAREST = 0x2600
+GL_TEXTURE_2D = 0x0DE1
+GL_TEXTURE_MAX_ANISOTROPY = 0x84FE
+# Grid, outline and annotation lines drawn on top of the model's own geoms.
+DECORATION_GEOMS = 512
+
+
+def geom_capacity(model) -> int:
+    """Scene slots for every geom the viewport can show; hidden groups use none."""
+    visible = int(np.count_nonzero((model.geom_group != 3) & (model.geom_group != 5)))
+    return max(1024, visible + DECORATION_GEOMS)
 
 
 class SceneView(QOpenGLWidget):
@@ -45,7 +55,7 @@ class SceneView(QOpenGLWidget):
         self._built = compile_render_model(snapshot.scene, assets)
         self.model = self._built.model
         self.data = mujoco.MjData(self.model)
-        self.scene = mujoco.MjvScene(self.model, maxgeom=1024)
+        self.scene = mujoco.MjvScene(self.model, maxgeom=geom_capacity(self.model))
         self.options = mujoco.MjvOption()
         self.options.geomgroup[3] = 0  # Hide collision proxies, retain visual meshes.
         self.options.geomgroup[5] = 0  # Imported collision hulls remain available to terrain rays.
@@ -121,10 +131,11 @@ class SceneView(QOpenGLWidget):
         self._built = built
         self.model = built.model
         self.data = mujoco.MjData(self.model)
-        self.scene = mujoco.MjvScene(self.model, maxgeom=1024)
+        self.scene = mujoco.MjvScene(self.model, maxgeom=geom_capacity(self.model))
         try:
             if has_context:
                 self._renderer = mujoco.MjrContext(self.model, mujoco.mjtFontScale.mjFONTSCALE_100)
+                self._sharpen_textures()
             self._failed = False
         except Exception as exception:
             self._renderer = None
@@ -188,6 +199,7 @@ class SceneView(QOpenGLWidget):
     def initializeGL(self) -> None:
         try:
             self._renderer = mujoco.MjrContext(self.model, mujoco.mjtFontScale.mjFONTSCALE_100)
+            self._sharpen_textures()
             self._mesh_outline = MeshOutline()
             self.context().aboutToBeDestroyed.connect(self.release)
         except Exception as error:
@@ -235,6 +247,20 @@ class SceneView(QOpenGLWidget):
         except Exception as error:
             self._failed = True
             self.render_failed.emit(str(error))
+
+    def _sharpen_textures(self) -> None:
+        """Anisotropic filtering keeps floors and walls sharp at grazing angles.
+
+        MuJoCo builds mipmaps but leaves anisotropy off, so textured floors blur a few
+        meters from the camera. Drivers clamp the request to what they support.
+        """
+        gl = self.context().functions()
+        context = self._renderer
+        for index in range(context.ntexture):
+            if context.textureType[index] == mujoco.mjtTexture.mjTEXTURE_2D:
+                gl.glBindTexture(GL_TEXTURE_2D, int(context.texture[index]))
+                gl.glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY, 16.0)
+        gl.glBindTexture(GL_TEXTURE_2D, 0)
 
     def _present(self, rect) -> None:
         gl = self.context().extraFunctions()

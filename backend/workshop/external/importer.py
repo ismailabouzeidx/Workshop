@@ -36,6 +36,8 @@ from .worker import (
     MAX_BLOB_BYTES,
     baked_surface,
     digest,
+    library_license,
+    library_surface,
     render_variant_previews,
     run_blender,
     safe_file,
@@ -57,11 +59,14 @@ SOURCE_LICENSE = "As licensed by the imported file"
 DECOMPOSITION_SECONDS = 300
 
 
-def load_export(directory, request):
-    """The sandbox's description, checked for shape, range and provenance."""
+def load_export(directory, request, source_sha256):
+    """The sandbox's description, checked for shape, range and provenance.
+
+    `source_sha256` is the imported file's or the authoring code's hash.
+    """
     scene = json.loads(safe_file(directory, "scene.json", 32 * 1024 * 1024).read_text())
-    if scene.get("source_sha256") != request.source_sha256:
-        raise ValueError("Blender read a different file than the one imported.")
+    if scene.get("source_sha256") != source_sha256:
+        raise ValueError("Blender read a different source than the job's.")
     materials, instances = scene["materials"], scene["instances"]
     if not isinstance(materials, list) or len(materials) > 256:
         raise ValueError("The import describes too many materials.")
@@ -113,7 +118,7 @@ def load_export(directory, request):
     return scene, geometry
 
 
-def atlas_textures(directory, request, scene, blobs):
+def atlas_textures(directory, label, scene, blobs):
     """The baked lightmaps, checked, re-encoded and stored as textures."""
     from PIL import Image
 
@@ -134,8 +139,8 @@ def atlas_textures(directory, request, scene, blobs):
                 "image/png",
                 width=size,
                 height=size,
-                source=f"bake/{request.source_name}#{name.removesuffix('.png')}"[:200],
-                license="Baked from the imported file's lighting",
+                source=f"bake/{label}#{name.removesuffix('.png')}"[:200],
+                license="Baked from the scene's own lighting",
             )
         )
     return textures
@@ -153,7 +158,8 @@ def channel_values(values, default):
     values = [float(v) for v in (values if isinstance(values, list) else default)][:3]
     if len(values) != 3 or not all(np.isfinite(values)):
         raise ValueError("Imported colors need three finite channels.")
-    return [float(np.clip(v, 0, 1)) for v in values]
+    # Rounded so float noise from color conversions never changes a scene's hash.
+    return [round(float(np.clip(v, 0, 1)), 6) for v in values]
 
 
 def hex_of(rgb):
@@ -184,21 +190,37 @@ def image_texture(directory, name, side):
     return buffer.getvalue(), image.size, "image/jpeg" if jpeg else "image/png", mean
 
 
-def material_looks(directory, request, materials, blobs, reserved=0):
-    """One look per material: texture, tint, finish, UV mapping and entity color."""
-    images = [m.get("image") for m in materials if m.get("kind") == "image"]
-    swatches = sum(1 for m in materials if m.get("kind") == "swatch")
+def material_looks(directory, label, materials, blobs, *, reserved=0, needed=None):
+    """One look per material: texture, tint, finish, UV mapping and entity color.
+
+    Only materials in `needed` (default: all) get their texture stored; under baked
+    lighting the lightmap already shows the others. Returns the looks and the library
+    materials the scene uses, for attribution.
+    """
+    needed = set(range(len(materials))) if needed is None else needed
+    wanted = [m for i, m in enumerate(materials) if i in needed]
+    images = {m.get("image") for m in wanted if m.get("kind") == "image"}
+    swatches = sum(1 for m in wanted if m.get("kind") == "swatch")
+    library = {
+        material.id: material.width * material.height
+        for material in (library_surface(m)[0] for m in wanted if m.get("kind") == "library")
+    }
+    reserved += sum(library.values())
+
+    def texels(side):
+        return reserved + len(images) * side**2 + swatches * 512**2
+
+    # Fit every texture into the scene's texel budget by downscaling images.
     side = MAX_IMAGE_SIDE
-    # Keep every texture inside the scene's texel budget, beside `reserved` lightmap
-    # texels; swatches are 512² at most.
-    while (
-        images
-        and side > 64
-        and reserved + len(set(images)) * side**2 + swatches * 512**2 > MAX_TEXELS
-    ):
+    while images and side > 64 and texels(side) > MAX_TEXELS:
         side //= 2
-    looks, decoded = [], {}
-    for entry in materials:
+    if texels(side if images else 0) > MAX_TEXELS:
+        raise ValueError(
+            "The scene's textures exceed the 8 million texels a scene can hold; use fewer "
+            "library or procedural materials."
+        )
+    looks, decoded, libraries = [], {}, set()
+    for index, entry in enumerate(materials):
         specular, shininess = finish(entry)
         alpha = float(np.clip(entry.get("alpha", 1.0), 0.05, 1.0))
         color = channel_values(entry.get("color"), UNPAINTED)
@@ -213,29 +235,50 @@ def material_looks(directory, request, materials, blobs, reserved=0):
             "color": hex_of(color),
         }
         kind = entry.get("kind")
-        if kind == "image":
+        if kind == "library":
+            material, scale, tint, data, mean = library_surface(entry)
+            libraries.add(material.id)
+            look.update(color=mean, tint=(*tint, alpha))
+            if index in needed:
+                look.update(
+                    texture=store_blob(
+                        blobs,
+                        data,
+                        "image/jpeg",
+                        width=material.width,
+                        height=material.height,
+                        source=f"polyhaven/{material.id}@{material.sha256[:12]}",
+                        license=library_license(),
+                    ),
+                    uv="box",
+                    scale=scale,
+                )
+        elif kind == "image":
             name = str(entry.get("image"))
-            if name not in decoded:
-                decoded[name] = image_texture(directory, name, side)
-            data, (width, height), media_type, mean = decoded[name]
+            if not IMAGE_FILE.fullmatch(name):
+                raise ValueError("Unexpected image file in the Blender export.")
             tint = channel_values(entry.get("tint"), (1, 1, 1))
-            look.update(
-                texture=store_blob(
-                    blobs,
-                    data,
-                    media_type,
-                    width=width,
-                    height=height,
-                    source=f"import/{request.source_name}#{entry.get('name', '')}"[:200],
-                    license=SOURCE_LICENSE,
-                ),
-                tint=(*tint, alpha),
-                uv="own",
-                color=hex_of(mean * np.array(tint)),
-            )
+            look["tint"] = (*tint, alpha)
+            if index in needed:
+                if name not in decoded:
+                    decoded[name] = image_texture(directory, name, side)
+                data, (width, height), media_type, mean = decoded[name]
+                look.update(
+                    texture=store_blob(
+                        blobs,
+                        data,
+                        media_type,
+                        width=width,
+                        height=height,
+                        source=f"{label}#{entry.get('name', '')}"[:200],
+                        license=SOURCE_LICENSE,
+                    ),
+                    uv="own",
+                    color=hex_of(mean * np.array(tint)),
+                )
         elif kind == "swatch":
             if not SWATCH_FILE.fullmatch(str(entry.get("swatch"))):
-                raise ValueError("Unexpected swatch file in the Blender import.")
+                raise ValueError("Unexpected swatch file in the Blender export.")
             scale, _, data, size, mean = baked_surface(
                 directory, {"file": entry["swatch"], "scale": entry.get("scale", 1.0)}
             )
@@ -247,7 +290,7 @@ def material_looks(directory, request, materials, blobs, reserved=0):
                     width=size,
                     height=size,
                     source=f"bake/{hashlib.sha256(data).hexdigest()[:12]}",
-                    license="Baked from the imported file's material",
+                    license="Baked from the scene's material",
                 ),
                 tint=(1.0, 1.0, 1.0, alpha),
                 uv="box",
@@ -255,7 +298,7 @@ def material_looks(directory, request, materials, blobs, reserved=0):
                 color=mean,
             )
         elif kind != "color":
-            raise ValueError("Unknown material kind in the Blender import.")
+            raise ValueError("Unknown material kind in the Blender export.")
         looks.append(look)
     unpainted = finish({})
     looks.append(
@@ -270,7 +313,7 @@ def material_looks(directory, request, materials, blobs, reserved=0):
             "color": hex_of(UNPAINTED),
         }
     )
-    return looks  # Index -1 (no material) is the last look.
+    return looks, libraries  # Index -1 (no material) is the last look.
 
 
 def box_uvs(positions, scale):
@@ -499,9 +542,17 @@ def build_entities(request, geometry, looks, hull_points, blobs, atlases=()):
     return entities, signatures, triangles
 
 
-def runner_sha256():
+# The sandbox code each job kind runs; recorded with every job's versions.
+SANDBOX_CODE = ("blender_scene.py", "blender_common.py", "blender_bake.py")
+RUNNER_FILES = {
+    "import": ("blender_import.py", *SANDBOX_CODE),
+    "generate": ("blender_export.py", "workshop_blender.py", *SANDBOX_CODE),
+}
+
+
+def runner_sha256(kind):
     sha = hashlib.sha256()
-    for name in ("blender_import.py", "blender_common.py", "blender_bake.py"):
+    for name in RUNNER_FILES[kind]:
         sha.update(Path(__file__).with_name(name).read_bytes())
     return sha.hexdigest()
 
@@ -523,22 +574,79 @@ def run(directory, executable):
     build(directory, request)
 
 
+def blobs_folder(directory):
+    """Render files are written by the trusted host process only, never the sandbox."""
+    blobs = directory / "blobs"
+    if blobs.exists():
+        raise ValueError("Unexpected blobs folder in the Blender export.")
+    blobs.mkdir()
+    return blobs
+
+
 def build(directory, request):
     """Turn the sandbox's description in `import/` into the job's asset and previews."""
-    job_id = UUID(directory.name)
-    exported = directory / "import"
-    scene, geometry = load_export(exported, request)
     write_json(
         directory / "phase.json",
         {"status": "processing", "message": "Building collision shapes and surfaces."},
     )
-    blobs = directory / "blobs"
-    if blobs.exists():
-        raise ValueError("Unexpected blobs folder in the Blender import.")
-    blobs.mkdir()
-    atlases = atlas_textures(exported, request, scene, blobs) if request.look == "baked" else []
-    reserved = sum(texture.width * texture.height for texture in atlases)
-    looks = material_looks(exported, request, scene["materials"], blobs, reserved)
+    blobs = blobs_folder(directory)
+    variant, blender = build_variant(directory, request, 0, directory / "import", blobs)
+    if sum(p.stat().st_size for p in blobs.iterdir()) > MAX_BLOB_BYTES:
+        raise ValueError("Render data exceeds 256 MiB; decimate the scene and import again.")
+    (variant,) = render_variant_previews(directory, [variant], blobs)
+    # The arrays served their purpose; render files live in blobs/.
+    (directory / "import" / "geometry.npz").unlink()
+    write_json(
+        directory / "result.json",
+        {
+            "variants": [variant.model_dump(mode="json")],
+            "versions": {
+                "blender": blender,
+                "trimesh": version("trimesh"),
+                "coacd": version("coacd"),
+                "source_sha256": request.source_sha256,
+                "runner_sha256": runner_sha256("import"),
+            },
+        },
+    )
+
+
+def build_variant(directory, request, seed, exported, blobs):
+    """One seed's sandbox export as a checked asset in `variants/<seed>/`.
+
+    Imports are a single seed 0; generated jobs build one variant per seed.
+    """
+    job_id = UUID(directory.name)
+    generated = request.kind == "generate"
+    if generated:
+        source_sha256 = hashlib.sha256(request.authoring_code.encode()).hexdigest()
+        label, split = "generated", "train" if seed in request.train_seeds else "evaluation"
+    else:
+        source_sha256, label, split = (
+            request.source_sha256,
+            f"import/{request.source_name}",
+            "train",
+        )
+    scene, geometry = load_export(exported, request, source_sha256)
+    atlases = (
+        atlas_textures(exported, label.removeprefix("import/"), scene, blobs)
+        if request.look == "baked"
+        else []
+    )
+    # Under baked lighting only unbaked surfaces (glass) still show their textures.
+    needed = (
+        {int(m) for m in np.unique(geometry["materials"][geometry["atlas"] < 0]) if m >= 0}
+        if atlases
+        else None
+    )
+    looks, libraries = material_looks(
+        exported,
+        label,
+        scene["materials"],
+        blobs,
+        reserved=sum(texture.width * texture.height for texture in atlases),
+        needed=needed,
+    )
     deadline = time.monotonic() + DECOMPOSITION_SECONDS
     hulls, colliding = build_hulls(scene, geometry, request, deadline)
     hull_points = [points for points, _ in hulls]
@@ -547,16 +655,18 @@ def build(directory, request):
     entities, signatures, triangles = build_entities(
         request, geometry, looks, hull_points, blobs, atlases
     )
-    if sum(p.stat().st_size for p in blobs.iterdir()) > MAX_BLOB_BYTES:
-        raise ValueError("Render data exceeds 256 MiB; decimate the scene and import again.")
     spawns = request.spawn_points or tuple(
         tuple(round(float(v), 4) for v in point) for point in scene.get("spawns", [])[:4]
     )
+    origin = (
+        {"origin": "generated"}
+        if generated
+        else {
+            "origin": "imported",
+            "source_sha256": request.source_sha256,
+        }
+    )
     if not spawns:
-        write_json(
-            directory / "phase.json",
-            {"status": "processing", "message": "Finding open floor for a robot."},
-        )
         candidates = spawn_candidates(
             hulls, np.median(centroids, axis=0), (tuple(low), tuple(high))
         )
@@ -564,21 +674,20 @@ def build(directory, request):
             # Confirm each spot with the same MuJoCo check that validation runs.
             provisional = EnvironmentSource(
                 job_id=job_id,
-                seed=0,
-                split="train",
+                seed=seed,
+                split=split,
                 description=request.description,
                 content_sha256="0" * 64,
                 manifest_sha256="0" * 64,
                 spawn_points=(tuple(candidates[0]),),
                 bounds=(tuple(low), tuple(high)),
-                origin="imported",
-                source_sha256=request.source_sha256,
+                **origin,
             )
             spawns = pick_spawns(candidates, clearance_check(entities, provisional))
     if not spawns:
         raise ValueError(
             "No open floor was found for a robot. Add an Empty named workshop_spawn where "
-            "a robot should start, then import again."
+            "a robot should start, or give spawn_points."
         )
     for point in spawns:
         low[:2] = np.minimum(low[:2], np.asarray(point[:2]) - 0.5)
@@ -594,20 +703,19 @@ def build(directory, request):
     manifest_hash = digest([e.model_dump(mode="json") for e in entities])
     source = EnvironmentSource(
         job_id=job_id,
-        seed=0,
-        split="train",
+        seed=seed,
+        split=split,
         description=request.description,
         content_sha256=content_hash,
         manifest_sha256=manifest_hash,
         spawn_points=spawns,
         bounds=(tuple(float(v) for v in low), tuple(float(v) for v in high)),
-        origin="imported",
-        source_sha256=request.source_sha256,
         sun_direction=tuple(float(v) for v in direction) if direction else None,
+        **origin,
     )
     asset = EnvironmentAsset(source=source, entities=tuple(entities))
-    variant_directory = directory / "variants" / "0"
-    variant_directory.mkdir(parents=True)
+    variant_directory = directory / "variants" / str(seed)
+    variant_directory.mkdir(parents=True, exist_ok=True)
     write_json(variant_directory / "asset.json", asset.model_dump(mode="json"))
     notes = [str(note)[:300] for note in scene.get("notes", [])[:20]]
     notes.insert(
@@ -616,33 +724,19 @@ def build(directory, request):
         f"({len(hulls)} convex shapes); the rest are visual only.",
     )
     variant = EnvironmentVariant(
-        seed=0,
-        split="train",
+        seed=seed,
+        split=split,
         content_sha256=content_hash,
         manifest_sha256=manifest_hash,
         bounds=source.bounds,
         objects=len(entities),
         collision_hulls=len(hulls),
+        textures=tuple(sorted(libraries)),
         spawn_points=spawns,
         triangles=triangles,
         notes=tuple(notes),
     )
-    (variant,) = render_variant_previews(directory, [variant], blobs)
-    # The arrays served their purpose; render files live in blobs/.
-    (exported / "geometry.npz").unlink()
-    write_json(
-        directory / "result.json",
-        {
-            "variants": [variant.model_dump(mode="json")],
-            "versions": {
-                "blender": str(scene.get("blender", ""))[:80],
-                "trimesh": version("trimesh"),
-                "coacd": version("coacd"),
-                "source_sha256": request.source_sha256,
-                "runner_sha256": runner_sha256(),
-            },
-        },
-    )
+    return variant, str(scene.get("blender", ""))[:80]
 
 
 if __name__ == "__main__":

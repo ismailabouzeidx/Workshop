@@ -299,8 +299,8 @@ and selection in `current_identity`, retaining its original request. During its
 rebuild it retains the previous observation; external changes still invalidate it.
 
 One policy run has at most 24 model calls, 32 tool calls, and 900 seconds of wall
-time. Individual model requests have a 90 second timeout and 2048 output-token
-limit. Stop interrupts asynchronous inference and terminates the owned action,
+time. Individual model requests have a 10 minute timeout and a 16,000 output-token
+limit (8,192 for Ollama). Stop interrupts asynchronous inference and terminates the owned action,
 then pauses through shared cleanup. Graph results are always retrieved, including
 when cancellation races completion. The owner still enforces joint/motor limits,
 finite arguments, episode identities, convergence and action deadlines.
@@ -541,11 +541,12 @@ See [the roadmap](roadmap.md) for commit-sized increments and completion gates.
 
 The optional `assets` group uses a persistent `EnvironmentService` and registered
 Blender SDK adapter. Authoring Python executes only in isolated external Blender;
-the editor and physics owner receive portable typed mesh definitions. Trimesh
-validates solids and CoACD supplies convex collision parts. The same sandbox imports
-user scene files (`.blend`, `.glb`): it only describes the evaluated scene, and the
-host worker re-checks it, builds convex shapes, splits it into a few multi-material
-static entities and finds a spawn with the validation world's own MuJoCo check.
+the editor and physics owner receive portable typed mesh definitions. Generated
+scenes (a model's script, run once per seed) and imported files (`.blend`, `.glb`)
+share one path: the sandbox only describes the evaluated scene, and the host worker
+re-checks it, builds convex shapes with Trimesh and CoACD, splits it into a few
+multi-material static entities and finds a spawn with the validation world's own
+MuJoCo check.
 Baked lightmaps are stored once; each renderer (classic OpenGL for the editor,
 mujoco_warp for robot cameras) derives its own material calibration when it compiles.
 Photos are views, not simulation: the viewport's posed MuJoCo geoms (and an import's

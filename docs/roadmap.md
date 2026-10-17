@@ -176,7 +176,9 @@ collision-aware planner or demonstration recorder. Multi-layout curricula,
 texture/material import and further providers need concrete library adapters and
 physical verification. See [generated environments](blender-environments.md).
 
-Implemented: import of hand-built `.blend` and `.glb` scenes as static environments,
+Implemented: generation and import share one scene pipeline, so a model's Blender
+script may build whole houses (any object count, modifiers, materials and lights) with
+baked lighting. Also: import of hand-built `.blend` and `.glb` scenes as static environments,
 with their materials, authored sun, convex collision shapes, automatic or tagged spawn
 points, previews, and the existing validate/load path; lighting baked by Cycles and
 calibrated for both the editor and robot cameras; and photoreal Cycles stills of the

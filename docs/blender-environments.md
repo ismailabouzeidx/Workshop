@@ -1,10 +1,12 @@
 # Blender environments
 
-The `assets` tool group authors new static worlds with Blender Python, exports
-portable geometry, validates physical spawn/support, and loads an accepted
-variant through the existing simulation owner. The model writes actual `bpy`
-code; Workshop does not map phrases to a fixed warehouse preset. You can also
-[import a scene](#importing-scenes) you built in Blender or any glTF tool.
+The `assets` tool group authors new static worlds with Blender Python, validates
+physical spawn/support, and loads an accepted variant through the existing simulation
+owner. The model writes actual `bpy` code for a whole scene — rooms, furniture,
+materials and lights — and Workshop reads the result exactly as it reads a scene you
+[import](#importing-scenes) from Blender or any glTF tool: evaluated modifiers,
+convex collision shapes, a spawn point and, by default, lighting baked by Cycles.
+Workshop does not map phrases to a fixed preset.
 
 ## Setup
 
@@ -47,13 +49,14 @@ without this restriction.
 
 Example language task:
 
-> Generate a new warehouse in Blender with a solid floor, two walls and a wide
-> doorway. Vary obstacle positions with training seed 42 and evaluation seed
-> 1042. Leave space for a Go2 at (-3, 0, 0.55). Validate both layouts, load the
-> training layout, then spawn a Go2 and add a front RGB-D camera.
+> Generate a cosy two-room house in Blender: a living room with a sofa, rug, table
+> and chairs, and a bedroom, joined by an open doorway, with windows and warm
+> afternoon sunlight. Use library textures for the floor and walls. Leave a Go2
+> spawn in the living room, validate it and load it.
 
 The result depends on the connected model's ability to author valid Blender
-code and follow the tools. Tool completion and physical validation are recorded
+code and follow the tools; Sonnet-class models write convincing multi-room scenes,
+small local models rarely do. Tool completion and physical validation are recorded
 independently of its final statement. Invalid code or unsupported geometry
 produces an explicit failed job. Its message, including the Python traceback from
 the authoring code, is returned to the model. After a failed job the model may submit
@@ -70,7 +73,7 @@ Workshop User-Agent, as Poly Haven's API terms ask, and rejects any file whose h
 differs. Textures are credited to Poly Haven wherever they are listed.
 
 The sandbox mounts that folder read-only at `/materials`, only when it holds exactly
-the pinned files. Authoring code applies one per object:
+the pinned files. Authoring code applies them per object:
 
 ```python
 from workshop_blender import use_material
@@ -79,16 +82,16 @@ use_material(floor, "leafy_grass")                 # tiles at its real 2 m size
 use_material(crate, "weathered_brown_planks", scale=1.0, tint=(1.0, 0.9, 0.8))
 ```
 
-`list_materials` returns the IDs, names, tile sizes, mean colors and tags. The runner
-records each object's request; the host worker checks the ID against the manifest, the
-scale (0.2–20 m per tile) and tint, and allows at most 8 different textures per
-environment. It then writes a canonical render OBJ with world-aligned box-projected
-UVs, so textures continue across neighbouring objects, and smooth normals only across
-edges under 35°. Model-written UVs and sandbox image files are never used: the texture
-bytes come from the verified library. Both go into the job's `blobs/` folder, created
-by the host after Blender exits, and into the project's `assets/` folder when a variant
-is loaded. Flat colors use the Principled Base Color when set, otherwise the viewport
-color, converted from Blender's linear values to sRGB.
+`list_materials` returns the IDs, names, tile sizes, mean colors and tags.
+`use_material` builds a real Blender material that box-projects the texture in world
+space every `scale` meters, so Cycles sees it when baking lighting or rendering photos,
+and records the request on the material. The host checks the ID against the manifest,
+the scale (0.2–20 m per tile) and tint, and maps the texture the same way in the editor,
+so textures continue across neighbouring objects. The texture bytes always come from the
+verified library, never from the sandbox. Render files go into the job's `blobs/` folder,
+created by the host after Blender exits, and into the project's `assets/` folder when a
+variant is loaded. Flat colors use the Principled Base Color when set, otherwise the
+viewport color, converted from Blender's linear values to sRGB.
 
 A procedural node tree linked into the Principled Base Color (Noise, Voronoi, color
 ramps and so on) is baked inside the sandbox with Cycles on the CPU: its color over
@@ -98,10 +101,12 @@ named by the runner, checks their size before decoding, makes them repeat withou
 seams by cross-fading with half-offset copies one axis at a time, re-encodes them,
 and maps them like library textures every `material["workshop_scale"]` meters
 (default 2). Baking is deterministic, so identical materials across seeds share one
-file. A bake costs well under a CPU-second; `export.json` records the runner's
-CPU-seconds against the 240 CPU-second limit. Library and baked textures together
-are limited to 8 per environment. Normal, roughness and other maps are not baked:
-neither MuJoCo renderer uses them.
+file. A bake costs well under a CPU-second; each seed's `scene.json` records the
+runner's CPU-seconds so far against the 1800 CPU-second limit. All textures of a scene
+share its budget of 8 million texels (images are downscaled to fit; too many library or
+procedural materials fail the job). Normal, roughness and other maps are not baked:
+neither MuJoCo renderer uses them. With baked lighting (the default), surfaces show
+their lightmap instead, which already holds their textures' colors.
 
 ## Previews
 
@@ -131,8 +136,9 @@ the model to revise.
 Such a model may then revise a ready job, generating a corrected one, up to 2 times
 and only after it has been shown that job's previews; together with retries after
 failed jobs, a run makes at most three jobs. Text-only models validate and load the
-ready job instead. Every attempt is a separate recorded job. Language runs now allow
-1200 seconds and 4096 output tokens, so three generations and longer authoring code fit.
+ready job instead. Every attempt is a separate recorded job. A language run may take up
+to an hour, each model request up to ten minutes and 16,000 output tokens (8,192 on
+Ollama), so three generations of long scene scripts with baked lighting fit.
 
 ## Importing scenes
 
@@ -253,12 +259,14 @@ on four CPU threads.
 | `validate_environment` | Headless MuJoCo spawn-volume, drop/contact and settling probes. |
 | `load_environment` | Same-owner scene transaction, using job UUID, seed and current scene version. |
 
-`GenerateEnvironment` accepts a description, bounded `authoring_code`, distinct
-`train_seeds`/`evaluation_seeds`, 1–4 separated `spawn_points` and CoACD collision
-tolerance. Blender receives `bpy`, `seed` and seeded `random`. Use meters, Z-up,
-and robot-root spawn heights. Author closed mesh solids, including a physical
-floor. Modifiers are applied during export. Surfaces are library textures or flat
-colors (see Textures); animation, lights and dynamic Blender objects are not imported.
+`GenerateEnvironment` accepts a description, `authoring_code` (up to 60,000
+characters), distinct `train_seeds`/`evaluation_seeds`, optional `spawn_points`, a CoACD
+collision tolerance and a `look` (`baked`, the default, or `materials` for quick live-lit
+drafts). Blender runs the code once per seed on an empty scene with `bpy`, `seed` and
+seeded `random`, in meters and Z-up; each seed's scene is then read exactly like an
+imported file (see [Importing scenes](#importing-scenes)): any number of objects,
+evaluated modifiers and instances, materials, lights, `workshop_collision` tags and
+`workshop_spawn` empties. Animation and simulated Blender objects are not imported.
 
 The durable `EnvironmentService` owns a background worker separately from the
 agent turn, Qt and the interactive physics clock. `ProviderRegistry` resolves
@@ -270,16 +278,18 @@ alone does not create a working tool.
 Blender authorship runs inside Bubblewrap with an empty environment, no network,
 no host home, read-only runtime files and one writable job directory. The host
 processor never executes the author's code. Subprocess groups and Bubblewrap's
-parent lifetime stop descendants on cancellation/closure. Jobs have a 240-second
-total deadline, a 140-second Blender deadline, CPU/data-memory/file limits and
-monitored export/log budgets. The isolated `/tmp` has a 256 MiB limit. These are
+parent lifetime stop descendants on cancellation/closure. Jobs have a 30-minute total
+deadline, a 15-minute Blender deadline with 1800 CPU-seconds, data-memory/file limits
+and monitored export/log budgets. Generation never gets the GPU: the opt-in GPU access
+covers photos and imports only, so model-written code never reaches the driver. The isolated `/tmp` has a 256 MiB limit. These are
 local resource guards, not a distributed job scheduler.
 
-`Trimesh` welds OBJ seams, checks bounded watertight solid geometry and normals,
-and builds convex hulls for already convex objects. `CoACD` decomposes concave
-objects; visual triangles and convex collision solids are separate. MuJoCo
-normally collides against a mesh's convex hull, so importing a concave room as
-one collider would fill its empty space. Workshop keeps decomposed colliders
+Collision shapes follow how each part is modelled (see Importing scenes): convex
+hulls for nearly convex parts, `CoACD` decompositions of concave solids, and thin
+slabs behind open surfaces, merged across neighbours while that fills less than a
+liter. Visual triangles and convex collision shapes are separate. MuJoCo collides
+against a mesh's convex hull, so one collider for a concave room would fill its empty
+space. Workshop keeps decomposed colliders
 under the terrain body for shared editor/training contact sensing. The visual
 mesh has no contact; opaque collision meshes stay in hidden group 5, included by terrain rays and
 excluded from viewport and RGB-D rendering.
@@ -301,13 +311,13 @@ needs no Blender process to render or simulate an already saved scene.
 ## Reproducibility and held-out evaluation
 
 Artifacts live under `<project>/.workshop/environments/<job UUID>/`: accepted
-request, authoring source, logs, seed directories containing `.blend`/OBJ files,
-portable `asset.json`, and job/validation records. Source-code and geometry hashes,
-seeds, train/evaluation split and library versions bind outputs to their generator.
-Symlinks, unexpected file paths, altered manifests, non-solid geometry and
-oversized exports are rejected. Bounds and vertices are limited to 32 meters;
-there are at most 48 objects, 4096 vertices/8192 triangles per visual object,
-16 convex collision parts per object, eight seeds per split and 64 MiB of raw
+request, authoring source, logs, per-seed folders with the scene's packed
+`environment.blend`, its description and lightmaps, portable `asset.json`, and
+job/validation records. Source-code and geometry hashes, seeds, train/evaluation split
+and library versions bind outputs to their generator. Symlinks, unexpected file paths,
+altered manifests and oversized exports are rejected. A scene may have 3 million
+triangles after modifiers and 256 materials; it becomes at most 40 static parts with
+up to 64 convex shapes each. There are at most eight seeds per split and 4 GiB of raw
 exports per job. Portable project JSON is capped at 8 MiB.
 
 Geometry-only hashing rejects an evaluation layout identical to any training

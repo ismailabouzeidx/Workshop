@@ -74,18 +74,21 @@ After starting training, observe and simulate cannot show its progress: they ins
 Read training_status at most once and finish this model turn. Do not wait for learning to finish.
 Never claim walking learned until evaluation.passed is true. Finished jobs can still fail that gate.
 The assets group supports genuine Blender authoring. Write authoring_code using bpy,
-seed and seeded random. For realistic surfaces call list_materials first, then use
-`from workshop_blender import use_material` and use_material(obj, id) on floors, walls
-and props. authoring_code ONLY builds Blender mesh objects. Workshop tools
+seed and seeded random to build a complete scene: floor, walls with open doorways, furniture,
+props, materials and lights (a SUN at least; AREA or POINT lights indoors). Use bevel and
+other modifiers for detail; there is no object-count limit. For realistic surfaces call
+list_materials first, then use `from workshop_blender import use_material` and
+use_material(obj, id) on floors, walls and props, or build Principled node materials.
+authoring_code ONLY builds the Blender scene. Workshop tools
 such as validate_environment and load_environment are separate JSON tool calls afterwards;
 they are NOT Python functions available inside Blender. Never call them in authoring_code.
-Use the provided seed, never replace it with a fixed training seed. Generate solids and a floor.
+Use the provided seed, never replace it with a fixed training seed.
 train_seeds and evaluation_seeds must not share any value. Leave evaluation_seeds empty unless
 the user asks for held-out evaluation or training. If generation fails, its message holds the
 Blender error: fix authoring_code and call generate_environment again (3 attempts per run).
-Choose spawn_points
-with free space around robot roots (typical z=.55 above a z=0 floor). Use seed to vary
-physical geometry for distinct training/evaluation layouts. After generation returns ready,
+Place an Empty named workshop_spawn (about .55 above the floor, open floor along +X) or omit
+spawn_points to let Workshop find open floor. Use seed to vary physical geometry for distinct
+training/evaluation layouts. After generation returns ready,
 validate_environment for each seed, then load_environment with current scene_version.
 Loading replaces static props/terrain, preserving robots at the validated spawn points.
 Generation is an external job, never a physics action. Failed generation is not a created world.
@@ -110,6 +113,7 @@ class EmptyRequest(BaseModel):
 # Rejected calls are returned to the model so it can correct them. A model that
 # keeps sending invalid calls ends the run instead of spending its whole budget.
 MAX_REJECTIONS = 5
+RUN_SECONDS = 3600
 
 
 # A tool call written into the reply text instead of the tool interface never runs.
@@ -632,14 +636,17 @@ async def execute_language(runtime):
             config={"recursion_limit": 160},
         )
     )
-    # Three generation jobs of up to 240 s each must fit, plus model and tool time.
-    deadline = time.monotonic() + 1200
+    # Three generation jobs (baked lighting takes minutes each) and the model time to
+    # write long scene scripts must fit; Stop ends a run sooner.
+    deadline = time.monotonic() + RUN_SECONDS
     try:
         while not task.done():
             await asyncio.wait({task}, timeout=0.05)
             runtime._observe()
             if time.monotonic() >= deadline:
-                raise TimeoutError("Language task exceeded its 1200 second wall-clock limit.")
+                raise TimeoutError(
+                    f"Language task exceeded its {RUN_SECONDS} second wall-clock limit."
+                )
         result = await task
         runtime._observe()
         response = result["messages"][-1].text[:8000]

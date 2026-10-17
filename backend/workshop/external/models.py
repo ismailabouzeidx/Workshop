@@ -20,8 +20,8 @@ class GenerateEnvironment(BaseModel):
     description: str = Field(min_length=1, max_length=2000)
     authoring_code: str = Field(
         min_length=1,
-        max_length=24000,
-        description="Blender Python that builds mesh objects with bpy, seed and random.",
+        max_length=60000,
+        description="Blender Python that builds the scene with bpy, seed and random.",
     )
     train_seeds: tuple[int, ...] = Field(
         default=(42,),
@@ -35,12 +35,23 @@ class GenerateEnvironment(BaseModel):
         description="Optional held-out seeds, none shared with train_seeds, e.g. [1042].",
     )
     spawn_points: tuple[Vector3, ...] = Field(
-        default=((-3, 0, 0.55),),
-        min_length=1,
+        default=(),
         max_length=4,
-        description="Free robot root positions [x, y, z] in meters, at least 1 m apart.",
+        description=(
+            "Optional robot root positions [x, y, z] in meters, at least 1 m apart, about "
+            "0.55 m above the floor. Omit them to let Workshop find open floor, or add "
+            "Empties named workshop_spawn in Blender."
+        ),
     )
     collision_threshold: float = Field(default=0.03, ge=0.01, le=0.1)
+    look: Literal["baked", "materials"] = Field(
+        default="baked",
+        description=(
+            "baked: Cycles bakes the scene's own lights into its surfaces (looks like a "
+            "Blender render; about 1-2 minutes per seed). materials: the editor's live sun "
+            "lights plain materials (fast drafts)."
+        ),
+    )
 
     @model_validator(mode="after")
     def dataset(self):

@@ -250,6 +250,7 @@ def test_real_blender_dataset_reproducibility_and_duplicate_rejection(tmp_path):
             train_seeds=(42,),
             evaluation_seeds=(1042,),
             spawn_points=((0, 0, 0.55),),
+            look="materials",
         )
         first = wait_job(service, service.start(request))
         assert first.status == "ready", first.message
@@ -268,7 +269,8 @@ def test_real_blender_dataset_reproducibility_and_duplicate_rejection(tmp_path):
             ),
         )
         assert duplicate.status == "failed" and "identical" in duplicate.message
-        assert (service.root / str(first.id) / "variants" / "42" / "environment.blend").is_file()
+        variant = service.root / str(first.id) / "variants" / "42"
+        assert (variant / "import" / "environment.blend").is_file()
     finally:
         service.close()
 
@@ -324,7 +326,7 @@ def test_failed_generation_is_returned_so_the_model_can_correct_its_code(tmp_pat
     service = EnvironmentService(tmp_path / "external")
     session = SimulationSession(engine_factory=TestEngine)
     initial = session.submit("prepare").result(5)
-    request = {"description": "Seeded floor", "spawn_points": [[0, 0, 0.55]]}
+    request = {"description": "Seeded floor", "spawn_points": [[0, 0, 0.55]], "look": "materials"}
     model = ToolModel(
         responses=[
             call("discover_tools", {"group": "assets"}),
@@ -449,7 +451,8 @@ def test_language_authorship_validation_and_import_complete_workflow(tmp_path):
                     train_seeds=(42,),
                     evaluation_seeds=(1042,),
                     spawn_points=((0, 0, 0.55),),
-                ).model_dump(mode="json"),
+                    look="materials",
+                ).model_dump(mode="json", exclude={"kind"}),
             ),
             AIMessage(content="placeholder"),
             AIMessage(content="placeholder"),

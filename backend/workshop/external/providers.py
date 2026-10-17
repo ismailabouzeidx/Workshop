@@ -73,9 +73,9 @@ def gpu_devices():
 
 
 # Per job kind: trusted runner, CPU-seconds across all threads, and data memory.
-# Imports open large scenes and bake every procedural material.
+# Generation and imports read whole scenes and may bake their lighting.
 RUNNERS = {
-    "generate": ("blender_export.py", 240, 4 * 1024**3),
+    "generate": ("blender_export.py", 1800, 8 * 1024**3),
     "import": ("blender_import.py", 1800, 8 * 1024**3),
     "render": ("blender_render.py", 3600, 8 * 1024**3),
 }
@@ -126,6 +126,7 @@ class BlenderProvider:
         helper = Path(__file__).with_name("workshop_blender.py").resolve()
         common = Path(__file__).with_name("blender_common.py").resolve()
         baking = Path(__file__).with_name("blender_bake.py").resolve()
+        reading = Path(__file__).with_name("blender_scene.py").resolve()
         # Mount the texture library only when it exactly matches the pinned manifest.
         library = (
             ["--ro-bind", str(library_root().resolve()), "/materials"]
@@ -186,6 +187,9 @@ class BlenderProvider:
             "--ro-bind",
             str(baking),
             "/opt/workshop/blender_bake.py",
+            "--ro-bind",
+            str(reading),
+            "/opt/workshop/blender_scene.py",
             *library,
             "--bind",
             str(directory),

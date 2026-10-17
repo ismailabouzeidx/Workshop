@@ -320,9 +320,11 @@ The agent then lists them with `list_materials` and applies them in Blender with
 `use_material(obj, "leafy_grass")`; Workshop maps them onto the meshes when it
 imports the environment.
 
-Try: “Generate a warehouse in Blender with a wide doorway and seeded obstacles.
-Use training seed 42 and evaluation seed 1042, leave a Go2 spawn at (-3, 0, 0.55),
-validate both layouts and load the training variant.”
+Try: “Generate a cosy two-room house in Blender — a living room with a sofa, rug, table
+and chairs, and a bedroom, joined by an open doorway — with windows, library textures
+on the floor and walls, and warm afternoon sunlight. Validate it and load it.” The agent
+writes a whole Blender scene, any number of objects with modifiers, materials and
+lights; Workshop reads it like an imported file and bakes its lighting by default.
 
 To bring in a scene you built yourself, click **Import scene…** in the
 **Environments** tab and choose a `.blend` or `.glb`. Workshop opens it in the same
@@ -369,8 +371,9 @@ Switch back using **Agent → Model → Ollama**, or set `WORKSHOP_AGENT_PROVIDE
 
 The adapter uses [LangChain's native ChatOpenRouter integration](https://reference.langchain.com/python/langchain-openrouter/chat_models/ChatOpenRouter)
 (`langchain-openrouter` 0.2.8, MIT; OpenRouter SDK 0.10.8, Apache-2.0). Both support
-Workshop’s Python 3.11–3.13 range. Requests have a 90-second
-timeout and a 2048-token output limit, with SDK retries explicitly disabled.
+Workshop’s Python 3.11–3.13 range. Requests have a 10-minute
+timeout and a 16,000-token output limit, so whole Blender scene scripts fit, with SDK
+retries explicitly disabled.
 Verification covers SDK tool-call serialization, tool results, authentication/server
 failures and native provider switching using local HTTP fixtures; it does not claim
 a live paid-model task has been verified.

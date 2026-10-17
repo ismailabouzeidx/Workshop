@@ -472,7 +472,7 @@ def test_openrouter_sdk_tool_roundtrip_and_failure(world, monkeypatch, status):
 
     def client(**kwargs):
         assert kwargs["retry_config"] is None
-        assert kwargs["timeout_ms"] == 90_000
+        assert kwargs["timeout_ms"] == 600_000
         return sdk(
             **kwargs,
             async_client=httpx.AsyncClient(

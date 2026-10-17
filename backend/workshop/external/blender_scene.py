@@ -1,0 +1,498 @@
+"""Read a Blender scene the way it renders, ONLY inside the external-tool sandbox.
+
+Shared by imports (a person's .blend or .glb) and generation (a model's script):
+modifiers, drivers, constraints and instancing are evaluated, objects hidden from
+renders are skipped, and everything is written as plain arrays and descriptions
+that Workshop checks again outside the sandbox.
+"""
+
+import json
+import math
+import resource
+from pathlib import Path
+
+import bpy
+import numpy as np
+from blender_common import BAKE_SIZE, bake_swatch, srgb
+
+MESHLIKE = {"MESH", "CURVE", "SURFACE", "META", "FONT"}
+MAX_TRIANGLES = 3_000_000
+MAX_MATERIALS = 256
+MAX_IMAGES = 128
+MAX_IMAGE_BYTES = 64 * 1024 * 1024
+MAX_SWATCHES = 64
+PNG, JPEG = b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"
+IDENTITY = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+
+
+def flag(value):
+    if isinstance(value, str):
+        return value.strip().lower() not in ("", "0", "false", "no", "none", "off")
+    return bool(value)
+
+
+def collision_tag(*objects):
+    """`workshop_collision` (or an MJCF-derived `mjcf_collision`) on the object,
+    its parents or its instancer; None lets Workshop decide."""
+    for obj in objects:
+        while obj is not None:
+            for key in ("workshop_collision", "mjcf_collision"):
+                if key in obj.keys():
+                    return flag(obj[key])
+            obj = obj.parent
+    return None
+
+
+# Each material becomes a library texture, a constant color, an image shown through
+# UVs (with an optional multiply tint and 2D mapping), or a procedural swatch.
+def shader_of(material):
+    # Blender 5 materials always use their node tree (`use_nodes` is deprecated).
+    tree = material.node_tree
+    output = tree and (tree.get_output_node("CYCLES") or tree.get_output_node("ALL"))
+    stack, seen = ([output.inputs["Surface"]] if output else []), set()
+    while stack:
+        for link in stack.pop().links:
+            node = link.from_node
+            if node.name in seen:
+                continue
+            seen.add(node.name)
+            if node.type in ("BSDF_PRINCIPLED", "BSDF_DIFFUSE", "EMISSION"):
+                return node
+            stack.extend(i for i in node.inputs if i.type == "SHADER")
+    return None
+
+
+def mapping_matrix(node):
+    """A Mapping node as a 2D affine UV transform, or None when it is not 2D."""
+    if node.vector_type not in ("POINT", "TEXTURE") or any(s.is_linked for s in node.inputs[1:]):
+        return None
+    location = node.inputs["Location"].default_value
+    rotation = node.inputs["Rotation"].default_value
+    size = node.inputs["Scale"].default_value
+    if abs(rotation[0]) > 1e-6 or abs(rotation[1]) > 1e-6 or abs(size[0] * size[1]) < 1e-9:
+        return None
+    c, s = math.cos(rotation[2]), math.sin(rotation[2])
+    matrix = np.array(
+        [
+            [c * size[0], -s * size[1], location[0]],
+            [s * size[0], c * size[1], location[1]],
+            [0, 0, 1],
+        ]
+    )
+    return (np.linalg.inv(matrix) if node.vector_type == "TEXTURE" else matrix)[:2].tolist()
+
+
+def uv_input(vector):
+    """(uv_map, matrix) when an image node reads UVs; "" means the active map."""
+    if not vector.is_linked:
+        return "", IDENTITY
+    link = vector.links[0]
+    matrix = IDENTITY
+    if link.from_node.type == "MAPPING":
+        matrix = mapping_matrix(link.from_node)
+        inner = link.from_node.inputs["Vector"]
+        if matrix is None or not inner.is_linked:
+            return None
+        link = inner.links[0]
+    if link.from_node.type == "UVMAP":
+        return link.from_node.uv_map, matrix
+    if link.from_node.type == "TEX_COORD" and link.from_socket.name == "UV":
+        return "", matrix
+    return None
+
+
+def image_source(socket):
+    """(image, tint, uv_map, matrix) when the socket shows an image through UVs."""
+    tint = np.ones(3)
+    while socket.is_linked:
+        node = socket.links[0].from_node
+        if node.type == "TEX_IMAGE":
+            mapped = uv_input(node.inputs["Vector"])
+            if node.image is None or node.projection != "FLAT" or mapped is None:
+                return None
+            return node.image, tint, *mapped
+        if node.type == "MIX" and node.data_type == "RGBA":
+            a, b, factor = node.inputs[6], node.inputs[7], node.inputs[0]
+        elif node.type == "MIX_RGB":
+            a, b, factor = node.inputs["Color1"], node.inputs["Color2"], node.inputs["Fac"]
+        else:
+            return None
+        if (
+            node.blend_type != "MULTIPLY"
+            or factor.is_linked
+            or abs(factor.default_value - 1) > 1e-4
+            or a.is_linked == b.is_linked
+        ):
+            return None
+        constant, socket = (b, a) if a.is_linked else (a, b)
+        tint = tint * np.array(constant.default_value[:3])
+    return None
+
+
+class SceneReader:
+    """The current Blender scene, read once into `out`."""
+
+    def __init__(self, out, notes):
+        self.out, self.notes = out, notes
+        self.scene = bpy.context.scene
+        units = self.scene.unit_settings
+        self.scale = float(units.scale_length) if units.system != "NONE" else 1.0
+        if not 1e-4 <= self.scale <= 1e4:
+            raise ValueError("The scene's unit scale is outside 0.0001–10000.")
+        self.images = {}
+        self.material_index, self.materials = {}, []
+        self.rendered = self.renderable_collections()
+
+    def renderable_collections(self):
+        """Collections that render: not disabled for renders, nor any ancestor."""
+        visible, stack = set(), [self.scene.collection]
+        while stack:
+            collection = stack.pop()
+            visible.add(collection)
+            stack.extend(child for child in collection.children if not child.hide_render)
+        return visible
+
+    def hidden(self, obj, instanced=False):
+        # Instanced objects render through their instancer, whatever their own collection.
+        return obj.hide_render or (
+            not instanced and not any(c in self.rendered for c in obj.users_collection)
+        )
+
+    def export_image(self, image):
+        """The image Blender would show, copied as-is when it is a PNG or JPEG."""
+        images = self.images
+        if image.name in images:
+            return images[image.name]
+        images[image.name] = None
+        if len(images) > MAX_IMAGES or image.source not in ("FILE", "GENERATED"):
+            self.notes.append(
+                f"Image {image.name[:60]} is not a single still image; shown as a color."
+            )
+            return None
+        data = None
+        if image.packed_file is not None:
+            data = bytes(image.packed_file.data)
+        elif image.source == "FILE":
+            path = Path(bpy.path.abspath(image.filepath, library=image.library))
+            if path.is_file() and path.stat().st_size <= MAX_IMAGE_BYTES:
+                data = path.read_bytes()
+        index = sum(1 for name in images.values() if name)
+        if data and len(data) <= MAX_IMAGE_BYTES and data.startswith((PNG, JPEG)):
+            name = f"image-{index:03}.{'png' if data.startswith(PNG) else 'jpg'}"
+            (self.out / name).write_bytes(data)
+            images[image.name] = name
+            return name
+        try:
+            width, height = image.size
+            if not width or not height or width * height > 8192 * 8192:
+                raise ValueError
+            pixels = np.empty(width * height * 4, np.float32)
+            image.pixels.foreach_get(pixels)
+        except (RuntimeError, ValueError):
+            self.notes.append(
+                f"Image {image.name[:60]} could not be read (an external file that is not "
+                "packed?); shown as a color. Pack resources in Blender before importing."
+            )
+            return None
+        pixels = pixels.reshape(-1, 4)
+        if image.is_float:
+            pixels[:, :3] = np.asarray([srgb(p) for p in pixels[:, :3]])
+        name = f"image-{index:03}.png"
+        copy = bpy.data.images.new("workshop-export", width, height, alpha=True)
+        try:
+            copy.pixels.foreach_set(pixels.ravel())
+            copy.filepath_raw = str(self.out / name)
+            copy.file_format = "PNG"
+            copy.save()
+        finally:
+            bpy.data.images.remove(copy)
+        images[image.name] = name
+        return name
+
+    def describe(self, material):
+        """How the material looks in Blender's renders, as plain values."""
+        entry = {
+            "name": material.name[:120],
+            "kind": "color",
+            "color": srgb(material.diffuse_color),
+            "alpha": float(material.diffuse_color[3]),
+            "emission": 0.0,
+            "metallic": float(material.metallic),
+            "roughness": float(material.roughness),
+        }
+        if material.get("workshop_material"):
+            # A library texture from workshop_blender.use_material; Workshop maps it.
+            tint = list(material.get("workshop_tint", (1.0, 1.0, 1.0)))[:3]
+            entry.update(
+                kind="library",
+                id=str(material["workshop_material"])[:80],
+                scale=float(material.get("workshop_scale", 0.0)),
+                tint=[float(value) for value in tint],
+            )
+            return entry
+        shader = shader_of(material)
+        if shader is None:
+            return entry
+        inputs = shader.inputs
+        if shader.type == "BSDF_PRINCIPLED":
+            entry["metallic"] = float(inputs["Metallic"].default_value)
+            entry["roughness"] = float(inputs["Roughness"].default_value)
+            if not inputs["Alpha"].is_linked:
+                entry["alpha"] = float(inputs["Alpha"].default_value)
+            if inputs["Transmission Weight"].default_value > 0.5:
+                entry["alpha"] = min(entry["alpha"], 0.35)  # Glass stays see-through.
+            strength = float(inputs["Emission Strength"].default_value)
+            color = inputs["Emission Color"]
+            if strength > 0 and not color.is_linked and max(color.default_value[:3]) > 0:
+                entry["emission"] = min(1.0, strength * max(color.default_value[:3]))
+                entry["color"] = srgb(color.default_value)
+        elif shader.type == "EMISSION":
+            color = inputs["Color"].default_value
+            entry["emission"] = min(1.0, float(inputs["Strength"].default_value) * max(color[:3]))
+        base = inputs.get("Base Color") or inputs.get("Color")
+        if base is None or entry["emission"] >= 1:
+            if base is not None and not base.is_linked and not entry["emission"]:
+                entry["color"] = srgb(base.default_value)
+            return entry
+        if not base.is_linked:
+            entry["color"] = srgb(base.default_value)
+            return entry
+        found = image_source(base)
+        name = found and self.export_image(found[0])
+        if name:
+            _, tint, uv_map, matrix = found
+            entry.update(kind="image", image=name, tint=srgb(tint), uv_map=uv_map, uv_matrix=matrix)
+        else:
+            entry["kind"] = "procedural"
+        return entry
+
+    def material_id(self, material):
+        if material is None:
+            return -1
+        material = material.original
+        if material not in self.material_index:
+            if len(self.materials) >= MAX_MATERIALS:
+                raise ValueError(f"The scene uses more than {MAX_MATERIALS} materials.")
+            self.material_index[material] = len(self.materials)
+            self.materials.append(material)
+        return self.material_index[material]
+
+    def geometry(self):
+        """Pass 1: evaluated triangles per instance; bpy.data stays unchanged meanwhile."""
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        parts, instances, total = [], [], 0
+        for instance in depsgraph.object_instances:
+            obj = instance.object
+            if obj.type not in MESHLIKE or not instance.show_self:
+                continue
+            original = obj.original
+            owner = instance.parent.original if instance.is_instance and instance.parent else None
+            if self.hidden(original, owner is not None) or (
+                owner is not None and self.hidden(owner)
+            ):
+                continue
+            if original.is_holdout:
+                continue
+            matrix = np.array(instance.matrix_world, dtype=np.float64)
+            try:
+                mesh = obj.to_mesh()
+            except RuntimeError:
+                continue
+            try:
+                if hasattr(mesh, "calc_loop_triangles"):
+                    mesh.calc_loop_triangles()
+                count = len(mesh.loop_triangles)
+                if not count:
+                    continue
+                total += count
+                if total > MAX_TRIANGLES:
+                    raise ValueError(
+                        f"The scene has more than {MAX_TRIANGLES:,} triangles after modifiers. "
+                        "Decimate dense meshes or hide detail from rendering."
+                    )
+                vertices = np.empty(len(mesh.vertices) * 3, np.float32)
+                mesh.vertices.foreach_get("co", vertices)
+                corners = np.empty(count * 3, np.int32)
+                mesh.loop_triangles.foreach_get("vertices", corners)
+                loops = np.empty(count * 3, np.int32)
+                mesh.loop_triangles.foreach_get("loops", loops)
+                slots = np.empty(count, np.int32)
+                mesh.loop_triangles.foreach_get("material_index", slots)
+                bent = np.empty(len(mesh.loops) * 3, np.float32)
+                mesh.corner_normals.foreach_get("vector", bent)
+                layers = {}
+                for layer in mesh.uv_layers:
+                    values = np.empty(len(mesh.loops) * 2, np.float32)
+                    layer.uv.foreach_get("vector", values)
+                    layers[layer.name] = values.reshape(-1, 2)
+                active = next((layer.name for layer in mesh.uv_layers if layer.active_render), "")
+                slot_ids = [self.material_id(slot.material) for slot in obj.material_slots]
+            finally:
+                obj.to_mesh_clear()
+            corners, loops = corners.reshape(-1, 3), loops.reshape(-1, 3)
+            if np.linalg.det(matrix[:3, :3]) < 0:
+                # Mirrored instances flip their winding; keep faces pointing outward.
+                corners, loops = corners[:, ::-1], loops[:, ::-1]
+            world = vertices.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]
+            bent = bent.reshape(-1, 3) @ np.linalg.inv(matrix[:3, :3])
+            bent /= np.maximum(np.linalg.norm(bent, axis=1, keepdims=True), 1e-12)
+            lookup = np.array([*slot_ids, -1], np.int32)
+            ids = lookup[np.where((slots >= 0) & (slots < len(slot_ids)), slots, len(slot_ids))]
+            parts.append(
+                {
+                    "positions": (world[corners] * self.scale).astype(np.float32),
+                    "normals": bent[loops].astype(np.float32),
+                    "loops": loops,
+                    "layers": layers,
+                    "active": active,
+                    "materials": ids,
+                    # Kept for a lighting bake: shared vertices and texture-space coordinates.
+                    "world": world,
+                    "local": vertices.reshape(-1, 3),
+                    "corners": corners,
+                }
+            )
+            instances.append(
+                {
+                    "name": original.name[:120],
+                    "parent": (
+                        (owner or original.parent).name[:120] if owner or original.parent else ""
+                    ),
+                    "collision": collision_tag(original, owner),
+                    "visible": not original.is_shadow_catcher,
+                    "triangles": count,
+                }
+            )
+        if not parts:
+            raise ValueError("The scene has no visible mesh objects.")
+        return parts, instances
+
+    def surroundings(self):
+        """The strongest sun, the active camera and `workshop_spawn` empties."""
+        scene, scale = self.scene, self.scale
+        lights = [
+            o
+            for o in scene.objects
+            if o.type == "LIGHT"
+            and o.data.type == "SUN"
+            and not self.hidden(o)
+            and o.data.energy > 0
+        ]
+        sun = None
+        if lights:
+            light = max(lights, key=lambda o: o.data.energy)
+            direction = np.array(light.matrix_world)[:3, :3] @ np.array([0.0, 0.0, -1.0])
+            sun = {
+                "direction": (direction / np.linalg.norm(direction)).tolist(),
+                "color": list(light.data.color),
+                "energy": float(light.data.energy),
+            }
+        camera = None
+        if scene.camera is not None and scene.camera.type == "CAMERA":
+            view = np.array(scene.camera.matrix_world)
+            lens = scene.camera.data
+            camera = {
+                "position": (view[:3, 3] * scale).tolist(),
+                "forward": (-view[:3, 2] / np.linalg.norm(view[:3, 2])).tolist(),
+                "up": (view[:3, 1] / np.linalg.norm(view[:3, 1])).tolist(),
+                "fovy": math.degrees(lens.angle_y) if lens.type == "PERSP" else None,
+                "ortho_scale": lens.ortho_scale * scale if lens.type == "ORTHO" else None,
+            }
+        spawns = [
+            (np.array(o.matrix_world)[:3, 3] * scale).tolist()
+            for o in sorted(scene.objects, key=lambda o: o.name)
+            if o.type == "EMPTY" and o.name.lower().startswith("workshop_spawn")
+        ][:4]
+        return sun, camera, spawns
+
+
+def extract(out, *, look, source_sha256, notes=None):
+    """Write the current scene into `out`: arrays, images, lightmaps or swatches,
+    a packed render copy and `scene.json`."""
+    out.mkdir(parents=True)
+    notes = [] if notes is None else notes
+    reader = SceneReader(out, notes)
+    parts, instances = reader.geometry()
+    # Pass 2: materials (which may convert images), then each triangle's UVs from the
+    # map its material's image reads, with that image's 2D mapping applied.
+    descriptions = [reader.describe(material) for material in reader.materials]
+    texcoords = []
+    for part in parts:
+        uv = np.full((len(part["materials"]), 3, 2), np.nan, np.float32)
+        for material in np.unique(part["materials"]):
+            entry = descriptions[material] if material >= 0 else {}
+            name = entry.get("uv_map") or part["active"]
+            if name not in part["layers"]:
+                continue
+            rows = part["materials"] == material
+            values = part["layers"][name][part["loops"][rows]].astype(np.float64)
+            matrix = np.array(entry.get("uv_matrix", IDENTITY))
+            uv[rows] = values @ matrix[:, :2].T + matrix[:, 2]
+        texcoords.append(uv)
+    for entry in descriptions:
+        entry.pop("uv_matrix", None)
+    arrays = {
+        "positions": np.concatenate([p["positions"] for p in parts]),
+        "normals": np.concatenate([p["normals"] for p in parts]),
+        "uvs": np.concatenate(texcoords),
+        "materials": np.concatenate([p["materials"] for p in parts]),
+        "instances": np.concatenate(
+            [np.full(len(p["materials"]), i, np.int32) for i, p in enumerate(parts)]
+        ),
+    }
+    del texcoords
+    sun, camera, spawns = reader.surroundings()
+
+    # A self-contained copy for later photoreal renders, saved before baking
+    # changes render settings.
+    try:
+        bpy.ops.file.pack_all()
+    except RuntimeError:
+        notes.append("Some external files could not be packed into the render copy.")
+    bpy.ops.wm.save_as_mainfile(filepath=str(out / "environment.blend"), compress=True, copy=True)
+
+    bake = None
+    if look == "baked":
+        from blender_bake import bake_lighting
+
+        bake, arrays["lightmap"], arrays["atlas"] = bake_lighting(
+            parts, reader.materials, descriptions, instances, out, reader.scale, notes
+        )
+    del parts
+    np.savez(out / "geometry.npz", **arrays)
+    del arrays
+
+    swatches = 0
+    for material, entry in zip(reader.materials, descriptions, strict=True):
+        if entry["kind"] != "procedural":
+            continue
+        entry["kind"] = "color"  # A lighting bake carries the color; else unless baked below.
+        if bake is not None or swatches >= MAX_SWATCHES:
+            continue
+        name = f"bake-{swatches:016x}.png"
+        try:
+            size = int(material.get("workshop_resolution", BAKE_SIZE))
+            bake_swatch(material, out / name, min(1024, max(64, size)))
+        except (RuntimeError, ValueError, TypeError):
+            continue
+        entry.update(kind="swatch", swatch=name, scale=float(material.get("workshop_scale", 1.0)))
+        swatches += 1
+
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    (out / "scene.json").write_text(
+        json.dumps(
+            {
+                "source_sha256": source_sha256,
+                "blender": bpy.app.version_string,
+                "unit_scale": reader.scale,
+                "materials": descriptions,
+                "bake": bake,
+                "instances": instances,
+                "sun": sun,
+                "camera": camera,
+                "spawns": spawns,
+                "notes": notes[:20],
+                "cpu_seconds": round(usage.ru_utime + usage.ru_stime, 2),
+            }
+        )
+    )

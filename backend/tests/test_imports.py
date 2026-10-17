@@ -309,7 +309,7 @@ def test_an_export_becomes_a_loadable_multi_material_world(tmp_path):
 @pytest.mark.parametrize(
     ("tamper", "message"),
     [
-        ("sha", "different file"),
+        ("sha", "different source"),
         ("nan", "within"),
         ("material", "unknown materials"),
         ("file", "Unexpected image"),

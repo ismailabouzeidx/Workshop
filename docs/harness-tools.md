@@ -8,7 +8,7 @@ Availability also depends on the selected entity, backend, and device.
 
 | Group | Tools | Behavior |
 |---|---|---|
-| Assets | `list_external_tools`, `list_materials`, `generate_environment`, `preview_environment`, `environment_status`, `list_environments`, `cancel_environment`, `validate_environment`, `load_environment` | Isolated Blender authorship with a pinned CC0 texture library, managed seed variants, Trimesh/CoACD collisions, physical spawn validation and same-owner loading. |
+| Assets | `list_external_tools`, `list_materials`, `generate_environment`, `preview_environment`, `environment_status`, `list_environments`, `cancel_environment`, `validate_environment`, `load_environment` | Isolated Blender authorship of whole scenes (any number of objects, materials, lights) with a pinned CC0 texture library, baked lighting, managed seed variants, Trimesh/CoACD collision shapes, automatic spawns, physical spawn validation and same-owner loading. |
 | Core | `observe`, `move_joints`, `cancel_action`, `simulate`, `discover_tools` | Read physical state, execute bounded named joint goals, stop an owned movement, advance a bounded physics interval, discover schemas. |
 | World | `create_environment`, `add_object`, `update_object`, `remove_object` | Configure flat/stairs/rough terrain; add static or dynamic boxes/spheres; change saved transforms; remove objects or robots. |
 | Robots | `list_robots`, `spawn_robot`, `select_robot` | Read the installed catalog; spawn Go2 or Go1; bind an existing instance or the `world` context. |

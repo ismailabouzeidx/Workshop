@@ -28,7 +28,7 @@ from .validation import validate_asset
 from .worker import digest
 
 # Wall-clock budgets per job kind, including Blender, collision shapes and previews.
-DEADLINES = {"generate": 240, "import": 1800}
+DEADLINES = {"generate": 1800, "import": 1800}
 WORKERS = {"generate": "workshop.external.worker", "import": "workshop.external.importer"}
 
 

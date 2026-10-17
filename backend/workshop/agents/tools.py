@@ -345,26 +345,28 @@ ASSET_CONTRACTS = (
     ToolContract(
         "generate_environment",
         "Author an environment in Blender",
-        "Create genuine new mesh environments using Blender Python. authoring_code runs "
-        "in isolated background Blender with bpy, seed and seeded random available. "
-        "Author 1–48 closed mesh solids including a floor, in meters/Z-up within 32 m. "
-        "authoring_code only builds meshes; never call Workshop tools inside Blender. "
-        "Use the provided seed to vary geometry. "
-        "bpy.ops.mesh.primitive_cube_add(size=1, location=...) "
-        "then obj=bpy.context.object; obj.scale=(sx,sy,sz) sets box dimensions. "
-        "Never use Python's built-in object as a Blender object. Modifiers apply at export. "
-        "Photographic surfaces: from workshop_blender import use_material; "
-        "use_material(obj, id, scale=None, tint=(r,g,b)) applies a CC0 texture from "
-        "list_materials, tiled every scale meters (default its real size), at most 8 "
-        "different textures per environment. Procedural node materials linked into the "
-        "Principled Base Color are baked to a seamless swatch repeating every "
-        "mat['workshop_scale'] meters (default 2). Flat colors: "
-        "mat=bpy.data.materials.new(name); "
-        "mat.diffuse_color=(r,g,b,1); obj.data.materials.append(mat). One material per "
-        "object; materials belong to obj.data, not obj. "
-        "No host files/network/packages. Trimesh validates; CoACD builds convex colliders. "
-        "Provide train_seeds, optional distinct evaluation_seeds, and clear spawn_points at "
-        "robot root height. Waits for generation; read status/message. Validate before loading.",
+        "Create a new environment in Blender with Python. authoring_code runs once per seed "
+        "on an empty scene in isolated background Blender, with bpy, seed and seeded random "
+        "available. Workshop then reads the scene the way Blender renders it, like an "
+        "imported .blend: modifiers (bevel, array, boolean, mirror) and instances are "
+        "evaluated and objects hidden from renders are skipped. Build complete places in "
+        "meters, Z-up: a floor or ground, walls with real openings for doorways (separate "
+        "wall pieces or booleans), furniture and props, any number of objects. Everything "
+        "collides: closed parts become convex hulls, concave ones are decomposed and open "
+        "surfaces become thin slabs; set obj['workshop_collision'] = False on pure "
+        "decoration. Doors stay as placed, so leave doorways open for robots. Add lights: a "
+        "SUN for daylight (bpy.data.lights.new(name, 'SUN'), energy 3-5, tilted), optionally "
+        "AREA or POINT lights indoors and a world color; with look='baked' Cycles bakes them "
+        "and their bounce light into the surfaces. Materials belong to obj.data: Principled "
+        "Base Color as a constant, procedural nodes or an image, metallic and roughness, "
+        "Transmission for glass, Emission for lamps; or `from workshop_blender import "
+        "use_material` and use_material(obj, id, scale=None, tint=(r,g,b)) for a CC0 photo "
+        "texture from list_materials, box-projected every scale meters. Put an Empty named "
+        "workshop_spawn where a robot starts (about 0.55 m above the floor, open floor along "
+        "+X), pass spawn_points, or omit both to let Workshop find open floor. Never call "
+        "Workshop tools inside Blender; no host files, network or packages. Use seed and "
+        "random to vary layouts between seeds. Waits for generation; read status/message. "
+        "Validate before loading.",
         GenerateEnvironment,
         (
             "Up to three jobs per run: after a failed job, or (for image-capable models "
@@ -372,9 +374,9 @@ ASSET_CONTRACTS = (
             "Stop terminates the owned job.",
             "Identical train/evaluation geometry is rejected. "
             "Seed labels alone do not create unseen worlds.",
-            "Library textures, baked procedural Base Color and flat colors, box-mapped at "
-            "import; normal and roughness maps are not used. No animation, lights or "
-            "dynamic Blender objects.",
+            "Baked lighting takes about 1-2 minutes per seed on the CPU; use look='materials' "
+            "for quick drafts. Normal and roughness maps are not used by the editor. The "
+            "scene is static: no animation or simulated Blender objects.",
         ),
         EnvironmentJob,
     ),

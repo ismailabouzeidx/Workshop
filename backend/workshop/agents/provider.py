@@ -66,14 +66,16 @@ class ModelConnection:
                 api_key=self.api_key,
                 base_url="https://openrouter.ai/api/v1",
                 temperature=0,
-                max_tokens=4096,
-                timeout=90_000,
+                # Whole-scene Blender scripts are long; tokens are billed as used.
+                max_tokens=16000,
+                # Long scene scripts stream for minutes.
+                timeout=600_000,
                 max_retries=0,
                 # Explicitly disable SDK retries as well as adapter retries.
                 client=OpenRouter(
                     api_key=self.api_key,
                     server_url="https://openrouter.ai/api/v1",
-                    timeout_ms=90_000,
+                    timeout_ms=600_000,
                     retry_config=None,
                     x_open_router_title="Workshop",
                 ),
@@ -86,9 +88,9 @@ class ModelConnection:
             base_url=self.base_url,
             temperature=0,
             reasoning=False,
-            num_predict=4096,
+            num_predict=8192,
             num_ctx=16384,
-            client_kwargs={"timeout": 90, "trust_env": False},
+            client_kwargs={"timeout": 600, "trust_env": False},
         )
 
 

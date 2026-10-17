@@ -30,6 +30,19 @@ def atlas_size(area, density, low, high):
     return int(min(high, max(low, 2 ** round(math.log2(max(side, 1))))))
 
 
+def balanced_percentiles(centroids, objects, percents):
+    """Per-axis percentiles of triangle centroids in which every object weighs the
+    same, as the importer's robust bounds weigh them."""
+    weights = 1.0 / np.bincount(objects)[objects]
+    result = np.empty((len(percents), centroids.shape[1]))
+    for axis in range(centroids.shape[1]):
+        order = np.argsort(centroids[:, axis], kind="stable")
+        share = np.cumsum(weights[order]) / weights.sum()
+        picks = np.searchsorted(share, np.asarray(percents) / 100)
+        result[:, axis] = centroids[order[np.minimum(picks, len(order) - 1)], axis]
+    return result
+
+
 MESHLIKE = {"MESH", "CURVE", "SURFACE", "META", "FONT"}
 PROCEDURAL = {
     "TEX_NOISE",
@@ -176,8 +189,12 @@ def select_only(target):
     bpy.context.view_layer.objects.active = target
 
 
-def unwrap(target, size):
-    """Lightmap UVs: angle-based islands at one texel density, packed as boxes."""
+def unwrap(target, size, largest):
+    """Lightmap UVs: angle-based islands at one texel density, packed as boxes.
+
+    Returns the atlas side the islands fit in: a detailed model unwraps into so many
+    small islands that the margins between them need more texels than its area.
+    """
     mesh = target.data
     mesh.uv_layers.active = mesh.uv_layers.new(name="workshop_lightmap")
     select_only(target)
@@ -185,10 +202,24 @@ def unwrap(target, size):
     bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.smart_project(angle_limit=math.radians(66), island_margin=0, scale_to_bounds=False)
     bpy.ops.uv.average_islands_scale()
-    bpy.ops.uv.pack_islands(
-        shape_method="AABB", margin_method="FRACTION", margin=4 / size, rotate=True
-    )
-    bpy.ops.object.mode_set(mode="OBJECT")
+    values = np.empty(2 * len(mesh.loops), np.float32)
+    while True:
+        bpy.ops.uv.pack_islands(
+            shape_method="AABB", margin_method="FRACTION", margin=4 / size, rotate=True
+        )
+        bpy.ops.object.mode_set(mode="OBJECT")
+        layer = target.data.uv_layers["workshop_lightmap"]
+        layer.uv.foreach_get("vector", values)
+        spread = float(values.max(initial=0))
+        if spread <= 1 or size >= largest:
+            break
+        size = min(largest, 2 ** math.ceil(math.log2(size * spread)))
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+    if spread > 1:
+        # Even the largest atlas overflows: shrink the layout, margins included.
+        layer.uv.foreach_set("vector", values / spread)
+    return size
 
 
 def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
@@ -205,25 +236,30 @@ def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
     # Most texels go where most geometry is; far-reaching grounds and backdrops
     # share a coarser atlas instead of crowding the scene out of the first one.
     centroids = np.concatenate([part["positions"].mean(axis=1) for part in parts])
-    low = np.percentile(centroids, 1, axis=0) - 1.5
-    high = np.percentile(centroids, 99, axis=0) + 1.5
-    groups = []
+    objects = np.concatenate([np.full(len(part["positions"]), i) for i, part in enumerate(parts)])
+    low, high = balanced_percentiles(centroids, objects, (1, 99))
+    low, high = low - 1.5, high + 1.5
+    groups, areas = [], []
     for index, part in enumerate(parts):
         keep = ~np.isin(part["materials"], excluded) & bool(instances[index]["visible"])
         # A triangle reaching past the middle (a big ground) belongs to the far atlas.
         corners = part["positions"]
         inside = ((corners >= low) & (corners <= high)).all(axis=(1, 2))
         groups.append(np.where(keep, np.where(inside, 0, 1), -1))
+        corners = corners.astype(np.float64)
+        cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        areas.append(0.5 * np.linalg.norm(cross, axis=1))
+    density, _, largest = DENSITY[0]
+    opaque = sum(float(area[group >= 0].sum()) for area, group in zip(areas, groups))
+    if opaque * density**2 / PACKING <= largest**2:
+        # The whole scene fits the first atlas at full density; nothing needs to be far.
+        groups = [np.minimum(group, 0) for group in groups]
     targets = []
     for atlas, (density, smallest, largest) in enumerate(DENSITY):
         masks = [group == atlas for group in groups]
         if not any(mask.any() for mask in masks):
             continue
-        area = 0.0
-        for part, mask in zip(parts, masks, strict=True):
-            corners = part["positions"][mask].astype(np.float64)
-            cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
-            area += 0.5 * float(np.linalg.norm(cross, axis=1).sum())
+        area = sum(float(each[mask].sum()) for each, mask in zip(areas, masks, strict=True))
         size = atlas_size(area, density, smallest, largest)
         targets.append(
             (atlas, size, *bake_mesh(f"workshop_bake_{atlas}", parts, masks, materials, scale))
@@ -235,8 +271,9 @@ def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
     for obj in scene.objects:
         if obj not in baking and (obj.type in MESHLIKE or obj.instance_type != "NONE"):
             obj.hide_render = True
-    for _, size, target, _, _ in targets:
-        unwrap(target, size)
+    for index, (atlas, size, target, copies, count) in enumerate(targets):
+        size = unwrap(target, size, DENSITY[atlas][2])
+        targets[index] = (atlas, size, target, copies, count)
     unwrapped = time.monotonic()
     scene.render.engine = "CYCLES"
     device = cycles_device()

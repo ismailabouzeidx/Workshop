@@ -376,12 +376,24 @@ def build_hulls(scene, geometry, request, deadline):
     return merge_hulls(hulls), colliding
 
 
-def robust_bounds(centroids):
-    """Where most geometry is, ignoring far-reaching ground planes and backdrops."""
-    low = np.percentile(centroids, 1, axis=0) - 0.5
-    high = np.percentile(centroids, 99, axis=0) + 0.5
-    high = np.maximum(high, low + 0.1)
-    return low, high
+def balanced_percentiles(centroids, objects, percents):
+    """Per-axis percentiles of triangle centroids in which every object weighs the
+    same, so one finely modelled object does not pull them onto itself."""
+    weights = 1.0 / np.bincount(objects)[objects]
+    result = np.empty((len(percents), centroids.shape[1]))
+    for axis in range(centroids.shape[1]):
+        order = np.argsort(centroids[:, axis], kind="stable")
+        share = np.cumsum(weights[order]) / weights.sum()
+        picks = np.searchsorted(share, np.asarray(percents) / 100)
+        result[:, axis] = centroids[order[np.minimum(picks, len(order) - 1)], axis]
+    return result
+
+
+def robust_bounds(centroids, objects):
+    """Where most objects are, ignoring far-reaching ground planes and backdrops."""
+    low, high = balanced_percentiles(centroids, objects, (1, 99))
+    low, high = low - 0.5, high + 0.5
+    return low, np.maximum(high, low + 0.1)
 
 
 def partition(hull_points, centroids):
@@ -651,7 +663,7 @@ def build_variant(directory, request, seed, exported, blobs):
     hulls, colliding = build_hulls(scene, geometry, request, deadline)
     hull_points = [points for points, _ in hulls]
     centroids = geometry["positions"].mean(axis=1)
-    low, high = robust_bounds(centroids)
+    low, high = robust_bounds(centroids, geometry["instances"])
     entities, signatures, triangles = build_entities(
         request, geometry, looks, hull_points, blobs, atlases
     )

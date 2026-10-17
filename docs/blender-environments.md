@@ -113,7 +113,10 @@ their lightmap instead, which already holds their textures' colors.
 The pinned library covers ground and wall surfaces; for furniture, props, vehicles,
 plants and skies the agent searches the rest of Poly Haven's CC0 catalog (about 500
 models, 870 textures and 1,000 skies) with `search_assets`, which returns IDs, names,
-tags, real sizes in meters and polygon counts. `fetch_asset` downloads one asset:
+tags, real sizes in meters and polygon counts. A query may list alternatives ("tyre barrel
+bucket"): assets matching the most words come first, plurals match ("shelves" finds
+shelf models) and a word inside a name counts ("shelf" finds a bookshelf). `fetch_asset`
+downloads up to 12 assets per call, so a whole scene's props cost one tool call:
 
 - models as Poly Haven's 1K glTF with its textures (at most 96 MiB);
 - textures as their 1K color and roughness maps (32 MiB);
@@ -300,7 +303,7 @@ on four CPU threads.
 | `list_external_tools` | Registered provider IDs, setup availability and adapter descriptions. |
 | `list_materials` | Pinned CC0 texture IDs, names, real tile sizes, mean colors and tags, with Poly Haven attribution. |
 | `search_assets` | Poly Haven models, textures or skies matching a query: IDs, names, tags, real sizes and polygon counts. |
-| `fetch_asset` | Downloads and verifies one asset into the cache; returns how authoring code uses it. |
+| `fetch_asset` | Downloads and verifies up to 12 assets into the cache; returns how authoring code uses each, and lists any that failed. |
 | `preview_environment` | For image-capable models: the overview and robot-eye previews of a ready variant, sent as images on the next call. |
 | `generate_environment` | Managed job UUID, variants, hashes and library versions. Waits off the GUI thread; Stop cancels its owned job. |
 | `environment_status`, `list_environments` | Actual job status, variant inventory and validation evidence. |

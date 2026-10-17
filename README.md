@@ -284,7 +284,9 @@ See [tool reference and prompt examples](docs/harness-tools.md).
 
 Scene edits reset saved poses and begin an episode; they are distinct from
 physical robot movement. Cameras capture mjlab state without stepping it, and
-the native **Cameras** tab displays the latest RGB frame. Camera rendering and
+the native **Cameras** tab displays the latest RGB frame. The viewport draws each scene
+camera where it looks, a camera placed inside its own robot is refused, and an
+image-capable model sees every capture it takes. Camera rendering and
 training require CUDA. Save the project to retain terrain and camera definitions.
 Planning, IK, demonstration recording and a VLA adapter remain future increments.
 

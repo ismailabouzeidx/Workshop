@@ -12,7 +12,7 @@ Availability also depends on the selected entity, backend, and device.
 | Core | `observe`, `move_joints`, `cancel_action`, `simulate`, `discover_tools` | Read physical state, execute bounded named joint goals, stop an owned movement, advance a bounded physics interval, discover schemas. |
 | World | `create_environment`, `add_object`, `update_object`, `remove_object` | Configure flat/stairs/rough terrain; add static or dynamic boxes/spheres; change saved transforms; remove objects or robots. |
 | Robots | `list_robots`, `spawn_robot`, `select_robot` | Read the installed catalog; spawn Go2 or Go1; bind an existing instance or the `world` context. |
-| Cameras | `add_camera`, `list_cameras`, `capture_camera`, `remove_camera` | Define world/body cameras and save calibrated RGB-D captures from mjlab. |
+| Cameras | `add_camera`, `list_cameras`, `capture_camera`, `remove_camera` | Define world/body cameras and save calibrated RGB-D captures from mjlab. A camera placed inside its robot's own body is refused, with that body's extents; image-capable models are shown each capture; the editor draws every scene camera where it looks. |
 | Training | `list_training_tasks`, `validate_training`, `start_training`, `training_status`, `list_training_runs`, `cancel_training` | Discover supported tasks; validate configuration; run and inspect independent learning jobs. |
 
 Every group also has `ask_user`. When a request leaves out something that changes

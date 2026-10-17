@@ -29,6 +29,28 @@ conversation never restores or replays tool calls. Switching projects uses the
 existing save/cancel and simulation shutdown flow, with one active project at a time.
 The screenshot shows a real Go2 settled with four contacts before submitting a task.
 
+## Download
+
+Download `Workshop-<version>-x86_64.AppImage` from the
+[latest release](https://github.com/ismailabouzeidx/Workshop/releases/latest), make it
+executable and run it:
+
+```bash
+chmod +x Workshop-*-x86_64.AppImage && ./Workshop-*-x86_64.AppImage
+```
+
+On first launch Workshop offers its physics runtime (PyTorch, MuJoCo Warp and mjlab),
+too large to ship inside the 240 MB app: for NVIDIA GPUs whose driver supports CUDA 12,
+a 4.3 GB download (7.7 GB installed) with fast physics, robot cameras and training; or
+0.5 GB (1.5 GB installed) for slower physics on the CPU. Every file is pinned by SHA-256
+and installed once into `~/.local/share/Workshop`, where Workshop also keeps everything
+else it writes (set `WORKSHOP_DATA` to use another folder). **Set up physics…** in the
+project menu switches between the two later. To generate scenes, choose **Download
+Blender…** in the Environments tab (384 MB, also pinned) and install Bubblewrap from your
+distribution; see [Blender environments](docs/blender-environments.md). The AppImage runs
+on x86_64 Linux with glibc 2.34 or newer: Ubuntu 22.04, Debian 12, Fedora 35 and later.
+How releases are built: [docs/release.md](docs/release.md).
+
 ## Build and run from a fresh checkout
 
 Workshop runs directly from the Python source checkout; installing its

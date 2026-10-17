@@ -53,11 +53,31 @@ class ExternalProvider(Protocol):
     def command(self, directory: Path, kind: str = "generate") -> list[str]: ...
 
 
+def gpu_devices():
+    """NVIDIA device nodes for Cycles, when WORKSHOP_BLENDER_GPU=1 opts in.
+
+    Rendering on the GPU exposes the graphics driver to the sandboxed Blender, so it
+    stays off unless enabled. CUDA and OptiX need only these nodes; their libraries
+    come from the read-only /usr.
+    """
+    if os.environ.get("WORKSHOP_BLENDER_GPU", "").strip() != "1":
+        return []
+    nodes = [
+        Path("/dev/nvidiactl"),
+        Path("/dev/nvidia-uvm"),
+        *sorted(Path("/dev").glob("nvidia[0-9]*")),
+    ]
+    if not all(node.exists() for node in nodes[:2]) or len(nodes) < 3:
+        return []
+    return [str(node) for node in nodes]
+
+
 # Per job kind: trusted runner, CPU-seconds across all threads, and data memory.
 # Imports open large scenes and bake every procedural material.
 RUNNERS = {
     "generate": ("blender_export.py", 240, 4 * 1024**3),
     "import": ("blender_import.py", 1800, 8 * 1024**3),
+    "render": ("blender_render.py", 3600, 8 * 1024**3),
 }
 
 
@@ -112,12 +132,17 @@ class BlenderProvider:
             if library_status()[0]
             else []
         )
-        # An imported file is read-only inside the otherwise writable workspace.
+        # Imported files and environments to render are read-only in the workspace.
         source = (
             ["--ro-bind", str(Path(directory) / "source"), "/workspace/source"]
-            if kind == "import"
+            if kind in ("import", "render") and (Path(directory) / "source").is_dir()
             else []
         )
+        gpu = [
+            argument
+            for node in (gpu_devices() if kind == "render" else [])
+            for argument in ("--dev-bind", node, node)
+        ]
         return [
             shutil.which("prlimit"),
             f"--data={data}",
@@ -169,6 +194,7 @@ class BlenderProvider:
             "/proc",
             "--dev",
             "/dev",
+            *gpu,
             "--chdir",
             "/workspace",
             "--setenv",

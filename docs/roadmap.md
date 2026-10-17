@@ -178,6 +178,7 @@ physical verification. See [generated environments](blender-environments.md).
 
 Implemented: import of hand-built `.blend` and `.glb` scenes as static environments,
 with their materials, authored sun, convex collision shapes, automatic or tagged spawn
-points, previews, and the existing validate/load path. Next: lighting baked by Cycles
-for the editor and robot cameras, photoreal Cycles renders on demand, HDRI skies, and
-openable doors from tagged hinges.
+points, previews, and the existing validate/load path; and photoreal Cycles stills of
+the posed scene on demand, optionally on the GPU. Next: lighting baked by Cycles for
+the editor and robot cameras, HDRI skies in the editor, and openable doors from tagged
+hinges.

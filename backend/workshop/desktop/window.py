@@ -1,5 +1,7 @@
 """Agent and scene views sharing one native viewport and simulation owner."""
 
+from pathlib import Path
+
 from PySide6.QtCore import QSettings, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
@@ -67,6 +69,7 @@ class WorkshopWindow(QMainWindow):
         self.selected_id = self._initial_selection()
         self.bridge = SessionBridge(session, self)
         self.view = SceneView(self.snapshot, session.assets)
+        self.photos = None
         self.actions: dict[str, QAction] = {}
         self._create_actions()
         self._create_viewport()
@@ -141,6 +144,7 @@ class WorkshopWindow(QMainWindow):
             "shadows", "Sun Shadows", self.view.set_shadows, image="sun", checkable=True
         )
         shadows.setChecked(True)
+        self._action("photo", "Render Photo…", self._render_photo, image="photo")
         self._action(
             "quit",
             "Quit",
@@ -176,7 +180,7 @@ class WorkshopWindow(QMainWindow):
         projection.currentIndexChanged.connect(lambda index: self.view.set_orthographic(index == 1))
         row.addWidget(projection)
         self.viewport_tools = []
-        for key in ("grid", "shadows", "focus", "camera"):
+        for key in ("grid", "shadows", "focus", "camera", "photo"):
             button = QToolButton()
             button.setDefaultAction(self.actions[key])
             button.setIconSize(QSize(16, 16))
@@ -538,6 +542,54 @@ class WorkshopWindow(QMainWindow):
             return [max(500, self.width() - 480), 0, 480]
         return [195, max(350, self.width() - 595), 400]
 
+    def _render_photo(self) -> None:
+        from ..external.photos import PhotoService
+        from .photo_dialog import PhotoDialog
+
+        if self.photos is None:
+            root = (
+                self.project.file.parent / ".workshop" / "photos"
+                if self.project
+                else Path("artifacts/photos")
+            )
+            self.photos = PhotoService(root)
+        dialog = PhotoDialog(self.photos, self._start_photo, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.show()
+        dialog.start("preview")
+
+    def _start_photo(self, quality):
+        """Photograph what the viewport shows now: its poses, camera and shape."""
+        from ..external.photo_scene import entities_glb, photo_camera
+        from ..external.photos import PhotoCamera, PhotoRequest
+        from ..external.providers import gpu_devices
+        from .photo_dialog import QUALITY
+
+        view = self.view
+        scene = view.definition
+        source = scene.source_environment
+        # An imported scene renders from its own Blender file: original materials,
+        # lights and world. Workshop adds robots and everything else around it.
+        environment = self.agent.environment_panel.service.render_source(source)
+        skip = (
+            {view.model.body(e.id).id for e in scene.entities if e.shape == "mesh"}
+            if environment
+            else set()
+        )
+        width, samples = QUALITY[quality]
+        height = max(64, min(2160, round(width * view.height() / max(view.width(), 1) / 2) * 2))
+        request = PhotoRequest(
+            width=width,
+            height=height,
+            samples=samples,
+            camera=PhotoCamera(**photo_camera(view.camera, view.model.vis.global_.fovy)),
+            sun=source.sun_direction if source and source.sun_direction else (0.3, -0.3, -1),
+            gpu=bool(gpu_devices()),
+        )
+        return self.photos.start(
+            request, entities=entities_glb(view.model, view.data, skip), environment=environment
+        )
+
     def set_workspace_mode(self, mode):
         if mode not in ("agent", "scene"):
             raise ValueError("Choose the Agent or Scene workspace.")
@@ -634,6 +686,8 @@ class WorkshopWindow(QMainWindow):
             self._settings.setValue("geometry", self.saveGeometry())
             self._settings.setValue(f"{self.workspace_mode}_workspace", self.splitter.saveState())
         self.agent.close_runtime()
+        if self.photos is not None:
+            self.photos.close()
         self.bridge.close()
         self.view.release()
         event.accept()

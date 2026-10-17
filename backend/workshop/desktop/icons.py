@@ -27,6 +27,7 @@ PATHS = {
     "grid": '<path d="M2 2h12v12H2ZM6 2v12m4-12v12M2 6h12M2 10h12"/>',
     "sun": '<circle cx="8" cy="8" r="3"/><path d="M8 1v2m0 10v2M1 8h2m10 0h2'
     'M3 3l1.4 1.4m7.2 7.2L13 13M3 13l1.4-1.4m7.2-7.2L13 3"/>',
+    "photo": '<path d="M2 5h3l1.5-2h3L11 5h3v8H2Z"/><circle cx="8" cy="9" r="2.5"/>',
     "properties": '<path d="M3 1v14M8 1v14m5-14v14M1 5h4m1 5h4m1-5h4"/>',
     "console": '<path d="m2 4 4 4-4 4m6 0h6"/>',
 }

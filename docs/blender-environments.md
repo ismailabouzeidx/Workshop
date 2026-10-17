@@ -186,6 +186,28 @@ render files; a Go2 stands on its hall floor. See
 
 ![Go2 in the imported Courtyard Atelier house](images/workshop-imported-house.png)
 
+## Photos
+
+**Render Photo…** in the viewport header renders what the viewport shows, as it is now,
+with Cycles in the same sandbox: robots and every other entity at their current poses
+(exported from the editor's own MuJoCo model), seen through the viewport's camera. An
+imported scene renders from its packed `environment.blend`, with its original materials,
+lights and world; other scenes get a sun matching the editor's and one of Blender's
+bundled CC0 skies (Poly Haven). Photos never change the scene or physics. The dialog
+shows a 1280-pixel preview at 64 samples per pixel, offers **Render final quality**
+(1920 pixels, 256 samples) and saves PNG files; each render keeps its inputs and
+`photo.png` under the project's `.workshop/photos/`.
+
+Cycles renders on the CPU by default. To use an NVIDIA GPU, set
+`WORKSHOP_BLENDER_GPU=1` in `.env`: Workshop then binds `/dev/nvidiactl`,
+`/dev/nvidia-uvm` and `/dev/nvidia0` into the sandbox for photo renders only (CUDA and
+OptiX libraries come from the read-only `/usr`). This exposes the graphics driver to
+the sandboxed Blender, which is why it is off unless you choose it. Measured on an
+RTX 3060 Laptop: the imported house at 1280 × 720 renders in 15 s on the GPU and 54 s
+on four CPU threads.
+
+![Cycles photo of a Go2 in the imported house](images/workshop-photo.jpg)
+
 ## Contracts and ownership
 
 | Tool | Result |

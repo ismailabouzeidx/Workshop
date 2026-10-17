@@ -333,6 +333,11 @@ validate and load it like a generated variant.
 
 ![Go2 in an imported Blender house](docs/images/workshop-imported-house.png)
 
+For a photoreal still, click **Render Photo…** in the viewport header: Cycles renders
+the scene as posed now from the viewport's camera, using an imported scene's own
+materials and lights. Rendering uses the CPU unless you set `WORKSHOP_BLENDER_GPU=1`,
+which lets the sandboxed Blender use an NVIDIA GPU.
+
 [Setup, contracts, library choices and limits](docs/blender-environments.md)
 explain the full pipeline, imports and held-out-layout learning. Training still uses the
 implemented velocity task; environment generation does not invent new rewards.

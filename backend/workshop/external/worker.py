@@ -397,8 +397,11 @@ def runner_sha256():
     return digest.hexdigest()
 
 
-def run_blender(directory, command, *, seconds, files, size, activity="authoring"):
-    """Run sandboxed Blender within wall-clock, file-count and byte budgets."""
+def run_blender(directory, command, *, seconds, files, size, activity="authoring", stop=None):
+    """Run sandboxed Blender within wall-clock, file-count and byte budgets.
+
+    `stop` is polled; when it returns True Blender is killed and the run cancelled.
+    """
 
     def check(log):
         tree = list(directory.rglob("*"))
@@ -417,6 +420,8 @@ def run_blender(directory, command, *, seconds, files, size, activity="authoring
             deadline = time.monotonic() + seconds
             while process.poll() is None:
                 check(log)
+                if stop is not None and stop():
+                    raise RuntimeError(f"The {activity} was cancelled.")
                 if time.monotonic() > deadline:
                     raise RuntimeError(f"Blender exceeded its {seconds}-second {activity} budget.")
                 time.sleep(0.1)

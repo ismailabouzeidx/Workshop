@@ -545,7 +545,9 @@ the editor and physics owner receive portable typed mesh definitions. Trimesh
 validates solids and CoACD supplies convex collision parts. The same sandbox imports
 user scene files (`.blend`, `.glb`): it only describes the evaluated scene, and the
 host worker re-checks it, builds convex shapes, splits it into a few multi-material
-static entities and finds a spawn with the validation world's own MuJoCo check. Physical spawn probes
+static entities and finds a spawn with the validation world's own MuJoCo check.
+Photos are views, not simulation: the viewport's posed MuJoCo geoms (and an import's
+packed scene) render through Cycles in the same sandbox and never touch the owner. Physical spawn probes
 run in an independent validation world; imports use `LoadEnvironment` on the
 existing owner and retain transactional warmup/rollback. The native Environments
 tab and language client inspect the same managed jobs and validation records.

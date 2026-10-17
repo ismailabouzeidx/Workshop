@@ -78,6 +78,11 @@ class SceneView(QOpenGLWidget):
         return self._built.missing
 
     @property
+    def definition(self):
+        """The scene the viewport currently draws."""
+        return self._built.definition
+
+    @property
     def loading(self) -> bool:
         return self._built.definition.version != self._latest.scene.version
 

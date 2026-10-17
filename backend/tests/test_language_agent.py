@@ -185,7 +185,7 @@ def test_missing_configuration_does_not_start_or_change_physics(world, monkeypat
     with pytest.raises(ValueError, match="WORKSHOP_AGENT_MODEL"):
         runtime.start(language_request(world))
     assert runtime.snapshot() is None and world.snapshot() == before
-    ModelConnection(model="test", base_url="http://localhost:11434").validate()
+    ModelConnection(model="test", base_url="http://localhost:11434", provider="ollama").validate()
 
 
 @pytest.mark.parametrize(
@@ -406,6 +406,7 @@ def test_physical_timeout_is_returned_to_model_with_failed_action_evidence():
 def test_native_ollama_adapter_serializes_tools_and_surfaces_server_failure(world, error):
     model, requests = ollama_transport_model(world, error=error)
     runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    runtime.connection = ModelConnection(model="test", provider="ollama")
     before = world.snapshot()
     try:
         runtime.start(language_request(world))

@@ -1,4 +1,4 @@
-"""Native model setup, applied for this application's lifetime."""
+"""Native model setup with remembered choices and system-keyring credentials."""
 
 import os
 
@@ -13,13 +13,15 @@ from PySide6.QtWidgets import (
 )
 
 from ..agents.provider import ModelConnection
+from .model_preferences import ModelPreferences
 
 
 class ModelConnectionDialog(QDialog):
-    def __init__(self, connection, parent=None):
+    def __init__(self, connection, parent=None, *, preferences=None):
         super().__init__(parent)
         self.setWindowTitle("Model connection — Workshop")
         self.setMinimumWidth(460)
+        self.preferences = preferences if preferences is not None else ModelPreferences()
         self.connection = connection
         self._drafts = {connection.provider: (connection.model, connection.base_url)}
         self._provider = connection.provider
@@ -43,10 +45,9 @@ class ModelConnectionDialog(QDialog):
         self.form.addRow("API key", self.api_key)
         layout.addLayout(self.form)
         note = QLabel(
-            "Changes apply for this application session. For future launches, set "
-            "WORKSHOP_AGENT_PROVIDER and WORKSHOP_AGENT_MODEL in .env. "
-            "Ollama uses WORKSHOP_AGENT_BASE_URL; OpenRouter uses OPENROUTER_API_KEY. "
-            "API keys are not saved to projects."
+            "Your model choice is remembered on this computer. API keys are kept in "
+            "the system credential store and are never saved to projects. "
+            "OPENROUTER_API_KEY in .env also works."
         )
         note.setWordWrap(True)
         note.setObjectName("muted")
@@ -99,5 +100,6 @@ class ModelConnectionDialog(QDialog):
         except ValueError as error:
             self.error.setText(str(error))
             return
+        self.persistence_error = self.preferences.save(connection)
         self.connection = connection
         self.accept()

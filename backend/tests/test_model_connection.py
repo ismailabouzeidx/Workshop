@@ -9,7 +9,7 @@ from workshop.agents.provider import ModelConnection
 def test_provider_environment_and_validation(monkeypatch):
     monkeypatch.delenv("WORKSHOP_AGENT_PROVIDER", raising=False)
     monkeypatch.setenv("WORKSHOP_AGENT_MODEL", "local-test")
-    assert ModelConnection.from_environment().provider == "ollama"
+    assert ModelConnection.from_environment().provider == "openrouter"
     monkeypatch.setenv("WORKSHOP_AGENT_PROVIDER", "openrouter")
     monkeypatch.setenv("WORKSHOP_AGENT_MODEL", "test/model")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
@@ -30,7 +30,7 @@ def test_native_provider_switch_and_key_validation(qt_app, monkeypatch):
     from workshop.desktop.model_connection import ModelConnectionDialog
 
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    dialog = ModelConnectionDialog(ModelConnection(model="local-test"))
+    dialog = ModelConnectionDialog(ModelConnection(model="local-test", provider="ollama"))
     try:
         dialog.show()
         qt_app.processEvents()
@@ -52,3 +52,35 @@ def test_native_provider_switch_and_key_validation(qt_app, monkeypatch):
         assert dialog.connection.api_key == "test-secret"
     finally:
         dialog.close()
+
+
+def test_remembers_provider_and_secret_separately_across_launches(tmp_path):
+    from PySide6.QtCore import QSettings
+    from workshop.desktop.model_preferences import ModelPreferences
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    preferences = ModelPreferences(settings)
+    connection = ModelConnection(model="test/model", api_key="test-secret")
+    assert not preferences.save(connection)
+    ModelPreferences._session_key = ""  # Simulate another process; read the credential store.
+    restored = ModelPreferences(settings).load()
+    assert restored == connection
+    settings.sync()
+    assert "test-secret" not in (tmp_path / "settings.ini").read_text()
+
+
+def test_locked_credential_store_keeps_connection_session_only(monkeypatch, tmp_path):
+    from keyring.errors import KeyringError
+    from PySide6.QtCore import QSettings
+    from workshop.desktop import model_preferences
+
+    def locked(*args):
+        raise KeyringError("locked")
+
+    monkeypatch.setattr(model_preferences.keyring, "set_password", locked)
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    preferences = model_preferences.ModelPreferences(settings)
+    assert "session" in preferences.save(ModelConnection(model="test/model", api_key="key"))
+    settings.sync()
+    assert "api_key" not in (tmp_path / "settings.ini").read_text()
+    assert model_preferences.ModelPreferences(settings).load().api_key == "key"

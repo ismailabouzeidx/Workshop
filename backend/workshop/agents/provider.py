@@ -9,7 +9,7 @@ from urllib.parse import quote, urlparse
 class ModelConnection:
     model: str
     base_url: str = "http://127.0.0.1:11434"
-    provider: str = "ollama"
+    provider: str = "openrouter"
     api_key: str = field(default="", repr=False)
 
     @property
@@ -21,7 +21,7 @@ class ModelConnection:
         return cls(
             model=os.getenv("WORKSHOP_AGENT_MODEL", "").strip(),
             base_url=os.getenv("WORKSHOP_AGENT_BASE_URL", "").strip() or "http://127.0.0.1:11434",
-            provider=os.getenv("WORKSHOP_AGENT_PROVIDER", "ollama").strip().lower(),
+            provider=os.getenv("WORKSHOP_AGENT_PROVIDER", "openrouter").strip().lower(),
             api_key=os.getenv("OPENROUTER_API_KEY", "").strip(),
         )
 

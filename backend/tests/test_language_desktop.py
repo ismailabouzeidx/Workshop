@@ -49,7 +49,7 @@ def test_native_language_prompt_tool_feedback_stop_and_model_setup(qt_app, tmp_p
         output.mkdir(parents=True, exist_ok=True)
         QTest.qWait(100)
         assert editor.grab().save(str(output / "workshop-language.png"))
-        dialog = ModelConnectionDialog(ModelConnection(model=""), editor)
+        dialog = ModelConnectionDialog(ModelConnection(model="", provider="ollama"), editor)
         dialog._accept()
         assert not dialog.result() and "WORKSHOP_AGENT_MODEL" in dialog.error.text()
         dialog.model.setText("test-model")

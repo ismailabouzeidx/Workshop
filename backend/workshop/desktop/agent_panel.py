@@ -43,6 +43,7 @@ from ..training.service import TrainingService
 from .camera_panel import CameraPanel
 from .environment_panel import EnvironmentPanel
 from .model_connection import ModelConnectionDialog
+from .model_preferences import ModelPreferences
 from .tool_inspector import ToolInspector
 from .training_panel import TrainingPanel
 
@@ -158,6 +159,8 @@ class AgentPanel(QFrame):
         self.runtime = AgentRuntime(
             SessionEnvironment(session), training=training, environments=environments
         )
+        self.preferences = ModelPreferences()
+        self.runtime.connection = self.preferences.load()
         self._snapshot = session.snapshot()
         self._blocked = False
         self._record = None
@@ -468,11 +471,15 @@ class AgentPanel(QFrame):
 
     def _configure_model(self):
         dialog = ModelConnectionDialog(
-            self.runtime.connection or ModelConnection.from_environment(), self
+            self.runtime.connection or self.preferences.load(), self, preferences=self.preferences
         )
         if dialog.exec():
             self.runtime.connection = dialog.connection
             self._mode_changed()
+            if dialog.persistence_error:
+                self._start_error = dialog.persistence_error
+                self.summary.setText(dialog.persistence_error)
+                self._presentation()
 
     def _mode_changed(self):
         self._start_error = ""

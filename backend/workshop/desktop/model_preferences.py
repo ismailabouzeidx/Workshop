@@ -1,0 +1,51 @@
+"""Remember model choices in Qt settings and secrets in the OS credential store."""
+
+import keyring
+from keyring.errors import KeyringError
+from PySide6.QtCore import QSettings
+
+from ..agents.provider import ModelConnection
+
+SERVICE = "Workshop"
+ACCOUNT = "openrouter-api-key"
+
+
+class ModelPreferences:
+    _session_key = ""
+
+    def __init__(self, settings=None):
+        self.settings = settings if settings is not None else QSettings("Workshop", "Workshop")
+        self.error = ""
+
+    def load(self):
+        fallback = ModelConnection.from_environment()
+        provider = self.settings.value("model/provider", fallback.provider)
+        secret = type(self)._session_key or fallback.api_key
+        try:
+            secret = type(self)._session_key or keyring.get_password(SERVICE, ACCOUNT) or secret
+        except (KeyringError, RuntimeError):
+            self.error = (
+                "System credential store unavailable. An entered key will last this session."
+            )
+        return ModelConnection(
+            provider=provider,
+            model=self.settings.value(f"model/{provider}/name", fallback.model),
+            base_url=self.settings.value("model/ollama/endpoint", fallback.base_url),
+            api_key=secret,
+        )
+
+    def save(self, connection):
+        self.error = ""
+        if connection.provider == "openrouter":
+            type(self)._session_key = connection.api_key
+            try:
+                keyring.set_password(SERVICE, ACCOUNT, connection.api_key)
+            except (KeyringError, RuntimeError):
+                self.error = (
+                    "Connected for this session. Unlock the system credential store "
+                    "to remember the key."
+                )
+        self.settings.setValue("model/provider", connection.provider)
+        self.settings.setValue(f"model/{connection.provider}/name", connection.model)
+        self.settings.setValue("model/ollama/endpoint", connection.base_url)
+        return self.error

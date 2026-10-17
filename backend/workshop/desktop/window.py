@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 
 from ..contracts import Command, RemoveRobot, SpawnRobot
 from ..projects import Project, save_project
+from ..robot_library import catalog_revision
 from ..robots import robot_catalog
 from ..scene import Snapshot
 from ..session import SimulationSession
@@ -246,6 +247,7 @@ class WorkshopWindow(QMainWindow):
         self.robot_choice.setAccessibleName("Robot asset")
         for asset in robot_catalog():
             self.robot_choice.addItem(icon("robot"), asset.name, asset.id)
+        self._robot_catalog_revision = catalog_revision()
         layout.addWidget(self.robot_choice)
         tools = QHBoxLayout()
         for key in ("spawn", "remove"):
@@ -498,6 +500,21 @@ class WorkshopWindow(QMainWindow):
         self._update_controls()
 
     def _update_controls(self) -> None:
+        revision = catalog_revision()
+        if revision != self._robot_catalog_revision:
+            selected = self.robot_choice.currentData()
+            try:
+                assets = robot_catalog()
+            except (ValueError, OSError) as error:
+                self._log(str(error), True)
+            else:
+                with QSignalBlocker(self.robot_choice):
+                    self.robot_choice.clear()
+                    for asset in assets:
+                        self.robot_choice.addItem(icon("robot"), asset.name, asset.id)
+                    index = self.robot_choice.findData(selected)
+                    self.robot_choice.setCurrentIndex(max(0, index))
+            self._robot_catalog_revision = revision
         disabled = self.bridge.busy or self.snapshot.status == "initializing" or self.view.loading
         preparing = self.bridge.preparing or self.snapshot.status == "initializing"
         self.preparation_progress.setVisible(preparing)

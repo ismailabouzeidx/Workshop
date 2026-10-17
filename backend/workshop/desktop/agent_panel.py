@@ -1,11 +1,14 @@
 """Native task workspace: configuration, execution stages, and physical evidence."""
 
+import html
 import json
+import re
 from pathlib import Path
 from random import SystemRandom
 
 from PySide6.QtCore import QSignalBlocker, QTimer, Signal
 from PySide6.QtWidgets import (
+    QApplication,
     QBoxLayout,
     QComboBox,
     QDoubleSpinBox,
@@ -21,6 +24,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSpacerItem,
     QTabWidget,
+    QTextBrowser,
     QTextEdit,
     QToolButton,
     QTreeWidget,
@@ -65,6 +69,49 @@ STARTER_PROMPTS = (
         "Inspect the current scene and summarize the tools available for this project.",
     ),
 )
+
+
+# A line that opens the model's "Assumptions:" section, however it is decorated.
+ASSUMPTIONS = re.compile(
+    r"^[\s#*_>]*assumptions(?: made)?\s*:?[\s*_]*$", re.IGNORECASE | re.MULTILINE
+)
+
+
+def split_assumptions(text):
+    """The model's answer, and the lines of its closing "Assumptions:" section."""
+    found = list(ASSUMPTIONS.finditer(text))
+    if not found:
+        return text.strip(), ()
+    items = (
+        re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip()
+        for line in text[found[-1].end() :].splitlines()
+    )
+    return text[: found[-1].start()].strip(), tuple(item for item in items if item)
+
+
+class ReplyView(QTextBrowser):
+    """The model's answer in Markdown, as tall as its text up to a limit."""
+
+    def __init__(self):
+        super().__init__()
+        self.setOpenExternalLinks(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        # Prose in the interface font, not the monospace of logs and evidence.
+        font = QApplication.font()
+        self.setStyleSheet(f"font-family: '{font.family()}'; font-size: {font.pixelSize()}px;")
+
+    def show_text(self, text):
+        self.setMarkdown(text)
+        self.fit()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit()
+
+    def fit(self):
+        self.document().setTextWidth(self.viewport().width())
+        height = int(self.document().size().height()) + 2 * self.frameWidth() + 2
+        self.setFixedHeight(max(28, min(240, height)))
 
 
 class AgentPanel(QFrame):
@@ -229,6 +276,19 @@ class AgentPanel(QFrame):
         self.summary.setWordWrap(True)
         self.summary.setObjectName("runSummary")
         self.task_layout.addWidget(self.summary)
+        # The model's final answer, and the choices it made that nobody specified.
+        self.reply = ReplyView()
+        self.reply.setObjectName("agentReply")
+        self.reply.setAccessibleName("Model response")
+        self.reply.hide()
+        self.task_layout.addWidget(self.reply)
+        self.assumptions = QLabel()
+        self.assumptions.setObjectName("agentAssumptions")
+        self.assumptions.setWordWrap(True)
+        self.assumptions.setAccessibleName("Assumptions the model made")
+        self.assumptions.hide()
+        self.task_layout.addWidget(self.assumptions)
+        self._shown_reply = None
         # The agent's question about a missing detail, with its suggested answers.
         self.question = QFrame()
         self.question.setObjectName("agentQuestion")
@@ -238,7 +298,9 @@ class AgentPanel(QFrame):
         self.question_text.setWordWrap(True)
         self.question_text.setAccessibleName("Agent question")
         asking.addWidget(self.question_text)
-        self.question_options = QHBoxLayout()
+        # One suggested answer per row, so each reads in full.
+        self.question_options = QVBoxLayout()
+        self.question_options.setSpacing(4)
         asking.addLayout(self.question_options)
         typed = QHBoxLayout()
         self.answer_text = QLineEdit()
@@ -271,12 +333,6 @@ class AgentPanel(QFrame):
         self.execution.setRootIsDecorated(False)
         self.execution.setColumnWidth(0, 250)
         flow.addWidget(self.execution, 1)
-        self.response = QTextEdit()
-        self.response.setReadOnly(True)
-        self.response.setAccessibleName("Model response")
-        self.response.setFixedHeight(76)
-        self.response.hide()
-        flow.addWidget(self.response)
         self.measurement = QLabel("Live observations appear when a robot is ready.")
         self.measurement.setWordWrap(True)
         self.measurement.setObjectName("measurement")
@@ -358,6 +414,8 @@ class AgentPanel(QFrame):
         self.prompt.setFocus()
 
     def _presentation(self):
+        if self._record is not None:
+            self._show_reply(self._record)
         expanded = not self._primary or self._details_open or self.working
         language = self.mode.currentIndex() == 0
         key = (
@@ -563,11 +621,28 @@ class AgentPanel(QFrame):
         self.question_text.setText(question.text)
         for option in question.options:
             button = QPushButton(option)
+            button.setObjectName("questionOption")
+            button.setToolTip(option)
+            # Long answers never widen the panel; they start at the left edge.
+            button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             button.clicked.connect(lambda checked=False, option=option: self._answer(option))
             self.question_options.addWidget(button)
-        self.question_options.addStretch()
         self.answer_text.clear()
         self.answer_text.setFocus()
+
+    def _show_reply(self, record):
+        answer, assumed = split_assumptions(record.model_response or "")
+        if record.model_response != self._shown_reply:
+            self._shown_reply = record.model_response
+            self.reply.show_text(answer)
+            self.assumptions.setText(
+                "<b>Assumptions</b><ul style='margin-left: -24px'>"
+                + "".join(f"<li>{html.escape(item)}</li>" for item in assumed)
+                + "</ul>"
+            )
+        expanded = not self._primary or self._details_open
+        self.reply.setVisible(expanded and not record.active and bool(answer))
+        self.assumptions.setVisible(expanded and not record.active and bool(assumed))
 
     def _answer(self, text):
         try:
@@ -632,8 +707,7 @@ class AgentPanel(QFrame):
                 if not record.active
                 else ""
             )
-            self.response.setVisible(bool(record.model_response))
-            self.response.setPlainText("Model response\n" + record.model_response)
+            self._show_reply(record)
             self.run_id.setText(f"RUN  {str(record.id)[:8]}  ·  {record.status.upper()}")
             self.trace.clear()
             self.execution.clear()

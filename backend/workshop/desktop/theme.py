@@ -78,6 +78,12 @@ QLabel#taskHeading { font-size: 22px; font-weight: 600; color: #edf2f9; }
 QLabel#eyebrow { font-size: 10px; color: #8795a6; letter-spacing: 1px; }
 QFrame#agentQuestion { background: #233041; border: 1px solid #3d6a9c; border-radius: 6px; }
 QFrame#agentQuestion QLabel { color: #e8eef6; font-weight: 600; }
+QPushButton#questionOption { text-align: left; padding: 6px 10px; background: #1b2633;
+  border: 1px solid #36506f; }
+QPushButton#questionOption:hover { background: #2a3d55; border-color: #4b86ce; }
+QTextBrowser#agentReply { background: transparent; color: #dfe6ee; }
+QLabel#agentAssumptions { background: #2d2a1e; border: 1px solid #806a35; border-radius: 6px;
+  padding: 8px 10px; color: #f0e2bf; }
 QLabel#runSummary { padding: 12px 0; border-top: 1px solid #303742;
   border-bottom: 1px solid #303742; }
 QLabel#stageMarker { font-size: 11px; color: #8795a6; }

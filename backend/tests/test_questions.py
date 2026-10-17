@@ -67,6 +67,18 @@ def test_stop_ends_a_run_that_is_waiting_for_an_answer(world):  # noqa: F811
         runtime.close()
 
 
+def test_the_closing_assumptions_are_split_from_the_answer():
+    from workshop.desktop.agent_panel import split_assumptions
+
+    assert split_assumptions("Added.") == ("Added.", ())
+    assert split_assumptions("Done.\n**Assumptions:**\n1. base mount\n2) 60 degrees\n") == (
+        "Done.",
+        ("base mount", "60 degrees"),
+    )
+    assert split_assumptions("x\n## Assumptions\n* one\n\n- two") == ("x", ("one", "two"))
+    assert split_assumptions("I made no assumptions: none needed.")[1] == ()
+
+
 def test_questions_are_offered_before_discovery_and_assumptions_are_required():
     assert "ask_user" in SYSTEM_PROMPT and "Assumptions:" in SYSTEM_PROMPT
     from workshop.agents.models import AskUser
@@ -82,15 +94,27 @@ GL = os.getenv("WORKSHOP_TEST_DESKTOP") == "1"
 
 @pytest.mark.skipif(not GL, reason="Requires the native Qt desktop")
 def test_agent_panel_shows_the_question_and_sends_a_chosen_answer(qt_app, world):  # noqa: F811
+    from PySide6.QtTest import QTest
     from workshop.desktop.agent_panel import AgentPanel
 
     panel = AgentPanel(world)
-    model = ToolModel(responses=[call("ask_user", QUESTION), AIMessage(content="Added.")])
+    model = ToolModel(
+        responses=[
+            call("ask_user", QUESTION),
+            AIMessage(content="Added **head_cam**.\n\nAssumptions:\n- 60 degree view\n- 320x240"),
+        ]
+    )
     panel.runtime._model_factory = lambda: model
+    panel.resize(760, 900)
+    panel.show()
     try:
-        panel.runtime.start(language_request(world, prompt="add a camera"))
+        panel.update_environment(world.snapshot())
+        panel.prompt.setPlainText("add a camera")
+        assert panel.run_button.isEnabled()
+        panel.run_button.click()
         wait_for(lambda: panel.runtime.snapshot().question is not None)
         panel.refresh()
+        QTest.qWait(100)
         assert (
             panel.question.isVisibleTo(panel) and panel.question_text.text() == QUESTION["question"]
         )
@@ -100,10 +124,18 @@ def test_agent_panel_shows_the_question_and_sends_a_chosen_answer(qt_app, world)
             if panel.question_options.itemAt(i).widget()
         ]
         assert [b.text() for b in buttons] == QUESTION["options"]
+        # One option per row, each as wide as the question box.
+        assert len({b.y() for b in buttons}) == len(buttons)
+        assert all(b.width() > panel.question.width() * 0.8 for b in buttons)
         buttons[1].click()
         wait_for(lambda: not panel.runtime.working)
         panel.refresh()
+        QTest.qWait(100)
         assert not panel.question.isVisibleTo(panel)
         assert panel.runtime.snapshot().stages[0].message.endswith("looking down at the scene")
+        # The answer and its assumptions show under the summary, not in a tab.
+        assert panel.reply.isVisibleTo(panel) and panel.reply.toPlainText() == "Added head_cam."
+        assert panel.assumptions.isVisibleTo(panel)
+        assert "<li>60 degree view</li><li>320x240</li>" in panel.assumptions.text()
     finally:
         panel.close_runtime()

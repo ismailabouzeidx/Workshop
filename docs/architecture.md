@@ -412,11 +412,22 @@ operations to an agent.
   joint addresses, body names, and geometry ownership. The viewport computes
   kinematics only; integration tests compare every Go2 link against physics.
 
-The catalog allowlists pinned Go2 and Go1 assets, preserving source MJCF, meshes,
+The catalog bundles pinned Go2 and Go1 assets, preserving source MJCF, meshes,
 masses, inertias, collision shapes, friction, joint limits, motors, and license.
 Go1 uses mjlab's XML position-actuator adapter and source gains/force limits;
 Go2 uses the existing source-motor PD adapter. Controller profiles are validated
-against their assets. Models are added only after physical checks.
+against their assets. Spawn prepares and checks the replacement physical world
+before publishing it.
+Additional models use a thin `robot_library.py` adapter to the pinned
+`robot_descriptions` catalog and downloader. Discovery reads metadata without
+network access. A native human selection gates each SDK download; an isolated,
+cancellable worker validates source position-actuator compatibility before
+atomically publishing a revision-specific, hashed package with its license.
+Downloads never mutate the interactive scene. The same installed-source resolver
+feeds physics, rendering, cameras and project validation; Spawn still crosses the
+single owner's transactional boundary. Downloaded models add no training tasks.
+See [robot discovery](harness-tools.md#robot-discovery-and-downloads) for cache,
+portability, compatibility and verification limits.
 No arbitrary file paths are accepted by Spawn. Source home angles become saved
 joint targets; they are not interpreted as raw motor torques. mjlab's PD control
 runs inside the physics adapter on every timestep, with torques clamped to the

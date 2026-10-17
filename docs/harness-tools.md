@@ -1,6 +1,6 @@
 # Environment and learning tools
 
-**Inspect tools** exposes 34 implemented contracts. A language run initially sees
+**Inspect tools** exposes the implemented contracts. A language run initially sees
 only `discover_tools` and `ask_user`; it can load `core`, `world`, `robots`, `cameras`, or
 `training`, or `assets`. Focused discovery keeps the current model context small. Groups share
 `observe` and `discover_tools`; switching groups changes the available bindings.
@@ -11,7 +11,7 @@ Availability also depends on the selected entity, backend, and device.
 | Assets | `list_external_tools`, `list_materials`, `search_assets`, `fetch_asset`, `generate_environment`, `preview_environment`, `environment_status`, `list_environments`, `cancel_environment`, `validate_environment`, `load_environment` | Isolated Blender authorship of whole scenes (any number of objects, materials, lights) with a pinned CC0 texture library, Poly Haven models, textures and skies downloaded on demand, baked lighting, managed seed variants, Trimesh/CoACD collision shapes, automatic spawns, physical spawn validation and same-owner loading. |
 | Core | `observe`, `move_joints`, `cancel_action`, `simulate`, `discover_tools` | Read physical state, execute bounded named joint goals, stop an owned movement, advance a bounded physics interval, discover schemas. |
 | World | `create_environment`, `add_object`, `update_object`, `remove_object` | Configure flat/stairs/rough terrain; add static or dynamic boxes/spheres; change saved transforms; remove objects or robots. |
-| Robots | `list_robots`, `spawn_robot`, `select_robot` | Read the installed catalog; spawn Go2 or Go1; bind an existing instance or the `world` context. |
+| Robots | `list_robots`, `search_robots`, `download_robot`, `spawn_robot`, `select_robot` | Inspect installed models; search Menagerie metadata; wait for a person's selection and install the chosen compatible model; spawn through the existing owner; select an instance or `world`. |
 | Cameras | `add_camera`, `list_cameras`, `capture_camera`, `remove_camera` | Define world/body cameras and save calibrated RGB-D captures from mjlab. A camera placed inside its robot's own body is refused, with that body's extents; image-capable models are shown each capture; the editor draws every scene camera where it looks. |
 | Training | `list_training_tasks`, `validate_training`, `start_training`, `training_status`, `list_training_runs`, `cancel_training` | Discover supported tasks; validate configuration; run and inspect independent learning jobs. |
 
@@ -26,6 +26,72 @@ section listing each choice it made.
 The four training lifecycle tools are also available in the core group when a
 supported robot, CUDA backend and training service are present. Schema inspection
 does not run physics or allocate a learning world.
+
+## Robot discovery and downloads
+
+`search_robots({"query":"humanoid","limit":12,"offset":0})` searches metadata
+shipped with the pinned `robot_descriptions` library. It reports names, makers,
+tags, licenses, installation state and description IDs, without importing robot
+modules, fetching meshes or changing the scene. Results are paginated, at most 20.
+This is the library's Menagerie catalog, not a live listing of every upstream
+commit; updating it requires a deliberate dependency upgrade.
+
+`download_robot({"candidates":["g1_mj_description","h1_mj_description"]})`
+opens one native question with robot buttons and Cancel. The harness waits for
+the person's answer and invokes the SDK only for that offered selection.
+Model arguments, previous chat text and timeouts cannot authorize a download.
+Stop terminates and reaps the download worker; partial installs are never
+published. Downloads have a 30-minute limit and do not advance physics. Network
+errors or compatibility failures leave the current scene and installed models
+unchanged. The SDK's shared download cache may retain fetched files for retry.
+
+The worker uses the library's pinned Menagerie revision, serializes shared SDK
+cache access with `filelock`, copies the chosen robot package and source license,
+and compiles the unmodified source with MuJoCo. Compatible packages publish
+atomically with a manifest containing the description ID, full Git revision,
+entry point, license and SHA-256 for every package file. Asset IDs include the
+revision, so future downloads cannot silently replace a saved model. File hashes
+are verified before compiling physics or rendering, cached by file state.
+No model-supplied URLs, shell commands or filesystem paths are accepted.
+
+`list_robots` then returns the installed asset ID, source bodies, joint limits,
+home pose, spawn height, controller and training availability. `spawn_robot`
+remains a separate versioned scene edit, with transactional preparation by the
+existing simulation owner. New robots use stable `robot_N` entity IDs; existing
+Go1/Go2 project IDs remain valid. Default bays use the source root height plus
+clearance; explicit positions describe the root frame in meters.
+
+Compatibility is intentionally bounded: one floating root/body tree, group-2
+visuals, collision geometry, 1–64 named limited hinge joints in radians, and one direct
+source position actuator per joint. Source gains, limits, masses and collisions
+remain authoritative. Fixed bases, torque-only controllers, tendon/mixed control
+and unsupported joints require their own library adapters and physical checks.
+Installation does not imply balance, locomotion, planning or a training task.
+The existing Go1/Go2 training matrix is unchanged.
+
+`robot_descriptions` 3.3.0 (Apache-2.0, Python ≥3.10) supplies the metadata and
+GitPython-backed downloads. `filelock` 3.25.2 (MIT, Python ≥3.10) coordinates
+concurrent projects. Both work with Workshop's Python 3.11–3.13/MuJoCo 3.8.1
+stack. The adapter isolates the library's internal metadata API behind this
+version pin. Robot licenses are separate and are included in each installation.
+The first SDK download fetches a complete Menagerie snapshot, not only one mesh
+folder; it can be large. Git and network access are needed for that initial fetch.
+
+Fast tests exercise metadata-only search, real framework tool discovery, human
+choice/Cancel/Stop/timeout, worker reaping, tamper rejection, offline source
+compilation and saved-project reopening. For a downloaded G1 native/GPU check:
+
+```bash
+WORKSHOP_TEST_ROBOT_LIBRARY=1 \
+WORKSHOP_ROBOT_TEST_CACHE=/absolute/path/to/verification-cache \
+WORKSHOP_DEVICE=cuda:0 .venv/bin/python -m pytest \
+  backend/tests/test_robot_library.py backend/tests/test_robot_tools.py -q
+```
+
+This opt-in check downloads into the specified cache, uses actual mjlab dynamics,
+compares source mass/inertia/actuator parameters, checks gravity, contact and
+reset, and compares physical link transforms with the native viewport. It is
+not a learned humanoid walking or balance evaluation.
 
 ## Scene transactions
 

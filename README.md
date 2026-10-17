@@ -85,8 +85,8 @@ support, and lint/format tools. To only run the application, install
 upgrade the physics packages together and rerun the physics/desktop checks.
 The remaining dependency ranges are not a complete transitive lockfile.
 
-Menagerie meshes, licenses, icons, and the editor font are already in this
-repository. No separate Menagerie clone or asset download is needed.
+Go1/Go2 meshes, licenses, icons, and the editor font are already in this
+repository. Additional robots can be discovered and downloaded from the agent.
 
 ### 3. Configure and launch
 
@@ -236,11 +236,34 @@ and use the trash button below Entities to remove it.
 Scene edits reset all objects to their saved starting poses and begin a new
 episode. Up to four Go2/Go1 instances occupy separated spawn bays. The catalog
 also includes **Unitree Go1**, preserving its original position actuators and
-force limits through mjlab's XML actuator adapter. Additional Menagerie models
-still need their own controller and physics checks.
+force limits through mjlab's XML actuator adapter.
 
 The vendored MJCF and meshes are unmodified and work offline. See
 [asset provenance and licensing](assets/menagerie/PROVENANCE.md).
+
+To find more robots, try **“Find Unitree humanoids and let me choose one to
+download.”** The agent uses `search_robots`, offers up to three choices, and
+`download_robot` waits for your selection in the conversation. Cancel or an
+unanswered question downloads nothing. Installation leaves the scene unchanged;
+ask **“Spawn the downloaded G1”** afterward, or use the robot selector in Scene.
+The selector refreshes after installation without restarting the application.
+
+Downloads use `robot_descriptions==3.3.0`, an Apache-2.0 library, and its pinned
+Menagerie revision. **The first download caches a complete Menagerie snapshot,
+which can take several minutes and substantial disk space.** Later robots reuse
+that cache. Git must be on PATH. Workshop keeps a private, hashed copy of the
+chosen model with its original license under `~/.cache/workshop/robots`; set
+`WORKSHOP_ROBOT_CACHE` in `.env` to change that location. Installed models work
+offline. Projects reference revision-specific asset IDs: another machine needs
+the same installed package/cache before opening such a project. Downloaded robot
+files are not embedded in the project or committed to this repository.
+
+This increment accepts floating-base models with 1–64 limited hinge joints and
+direct XML position actuators, preserving source gains and physical properties.
+Fixed-base arms, tendon/motor/mixed controllers and other unsupported models are
+rejected before installation. Downloading supplies no balance or walking policy;
+a humanoid may fall under gravity. Training still supports bundled Go1/Go2 only.
+See [robot tools and verification](docs/harness-tools.md#robot-discovery-and-downloads).
 
 ## Control a robot
 

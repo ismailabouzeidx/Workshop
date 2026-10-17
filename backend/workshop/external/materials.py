@@ -15,7 +15,9 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
-REPOSITORY = Path(__file__).resolve().parents[3]
+from ..locations import ROOT as REPOSITORY
+from ..locations import data_root
+
 MANIFEST = REPOSITORY / "resources" / "materials" / "manifest.json"
 
 
@@ -59,7 +61,7 @@ def manifest_sha256(path: Path = MANIFEST) -> str:
 
 def library_root() -> Path:
     configured = os.environ.get("WORKSHOP_MATERIALS", "").strip()
-    return Path(configured).expanduser() if configured else REPOSITORY / "artifacts" / "materials"
+    return Path(configured).expanduser() if configured else data_root() / "materials"
 
 
 _verified: dict[Path, tuple[int, int, int]] = {}

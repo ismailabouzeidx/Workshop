@@ -1,7 +1,5 @@
 """Agent and scene views sharing one native viewport and simulation owner."""
 
-from pathlib import Path
-
 from PySide6.QtCore import QSettings, QSignalBlocker, QSize, Qt, Signal
 from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
 from PySide6.QtWidgets import (
@@ -24,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..contracts import Command, RemoveRobot, SpawnRobot
+from ..locations import data_root
 from ..projects import Project, save_project
 from ..robots import robot_catalog
 from ..scene import Snapshot
@@ -579,7 +578,7 @@ class WorkshopWindow(QMainWindow):
             root = (
                 self.project.file.parent / ".workshop" / "photos"
                 if self.project
-                else Path("artifacts/photos")
+                else data_root() / "photos"
             )
             self.photos = PhotoService(root)
         dialog = PhotoDialog(self.photos, self._start_photo, self)

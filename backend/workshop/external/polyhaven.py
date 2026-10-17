@@ -20,7 +20,8 @@ import time
 from pathlib import Path
 from urllib.parse import urlparse
 
-from .materials import REPOSITORY, Material
+from ..locations import data_root
+from .materials import Material
 
 API = "https://api.polyhaven.com"
 DOWNLOAD_HOST = "dl.polyhaven.org"
@@ -41,7 +42,7 @@ _verified: dict[Path, tuple[int, int, int]] = {}
 
 def cache_root() -> Path:
     configured = os.environ.get("WORKSHOP_ASSET_CACHE", "").strip()
-    return Path(configured).expanduser() if configured else REPOSITORY / "artifacts" / "polyhaven"
+    return Path(configured).expanduser() if configured else data_root() / "polyhaven"
 
 
 def client():

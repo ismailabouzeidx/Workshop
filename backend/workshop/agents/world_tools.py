@@ -1,7 +1,5 @@
 """Thin adapters for discoverable scene, sensor and training-setup tools."""
 
-from pathlib import Path
-
 from ..cameras import save_capture
 from ..contracts import (
     AddCamera,
@@ -13,6 +11,7 @@ from ..contracts import (
     SpawnRobot,
     UpdateObject,
 )
+from ..locations import data_root
 from ..robots import robot_catalog
 from ..training.models import TrainingRequest
 from ..training.service import TrainingService
@@ -58,7 +57,7 @@ def invoke_extension(runtime, name, arguments):
         root = (
             runtime.training.root.parent / "captures"
             if runtime.training
-            else Path("artifacts/captures")
+            else data_root() / "captures"
         )
         return save_capture(root, frame).model_dump(mode="json")
     if name == "validate_training":

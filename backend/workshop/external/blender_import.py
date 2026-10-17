@@ -71,8 +71,21 @@ def collision_tag(*objects):
     return None
 
 
-def hidden(obj):
-    return obj.hide_render or any(c.hide_render for c in obj.users_collection)
+def renderable_collections():
+    """Collections that render: not disabled for renders, nor any ancestor."""
+    visible, stack = set(), [scene.collection]
+    while stack:
+        collection = stack.pop()
+        visible.add(collection)
+        stack.extend(child for child in collection.children if not child.hide_render)
+    return visible
+
+
+def hidden(obj, instanced=False):
+    # Instanced objects render through their instancer, whatever their own collection.
+    return obj.hide_render or (
+        not instanced and not any(c in RENDERED for c in obj.users_collection)
+    )
 
 
 # Each material becomes a constant color, an image shown through UVs (with an
@@ -277,6 +290,7 @@ def material_id(material):
 
 
 # Pass 1: evaluated geometry. bpy.data stays unchanged while iterating instances.
+RENDERED = renderable_collections()
 depsgraph = bpy.context.evaluated_depsgraph_get()
 parts, instances, total = [], [], 0
 for instance in depsgraph.object_instances:
@@ -285,7 +299,9 @@ for instance in depsgraph.object_instances:
         continue
     original = obj.original
     owner = instance.parent.original if instance.is_instance and instance.parent else None
-    if hidden(original) or (owner is not None and hidden(owner)) or original.is_holdout:
+    if hidden(original, owner is not None) or (owner is not None and hidden(owner)):
+        continue
+    if original.is_holdout:
         continue
     matrix = np.array(instance.matrix_world, dtype=np.float64)
     try:

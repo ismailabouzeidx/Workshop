@@ -392,6 +392,15 @@ twin.location = (-3, -1.5, 0.3)
 bpy.context.collection.objects.link(twin)
 hidden = box("Hidden", (1, 1, 1), (0, 0, 5))
 hidden.hide_render = True
+staging = bpy.data.collections.new("Staging")
+staging.hide_render = True
+bpy.context.scene.collection.children.link(staging)
+inner = bpy.data.collections.new("Inner")
+staging.children.link(inner)
+stored = box("Stored", (1, 1, 1), (0, -3, 6))
+for collection in stored.users_collection:
+    collection.objects.unlink(stored)
+inner.objects.link(stored)
 bpy.ops.object.empty_add(location=(-1, -1, 0.55))
 bpy.context.object.name = "workshop_spawn"
 bpy.ops.object.light_add(type="SUN", rotation=(0.6, 0.2, 0))
@@ -439,6 +448,8 @@ def test_real_blender_imports_blend_and_glb_scenes(tmp_path):
             assert not inside(hulls, (0, 0, 5))
             assert inside(hulls, (-3, -1.5, 0.3))  # The linked duplicate collides.
             if suffix == ".blend":
+                # glTF export keeps this one; the .blend hides its parent collection.
+                assert not inside(hulls, (0, -3, 6))
                 assert variant.spawn_points == ((-1.0, -1.0, 0.55),)
                 assert asset.source.sun_direction is not None
                 assert (service.root / str(job.id) / "import" / "environment.blend").is_file()

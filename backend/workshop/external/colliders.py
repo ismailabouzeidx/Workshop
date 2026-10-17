@@ -147,8 +147,12 @@ def part_hulls(vertices, faces, *, threshold=0.03, seed=0, deadline=None):
         elif outward(piece, hull[0].mean(axis=0)):
             # Bevels and booleans often leave solids slightly open; treat them as
             # solids. Convex ones are their hull, others are repaired by CoACD.
-            if on_hull(piece, hull[0]) >= 0.9 or late or len(piece.faces) > 50_000:
+            if on_hull(piece, hull[0]) >= 0.9 or len(piece.faces) > 50_000:
                 hulls.append(hull)
+            elif late:
+                # Out of decomposition time: slabs keep doorways open where a
+                # hull would fill them.
+                hulls.extend(shell_slabs(piece) if len(piece.faces) <= MAX_SHELL_FACES else [hull])
             else:
                 hulls.extend(decompose(piece, threshold, seed, "on") or [hull])
         else:

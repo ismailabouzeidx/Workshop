@@ -52,7 +52,8 @@ class MjlabEngine:
                 entities=configs,
                 sensors=tuple(camera_sensor_cfg(camera) for camera in definition.cameras),
                 spec_fn=lambda spec: self._missing.extend(
-                    add_world_geometry(spec, definition, assets)
+                    # Robot cameras render this model with mujoco_warp.
+                    add_world_geometry(spec, definition, assets, renderer="warp")
                 ),
             ),
             device,

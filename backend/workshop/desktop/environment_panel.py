@@ -6,6 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -63,6 +64,14 @@ class EnvironmentPanel(QWidget):
         )
         self.import_button.clicked.connect(self._import)
         actions.addWidget(self.import_button)
+        self.bake = QCheckBox("Bake lighting")
+        self.bake.setChecked(True)
+        self.bake.setToolTip(
+            "Cycles bakes the file's own lights into its surfaces, so the editor and robot "
+            "cameras look like Blender's renders. About a minute on an NVIDIA GPU "
+            "(WORKSHOP_BLENDER_GPU=1), a few minutes on the CPU."
+        )
+        actions.addWidget(self.bake)
         self.validate_button = QPushButton("Validate")
         self.load_button = QPushButton("Load into scene")
         self.cancel_button = QPushButton("Cancel generation")
@@ -139,6 +148,7 @@ class EnvironmentPanel(QWidget):
         snapshot = self.session.snapshot()
         idle = not self.busy and not self.blocked
         self.import_button.setEnabled(bool(idle and not any(j.active for j in self.service.jobs())))
+        self.bake.setEnabled(self.import_button.isEnabled())
         self.validate_button.setEnabled(bool(idle and variant and job.status == "ready"))
         self.load_button.setEnabled(
             bool(
@@ -155,8 +165,9 @@ class EnvironmentPanel(QWidget):
         if variant and job.request.kind == "import":
             text = (
                 f"{variant.objects} parts · {variant.collision_hulls} collision shapes · "
-                f"{variant.triangles:,} triangles\n"
-                f"Source {job.request.source_name} · {job.request.source_sha256[:16]}"
+                f"{variant.triangles:,} triangles · "
+                + ("baked lighting" if job.request.look == "baked" else "live lighting")
+                + f"\nSource {job.request.source_name} · {job.request.source_sha256[:16]}"
             )
             for note in variant.notes:
                 text += "\n" + note
@@ -231,10 +242,11 @@ class EnvironmentPanel(QWidget):
         self.activity_changed.emit()
         self._controls()
         self.summary.setText(f"Copying {Path(path).name} into the project…")
+        look = "baked" if self.bake.isChecked() else "materials"
 
         def work():
             try:
-                job = self.service.import_file(path)
+                job = self.service.import_file(path, look=look)
                 message = f"Importing {job.request.source_name} in isolated Blender."
             except Exception as error:
                 message = str(error)

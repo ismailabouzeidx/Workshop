@@ -356,6 +356,10 @@ for instance in depsgraph.object_instances:
             "layers": layers,
             "active": active,
             "materials": ids,
+            # Kept for the lighting bake: shared vertices and texture-space coordinates.
+            "world": world,
+            "local": vertices.reshape(-1, 3),
+            "corners": corners,
         }
     )
     instances.append(
@@ -388,17 +392,16 @@ for part in parts:
     texcoords.append(uv)
 for entry in descriptions:
     entry.pop("uv_matrix", None)
-np.savez(
-    out / "geometry.npz",
-    positions=np.concatenate([p["positions"] for p in parts]),
-    normals=np.concatenate([p["normals"] for p in parts]),
-    uvs=np.concatenate(texcoords),
-    materials=np.concatenate([p["materials"] for p in parts]),
-    instances=np.concatenate(
+arrays = {
+    "positions": np.concatenate([p["positions"] for p in parts]),
+    "normals": np.concatenate([p["normals"] for p in parts]),
+    "uvs": np.concatenate(texcoords),
+    "materials": np.concatenate([p["materials"] for p in parts]),
+    "instances": np.concatenate(
         [np.full(len(p["materials"]), i, np.int32) for i, p in enumerate(parts)]
     ),
-)
-del parts, texcoords
+}
+del texcoords
 
 lights = [
     o
@@ -439,9 +442,23 @@ except RuntimeError:
     notes.append("Some external files could not be packed into the render copy.")
 bpy.ops.wm.save_as_mainfile(filepath=str(out / "environment.blend"), compress=True, copy=True)
 
+bake = None
+if request.get("look") == "baked":
+    from blender_bake import bake_lighting
+
+    bake, arrays["lightmap"], arrays["atlas"] = bake_lighting(
+        parts, material_list, descriptions, instances, out, scale, notes
+    )
+del parts
+np.savez(out / "geometry.npz", **arrays)
+del arrays
+
 baked = 0
 for material, entry in zip(material_list, descriptions, strict=True):
-    if entry["kind"] != "procedural":
+    if entry["kind"] != "procedural" or bake is not None:
+        # A lighting bake already carries every material's color.
+        if entry["kind"] == "procedural":
+            entry["kind"] = "color"
         continue
     entry["kind"] = "color"  # Unless the bake below succeeds.
     if baked >= MAX_SWATCHES:
@@ -463,6 +480,7 @@ usage = resource.getrusage(resource.RUSAGE_SELF)
             "blender": bpy.app.version_string,
             "unit_scale": scale,
             "materials": descriptions,
+            "bake": bake,
             "instances": instances,
             "sun": sun,
             "camera": camera,

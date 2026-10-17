@@ -546,6 +546,8 @@ validates solids and CoACD supplies convex collision parts. The same sandbox imp
 user scene files (`.blend`, `.glb`): it only describes the evaluated scene, and the
 host worker re-checks it, builds convex shapes, splits it into a few multi-material
 static entities and finds a spawn with the validation world's own MuJoCo check.
+Baked lightmaps are stored once; each renderer (classic OpenGL for the editor,
+mujoco_warp for robot cameras) derives its own material calibration when it compiles.
 Photos are views, not simulation: the viewport's posed MuJoCo geoms (and an import's
 packed scene) render through Cycles in the same sandbox and never touch the owner. Physical spawn probes
 run in an independent validation world; imports use `LoadEnvironment` on the

@@ -225,7 +225,13 @@ class SceneView(QOpenGLWidget):
                 self.scene,
             )
             scene_flags(self.scene, shadows=self.show_shadows)
-            focus_shadows(self.scene, self._renderer, self.camera.lookat, self.camera.distance)
+            focus_shadows(
+                self.scene,
+                self._renderer,
+                self.camera.lookat,
+                self.camera.distance,
+                self._built.baked,
+            )
             if self.show_grid:
                 self._grid()
             self._selection_outline()

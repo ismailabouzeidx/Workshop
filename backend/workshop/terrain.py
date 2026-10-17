@@ -33,21 +33,38 @@ def terrain_generator_cfg(definition: TerrainDefinition):
     )
 
 
-def add_world_geometry(spec, scene: SceneDefinition, assets=None) -> tuple[str, ...]:
-    """Add world geometry; returns IDs of entities shown without their appearance."""
+def add_world_geometry(
+    spec, scene: SceneDefinition, assets=None, renderer="classic"
+) -> tuple[str, ...]:
+    """Add world geometry; returns IDs of entities shown without their appearance.
+
+    `renderer` is the one that will draw this model: the editor's classic OpenGL or
+    the robot cameras' mujoco_warp, which light baked surfaces differently.
+    """
     import mujoco
 
     from .geometry import add_geometry
+    from .render_look import DEFAULT_SUN, SUN_AMBIENT, SUN_DIFFUSE
 
     source = scene.source_environment
+    # Imported scenes keep their authored sun, so shadows fall as designed.
+    sun = source.sun_direction if source and source.sun_direction else DEFAULT_SUN
+    baked = assets is not None and any(
+        surface.lighting == "baked"
+        for entity in scene.entities
+        if entity.mesh
+        for surface in entity.mesh.surfaces
+    )
     spec.worldbody.add_light(
         name="workshop_sun",
         type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL,
         pos=(0, 0, 4),
-        # Imported scenes keep their authored sun, so shadows fall as designed.
-        dir=source.sun_direction if source and source.sun_direction else (0.3, -0.3, -1),
-        diffuse=(0.8, 0.8, 0.8),
-        ambient=(0.25, 0.25, 0.25),
+        dir=sun,
+        diffuse=(SUN_DIFFUSE,) * 3,
+        ambient=(SUN_AMBIENT,) * 3,
+        # mujoco_warp cannot exclude static geometry from its shadow rays; baked
+        # scenes already hold their shadows, so robot cameras see them as baked.
+        castshadow=not (baked and renderer == "warp"),
     )
     if scene.terrain.kind != "flat":
         from mjlab.terrains.terrain_generator import TerrainGenerator
@@ -66,7 +83,9 @@ def add_world_geometry(spec, scene: SceneDefinition, assets=None) -> tuple[str, 
                     name=entity.id, pos=entity.position, quat=entity.quaternion
                 )
             )
-            if not add_geometry(body, entity, name=entity.id, spec=spec, assets=assets):
+            if not add_geometry(
+                body, entity, name=entity.id, spec=spec, assets=assets, lighting=(renderer, sun)
+            ):
                 missing.append(entity.id)
             if entity.shape == "plane" and scene.source_environment:
                 # Imported worlds provide their own physical floor. Retain the

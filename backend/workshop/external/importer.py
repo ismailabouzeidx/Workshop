@@ -50,6 +50,7 @@ MAX_IMAGE_SIDE = 1024
 MAX_COORDINATE = 1000.0
 UNPAINTED = (0.55, 0.6, 0.65)
 IMAGE_FILE = re.compile(r"image-[0-9]{3}\.(png|jpg)")
+ATLAS_FILE = re.compile(r"lightmap-[0-9]{3}\.png")
 SWATCH_FILE = re.compile(r"bake-[0-9a-f]{16}\.png")
 SOURCE_LICENSE = "As licensed by the imported file"
 # Time for CoACD on concave solids; afterwards they fall back to their hull.
@@ -68,7 +69,10 @@ def load_export(directory, request):
         raise ValueError("The import describes no or too many objects.")
     with np.load(safe_file(directory, "geometry.npz", 1024**3), allow_pickle=False) as arrays:
         geometry = {key: arrays[key] for key in arrays.files}
-    if set(geometry) != {"positions", "normals", "uvs", "materials", "instances"}:
+    expected = {"positions", "normals", "uvs", "materials", "instances"}
+    if request.look == "baked":
+        expected |= {"lightmap", "atlas"}
+    if set(geometry) != expected:
         raise ValueError("Unexpected arrays in the Blender import.")
     count = len(geometry["materials"])
     shapes = {
@@ -77,9 +81,11 @@ def load_export(directory, request):
         "uvs": (count, 3, 2),
         "materials": (count,),
         "instances": (count,),
+        "lightmap": (count, 3, 2),
+        "atlas": (count,),
     }
     if not 1 <= count <= 3_000_000 or any(
-        geometry[key].shape != shape for key, shape in shapes.items()
+        geometry[key].shape != shape for key, shape in shapes.items() if key in geometry
     ):
         raise ValueError("Imported geometry arrays have inconsistent shapes.")
     positions = geometry["positions"].astype(np.float64)
@@ -91,8 +97,48 @@ def load_export(directory, request):
         geometry["instances"].min() < 0 or geometry["instances"].max() >= len(instances)
     ):
         raise ValueError("Imported triangles reference unknown materials or objects.")
+    if request.look == "baked":
+        atlases = (scene.get("bake") or {}).get("atlases")
+        if not isinstance(atlases, list) or not 1 <= len(atlases) <= 2:
+            raise ValueError("The lighting bake did not describe its atlases.")
+        baked = geometry["atlas"] >= 0
+        if (
+            geometry["atlas"].min() < -1
+            or geometry["atlas"].max() >= len(atlases)
+            or not np.isfinite(geometry["lightmap"][baked]).all()
+            or np.abs(geometry["lightmap"][baked] - 0.5).max(initial=0) > 0.51
+        ):
+            raise ValueError("Baked lightmap coordinates are out of range.")
     geometry["positions"] = positions
     return scene, geometry
+
+
+def atlas_textures(directory, request, scene, blobs):
+    """The baked lightmaps, checked, re-encoded and stored as textures."""
+    from PIL import Image
+
+    textures = []
+    for atlas in scene["bake"]["atlases"]:
+        name, size = str(atlas.get("file")), atlas.get("size")
+        if not ATLAS_FILE.fullmatch(name) or size not in (64, 128, 256, 512, 1024, 2048):
+            raise ValueError("Unexpected lightmap in the Blender import.")
+        with Image.open(safe_file(directory, name, 64 * 1024 * 1024)) as image:
+            if image.format != "PNG" or image.size != (size, size):
+                raise ValueError("Lightmaps must be square PNGs of their recorded size.")
+            buffer = io.BytesIO()
+            image.convert("RGB").save(buffer, format="PNG", compress_level=6)
+        textures.append(
+            store_blob(
+                blobs,
+                buffer.getvalue(),
+                "image/png",
+                width=size,
+                height=size,
+                source=f"bake/{request.source_name}#{name.removesuffix('.png')}"[:200],
+                license="Baked from the imported file's lighting",
+            )
+        )
+    return textures
 
 
 def finish(entry):
@@ -138,13 +184,18 @@ def image_texture(directory, name, side):
     return buffer.getvalue(), image.size, "image/jpeg" if jpeg else "image/png", mean
 
 
-def material_looks(directory, request, materials, blobs):
+def material_looks(directory, request, materials, blobs, reserved=0):
     """One look per material: texture, tint, finish, UV mapping and entity color."""
     images = [m.get("image") for m in materials if m.get("kind") == "image"]
     swatches = sum(1 for m in materials if m.get("kind") == "swatch")
     side = MAX_IMAGE_SIDE
-    # Keep every texture inside the scene's texel budget; swatches are 512² at most.
-    while images and side > 64 and len(set(images)) * side**2 + swatches * 512**2 > MAX_TEXELS:
+    # Keep every texture inside the scene's texel budget, beside `reserved` lightmap
+    # texels; swatches are 512² at most.
+    while (
+        images
+        and side > 64
+        and reserved + len(set(images)) * side**2 + swatches * 512**2 > MAX_TEXELS
+    ):
         side //= 2
     looks, decoded = [], {}
     for entry in materials:
@@ -249,6 +300,9 @@ def surface_obj(positions, normals, uvs):
         lines += [f"f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}" for a, b, c in inverse.reshape(-1, 3)]
     else:
         lines += [f"f {a}//{a} {b}//{b} {c}//{c}" for a, b, c in inverse.reshape(-1, 3)]
+    # MuJoCo needs four vertices per mesh; a lone triangle gets unused companions.
+    x, y, z = unique[0, :3]
+    lines += [f"v {x + 1e-5 * k:.5f} {y:.5f} {z:.5f}" for k in range(1, 5 - len(unique))]
     return ("\n".join(lines) + "\n").encode()
 
 
@@ -322,7 +376,40 @@ def proxy_mesh(meshes):
     return TriangleMesh(vertices=largest.vertices.tolist(), faces=largest.faces.tolist())
 
 
-def build_entities(request, geometry, looks, hull_points, blobs):
+def baked_surfaces(geometry, rows, atlases, center):
+    """Lightmapped triangles grouped by atlas and the axis they mostly face.
+
+    Renderers calibrate each group from its average normal (render_look.baked_finish),
+    so walls facing away from the sun keep their baked brightness too.
+    """
+    world = geometry["positions"][rows]
+    normals = np.cross(world[:, 1] - world[:, 0], world[:, 2] - world[:, 0])
+    axis = np.abs(normals).argmax(axis=1)
+    side = normals[np.arange(len(rows)), axis] < 0
+    keys = geometry["atlas"][rows].astype(int) * 6 + axis * 2 + side
+    surfaces = []
+    for key in np.unique(keys):
+        chosen = np.flatnonzero(keys == key)
+        facing = normals[chosen].sum(axis=0)
+        facing /= max(np.linalg.norm(facing), 1e-12)
+        for start in range(0, len(chosen), MAX_SURFACE_TRIANGLES):
+            batch = chosen[start : start + MAX_SURFACE_TRIANGLES]
+            surfaces.append(
+                (
+                    rows[batch],
+                    atlases[int(key) // 6],
+                    tuple(float(v) for v in facing),
+                    surface_obj(
+                        world[batch] - center,
+                        geometry["normals"][rows[batch]],
+                        geometry["lightmap"][rows[batch]].astype(np.float64),
+                    ),
+                )
+            )
+    return surfaces
+
+
+def build_entities(request, geometry, looks, hull_points, blobs, atlases=()):
     centroids = geometry["positions"].mean(axis=1)
     leaves = partition(hull_points, centroids)
     material_ids = geometry["materials"]
@@ -334,6 +421,25 @@ def build_entities(request, geometry, looks, hull_points, blobs):
         meshes = [hull_mesh(p - center) for p in points]
         surfaces = []
         counts = {}
+        if atlases:
+            baked = rows[geometry["atlas"][rows] >= 0]
+            for batch, texture, facing, data in baked_surfaces(geometry, baked, atlases, center):
+                surfaces.append(
+                    MeshAppearance(
+                        mesh=store_blob(blobs, data, "model/obj"),
+                        triangles=len(batch),
+                        texture=texture,
+                        specular=0,
+                        shininess=0,
+                        lighting="baked",
+                        facing=facing,
+                    )
+                )
+                triangles += len(batch)
+            for material in np.unique(material_ids[baked]):
+                count = int((material_ids[baked] == material).sum())
+                counts[looks[material]["color"]] = counts.get(looks[material]["color"], 0) + count
+            rows = rows[geometry["atlas"][rows] < 0]
         for material in np.unique(material_ids[rows]):
             look = looks[material]
             chosen = rows[material_ids[rows] == material]
@@ -395,7 +501,7 @@ def build_entities(request, geometry, looks, hull_points, blobs):
 
 def runner_sha256():
     sha = hashlib.sha256()
-    for name in ("blender_import.py", "blender_common.py"):
+    for name in ("blender_import.py", "blender_common.py", "blender_bake.py"):
         sha.update(Path(__file__).with_name(name).read_bytes())
     return sha.hexdigest()
 
@@ -430,13 +536,17 @@ def build(directory, request):
     if blobs.exists():
         raise ValueError("Unexpected blobs folder in the Blender import.")
     blobs.mkdir()
-    looks = material_looks(exported, request, scene["materials"], blobs)
+    atlases = atlas_textures(exported, request, scene, blobs) if request.look == "baked" else []
+    reserved = sum(texture.width * texture.height for texture in atlases)
+    looks = material_looks(exported, request, scene["materials"], blobs, reserved)
     deadline = time.monotonic() + DECOMPOSITION_SECONDS
     hulls, colliding = build_hulls(scene, geometry, request, deadline)
     hull_points = [points for points, _ in hulls]
     centroids = geometry["positions"].mean(axis=1)
     low, high = robust_bounds(centroids)
-    entities, signatures, triangles = build_entities(request, geometry, looks, hull_points, blobs)
+    entities, signatures, triangles = build_entities(
+        request, geometry, looks, hull_points, blobs, atlases
+    )
     if sum(p.stat().st_size for p in blobs.iterdir()) > MAX_BLOB_BYTES:
         raise ValueError("Render data exceeds 256 MiB; decimate the scene and import again.")
     spawns = request.spawn_points or tuple(

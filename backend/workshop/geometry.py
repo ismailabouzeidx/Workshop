@@ -13,11 +13,20 @@ logger = logging.getLogger(__name__)
 
 
 def add_geometry(
-    body, entity: EntityDefinition, name: str = "visual", *, spec=None, assets=None
+    body,
+    entity: EntityDefinition,
+    name: str = "visual",
+    *,
+    spec=None,
+    assets=None,
+    lighting=("classic", (0.3, -0.3, -1.0)),
 ) -> bool:
-    """Add an entity's geometry; False when its stored appearance could not be shown."""
+    """Add an entity's geometry; False when its stored appearance could not be shown.
+
+    `lighting` is (renderer, sun direction), which baked surfaces are calibrated to.
+    """
     if entity.shape == "mesh":
-        return add_mesh_geometry(spec, body, entity, name, assets)
+        return add_mesh_geometry(spec, body, entity, name, assets, lighting)
     kinds = {
         "box": mujoco.mjtGeom.mjGEOM_BOX,
         "sphere": mujoco.mjtGeom.mjGEOM_SPHERE,
@@ -40,13 +49,15 @@ def add_geometry(
     return True
 
 
-def add_mesh_geometry(spec, body, entity, name, assets=None) -> bool:
+def add_mesh_geometry(
+    spec, body, entity, name, assets=None, lighting=("classic", (0.3, -0.3, -1.0))
+) -> bool:
     if spec is None:
         raise ValueError("Mesh geometry needs the shared world specification.")
     surfaces = entity.mesh.surfaces
     shown = bool(surfaces) and assets is not None
     if shown:
-        shown = add_surfaces(spec, body, entity, name, assets)
+        shown = add_surfaces(spec, body, entity, name, assets, lighting)
     color = [int(entity.color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
     for index, mesh in enumerate((entity.mesh.visual, *entity.mesh.colliders)):
         if index == 0 and shown:
@@ -75,8 +86,9 @@ def add_mesh_geometry(spec, body, entity, name, assets=None) -> bool:
     return not surfaces or assets is None or shown
 
 
-def add_surfaces(spec, body, entity, name, assets) -> bool:
+def add_surfaces(spec, body, entity, name, assets, lighting) -> bool:
     from .assets import MissingAsset
+    from .render_look import baked_finish
 
     try:
         # Read every file first: an entity is drawn either complete or as its proxy.
@@ -104,16 +116,28 @@ def add_surfaces(spec, body, entity, name, assets) -> bool:
             # Render surfaces are split at UV seams, so they are not closed solids.
             inertia=mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL,
         )
-        finish = (*surface.tint, surface.specular, surface.shininess, surface.emission)
-        material = f"surface_{texture or 'plain'}_{''.join(f'{v:.3f}' for v in finish)}"
+        rgba, specular, shininess, emission = (
+            surface.tint,
+            surface.specular,
+            surface.shininess,
+            surface.emission,
+        )
+        kind = "surface"
+        if surface.lighting == "baked":
+            # The texture already holds the scene's light; see render_look.baked_finish.
+            rgba, emission = baked_finish(surface.facing, lighting[1], lighting[0])
+            specular = shininess = 0.0
+            kind = "baked"
+        finish = (*rgba, specular, shininess, emission)
+        material = f"{kind}_{texture or 'plain'}_{''.join(f'{v:.3f}' for v in finish)}"
         # MjSpec.material() misses elements added after spec.attach in MuJoCo 3.8.1.
         if not any(existing.name == material for existing in spec.materials):
             added = spec.add_material(
                 name=material,
-                rgba=list(surface.tint),
-                specular=surface.specular,
-                shininess=surface.shininess,
-                emission=surface.emission,
+                rgba=list(rgba),
+                specular=specular,
+                shininess=shininess,
+                emission=emission,
             )
             if texture:
                 added.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = texture

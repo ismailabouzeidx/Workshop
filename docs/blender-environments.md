@@ -171,6 +171,38 @@ is checked again outside the sandbox.
 Validate and load the result like a generated variant. Imports also keep a packed copy
 of the evaluated scene (`import/environment.blend`) for later photoreal renders.
 
+### Baked lighting
+
+With **Bake lighting** (on by default), Cycles also bakes the file's own lights, world
+and bounce light into lightmaps, so the editor and robot cameras show the scene the way
+Blender renders it. The bake runs on one mesh made of exactly the imported triangles,
+so the atlas maps back onto them one to one; procedural materials keep their Object and
+Generated texture coordinates through mesh attributes, and glass is left out so light
+passes through windows. Lightmap UVs come from Blender's angle-based unwrap at one
+texel density, packed as boxes. The middle of the scene gets an atlas sized for about
+2 cm texels (up to 2048²); far-reaching grounds and backdrops share a coarse one (about
+10 cm, up to 1024²), so an 80 m ground does not crowd out the house. The atlases are
+saved through the file's own color management (for example AgX).
+
+MuJoCo's two renderers light surfaces differently, so baked surfaces are calibrated per
+renderer when the scene compiles (`render_look.baked_finish`), from the direction each
+surface group faces:
+
+- **Editor and previews (classic OpenGL)** add emission and the headlight in one pass
+  and the sun in another. Baked surfaces split their brightness between them so lit
+  pixels show the baked texel while a robot's live shadow still darkens them, by up to
+  45%. Baked geometry and glass never cast live shadows, which would darken the baked
+  shadows twice.
+- **Robot cameras (mujoco_warp)** ignore emission and light intensities, so the material
+  color divides out Warp's ambient and sun terms. Warp cannot leave static geometry out
+  of its shadow rays, so in baked scenes the sun casts no live shadows there.
+
+Measured on the Courtyard Atelier: the bake takes 43 s on the GPU (128 samples) or 83 s
+on four CPU threads (32 samples, 312 CPU-seconds), and the editor's view and a Go2's
+camera agree with each other and with the Cycles render's look.
+
+![Baked versus live lighting in the editor](images/workshop-baked-lighting.jpg)
+
 Limits: files up to 1 GiB; 3 million triangles after modifiers; 256 materials and 128
 images. External images that are not packed show as colors (in Blender, **File →
 External Data → Pack Resources** first). Doors and other moving parts stay where the

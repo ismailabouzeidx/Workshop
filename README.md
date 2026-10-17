@@ -328,8 +328,11 @@ To bring in a scene you built yourself, click **Import scene…** in the
 **Environments** tab and choose a `.blend` or `.glb`. Workshop opens it in the same
 sandbox, keeps its materials, sun and evaluated modifiers, builds convex collision
 shapes (tag decoration with a `workshop_collision = False` custom property), finds open
-floor for a robot (or uses an Empty named `workshop_spawn`), and shows previews. Then
-validate and load it like a generated variant.
+floor for a robot (or uses an Empty named `workshop_spawn`), and shows previews. With
+**Bake lighting** (the default), Cycles also bakes the file's own lights into the
+surfaces, so the editor and robot cameras look like Blender's render (about a minute on
+an NVIDIA GPU, a few minutes on the CPU). Then validate and load it like a generated
+variant.
 
 ![Go2 in an imported Blender house](docs/images/workshop-imported-house.png)
 

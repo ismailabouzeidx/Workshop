@@ -69,7 +69,13 @@ def render_previews(asset, store) -> dict[str, bytes]:
         try:
             renderer.update_scene(data, camera, option)
             scene_flags(renderer.scene)
-            focus_shadows(renderer.scene, renderer._mjr_context, camera.lookat, camera.distance)
+            focus_shadows(
+                renderer.scene,
+                renderer._mjr_context,
+                camera.lookat,
+                camera.distance,
+                built.baked,
+            )
             pixels = renderer.render()
         finally:
             renderer.close()

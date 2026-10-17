@@ -197,9 +197,7 @@ def test_v1_projects_open_and_save_as_v2_with_texture_limits(tmp_path):
         )
         surface = tile.mesh.surfaces[0].model_copy(update={"texture": texture})
         many.append(
-            tile.model_copy(
-                update={"mesh": tile.mesh.model_copy(update={"surfaces": (surface,)})}
-            )
+            tile.model_copy(update={"mesh": tile.mesh.model_copy(update={"surfaces": (surface,)})})
         )
     with pytest.raises(ValueError, match="8 million texels"):
         save_project(saved, scene.model_copy(update={"entities": (scene.entities[0], *many)}))

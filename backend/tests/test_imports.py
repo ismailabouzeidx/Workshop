@@ -112,7 +112,7 @@ def triangles(mesh):
     return mesh.vertices[mesh.faces]
 
 
-def write_export(directory, *, source_sha256, tamper=None):
+def write_export(directory, *, source_sha256, tamper=None, baked=False):
     """A synthetic sandbox export: floor, textured panel, glass, lamp and decor."""
     exported = directory / "import"
     exported.mkdir(parents=True)
@@ -146,6 +146,18 @@ def write_export(directory, *, source_sha256, tamper=None):
         positions[0, 0, 0] = np.nan
     if tamper == "material":
         materials[0] = 9
+    extra = {}
+    if baked:
+        # Everything but the glass is lightmapped into one 64² atlas.
+        extra["atlas"] = np.where(materials == 2, -1, 0).astype(np.int8)
+        extra["lightmap"] = np.where(
+            extra["atlas"][:, None, None] >= 0,
+            np.random.default_rng(0).uniform(0.05, 0.95, (len(materials), 3, 2)),
+            np.nan,
+        ).astype(np.float32)
+        if tamper == "lightmap":
+            extra["lightmap"][0, 0, 0] = 3.0
+        Image.new("RGB", (64, 64), (230, 210, 180)).save(exported / "lightmap-000.png")
     np.savez(
         exported / "geometry.npz",
         positions=positions,
@@ -153,6 +165,7 @@ def write_export(directory, *, source_sha256, tamper=None):
         uvs=uvs,
         materials=materials,
         instances=instances,
+        **extra,
     )
     Image.new("RGB", (2048, 1024), (200, 40, 40)).save(exported / "image-000.png")
     Image.new("RGB", (64, 64), (90, 120, 60)).save(exported / "bake-0000000000000000.png")
@@ -216,6 +229,13 @@ def write_export(directory, *, source_sha256, tamper=None):
         "notes": ["Image Sky could not be read; shown as a color."],
         "cpu_seconds": 1.0,
     }
+    if baked:
+        scene["bake"] = {
+            "atlases": [{"file": "lightmap-000.png", "size": 64, "triangles": 116}],
+            "device": "CPU",
+            "samples": 32,
+            "seconds": 1.0,
+        }
     (exported / "scene.json").write_text(json.dumps(scene))
 
 
@@ -230,12 +250,12 @@ def import_request(**update):
     return ImportEnvironment(**{**values, **update})
 
 
-def built_job(tmp_path):
-    request = import_request()
+def built_job(tmp_path, look="materials"):
+    request = import_request(look=look)
     job = EnvironmentJob(request=request, status="ready")
     root = tmp_path / "environments"
     directory = root / str(job.id)
-    write_export(directory, source_sha256=request.source_sha256)
+    write_export(directory, source_sha256=request.source_sha256, baked=look == "baked")
     importer.build(directory, request)
     result = json.loads((directory / "result.json").read_text())
     variants = tuple(EnvironmentVariant.model_validate(v) for v in result["variants"])
@@ -305,6 +325,69 @@ def test_import_rejects_altered_exports(tmp_path, tamper, message):
     )
     with pytest.raises(ValueError, match=message):
         importer.build(directory, request)
+
+
+def test_baked_lighting_becomes_calibrated_lightmapped_surfaces(tmp_path):
+    service, job = built_job(tmp_path, look="baked")
+    try:
+        asset = service.asset(job.id, 0, require_validated=False)
+        surfaces = [s for e in asset.entities for s in e.mesh.surfaces]
+        baked = [s for s in surfaces if s.lighting == "baked"]
+        live = [s for s in surfaces if s.lighting == "live"]
+        assert sum(s.triangles for s in baked) == 116 and [s.tint[3] for s in live] == [0.35]
+        assert {s.texture.source for s in baked} == {"bake/courtyard.blend#lightmap-000"}
+        # Groups follow the axis they face, e.g. the floor's top and the panel's sides.
+        assert {tuple(np.round(s.facing)) for s in baked} >= {(0, 0, 1), (0, 0, -1), (1, 0, 0)}
+        store = AssetStore(tmp_path / "assets")
+        for surface in surfaces:
+            store.ingest(
+                service.root / str(job.id) / "blobs" / f"{surface.mesh.sha256}.obj", surface.mesh
+            )
+        for texture in {s.texture for s in surfaces if s.texture}:
+            store.ingest(service.root / str(job.id) / "blobs" / f"{texture.sha256}.png", texture)
+        from workshop.desktop.render_model import compile_render_model
+        from workshop.scene import SceneDefinition, drop_scene
+
+        scene = SceneDefinition(
+            entities=(drop_scene().entities[0], *asset.entities), source_environment=asset.source
+        )
+        built = compile_render_model(scene, store)
+        assert built.baked and all(
+            built.model.material(i).name.startswith("baked_") for i in built.baked
+        )
+    finally:
+        service.close()
+    request = import_request(look="baked")
+    directory = tmp_path / "00000000-0000-4000-8000-000000000001"
+    write_export(directory, source_sha256=request.source_sha256, baked=True, tamper="lightmap")
+    with pytest.raises(ValueError, match="out of range"):
+        importer.build(directory, request)
+
+
+def test_baked_finish_keeps_lightmap_texels_in_both_renderers():
+    from workshop.render_look import (
+        BAKED_SHADOW,
+        HEADLIGHT_AMBIENT,
+        HEADLIGHT_DIFFUSE,
+        SUN_AMBIENT,
+        SUN_DIFFUSE,
+        baked_finish,
+    )
+
+    sun = (0.6, 0.2, -0.78)
+    light = -np.array(sun) / np.linalg.norm(sun)
+    for facing in ((0, 0, 1), (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 0, -1)):
+        cosine = max(0.0, float(np.dot(facing, light)))
+        (red, green, blue, _), emission = baked_finish(facing, sun)
+        headlight = HEADLIGHT_AMBIENT + 0.5 * HEADLIGHT_DIFFUSE
+        lit = red * (emission + headlight + SUN_AMBIENT + SUN_DIFFUSE * cosine)
+        shadow = red * (emission + headlight)
+        assert lit == pytest.approx(1.0, abs=1e-6) and red == green == blue
+        assert 1 - BAKED_SHADOW - 1e-6 <= shadow < 1  # A robot's shadow still shows.
+        rgba, emission = baked_finish(facing, sun, "warp")
+        sky = 0.5 * (facing[2] + 1)
+        ambient = np.array([0.4, 0.4, 0.45]) * sky + np.array([0.1, 0.1, 0.12]) * (1 - sky)
+        assert np.allclose(np.array(rgba[:3]) * (0.5 * ambient + cosine), 1) and emission == 0
 
 
 def test_projects_and_jobs_from_before_imports_still_open(tmp_path):
@@ -454,6 +537,19 @@ def test_real_blender_imports_blend_and_glb_scenes(tmp_path):
                 assert asset.source.sun_direction is not None
                 assert (service.root / str(job.id) / "import" / "environment.blend").is_file()
             assert service.validate(job.id, 0).passed
+        job = service.import_file(path.with_suffix(".blend"), look="baked")
+        deadline = time.monotonic() + 900
+        while service.get(job.id).active and time.monotonic() < deadline:
+            time.sleep(0.2)
+        job = service.get(job.id)
+        assert job.status == "ready", job.message
+        asset = service.asset(job.id, 0, require_validated=False)
+        baked = [s for e in asset.entities for s in e.mesh.surfaces if s.lighting == "baked"]
+        assert baked and all(
+            s.texture.source.startswith("bake/studio.blend#lightmap") for s in baked
+        )
+        assert any("Lighting baked" in note for note in job.variants[0].notes)
+        assert job.variants[0].previews and service.validate(job.id, 0).passed
     finally:
         service.close()
 
@@ -469,8 +565,8 @@ def test_environments_tab_imports_a_chosen_scene(qt_app, tmp_path, monkeypatch):
     service, job = built_job(tmp_path)
     chosen = []
 
-    def import_file(path):
-        chosen.append(path)
+    def import_file(path, look):
+        chosen.append((path, look))
         return job
 
     monkeypatch.setattr(service, "import_file", import_file)
@@ -491,7 +587,7 @@ def test_environments_tab_imports_a_chosen_scene(qt_app, tmp_path, monkeypatch):
         deadline = time.monotonic() + 5
         while panel.busy and time.monotonic() < deadline:
             qt_app.processEvents()
-        assert chosen == [str(tmp_path / "house.blend")]
+        assert chosen == [(str(tmp_path / "house.blend"), "baked")]  # Baking is the default.
         assert "Importing courtyard.blend" in panel.summary.text()
     finally:
         panel.close_service()

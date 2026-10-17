@@ -115,6 +115,11 @@ class MeshAppearance(BaseModel):
     specular: float = Field(default=0.08, ge=0, le=1)
     shininess: float = Field(default=0.1, ge=0, le=1)
     emission: float = Field(default=0, ge=0, le=1)
+    # "baked": the texture already holds the scene's lighting (an import's lightmap);
+    # renderers then light it only enough for robots to cast shadows onto it.
+    lighting: Literal["live", "baked"] = "live"
+    # Average outward normal of a baked surface, which sets how lights reach it.
+    facing: Vector3 | None = None
 
     @model_validator(mode="after")
     def kinds(self):
@@ -122,6 +127,11 @@ class MeshAppearance(BaseModel):
             raise ValueError("Appearance meshes are OBJ files.")
         if any(not 0 <= value <= 1 for value in self.tint):
             raise ValueError("Appearance tint channels must be within [0, 1].")
+        if (self.lighting == "baked") != (self.facing is not None) or (
+            self.lighting == "baked"
+            and (self.texture is None or sum(v * v for v in self.facing) < 1e-6)
+        ):
+            raise ValueError("Baked surfaces need a lightmap texture and a facing direction.")
         return self
 
 

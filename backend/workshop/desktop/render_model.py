@@ -19,6 +19,8 @@ class RenderModel:
     geom_entities: dict[int, str]
     # Entities drawn without their stored appearance (missing or altered files).
     missing: tuple[str, ...] = ()
+    # Materials whose textures hold baked lighting; they never cast live shadows.
+    baked: frozenset[int] = frozenset()
 
 
 def compile_render_model(definition: SceneDefinition, assets=None) -> RenderModel:
@@ -55,4 +57,5 @@ def compile_render_model(definition: SceneDefinition, assets=None) -> RenderMode
             owners[index] = "ground"
         elif name in static:
             owners[index] = name  # Every material surface of a static mesh entity.
-    return RenderModel(definition, model, roots, joints, owners, missing)
+    baked = frozenset(i for i in range(model.nmat) if model.material(i).name.startswith("baked_"))
+    return RenderModel(definition, model, roots, joints, owners, missing, baked)

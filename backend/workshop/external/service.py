@@ -85,8 +85,11 @@ class EnvironmentService:
             lambda directory: (directory / "authoring.py").write_text(request.authoring_code),
         )
 
-    def import_file(self, path, description=None):
-        """Copy a .blend/.glb into a new job and import it; the copy is what runs."""
+    def import_file(self, path, description=None, look="materials"):
+        """Copy a .blend/.glb into a new job and import it; the copy is what runs.
+
+        `look` "baked" also bakes the file's own lighting into lightmaps.
+        """
         path = Path(path).expanduser()
         suffix = path.suffix.lower().removeprefix(".")
         if suffix not in ("blend", "glb") or not path.is_file():
@@ -119,6 +122,7 @@ class EnvironmentService:
                 format=suffix,
                 source_sha256=digest_.hexdigest(),
                 source_bytes=copied,
+                look=look,
             )
 
             def stage(directory):

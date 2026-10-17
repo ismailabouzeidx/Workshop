@@ -87,6 +87,9 @@ class ImportEnvironment(BaseModel):
     # Empty: `workshop_spawn` empties in the file, else open floor Workshop finds.
     spawn_points: tuple[Vector3, ...] = Field(default=(), max_length=4)
     collision_threshold: float = Field(default=0.03, ge=0.01, le=0.1)
+    # "baked": Cycles bakes the file's own lighting into lightmaps (slower, closer to
+    # Blender's renders); "materials": surfaces keep their colors under the editor's sun.
+    look: Literal["materials", "baked"] = "materials"
 
     @model_validator(mode="after")
     def source(self):

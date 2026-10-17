@@ -125,6 +125,7 @@ class BlenderProvider:
         exporter = Path(__file__).with_name(runner).resolve()
         helper = Path(__file__).with_name("workshop_blender.py").resolve()
         common = Path(__file__).with_name("blender_common.py").resolve()
+        baking = Path(__file__).with_name("blender_bake.py").resolve()
         # Mount the texture library only when it exactly matches the pinned manifest.
         library = (
             ["--ro-bind", str(library_root().resolve()), "/materials"]
@@ -140,7 +141,8 @@ class BlenderProvider:
         )
         gpu = [
             argument
-            for node in (gpu_devices() if kind == "render" else [])
+            # Photos and lighting bakes may use the GPU; generated code never does.
+            for node in (gpu_devices() if kind in ("render", "import") else [])
             for argument in ("--dev-bind", node, node)
         ]
         return [
@@ -181,6 +183,9 @@ class BlenderProvider:
             "--ro-bind",
             str(common),
             "/opt/workshop/blender_common.py",
+            "--ro-bind",
+            str(baking),
+            "/opt/workshop/blender_bake.py",
             *library,
             "--bind",
             str(directory),

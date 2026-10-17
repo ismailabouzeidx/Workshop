@@ -154,11 +154,22 @@ class EnvironmentSource(BaseModel):
     manifest_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     spawn_points: tuple[Vector3, ...] = Field(min_length=1, max_length=4)
     bounds: tuple[Vector3, Vector3]
+    origin: Literal["generated", "imported"] = "generated"
+    # The imported file's sha256, so a saved scene names exactly what it came from.
+    source_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    # Direction the authored sun's light travels; the editor's sun follows it.
+    sun_direction: Vector3 | None = None
 
     @model_validator(mode="after")
     def region(self):
         if any(a >= b for a, b in zip(*self.bounds)):
             raise ValueError("Environment bounds need positive extent on each axis.")
+        if (self.origin == "imported") != (self.source_sha256 is not None):
+            raise ValueError("Imported environments record their source file hash.")
+        if self.sun_direction is not None and (
+            sum(v * v for v in self.sun_direction) < 1e-6 or self.sun_direction[2] >= 0
+        ):
+            raise ValueError("The sun must shine downward.")
         return self
 
 

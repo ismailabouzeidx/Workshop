@@ -9,16 +9,27 @@ import sys
 import threading
 import time
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from ..assets import AssetStore, MissingAsset
 from ..contracts import LoadEnvironment
 from ..projects import ProjectDocument
 from ..training.files import write_json
-from .models import EnvironmentAsset, EnvironmentJob, EnvironmentVariant, GenerateEnvironment
+from .models import (
+    MAX_IMPORT_BYTES,
+    EnvironmentAsset,
+    EnvironmentJob,
+    EnvironmentVariant,
+    GenerateEnvironment,
+    ImportEnvironment,
+)
 from .providers import BlenderProvider, ProviderRegistry
 from .validation import validate_asset
 from .worker import digest
+
+# Wall-clock budgets per job kind, including Blender, collision shapes and previews.
+DEADLINES = {"generate": 240, "import": 1800}
+WORKERS = {"generate": "workshop.external.worker", "import": "workshop.external.importer"}
 
 
 class EnvironmentService:
@@ -69,19 +80,75 @@ class EnvironmentService:
 
     def start(self, request: GenerateEnvironment):
         request = GenerateEnvironment.model_validate(request.model_dump())
+        return self._start(
+            request,
+            lambda directory: (directory / "authoring.py").write_text(request.authoring_code),
+        )
+
+    def import_file(self, path, description=None):
+        """Copy a .blend/.glb into a new job and import it; the copy is what runs."""
+        path = Path(path).expanduser()
+        suffix = path.suffix.lower().removeprefix(".")
+        if suffix not in ("blend", "glb") or not path.is_file():
+            raise ValueError("Choose a Blender (.blend) or glTF binary (.glb) scene file.")
+        size = path.stat().st_size
+        if not 0 < size <= MAX_IMPORT_BYTES:
+            raise ValueError("Scene files must be between 1 byte and 1 GiB.")
+        available, reason = self.available()
+        if not available:
+            raise ValueError(reason)
+        if any(job.active for job in self.jobs()):
+            raise ValueError("Wait for the active environment job to finish.")
+        name = f"{(path.stem.strip() or 'scene')[:120]}.{suffix}"
+        name = "".join("_" if c in "/\\\x00" else c for c in name)
+        # Copy and hash in one read, so the job runs exactly the bytes it records.
+        staging = self.root / f".import-{uuid4().hex}"
+        staging.mkdir(parents=True)
+        try:
+            digest_, copied = hashlib.sha256(), 0
+            with path.open("rb") as source, (staging / name).open("xb") as target:
+                while chunk := source.read(1024 * 1024):
+                    digest_.update(chunk)
+                    target.write(chunk)
+                    copied += len(chunk)
+                    if copied > MAX_IMPORT_BYTES:
+                        raise ValueError("Scene files must be between 1 byte and 1 GiB.")
+            request = ImportEnvironment(
+                description=(description or path.stem)[:2000] or "Imported scene",
+                source_name=name,
+                format=suffix,
+                source_sha256=digest_.hexdigest(),
+                source_bytes=copied,
+            )
+
+            def stage(directory):
+                (directory / "source").mkdir()
+                os.replace(staging / name, directory / "source" / name)
+
+            return self._start(request, stage)
+        finally:
+            for leftover in staging.glob("*"):
+                leftover.unlink()
+            staging.rmdir()
+
+    def _start(self, request, prepare):
         available, reason = self.available()
         if not available:
             raise ValueError(reason)
         with self._lock:
             if self._closed or any(j.active for j in self._jobs.values()):
                 raise ValueError(
-                    "External service is closed or a generation job is already active."
+                    "External service is closed or an environment job is already active."
                 )
-            job = EnvironmentJob(request=request)
+            job = EnvironmentJob(
+                request=request,
+                message="Preparing isolated Blender "
+                + ("authoring." if request.kind == "generate" else "import."),
+            )
             directory = self.root / str(job.id)
             directory.mkdir(parents=True)
             write_json(directory / "request.json", request.model_dump(mode="json"))
-            (directory / "authoring.py").write_text(request.authoring_code)
+            prepare(directory)
             self._update(job)
             self._thread = threading.Thread(
                 target=self._run, args=(job.id,), daemon=True, name="workshop-external"
@@ -100,11 +167,12 @@ class EnvironmentService:
                 environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
                 # Previews render headless with the editor's MuJoCo renderer.
                 environment.setdefault("MUJOCO_GL", "egl")
+                kind = self.get(job_id).request.kind
                 self._process = subprocess.Popen(
                     [
                         sys.executable,
                         "-m",
-                        "workshop.external.worker",
+                        WORKERS[kind],
                         str(directory),
                         str(provider.executable),
                     ],
@@ -115,7 +183,7 @@ class EnvironmentService:
                     start_new_session=True,
                 )
                 process = self._process
-            deadline = time.monotonic() + 240
+            deadline = time.monotonic() + DEADLINES[kind]
             while process.poll() is None:
                 with self._lock:
                     job = self.get(job_id)
@@ -126,7 +194,8 @@ class EnvironmentService:
                                 job.model_copy(
                                     update={
                                         "status": "failed",
-                                        "message": "Generation exceeded its 240-second budget.",
+                                        "message": f"The job exceeded its {DEADLINES[kind]}-second "
+                                        "budget.",
                                     }
                                 )
                             )
@@ -158,16 +227,17 @@ class EnvironmentService:
                     raise RuntimeError(error["message"])
                 result = json.loads((directory / "result.json").read_text())
                 variants = tuple(EnvironmentVariant.model_validate(v) for v in result["variants"])
-                if tuple(v.seed for v in variants) != (
-                    *job.request.train_seeds,
-                    *job.request.evaluation_seeds,
-                ):
+                if tuple(v.seed for v in variants) != job.request.seeds:
                     raise ValueError("Generated seeds do not match the accepted job.")
                 self._update(
                     job.model_copy(
                         update={
                             "status": "ready",
-                            "message": "Assets generated; validate a variant before loading.",
+                            "message": (
+                                "Assets generated; validate a variant before loading."
+                                if job.request.kind == "generate"
+                                else "Scene imported; validate it before loading."
+                            ),
                             "variants": variants,
                             "versions": result["versions"],
                         }
@@ -239,10 +309,11 @@ class EnvironmentService:
         ):
             raise ValueError("Managed asset provenance/geometry checksum mismatch.")
         if (
-            asset.source.spawn_points != job.request.spawn_points
+            asset.source.spawn_points != (job.request.spawn_points or variant.spawn_points)
             or asset.source.bounds != variant.bounds
+            or asset.source.source_sha256 != getattr(job.request, "source_sha256", None)
         ):
-            raise ValueError("Managed asset spawn/bounds mismatch.")
+            raise ValueError("Managed asset spawn/bounds/source mismatch.")
         from ..scene import SceneDefinition, drop_scene
 
         ProjectDocument.supported_scene(

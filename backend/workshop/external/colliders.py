@@ -1,0 +1,307 @@
+"""Convex collision shapes for imported scenes, and where a robot can stand.
+
+MuJoCo collides convex shapes. Each part of an imported object becomes its convex
+hull when it is a closed, nearly convex solid, a CoACD decomposition when it is a
+clearly concave solid, and thin slabs behind its faces when it is an open shell
+(single-sided walls and floors, or rooms modelled from the inside). Then adjacent
+shapes merge while their combined hull adds less than a liter, so tiled floors
+become a few slabs while doorways, gaps under tables and chair legs stay open.
+CoACD only decomposes one closed mesh; merging separate objects is done here.
+"""
+
+import heapq
+import itertools
+import time
+
+import coacd
+import numpy as np
+import trimesh
+from scipy.spatial import ConvexHull, QhullError
+
+# Parts whose bounding box diagonal is shorter than this never collide.
+TINY = 0.04
+# Open shells get this much thickness behind their visible side.
+SHELL_THICKNESS = 0.05
+# Space (m³) a merge may fill that neither shape covered: tile gaps, not doorways.
+MERGE_VOLUME = 1e-3
+MAX_HULL_VERTICES = 256
+# Stored hulls keep their most spread-out vertices; bevelled cylinders have hundreds.
+STORED_HULL_VERTICES = 64
+MAX_SHELL_FACES = 512
+# Larger parts (sky domes, backdrops) are scenery, never collision.
+MAX_PART_SIZE = 200.0
+
+
+def hull_of(points):
+    """Vertices of the convex hull of points, or None when they span no volume."""
+    try:
+        hull = ConvexHull(np.asarray(points, dtype=np.float64))
+    except (QhullError, ValueError):
+        return None
+    if hull.volume < 1e-9:
+        return None
+    return hull.points[hull.vertices], float(hull.volume)
+
+
+def shell_slabs(piece):
+    """Thin convex slabs behind an open surface's faces (along -normal)."""
+    if len(piece.faces) > MAX_SHELL_FACES:
+        # Too detailed to slab face by face (terrain, sculpts): treat the whole part as
+        # one slab when it is flat, otherwise leave it visual only.
+        extent = np.sort(piece.extents)
+        if extent[0] > max(0.02, 0.02 * extent[2]):
+            return []
+        groups = [np.arange(len(piece.faces))]
+    else:
+        grouped = set()
+        groups = []
+        for facet in piece.facets:
+            groups.append(facet)
+            grouped.update(facet.tolist())
+        groups += [np.array([i]) for i in range(len(piece.faces)) if i not in grouped]
+    slabs = []
+    normals, areas = piece.face_normals, piece.area_faces
+    for group in groups:
+        normal = (normals[group] * areas[group, None]).sum(axis=0)
+        length = np.linalg.norm(normal)
+        if length < 1e-12:
+            continue
+        normal /= length
+        points = piece.vertices[np.unique(piece.faces[group])]
+        if len(group) > 1 and not planar_convex(points, normal, areas[group].sum()):
+            # A non-convex outline (a wall with a doorway): one slab per triangle;
+            # merging rebuilds the convex pieces.
+            for face in group:
+                corners = piece.vertices[piece.faces[face]]
+                slab = hull_of(np.vstack([corners, corners - normals[face] * SHELL_THICKNESS]))
+                if slab:
+                    slabs.append(slab)
+            continue
+        slab = hull_of(np.vstack([points, points - normal * SHELL_THICKNESS]))
+        if slab:
+            slabs.append(slab)
+    return slabs
+
+
+def planar_convex(points, normal, area):
+    axis = np.eye(3)[np.argmin(np.abs(normal))]
+    u = np.cross(normal, axis)
+    u /= np.linalg.norm(u)
+    v = np.cross(normal, u)
+    try:
+        outline = ConvexHull(np.column_stack([points @ u, points @ v])).volume
+    except (QhullError, ValueError):
+        return True
+    return area >= 0.98 * outline
+
+
+def decompose(piece, threshold, seed, preprocess):
+    parts = coacd.run_coacd(
+        coacd.Mesh(piece.vertices, piece.faces),
+        threshold=threshold,
+        real_metric=True,
+        max_convex_hull=16,
+        seed=seed,
+        resolution=2000,
+        mcts_iterations=60,
+        mcts_nodes=15,
+        preprocess_mode=preprocess,
+    )
+    return [h for h in (hull_of(points) for points, _ in parts) if h]
+
+
+def outward(piece, center):
+    """Whether faces point away from the part's middle, as a solid's do."""
+    facing = ((piece.triangles_center - center) * piece.face_normals).sum(axis=1)
+    return float(facing @ piece.area_faces) > 0
+
+
+def on_hull(piece, points):
+    """Share of the surface lying on the convex hull: near 1 for convex objects."""
+    hull = ConvexHull(points)
+    distance = (piece.triangles_center @ hull.equations[:, :3].T + hull.equations[:, 3]).max(axis=1)
+    tolerance = max(0.005, 0.02 * float(np.linalg.norm(piece.extents)))
+    return float(piece.area_faces[np.abs(distance) <= tolerance].sum() / max(piece.area, 1e-12))
+
+
+def part_hulls(vertices, faces, *, threshold=0.03, seed=0, deadline=None):
+    """Convex point sets (with volumes) for one object's triangles."""
+    mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=True)
+    hulls = []
+    for piece in mesh.split(only_watertight=False):
+        size = float(np.linalg.norm(piece.extents))
+        if size < TINY or size > MAX_PART_SIZE:
+            continue  # Specks and sky domes never collide.
+        hull = hull_of(piece.vertices)
+        if hull is None:
+            hulls.extend(shell_slabs(piece))  # Flat: a floor, a wall or a pane.
+            continue
+        late = deadline is not None and time.monotonic() > deadline
+        if piece.is_watertight and piece.is_winding_consistent and piece.volume > 1e-9:
+            # A closed solid facing outward. Closed meshes facing inward (rooms
+            # modelled from inside) have negative volume and become shells below.
+            if hull[1] <= 1.03 * piece.volume or late or len(piece.faces) > 50_000:
+                hulls.append(hull)
+            else:
+                hulls.extend(decompose(piece, threshold, seed, "auto") or [hull])
+        elif outward(piece, hull[0].mean(axis=0)):
+            # Bevels and booleans often leave solids slightly open; treat them as
+            # solids. Convex ones are their hull, others are repaired by CoACD.
+            if on_hull(piece, hull[0]) >= 0.9 or late or len(piece.faces) > 50_000:
+                hulls.append(hull)
+            else:
+                hulls.extend(decompose(piece, threshold, seed, "on") or [hull])
+        else:
+            hulls.extend(shell_slabs(piece))
+    return hulls
+
+
+def merge_hulls(hulls, tolerance=MERGE_VOLUME):
+    """Greedily merge touching hulls whose union adds at most `tolerance` m³."""
+    import rtree
+
+    items = {i: hull for i, hull in enumerate(hulls)}
+    index = rtree.index.Index(properties=rtree.index.Property(dimension=3))
+    margin = 0.01
+
+    def box(points):
+        return (*(points.min(axis=0) - margin), *(points.max(axis=0) + margin))
+
+    for i, (points, _) in items.items():
+        index.insert(i, box(points))
+    heap, order = [], itertools.count()
+
+    def consider(i):
+        points, volume = items[i]
+        for j in index.intersection(box(points)):
+            if j == i or j not in items:
+                continue
+            other, other_volume = items[j]
+            union = hull_of(np.vstack([points, other]))
+            if union is None or len(union[0]) > MAX_HULL_VERTICES:
+                continue
+            added = union[1] - volume - other_volume
+            if added <= tolerance:
+                heapq.heappush(heap, (added, next(order), i, j, union))
+
+    for i in list(items):
+        consider(i)
+    following = len(hulls)
+    while heap:
+        _, _, i, j, union = heapq.heappop(heap)
+        if i not in items or j not in items:
+            continue
+        for k in (i, j):
+            index.delete(k, box(items.pop(k)[0]))
+        items[following] = union
+        index.insert(following, box(union[0]))
+        consider(following)
+        following += 1
+    return [thin(points, volume) for points, volume in items.values()]
+
+
+def thin(points, volume, limit=STORED_HULL_VERTICES):
+    """Keep `limit` farthest-apart hull vertices; the hull shrinks by millimeters."""
+    if len(points) <= limit:
+        return points, volume
+    chosen = [int(np.argmax(np.linalg.norm(points - points.mean(axis=0), axis=1)))]
+    distance = np.linalg.norm(points - points[chosen[0]], axis=1)
+    for _ in range(limit - 1):
+        chosen.append(int(np.argmax(distance)))
+        distance = np.minimum(distance, np.linalg.norm(points - points[chosen[-1]], axis=1))
+    return hull_of(points[chosen]) or (points, volume)
+
+
+def hull_mesh(points):
+    """A closed, outward-wound triangle mesh of a convex point set."""
+    return trimesh.Trimesh(vertices=points, process=True).convex_hull
+
+
+def column_floors(hulls, xs, ys, clearance):
+    """Lowest walkable top with `clearance` free space above it, per grid column.
+
+    Each convex hull meets a vertical line in one height interval, found exactly
+    from its half-spaces, so floors under walls or furniture are never mistaken
+    for open space. Tops must face up (normal z > 0.9). NaN where there is none.
+    """
+    grid_x, grid_y = np.meshgrid(xs, ys, indexing="ij")
+    spans = {}
+    for points, _ in hulls:
+        hull = ConvexHull(points)
+        low, high = points.min(axis=0), points.max(axis=0)
+        i0, i1 = np.searchsorted(xs, low[0]), np.searchsorted(xs, high[0], side="right")
+        j0, j1 = np.searchsorted(ys, low[1]), np.searchsorted(ys, high[1], side="right")
+        if i0 >= i1 or j0 >= j1:
+            continue
+        a, b, c, d = hull.equations.T  # Unit outward normals: a·x + b·y + c·z + d <= 0.
+        rest = np.outer(grid_x[i0:i1, j0:j1].ravel(), a)
+        rest += np.outer(grid_y[i0:i1, j0:j1].ravel(), b) + d
+        up, down, side = c > 1e-9, c < -1e-9, np.abs(c) <= 1e-9
+        with np.errstate(divide="ignore", invalid="ignore"):
+            bound = -rest / c
+        tops = np.where(up, bound, np.inf)
+        upper = tops.min(axis=1)
+        lower = np.where(down, bound, -np.inf).max(axis=1)
+        steep = c[tops.argmin(axis=1)]
+        inside = (upper > lower + 1e-6) & ~(rest[:, side] > 1e-9).any(axis=1)
+        cells = (np.arange(i0, i1)[:, None] * len(ys) + np.arange(j0, j1)[None, :]).ravel()
+        for cell, bottom, top, facing in zip(
+            cells[inside], lower[inside], upper[inside], steep[inside], strict=True
+        ):
+            spans.setdefault(int(cell), []).append((bottom, top, facing))
+    floors = np.full(len(xs) * len(ys), np.nan)
+    for cell, column in spans.items():
+        for _, top, facing in sorted(column, key=lambda span: span[1]):
+            blocked = any(
+                bottom < top + clearance and other > top + 1e-4 for bottom, other, _ in column
+            )
+            if facing > 0.9 and not blocked:
+                floors[cell] = top
+                break
+    return floors.reshape(len(xs), len(ys))
+
+
+def spawn_candidates(hulls, focus, bounds, clearance=0.9, standing=0.55, limit=256):
+    """Robot root positions on open floor, best first.
+
+    A spot needs floor at the same height within 0.4 m around it. Spawned robots
+    face +X, so spots with room around them and two meters of floor ahead come
+    first; within each group the ones closest to `focus` win.
+    """
+    from scipy.ndimage import distance_transform_edt
+
+    (x0, y0, _), (x1, y1, _) = bounds
+    step = max(0.1, max(x1 - x0, y1 - y0) / 200)
+    xs, ys = np.arange(x0, x1 + 1e-9, step), np.arange(y0, y1 + 1e-9, step)
+    floor = column_floors(hulls, xs, ys, clearance)
+    reach = int(np.ceil(0.4 / step))
+    good = np.isfinite(floor)
+    padded = np.pad(floor, reach, constant_values=np.nan)
+    for dx in range(-reach, reach + 1):
+        for dy in range(-reach, reach + 1):
+            shifted = padded[reach + dx : reach + dx + len(xs), reach + dy : reach + dy + len(ys)]
+            good &= np.abs(shifted - floor) < 0.03
+    if not good.any():
+        return np.empty((0, 3))
+    room = distance_transform_edt(np.pad(good, 1))[1:-1, 1:-1] * step
+    ahead = np.zeros(good.shape)
+    for i in range(len(xs) - 2, -1, -1):
+        ahead[i] = np.where(good[i] & good[i + 1], ahead[i + 1] + step, 0)
+    spots = np.argwhere(good)
+    rank = np.where(
+        (room[good] >= 0.6) & (ahead[good] >= 2.0), 0, np.where(room[good] >= 0.6, 1, 2)
+    )
+    points = np.column_stack([xs[spots[:, 0]], ys[spots[:, 1]], floor[good] + standing])
+    distance = np.linalg.norm(points[:, :2] - np.asarray(focus)[:2], axis=1)
+    return points[np.lexsort((distance, rank))][:limit]
+
+
+def pick_spawns(candidates, clear, count=1):
+    """The first candidates `clear` accepts, at least 1 m apart."""
+    chosen = []
+    for point in candidates:
+        if all(np.linalg.norm(point - other) >= 1.0 for other in chosen) and clear(point):
+            chosen.append(point)
+            if len(chosen) == count:
+                break
+    return tuple(tuple(round(float(v), 4) for v in point) for point in chosen)

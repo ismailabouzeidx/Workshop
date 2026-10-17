@@ -324,8 +324,17 @@ Try: “Generate a warehouse in Blender with a wide doorway and seeded obstacles
 Use training seed 42 and evaluation seed 1042, leave a Go2 spawn at (-3, 0, 0.55),
 validate both layouts and load the training variant.”
 
+To bring in a scene you built yourself, click **Import scene…** in the
+**Environments** tab and choose a `.blend` or `.glb`. Workshop opens it in the same
+sandbox, keeps its materials, sun and evaluated modifiers, builds convex collision
+shapes (tag decoration with a `workshop_collision = False` custom property), finds open
+floor for a robot (or uses an Empty named `workshop_spawn`), and shows previews. Then
+validate and load it like a generated variant.
+
+![Go2 in an imported Blender house](docs/images/workshop-imported-house.png)
+
 [Setup, contracts, library choices and limits](docs/blender-environments.md)
-explain the full pipeline and held-out-layout learning. Training still uses the
+explain the full pipeline, imports and held-out-layout learning. Training still uses the
 implemented velocity task; environment generation does not invent new rewards.
 
 ![Go2 in a physically generated Blender environment](docs/images/workshop-blender-environment.png)

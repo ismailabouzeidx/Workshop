@@ -10,54 +10,11 @@ import bpy
 
 # Read-only authoring helpers: `from workshop_blender import MATERIALS, use_material`.
 sys.path.insert(0, "/opt/workshop")
+from blender_common import BAKE_SIZE, bake_swatch, hex_color  # noqa: E402
+
 # Blender's default Principled Base Color and viewport color.
 DEFAULT_BASE = (0.8, 0.8, 0.8)
 UNPAINTED = (0.55, 0.6, 0.65)
-
-
-def hex_color(linear):
-    """Blender stores scene-linear color; hex colors are sRGB."""
-    channels = []
-    for value in linear[:3]:
-        value = max(0.0, min(1.0, float(value)))
-        value = 12.92 * value if value <= 0.0031308 else 1.055 * value ** (1 / 2.4) - 0.055
-        channels.append(f"{round(value * 255):02x}")
-    return "#" + "".join(channels)
-
-
-BAKE_SIZE = 512
-
-
-def bake_swatch(material, path, size):
-    """Bake a procedural Base Color over one unit square of its texture coordinates.
-
-    Workshop makes the swatch tile seamlessly and repeats it every `workshop_scale`
-    meters (default 2) when it imports the environment.
-    """
-    scene = bpy.context.scene
-    scene.render.engine = "CYCLES"
-    scene.cycles.device = "CPU"
-    scene.cycles.samples = 4
-    bpy.ops.mesh.primitive_plane_add(size=1)
-    plane = bpy.context.object
-    swatch = material.copy()
-    plane.data.materials.append(swatch)
-    image = bpy.data.images.new(path.stem, size, size, alpha=False)
-    target = swatch.node_tree.nodes.new("ShaderNodeTexImage")
-    target.image = image
-    swatch.node_tree.nodes.active = target
-    bpy.ops.object.select_all(action="DESELECT")
-    plane.select_set(True)
-    bpy.context.view_layer.objects.active = plane
-    try:
-        bpy.ops.object.bake(type="DIFFUSE", pass_filter={"COLOR"}, margin=0, use_clear=True)
-        image.filepath_raw = str(path)
-        image.file_format = "PNG"
-        image.save()
-    finally:
-        bpy.data.objects.remove(plane, do_unlink=True)
-        bpy.data.materials.remove(swatch)
-        bpy.data.images.remove(image)
 
 
 def surface(obj, directory, index):

@@ -39,11 +39,13 @@ def add_world_geometry(spec, scene: SceneDefinition, assets=None) -> tuple[str, 
 
     from .geometry import add_geometry
 
+    source = scene.source_environment
     spec.worldbody.add_light(
         name="workshop_sun",
         type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL,
         pos=(0, 0, 4),
-        dir=(0.3, -0.3, -1),
+        # Imported scenes keep their authored sun, so shadows fall as designed.
+        dir=source.sun_direction if source and source.sun_direction else (0.3, -0.3, -1),
         diffuse=(0.8, 0.8, 0.8),
         ambient=(0.25, 0.25, 0.25),
     )

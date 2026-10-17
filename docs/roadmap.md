@@ -175,3 +175,9 @@ extends the harness's tools; it does not implement a new navigation task,
 collision-aware planner or demonstration recorder. Multi-layout curricula,
 texture/material import and further providers need concrete library adapters and
 physical verification. See [generated environments](blender-environments.md).
+
+Implemented: import of hand-built `.blend` and `.glb` scenes as static environments,
+with their materials, authored sun, convex collision shapes, automatic or tagged spawn
+points, previews, and the existing validate/load path. Next: lighting baked by Cycles
+for the editor and robot cameras, photoreal Cycles renders on demand, HDRI skies, and
+openable doors from tagged hinges.

@@ -1,10 +1,12 @@
 """Native inspection of managed Blender jobs and their physically validated variants."""
 
 import threading
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -28,7 +30,8 @@ class EnvironmentPanel(QWidget):
         self._key = None
         layout = QVBoxLayout(self)
         self.summary = QLabel(
-            "Generate environments from a language task using the assets tool group."
+            "Generate environments from a language task using the assets tool group, "
+            "or import a Blender or glTF scene."
         )
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
@@ -54,6 +57,12 @@ class EnvironmentPanel(QWidget):
         layout.addLayout(previews)
         self._pixmaps = {}
         actions = QHBoxLayout()
+        self.import_button = QPushButton("Import scene…")
+        self.import_button.setToolTip(
+            "Bring in a .blend or .glb scene: its look, collision shapes and a spawn point."
+        )
+        self.import_button.clicked.connect(self._import)
+        actions.addWidget(self.import_button)
         self.validate_button = QPushButton("Validate")
         self.load_button = QPushButton("Load into scene")
         self.cancel_button = QPushButton("Cancel generation")
@@ -81,7 +90,9 @@ class EnvironmentPanel(QWidget):
             selected = self._selection()
             self.jobs.clear()
             for job in reversed(jobs):
-                parent = QTreeWidgetItem(self.jobs, [job.request.description[:45], job.status])
+                imported = job.request.kind == "import"
+                label = job.request.source_name if imported else job.request.description
+                parent = QTreeWidgetItem(self.jobs, [label[:45], job.status])
                 parent.setData(0, Qt.ItemDataRole.UserRole, (job.id, None))
                 parent.setToolTip(0, job.message)
                 for variant in job.variants:
@@ -93,7 +104,13 @@ class EnvironmentPanel(QWidget):
                         else "Needs validation"
                     )
                     item = QTreeWidgetItem(
-                        parent, [f"{variant.split} · seed {variant.seed}", validation]
+                        parent,
+                        [
+                            "imported scene"
+                            if imported
+                            else f"{variant.split} · seed {variant.seed}",
+                            validation,
+                        ],
                     )
                     item.setData(0, Qt.ItemDataRole.UserRole, (job.id, variant.seed))
                     if selected == (job.id, variant.seed):
@@ -109,7 +126,9 @@ class EnvironmentPanel(QWidget):
             else:
                 available, reason = self.service.available()
                 self.summary.setText(
-                    "Ask the agent to generate a scene in Blender." if available else reason
+                    "Ask the agent to generate a scene in Blender, or import one."
+                    if available
+                    else reason
                 )
         self._controls()
 
@@ -119,6 +138,7 @@ class EnvironmentPanel(QWidget):
         variant = next((v for v in job.variants if v.seed == selected[1]), None) if job else None
         snapshot = self.session.snapshot()
         idle = not self.busy and not self.blocked
+        self.import_button.setEnabled(bool(idle and not any(j.active for j in self.service.jobs())))
         self.validate_button.setEnabled(bool(idle and variant and job.status == "ready"))
         self.load_button.setEnabled(
             bool(
@@ -132,7 +152,20 @@ class EnvironmentPanel(QWidget):
             )
         )
         self.cancel_button.setEnabled(bool(idle and job and job.active))
-        if variant:
+        if variant and job.request.kind == "import":
+            text = (
+                f"{variant.objects} parts · {variant.collision_hulls} collision shapes · "
+                f"{variant.triangles:,} triangles\n"
+                f"Source {job.request.source_name} · {job.request.source_sha256[:16]}"
+            )
+            for note in variant.notes:
+                text += "\n" + note
+            if variant.validation:
+                text += "\n" + variant.validation.message
+            if variant.preview_note:
+                text += "\n" + variant.preview_note
+            self.details.setText(text)
+        elif variant:
             text = (
                 f"{variant.objects} solids · {variant.collision_hulls} collision hulls\n"
                 f"Geometry {variant.content_sha256[:16]}"
@@ -188,6 +221,28 @@ class EnvironmentPanel(QWidget):
                 label.setPixmap(thumbnail)
                 label.setProperty("sha256", preview.sha256)
 
+    def _import(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Import a scene", str(Path.home()), "Scenes (*.blend *.glb)"
+        )
+        if not path:
+            return
+        self.busy = True
+        self.activity_changed.emit()
+        self._controls()
+        self.summary.setText(f"Copying {Path(path).name} into the project…")
+
+        def work():
+            try:
+                job = self.service.import_file(path)
+                message = f"Importing {job.request.source_name} in isolated Blender."
+            except Exception as error:
+                message = str(error)
+            if not self._closing:
+                self._finished.emit(message)
+
+        threading.Thread(target=work, daemon=True, name="workshop-import").start()
+
     def _operation(self, operation):
         job_id, seed = self._selection()
         version = self.session.snapshot().scene.version
@@ -195,9 +250,7 @@ class EnvironmentPanel(QWidget):
         self.activity_changed.emit()
         self._controls()
         self.summary.setText(
-            "Checking physical spawn/support…"
-            if operation == "validate"
-            else "Preparing generated world…"
+            "Checking physical spawn/support…" if operation == "validate" else "Preparing world…"
         )
 
         def work():
@@ -207,9 +260,7 @@ class EnvironmentPanel(QWidget):
                 else:
                     command = self.service.load_command(job_id, seed, version)
                     self.session.submit(command).result(timeout=180)
-                    message = (
-                        "Loaded generated world. Save the project to keep its portable geometry."
-                    )
+                    message = "Loaded the world. Save the project to keep its portable geometry."
             except Exception as error:
                 message = str(error)
             if not self._closing:

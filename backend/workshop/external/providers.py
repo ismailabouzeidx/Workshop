@@ -50,7 +50,15 @@ class ExternalProvider(Protocol):
 
     def availability(self) -> tuple[bool, str]: ...
 
-    def command(self, directory: Path) -> list[str]: ...
+    def command(self, directory: Path, kind: str = "generate") -> list[str]: ...
+
+
+# Per job kind: trusted runner, CPU-seconds across all threads, and data memory.
+# Imports open large scenes and bake every procedural material.
+RUNNERS = {
+    "generate": ("blender_export.py", 240, 4 * 1024**3),
+    "import": ("blender_import.py", 1800, 8 * 1024**3),
+}
 
 
 @dataclass(frozen=True)
@@ -87,14 +95,16 @@ class BlenderProvider:
             f"decomposition. Texture library: {library}",
         )
 
-    def command(self, directory):
+    def command(self, directory, kind="generate"):
         available, reason = self.availability()
         if not available:
             raise ValueError(reason)
         from .materials import MANIFEST, library_root, library_status
 
-        exporter = Path(__file__).with_name("blender_export.py").resolve()
+        runner, cpu, data = RUNNERS[kind]
+        exporter = Path(__file__).with_name(runner).resolve()
         helper = Path(__file__).with_name("workshop_blender.py").resolve()
+        common = Path(__file__).with_name("blender_common.py").resolve()
         # Mount the texture library only when it exactly matches the pinned manifest.
         library = (
             ["--ro-bind", str(library_root().resolve()), "/materials"]
@@ -102,12 +112,18 @@ class BlenderProvider:
             if library_status()[0]
             else []
         )
+        # An imported file is read-only inside the otherwise writable workspace.
+        source = (
+            ["--ro-bind", str(Path(directory) / "source"), "/workspace/source"]
+            if kind == "import"
+            else []
+        )
         return [
             shutil.which("prlimit"),
-            "--data=4294967296",
+            f"--data={data}",
             "--fsize=1073741824",
             # CPU-seconds across all threads and seeds, including texture baking.
-            "--cpu=240",
+            f"--cpu={cpu}",
             "--",
             shutil.which("bwrap"),
             "--unshare-all",
@@ -137,10 +153,14 @@ class BlenderProvider:
             "--ro-bind",
             str(helper),
             "/opt/workshop/workshop_blender.py",
+            "--ro-bind",
+            str(common),
+            "/opt/workshop/blender_common.py",
             *library,
             "--bind",
             str(directory),
             "/workspace",
+            *source,
             "--size",
             "268435456",
             "--tmpfs",

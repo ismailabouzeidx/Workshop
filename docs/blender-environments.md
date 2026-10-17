@@ -1,9 +1,10 @@
-# Generated environments
+# Blender environments
 
 The `assets` tool group authors new static worlds with Blender Python, exports
 portable geometry, validates physical spawn/support, and loads an accepted
 variant through the existing simulation owner. The model writes actual `bpy`
-code; Workshop does not map phrases to a fixed warehouse preset.
+code; Workshop does not map phrases to a fixed warehouse preset. You can also
+[import a scene](#importing-scenes) you built in Blender or any glTF tool.
 
 ## Setup
 
@@ -133,6 +134,58 @@ failed jobs, a run makes at most three jobs. Text-only models validate and load 
 ready job instead. Every attempt is a separate recorded job. Language runs now allow
 1200 seconds and 4096 output tokens, so three generations and longer authoring code fit.
 
+## Importing scenes
+
+**Import scene…** in the **Environments** tab brings in a `.blend` file or a glTF
+binary (`.glb`). Workshop copies the file into the job folder while recording its
+SHA-256, then opens the copy read-only in the same sandbox as generation: no network,
+and the file's own Python never runs (`use_scripts=False`). Blender evaluates the scene
+the way it renders it — modifiers, drivers, constraints, linked duplicates and
+collection instances — and skips objects hidden from rendering. Everything it reports
+is checked again outside the sandbox.
+
+- **Look.** Each material becomes a MuJoCo surface. An image on Base Color (directly,
+  through a multiply tint, or through a 2D Mapping node) keeps the object's own UVs; a
+  procedural Base Color is baked into a tileable swatch, as for generated worlds; other
+  materials keep their color. Transmission stays see-through, emission glows, and
+  metallic/roughness set the highlight. Images are downscaled to fit the scene's
+  8 million texel budget. The strongest sun light sets the editor's sun direction.
+- **Collisions.** Objects collide unless tagged with a `workshop_collision = False`
+  custom property (on the object, a parent or its instancer; an MJCF-derived
+  `mjcf_collision` property is read the same way). Closed parts that are nearly convex
+  become their convex hull and clearly concave ones are decomposed by CoACD. Parts that
+  bevels or booleans left slightly open count as solids when their faces point outward.
+  Open surfaces — single-sided floors and walls, rooms modelled from the inside —
+  become 5 cm slabs behind their visible side. Neighbouring shapes then merge while the
+  merge fills less than a liter, so tiled floors become a few slabs while doorways, chair
+  legs and the space under tables stay apart. Parts under 4 cm or over 200 m never collide.
+- **Parts.** The scene is split by location into at most 40 static entities, each with
+  up to 64 convex shapes and one render surface per material.
+- **Spawn.** Empties named `workshop_spawn…` (up to four, in name order) are used as
+  they are. Otherwise Workshop intersects every convex shape exactly with a grid of
+  vertical lines to find floor with 0.9 m of headroom, prefers spots with room around
+  them and two meters of open floor ahead (+X, where a spawned robot faces) near the
+  middle of the scene, and confirms each spot with the same MuJoCo check that validation
+  runs.
+
+Validate and load the result like a generated variant. Imports also keep a packed copy
+of the evaluated scene (`import/environment.blend`) for later photoreal renders.
+
+Limits: files up to 1 GiB; 3 million triangles after modifiers; 256 materials and 128
+images. External images that are not packed show as colors (in Blender, **File →
+External Data → Pack Resources** first). Doors and other moving parts stay where the
+file has them, so open a door in Blender before importing to walk through it. An import
+has 30 minutes in total, of which Blender has 15 minutes and 1800 CPU-seconds.
+
+Measured on the Courtyard Atelier house (1,400 objects, 501k triangles after bevels,
+22 materials): 39 s in total — Blender 19 s including 18 swatch bakes, surfaces and
+collision shapes 17 s (307 colliding objects become 278 convex shapes), spawn search
+0.4 s, previews 2 s. The saved project holds 6.4 MB of portable geometry plus 69 MB of
+render files; a Go2 stands on its hall floor. See
+[the measured verification](blender-verification.json).
+
+![Go2 in the imported Courtyard Atelier house](images/workshop-imported-house.png)
+
 ## Contracts and ownership
 
 | Tool | Result |
@@ -234,6 +287,8 @@ work. Other robots/movable props/cameras are excluded as in existing tasks.
 | Trimesh | 4.8.3 / MIT | Portable mesh import/topology/normal/hull validation; Python >=3.8. |
 | Poly Haven textures | 35 × 1K JPEG, pinned by SHA-256 / CC0-1.0 | Optional albedo library fetched by `scripts/fetch_materials.py`; credited in `list_materials` and the Environments tab. |
 | CoACD | 1.0.14 / MIT | Convex decomposition of concave solids; Python >=3.9, Linux ABI3 wheel works on the supported Python range. |
+| SciPy | 1.16.2 / BSD-3-Clause | Qhull convex hulls and half-spaces for imported collision shapes and floor search; distance transforms for spawn room. |
+| Rtree | 1.4.1 / MIT | Spatial index of neighbouring shapes while imported hulls merge. |
 | NumPy | 2.3.4 / BSD-3-Clause | Geometry arrays; pinned to retain compatibility with mjlab's media dependencies. |
 | Bubblewrap | System executable / LGPL-2.0-or-later | Linux process/filesystem/network isolation. |
 

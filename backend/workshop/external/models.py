@@ -1,16 +1,22 @@
 """Bounded external-tool requests, generated assets and physical evidence."""
 
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, model_validator
+from pydantic.json_schema import SkipJsonSchema
 
 from ..scene import EntityDefinition, EnvironmentSource, Vector3
+
+# Scene files people bring in; the copy lives inside the job folder.
+MAX_IMPORT_BYTES = 1024 * 1024 * 1024
 
 
 class GenerateEnvironment(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    # Hidden from the agent's tool schema: agents only ever generate.
+    kind: SkipJsonSchema[Literal["generate"]] = "generate"
     description: str = Field(min_length=1, max_length=2000)
     authoring_code: str = Field(
         min_length=1,
@@ -48,15 +54,62 @@ class GenerateEnvironment(BaseModel):
                 if shared
                 else "Seeds must not repeat within train_seeds or evaluation_seeds."
             )
-        if any(abs(v) > 32 for p in self.spawn_points for v in p):
-            raise ValueError("Spawn coordinates must be within 32 meters of the origin.")
-        if any(
-            sum((a - b) ** 2 for a, b in zip(p, q)) < 1
-            for i, p in enumerate(self.spawn_points)
-            for q in self.spawn_points[:i]
-        ):
-            raise ValueError("Spawn points must be at least one meter apart.")
+        check_spawn_points(self.spawn_points)
         return self
+
+    @property
+    def seeds(self) -> tuple[int, ...]:
+        return (*self.train_seeds, *self.evaluation_seeds)
+
+
+def check_spawn_points(points):
+    if any(abs(v) > 32 for p in points for v in p):
+        raise ValueError("Spawn coordinates must be within 32 meters of the origin.")
+    if any(
+        sum((a - b) ** 2 for a, b in zip(p, q)) < 1
+        for i, p in enumerate(points)
+        for q in points[:i]
+    ):
+        raise ValueError("Spawn points must be at least one meter apart.")
+
+
+class ImportEnvironment(BaseModel):
+    """A scene file the user chose in the editor. Agents never start imports."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    kind: Literal["import"] = "import"
+    description: str = Field(min_length=1, max_length=2000)
+    # Base name only; the file itself is copied into the job folder.
+    source_name: str = Field(pattern=r"^[^/\\\x00]{1,200}\.(blend|glb)$")
+    format: Literal["blend", "glb"]
+    source_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    source_bytes: int = Field(gt=0, le=MAX_IMPORT_BYTES)
+    # Empty: `workshop_spawn` empties in the file, else open floor Workshop finds.
+    spawn_points: tuple[Vector3, ...] = Field(default=(), max_length=4)
+    collision_threshold: float = Field(default=0.03, ge=0.01, le=0.1)
+
+    @model_validator(mode="after")
+    def source(self):
+        if self.source_name.rsplit(".", 1)[1] != self.format:
+            raise ValueError("The file extension must match its format.")
+        check_spawn_points(self.spawn_points)
+        return self
+
+    @property
+    def seeds(self) -> tuple[int, ...]:
+        return (0,)
+
+
+def request_kind(value):
+    # Jobs written before imports existed have no kind and are generations.
+    kind = value.get("kind") if isinstance(value, dict) else getattr(value, "kind", None)
+    return kind or "generate"
+
+
+EnvironmentRequestModel = Annotated[
+    Annotated[GenerateEnvironment, Tag("generate")] | Annotated[ImportEnvironment, Tag("import")],
+    Discriminator(request_kind),
+]
 
 
 class EnvironmentRequest(BaseModel):
@@ -110,6 +163,11 @@ class EnvironmentVariant(BaseModel):
     bounds: tuple[Vector3, Vector3]
     objects: int
     collision_hulls: int
+    # Imports choose spawn points while processing; generated jobs request them.
+    spawn_points: tuple[Vector3, ...] = ()
+    triangles: int = 0
+    # What an import changed or left out, e.g. missing external images.
+    notes: tuple[str, ...] = ()
     # Library material IDs used by this variant (Poly Haven, CC0).
     textures: tuple[str, ...] = ()
     previews: tuple[Preview, ...] = ()
@@ -129,7 +187,7 @@ class EnvironmentJob(BaseModel):
     id: UUID = Field(default_factory=uuid4)
     provider: Literal["blender"] = "blender"
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
-    request: GenerateEnvironment
+    request: EnvironmentRequestModel
     status: Literal["starting", "generating", "processing", "ready", "failed", "cancelled"] = (
         "starting"
     )

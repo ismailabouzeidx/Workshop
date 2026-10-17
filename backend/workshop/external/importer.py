@@ -1,0 +1,544 @@
+"""Subprocess import adapter: sandboxed Blender → collision shapes → portable assets.
+
+The sandbox only describes the scene (`import/scene.json`, `import/geometry.npz`,
+images and swatches). Everything here re-checks those values, builds MuJoCo
+collision shapes, splits the scene into a few multi-material static entities and
+writes the same asset, blobs and previews as a generated environment.
+"""
+
+import hashlib
+import io
+import json
+import re
+import sys
+import time
+from importlib.metadata import version
+from pathlib import Path
+from uuid import UUID
+
+import numpy as np
+
+from ..meshes import validate_geometry
+from ..projects import MAX_TEXELS
+from ..scene import (
+    EntityDefinition,
+    EnvironmentSource,
+    MeshAppearance,
+    MeshGeometry,
+    TriangleMesh,
+)
+from ..training.files import write_json
+from .colliders import hull_mesh, merge_hulls, part_hulls, pick_spawns, spawn_candidates
+from .models import EnvironmentAsset, EnvironmentVariant, ImportEnvironment
+from .providers import BlenderProvider
+from .validation import clearance_check
+from .worker import (
+    MAX_BLOB_BYTES,
+    baked_surface,
+    digest,
+    render_variant_previews,
+    run_blender,
+    safe_file,
+    store_blob,
+)
+
+MAX_PARTS = 40
+MAX_PART_HULLS = 64
+MAX_PART_TRIANGLES = 262144
+MAX_SURFACE_TRIANGLES = 65536
+MAX_IMAGE_SIDE = 1024
+MAX_COORDINATE = 1000.0
+UNPAINTED = (0.55, 0.6, 0.65)
+IMAGE_FILE = re.compile(r"image-[0-9]{3}\.(png|jpg)")
+SWATCH_FILE = re.compile(r"bake-[0-9a-f]{16}\.png")
+SOURCE_LICENSE = "As licensed by the imported file"
+# Time for CoACD on concave solids; afterwards they fall back to their hull.
+DECOMPOSITION_SECONDS = 300
+
+
+def load_export(directory, request):
+    """The sandbox's description, checked for shape, range and provenance."""
+    scene = json.loads(safe_file(directory, "scene.json", 32 * 1024 * 1024).read_text())
+    if scene.get("source_sha256") != request.source_sha256:
+        raise ValueError("Blender read a different file than the one imported.")
+    materials, instances = scene["materials"], scene["instances"]
+    if not isinstance(materials, list) or len(materials) > 256:
+        raise ValueError("The import describes too many materials.")
+    if not isinstance(instances, list) or not 1 <= len(instances) <= 200_000:
+        raise ValueError("The import describes no or too many objects.")
+    with np.load(safe_file(directory, "geometry.npz", 1024**3), allow_pickle=False) as arrays:
+        geometry = {key: arrays[key] for key in arrays.files}
+    if set(geometry) != {"positions", "normals", "uvs", "materials", "instances"}:
+        raise ValueError("Unexpected arrays in the Blender import.")
+    count = len(geometry["materials"])
+    shapes = {
+        "positions": (count, 3, 3),
+        "normals": (count, 3, 3),
+        "uvs": (count, 3, 2),
+        "materials": (count,),
+        "instances": (count,),
+    }
+    if not 1 <= count <= 3_000_000 or any(
+        geometry[key].shape != shape for key, shape in shapes.items()
+    ):
+        raise ValueError("Imported geometry arrays have inconsistent shapes.")
+    positions = geometry["positions"].astype(np.float64)
+    if not np.isfinite(positions).all() or np.abs(positions).max() > MAX_COORDINATE:
+        raise ValueError(f"Imported geometry must lie within {MAX_COORDINATE:.0f} m.")
+    if not np.isfinite(geometry["normals"]).all():
+        raise ValueError("Imported normals must be finite.")
+    if (geometry["materials"].min() < -1 or geometry["materials"].max() >= len(materials)) or (
+        geometry["instances"].min() < 0 or geometry["instances"].max() >= len(instances)
+    ):
+        raise ValueError("Imported triangles reference unknown materials or objects.")
+    geometry["positions"] = positions
+    return scene, geometry
+
+
+def finish(entry):
+    """MuJoCo's highlight strength and tightness from Blender's metallic/roughness."""
+    metallic = float(np.clip(entry.get("metallic", 0), 0, 1))
+    roughness = float(np.clip(entry.get("roughness", 0.5), 0, 1))
+    specular = 0.06 + 0.5 * metallic + 0.1 * (1 - roughness) * (1 - metallic)
+    return round(specular, 3), round(0.05 + 0.75 * (1 - roughness), 3)
+
+
+def channel_values(values, default):
+    values = [float(v) for v in (values if isinstance(values, list) else default)][:3]
+    if len(values) != 3 or not all(np.isfinite(values)):
+        raise ValueError("Imported colors need three finite channels.")
+    return [float(np.clip(v, 0, 1)) for v in values]
+
+
+def hex_of(rgb):
+    return "#" + "".join(f"{round(channel * 255):02x}" for channel in rgb)
+
+
+def image_texture(directory, name, side):
+    """Decode a copied image within limits, downscale, and re-encode it."""
+    from PIL import Image
+
+    if not IMAGE_FILE.fullmatch(name):
+        raise ValueError("Unexpected image file in the Blender import.")
+    Image.MAX_IMAGE_PIXELS = 8192 * 8192
+    with Image.open(safe_file(directory, name, 64 * 1024 * 1024)) as image:
+        if image.format not in ("PNG", "JPEG"):
+            raise ValueError("Imported images must be PNG or JPEG.")
+        image = image.convert("RGB")
+        scale = min(1.0, side / max(image.size))
+        if scale < 1:
+            image = image.resize(
+                (max(1, round(image.width * scale)), max(1, round(image.height * scale))),
+                Image.Resampling.LANCZOS,
+            )
+        buffer = io.BytesIO()
+        jpeg = name.endswith(".jpg")
+        image.save(buffer, format="JPEG" if jpeg else "PNG", quality=90, optimize=True)
+        mean = np.asarray(image, dtype=np.float64).reshape(-1, 3).mean(axis=0) / 255
+    return buffer.getvalue(), image.size, "image/jpeg" if jpeg else "image/png", mean
+
+
+def material_looks(directory, request, materials, blobs):
+    """One look per material: texture, tint, finish, UV mapping and entity color."""
+    images = [m.get("image") for m in materials if m.get("kind") == "image"]
+    swatches = sum(1 for m in materials if m.get("kind") == "swatch")
+    side = MAX_IMAGE_SIDE
+    # Keep every texture inside the scene's texel budget; swatches are 512² at most.
+    while images and side > 64 and len(set(images)) * side**2 + swatches * 512**2 > MAX_TEXELS:
+        side //= 2
+    looks, decoded = [], {}
+    for entry in materials:
+        specular, shininess = finish(entry)
+        alpha = float(np.clip(entry.get("alpha", 1.0), 0.05, 1.0))
+        color = channel_values(entry.get("color"), UNPAINTED)
+        look = {
+            "texture": None,
+            "tint": (*color, alpha),
+            "specular": specular,
+            "shininess": shininess,
+            "emission": float(np.clip(entry.get("emission", 0), 0, 1)),
+            "uv": None,
+            "scale": 1.0,
+            "color": hex_of(color),
+        }
+        kind = entry.get("kind")
+        if kind == "image":
+            name = str(entry.get("image"))
+            if name not in decoded:
+                decoded[name] = image_texture(directory, name, side)
+            data, (width, height), media_type, mean = decoded[name]
+            tint = channel_values(entry.get("tint"), (1, 1, 1))
+            look.update(
+                texture=store_blob(
+                    blobs,
+                    data,
+                    media_type,
+                    width=width,
+                    height=height,
+                    source=f"import/{request.source_name}#{entry.get('name', '')}"[:200],
+                    license=SOURCE_LICENSE,
+                ),
+                tint=(*tint, alpha),
+                uv="own",
+                color=hex_of(mean * np.array(tint)),
+            )
+        elif kind == "swatch":
+            if not SWATCH_FILE.fullmatch(str(entry.get("swatch"))):
+                raise ValueError("Unexpected swatch file in the Blender import.")
+            scale, _, data, size, mean = baked_surface(
+                directory, {"file": entry["swatch"], "scale": entry.get("scale", 1.0)}
+            )
+            look.update(
+                texture=store_blob(
+                    blobs,
+                    data,
+                    "image/png",
+                    width=size,
+                    height=size,
+                    source=f"bake/{hashlib.sha256(data).hexdigest()[:12]}",
+                    license="Baked from the imported file's material",
+                ),
+                tint=(1.0, 1.0, 1.0, alpha),
+                uv="box",
+                scale=scale,
+                color=mean,
+            )
+        elif kind != "color":
+            raise ValueError("Unknown material kind in the Blender import.")
+        looks.append(look)
+    unpainted = finish({})
+    looks.append(
+        {
+            "texture": None,
+            "tint": (*UNPAINTED, 1.0),
+            "specular": unpainted[0],
+            "shininess": unpainted[1],
+            "emission": 0.0,
+            "uv": None,
+            "scale": 1.0,
+            "color": hex_of(UNPAINTED),
+        }
+    )
+    return looks  # Index -1 (no material) is the last look.
+
+
+def box_uvs(positions, scale):
+    """World-aligned box projection, as generated environments use for swatches."""
+    normals = np.cross(positions[:, 1] - positions[:, 0], positions[:, 2] - positions[:, 0])
+    axis = np.abs(normals).argmax(axis=1)[:, None]
+    sign = np.where(normals[np.arange(len(normals)), axis[:, 0]] < 0, -1.0, 1.0)[:, None]
+    x, y, z = positions[..., 0], positions[..., 1], positions[..., 2]
+    u = np.where(axis == 0, y * sign, np.where(axis == 1, -x * sign, x * sign))
+    v = np.where(axis == 2, y, z)
+    return np.stack([u, v], axis=-1) / scale
+
+
+def surface_obj(positions, normals, uvs):
+    """Indexed OBJ with per-corner normals and, when textured, UVs."""
+    corners = positions.reshape(-1, 3)
+    columns = [corners, normals.reshape(-1, 3)]
+    if uvs is not None:
+        columns.append(uvs.reshape(-1, 2))
+    rows = np.round(np.column_stack(columns), 5)
+    unique, inverse = np.unique(rows, axis=0, return_inverse=True)
+    inverse = inverse.reshape(-1) + 1
+    lines = [f"v {a:.5f} {b:.5f} {c:.5f}" for a, b, c in unique[:, 0:3]]
+    lines += [f"vn {a:.4f} {b:.4f} {c:.4f}" for a, b, c in unique[:, 3:6]]
+    if uvs is not None:
+        lines += [f"vt {a:.5f} {b:.5f}" for a, b in unique[:, 6:8]]
+        lines += [f"f {a}/{a}/{a} {b}/{b}/{b} {c}/{c}/{c}" for a, b, c in inverse.reshape(-1, 3)]
+    else:
+        lines += [f"f {a}//{a} {b}//{b} {c}//{c}" for a, b, c in inverse.reshape(-1, 3)]
+    return ("\n".join(lines) + "\n").encode()
+
+
+def build_hulls(scene, geometry, request, deadline):
+    """Collision shapes for every object that collides, merged across objects."""
+    order = np.argsort(geometry["instances"], kind="stable")
+    starts = np.searchsorted(geometry["instances"][order], np.arange(len(scene["instances"]) + 1))
+    hulls, colliding = [], 0
+    for index, instance in enumerate(scene["instances"]):
+        if instance.get("collision") is False:
+            continue
+        rows = order[starts[index] : starts[index + 1]]
+        if not len(rows):
+            continue
+        colliding += 1
+        corners = geometry["positions"][rows].reshape(-1, 3)
+        hulls += part_hulls(
+            corners,
+            np.arange(len(corners)).reshape(-1, 3),
+            threshold=request.collision_threshold,
+            seed=index,
+            deadline=deadline,
+        )
+    if not hulls:
+        raise ValueError(
+            "Nothing in the scene can collide; untag `workshop_collision` on floors and walls."
+        )
+    return merge_hulls(hulls), colliding
+
+
+def robust_bounds(centroids):
+    """Where most geometry is, ignoring far-reaching ground planes and backdrops."""
+    low = np.percentile(centroids, 1, axis=0) - 0.5
+    high = np.percentile(centroids, 99, axis=0) + 0.5
+    high = np.maximum(high, low + 0.1)
+    return low, high
+
+
+def partition(hull_points, centroids):
+    """Split hulls (and the triangles in their cells) into at most MAX_PARTS groups."""
+    hull_centers = np.array([points.mean(axis=0) for points in hull_points])
+    leaves = []
+
+    def split(hulls, triangles):
+        if len(hulls) <= MAX_PART_HULLS and len(triangles) <= MAX_PART_TRIANGLES or len(hulls) < 2:
+            leaves.append((hulls, triangles))
+            return
+        centers = hull_centers[hulls]
+        axis = int(np.argmax(np.ptp(centers, axis=0)))
+        cut = float(np.median(centers[:, axis]))
+        left = centers[:, axis] <= cut
+        if left.all() or not left.any():
+            left = np.arange(len(hulls)) < len(hulls) // 2
+            cut = float(centers[np.argsort(centers[:, axis])][len(hulls) // 2 - 1, axis])
+        on_left = centroids[triangles, axis] <= cut
+        split(hulls[left], triangles[on_left])
+        split(hulls[~left], triangles[~on_left])
+
+    split(np.arange(len(hull_points)), np.arange(len(centroids)))
+    if len(leaves) > MAX_PARTS:
+        raise ValueError(
+            f"The scene needs more than {MAX_PARTS} parts; simplify collision detail or tag "
+            "small decoration with workshop_collision = False."
+        )
+    return leaves
+
+
+def proxy_mesh(meshes):
+    """The part's largest hull, drawn when its render files are unavailable."""
+    largest = max(meshes, key=lambda mesh: mesh.volume)
+    return TriangleMesh(vertices=largest.vertices.tolist(), faces=largest.faces.tolist())
+
+
+def build_entities(request, geometry, looks, hull_points, blobs):
+    centroids = geometry["positions"].mean(axis=1)
+    leaves = partition(hull_points, centroids)
+    material_ids = geometry["materials"]
+    entities, signatures, triangles = [], [], 0
+    for number, (hulls, rows) in enumerate(leaves):
+        points = [hull_points[i] for i in hulls]
+        extent = np.vstack([*points, geometry["positions"][rows].reshape(-1, 3)])
+        center = (extent.min(axis=0) + extent.max(axis=0)) / 2
+        meshes = [hull_mesh(p - center) for p in points]
+        surfaces = []
+        counts = {}
+        for material in np.unique(material_ids[rows]):
+            look = looks[material]
+            chosen = rows[material_ids[rows] == material]
+            counts[look["color"]] = counts.get(look["color"], 0) + len(chosen)
+            for start in range(0, len(chosen), MAX_SURFACE_TRIANGLES):
+                batch = chosen[start : start + MAX_SURFACE_TRIANGLES]
+                world = geometry["positions"][batch]
+                uvs = None
+                if look["uv"] == "box":
+                    uvs = box_uvs(world, look["scale"])
+                elif look["uv"] == "own":
+                    uvs = geometry["uvs"][batch].astype(np.float64)
+                    missing = ~np.isfinite(uvs).all(axis=(1, 2))
+                    uvs[missing] = box_uvs(world[missing], 1.0)
+                data = surface_obj(world - center, geometry["normals"][batch], uvs)
+                surfaces.append(
+                    MeshAppearance(
+                        mesh=store_blob(blobs, data, "model/obj"),
+                        triangles=len(batch),
+                        texture=look["texture"],
+                        tint=look["tint"],
+                        specular=look["specular"],
+                        shininess=look["shininess"],
+                        emission=look["emission"],
+                    )
+                )
+                triangles += len(batch)
+        if len(surfaces) > 32:
+            raise ValueError("A part of the scene mixes more than 32 materials.")
+        mesh = validate_geometry(
+            MeshGeometry(
+                visual=proxy_mesh(meshes),
+                colliders=tuple(
+                    TriangleMesh(vertices=m.vertices.tolist(), faces=m.faces.tolist())
+                    for m in meshes
+                ),
+                surfaces=tuple(surfaces),
+            )
+        )
+        entities.append(
+            EntityDefinition(
+                id=f"asset_{number}",
+                name=f"{request.description[:60]} · part {number + 1}",
+                shape="mesh",
+                size=tuple(np.maximum(extent.max(axis=0) - extent.min(axis=0), 0.01)),
+                position=tuple(center),
+                color=max(counts, key=counts.get) if counts else hex_of(UNPAINTED),
+                mesh=mesh,
+            )
+        )
+        signatures.append(
+            [
+                sorted(np.round(p, 5).tolist() for p in points),
+                sorted(s.mesh.sha256 for s in surfaces),
+            ]
+        )
+    return entities, signatures, triangles
+
+
+def runner_sha256():
+    sha = hashlib.sha256()
+    for name in ("blender_import.py", "blender_common.py"):
+        sha.update(Path(__file__).with_name(name).read_bytes())
+    return sha.hexdigest()
+
+
+def run(directory, executable):
+    request = ImportEnvironment.model_validate_json((directory / "request.json").read_bytes())
+    write_json(
+        directory / "phase.json",
+        {"status": "generating", "message": f"Opening {request.source_name} in isolated Blender."},
+    )
+    run_blender(
+        directory,
+        BlenderProvider(Path(executable)).command(directory, kind="import"),
+        seconds=900,
+        files=512,
+        size=2 * 1024**3 + request.source_bytes,
+        activity="import",
+    )
+    build(directory, request)
+
+
+def build(directory, request):
+    """Turn the sandbox's description in `import/` into the job's asset and previews."""
+    job_id = UUID(directory.name)
+    exported = directory / "import"
+    scene, geometry = load_export(exported, request)
+    write_json(
+        directory / "phase.json",
+        {"status": "processing", "message": "Building collision shapes and surfaces."},
+    )
+    blobs = directory / "blobs"
+    if blobs.exists():
+        raise ValueError("Unexpected blobs folder in the Blender import.")
+    blobs.mkdir()
+    looks = material_looks(exported, request, scene["materials"], blobs)
+    deadline = time.monotonic() + DECOMPOSITION_SECONDS
+    hulls, colliding = build_hulls(scene, geometry, request, deadline)
+    hull_points = [points for points, _ in hulls]
+    centroids = geometry["positions"].mean(axis=1)
+    low, high = robust_bounds(centroids)
+    entities, signatures, triangles = build_entities(request, geometry, looks, hull_points, blobs)
+    if sum(p.stat().st_size for p in blobs.iterdir()) > MAX_BLOB_BYTES:
+        raise ValueError("Render data exceeds 256 MiB; decimate the scene and import again.")
+    spawns = request.spawn_points or tuple(
+        tuple(round(float(v), 4) for v in point) for point in scene.get("spawns", [])[:4]
+    )
+    if not spawns:
+        write_json(
+            directory / "phase.json",
+            {"status": "processing", "message": "Finding open floor for a robot."},
+        )
+        candidates = spawn_candidates(
+            hulls, np.median(centroids, axis=0), (tuple(low), tuple(high))
+        )
+        if len(candidates):
+            # Confirm each spot with the same MuJoCo check that validation runs.
+            provisional = EnvironmentSource(
+                job_id=job_id,
+                seed=0,
+                split="train",
+                description=request.description,
+                content_sha256="0" * 64,
+                manifest_sha256="0" * 64,
+                spawn_points=(tuple(candidates[0]),),
+                bounds=(tuple(low), tuple(high)),
+                origin="imported",
+                source_sha256=request.source_sha256,
+            )
+            spawns = pick_spawns(candidates, clearance_check(entities, provisional))
+    if not spawns:
+        raise ValueError(
+            "No open floor was found for a robot. Add an Empty named workshop_spawn where "
+            "a robot should start, then import again."
+        )
+    for point in spawns:
+        low[:2] = np.minimum(low[:2], np.asarray(point[:2]) - 0.5)
+        high[:2] = np.maximum(high[:2], np.asarray(point[:2]) + 0.5)
+    sun = scene.get("sun") or {}
+    direction = sun.get("direction")
+    if (
+        not (isinstance(direction, list) and len(direction) == 3 and np.isfinite(direction).all())
+        or direction[2] > -0.05
+    ):
+        direction = None
+    content_hash = digest(sorted(signatures, key=json.dumps))
+    manifest_hash = digest([e.model_dump(mode="json") for e in entities])
+    source = EnvironmentSource(
+        job_id=job_id,
+        seed=0,
+        split="train",
+        description=request.description,
+        content_sha256=content_hash,
+        manifest_sha256=manifest_hash,
+        spawn_points=spawns,
+        bounds=(tuple(float(v) for v in low), tuple(float(v) for v in high)),
+        origin="imported",
+        source_sha256=request.source_sha256,
+        sun_direction=tuple(float(v) for v in direction) if direction else None,
+    )
+    asset = EnvironmentAsset(source=source, entities=tuple(entities))
+    variant_directory = directory / "variants" / "0"
+    variant_directory.mkdir(parents=True)
+    write_json(variant_directory / "asset.json", asset.model_dump(mode="json"))
+    notes = [str(note)[:300] for note in scene.get("notes", [])[:20]]
+    notes.insert(
+        0,
+        f"{colliding} of {len(scene['instances'])} objects collide "
+        f"({len(hulls)} convex shapes); the rest are visual only.",
+    )
+    variant = EnvironmentVariant(
+        seed=0,
+        split="train",
+        content_sha256=content_hash,
+        manifest_sha256=manifest_hash,
+        bounds=source.bounds,
+        objects=len(entities),
+        collision_hulls=len(hulls),
+        spawn_points=spawns,
+        triangles=triangles,
+        notes=tuple(notes),
+    )
+    (variant,) = render_variant_previews(directory, [variant], blobs)
+    # The arrays served their purpose; render files live in blobs/.
+    (exported / "geometry.npz").unlink()
+    write_json(
+        directory / "result.json",
+        {
+            "variants": [variant.model_dump(mode="json")],
+            "versions": {
+                "blender": str(scene.get("blender", ""))[:80],
+                "trimesh": version("trimesh"),
+                "coacd": version("coacd"),
+                "source_sha256": request.source_sha256,
+                "runner_sha256": runner_sha256(),
+            },
+        },
+    )
+
+
+if __name__ == "__main__":
+    directory = Path(sys.argv[1]).resolve()
+    try:
+        run(directory, sys.argv[2])
+    except Exception as error:
+        write_json(directory / "error.json", {"message": str(error)})
+        raise

@@ -392,9 +392,41 @@ def render_variant_previews(directory, variants, blobs):
 
 def runner_sha256():
     digest = hashlib.sha256()
-    for name in ("blender_export.py", "workshop_blender.py"):
+    for name in ("blender_export.py", "workshop_blender.py", "blender_common.py"):
         digest.update(Path(__file__).with_name(name).read_bytes())
     return digest.hexdigest()
+
+
+def run_blender(directory, command, *, seconds, files, size, activity="authoring"):
+    """Run sandboxed Blender within wall-clock, file-count and byte budgets."""
+
+    def check(log):
+        tree = list(directory.rglob("*"))
+        if len(tree) > files or any(p.is_symlink() for p in tree):
+            raise ValueError("Invalid export tree: symlinks and excessive files are rejected.")
+        if sum(p.stat().st_size for p in tree if p.is_file()) > size:
+            raise ValueError(f"Export exceeds the {size // 2**20} MiB job budget.")
+        if log is not None and log.tell() > 8 * 1024 * 1024:
+            raise ValueError("Blender's log exceeds its 8 MiB budget.")
+
+    with (directory / "blender.log").open("wb") as log:
+        process = subprocess.Popen(
+            command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT
+        )
+        try:
+            deadline = time.monotonic() + seconds
+            while process.poll() is None:
+                check(log)
+                if time.monotonic() > deadline:
+                    raise RuntimeError(f"Blender exceeded its {seconds}-second {activity} budget.")
+                time.sleep(0.1)
+            if process.returncode != 0:
+                raise RuntimeError(blender_failure(directory / "blender.log", process.returncode))
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+    check(None)
 
 
 def run(directory, executable):
@@ -404,37 +436,13 @@ def run(directory, executable):
         directory / "phase.json",
         {"status": "generating", "message": "Authoring scenes in isolated Blender."},
     )
-    provider = BlenderProvider(Path(executable))
-    with (directory / "blender.log").open("wb") as log:
-        process = subprocess.Popen(
-            provider.command(directory),
-            stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-        )
-        try:
-            deadline = time.monotonic() + 140
-            while process.poll() is None:
-                files = list(directory.rglob("*"))
-                if len(files) > 1024 or any(p.is_symlink() for p in files):
-                    raise ValueError("Invalid export tree: symlinks/excessive files.")
-                size = sum(p.stat().st_size for p in files if p.is_file())
-                if size > 64 * 1024 * 1024 or log.tell() > 8 * 1024 * 1024:
-                    raise ValueError("Export exceeds its file/log budget.")
-                if time.monotonic() > deadline:
-                    raise RuntimeError("Blender exceeded its 140-second authoring budget.")
-                time.sleep(0.1)
-            if process.returncode != 0:
-                raise RuntimeError(blender_failure(directory / "blender.log", process.returncode))
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
-    files = list(directory.rglob("*"))
-    if len(files) > 1024 or any(p.is_symlink() for p in files):
-        raise ValueError("Invalid export tree: symlinks and excessive files are rejected.")
-    if sum(p.stat().st_size for p in files if p.is_file()) > 64 * 1024 * 1024:
-        raise ValueError("Export exceeds the 64 MiB job budget.")
+    run_blender(
+        directory,
+        BlenderProvider(Path(executable)).command(directory),
+        seconds=140,
+        files=1024,
+        size=64 * 1024 * 1024,
+    )
     write_json(
         directory / "phase.json",
         {"status": "processing", "message": "Validating meshes and decomposing collision solids."},

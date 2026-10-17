@@ -7,21 +7,41 @@ from ..scene import SceneDefinition, drop_scene
 from ..terrain import add_world_geometry
 from .models import EnvironmentValidation, SpawnProbe
 
+# Half extents of the free space a spawned robot needs around its root.
+CLEARANCE = (0.35, 0.18, 0.18)
 
-def validate_asset(asset):
+
+def probe_spec(entities, source):
     scene = SceneDefinition(
-        entities=(drop_scene().entities[0], *asset.entities), source_environment=asset.source
+        entities=(drop_scene().entities[0], *entities), source_environment=source
     )
     spec = mujoco.MjSpec()
     spec.option.timestep = 1 / 240
     add_world_geometry(spec, scene)
     probe = spec.worldbody.add_body(name="probe")
     probe.add_freejoint()
-    clearance = probe.add_geom(
-        name="clearance", type=mujoco.mjtGeom.mjGEOM_BOX, size=(0.35, 0.18, 0.18), mass=1
-    )
-    clearance_model = spec.compile()
-    spec.delete(clearance)
+    return spec, probe
+
+
+def clearance_check(entities, source):
+    """Whether a robot-sized box at a point touches nothing, as validation checks it."""
+    spec, probe = probe_spec(entities, source)
+    probe.add_geom(name="clearance", type=mujoco.mjtGeom.mjGEOM_BOX, size=CLEARANCE, mass=1)
+    model = spec.compile()
+    data = mujoco.MjData(model)
+
+    def clear(point):
+        data.qpos[:3] = point
+        data.qpos[3:7] = (1, 0, 0, 0)
+        mujoco.mj_forward(model, data)
+        return data.ncon == 0
+
+    return clear
+
+
+def validate_asset(asset):
+    clear = clearance_check(asset.entities, asset.source)
+    spec, probe = probe_spec(asset.entities, asset.source)
     probe.add_geom(
         name="probe_sphere",
         type=mujoco.mjtGeom.mjGEOM_SPHERE,
@@ -32,10 +52,7 @@ def validate_asset(asset):
     model = spec.compile()
     results = []
     for spawn in asset.source.spawn_points:
-        clearance_data = mujoco.MjData(clearance_model)
-        clearance_data.qpos[:3] = spawn
-        mujoco.mj_forward(clearance_model, clearance_data)
-        clear = clearance_data.ncon == 0
+        free = clear(spawn)
         data = mujoco.MjData(model)
         data.qpos[:3] = spawn
         for _ in range(600):
@@ -45,7 +62,7 @@ def validate_asset(asset):
             asset.source.bounds[0][i] <= spawn[i] <= asset.source.bounds[1][i] for i in (0, 1)
         )
         passed = bool(
-            clear
+            free
             and inside
             and np.isfinite(data.qpos).all()
             and data.ncon > 0

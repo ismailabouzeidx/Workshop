@@ -116,7 +116,8 @@ class SimulationSession:
             # A no-op rebuild would still reset every object to its saved pose.
             raise ValueError("The scene already uses this terrain; nothing to change.")
         if isinstance(operation, SpawnRobot):
-            occupied = {entity.position for entity in scene.entities if entity.shape == "robot"}
+            asset = robot_asset(operation.asset_id)
+            occupied = {entity.position[:2] for entity in scene.entities if entity.shape == "robot"}
             bays = (
                 scene.source_environment.spawn_points
                 if scene.source_environment
@@ -124,12 +125,18 @@ class SimulationSession:
                 if scene.terrain.kind == "stairs"
                 else SPAWN_BAYS
             )
-            bay = operation.position or next((p for p in bays if p not in occupied), None)
+            bay = operation.position or next((p for p in bays if p[:2] not in occupied), None)
             if bay is None:
                 raise ValueError(f"This scene supports at most {len(SPAWN_BAYS)} robots.")
             if sum(e.shape == "robot" for e in scene.entities) >= 4:
                 raise ValueError("This scene supports at most four robots.")
-            prefix = operation.asset_id.removeprefix("unitree_")
+            if operation.position is None:
+                bay = (*bay[:2], bay[2] + asset.spawn_height - 0.55)
+            prefix = (
+                operation.asset_id.removeprefix("unitree_")
+                if operation.asset_id in ("unitree_go1", "unitree_go2")
+                else "robot"
+            )
             entity = robot_definition(operation.asset_id, f"{prefix}_{scene.next_robot}", bay)
             entities = (*scene.entities, entity)
         elif isinstance(operation, LoadEnvironment):
@@ -142,8 +149,13 @@ class SimulationSession:
                 *(
                     e.model_copy(
                         update={
-                            "position": operation.source.spawn_points[i],
-                            "quaternion": (1, 0, 0, 0),
+                            "position": (
+                                *operation.source.spawn_points[i][:2],
+                                operation.source.spawn_points[i][2]
+                                + robot_asset(e.asset_id).spawn_height
+                                - 0.55,
+                            ),
+                            "quaternion": robot_asset(e.asset_id).home_quaternion,
                         }
                     )
                     for i, e in enumerate(robots)
@@ -191,7 +203,7 @@ class SimulationSession:
                         "position": (
                             -operation.terrain.size / 2 - 0.6,
                             1.5 * robot_ids.index(e.id) - 0.75 * (len(robot_ids) - 1),
-                            0.55,
+                            robot_asset(e.asset_id).spawn_height,
                         )
                     }
                 )

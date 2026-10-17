@@ -1,5 +1,7 @@
 """The mjlab adapter; GPU tensors and physical state stay inside this module."""
 
+import re
+
 from .scene import BodyPose, EntityState, JointPose, SceneDefinition
 
 
@@ -38,7 +40,11 @@ class MjlabEngine:
                             target_names_expr=(".*_joint",), stiffness=45.0, damping=3.0
                         )
                         if entity.controller == "home_hold"
-                        else XmlActuatorCfg(target_names_expr=(".*_joint",)),
+                        else XmlActuatorCfg(
+                            target_names_expr=tuple(
+                                re.escape(j.name) for j in entity.initial_joints
+                            )
+                        ),
                     )
                 )
                 if entity.shape == "robot"
@@ -67,6 +73,7 @@ class MjlabEngine:
                 nconmax=32 + 64 * robot_count,
                 mujoco=MujocoCfg(
                     timestep=timestep,
+                    integrator="implicitfast",
                     iterations=50 if robot_count else 20,
                     ls_iterations=10,
                     cone="elliptic" if robot_count else "pyramidal",

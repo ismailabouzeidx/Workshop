@@ -3,6 +3,12 @@
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def isolated_robot_library(monkeypatch, tmp_path):
+    """Never discover or alter the user's installed robot packages during tests."""
+    monkeypatch.setenv("WORKSHOP_ROBOT_CACHE", str(tmp_path / "robots"))
+
+
 @pytest.fixture(scope="session")
 def qt_app():
     from workshop.desktop.application import create_application
@@ -30,3 +36,33 @@ def isolated_model_preferences(monkeypatch, tmp_path):
     monkeypatch.setattr(
         model_preferences.keyring, "set_password", lambda s, a, v: secrets.__setitem__((s, a), v)
     )
+
+
+@pytest.fixture
+def installed_go1():
+    """A real source MJCF fixture, installed without any network or SDK clone."""
+    import hashlib
+    import shutil
+
+    from workshop.robot_library import InstalledRobot, asset_id, library_root, revision
+    from workshop.robots import ASSET_ROOT
+
+    identifier = asset_id("go1_mj_description")
+    folder = library_root() / "installed" / identifier
+    folder.parent.mkdir(parents=True)
+    shutil.copytree(ASSET_ROOT / "unitree_go1", folder)
+    record = InstalledRobot(
+        asset_id=identifier,
+        description_id="go1_mj_description",
+        name="Fixture Go1",
+        commit=revision(),
+        mjcf="go1.xml",
+        license="BSD-3-Clause",
+        files={
+            str(p.relative_to(folder)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in folder.rglob("*")
+            if p.is_file()
+        },
+    )
+    (folder / "robot.json").write_text(record.model_dump_json())
+    return record

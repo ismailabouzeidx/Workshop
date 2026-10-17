@@ -215,7 +215,22 @@ def test_bad_world_edits_preserve_identity_and_camera_links():
                 session.snapshot().scene == state.scene
                 and session.snapshot().episode == state.episode
             )
-        removed = session.submit(RemoveObject(scene_version=2, entity_id="go1_1")).result(5)
+        # A camera inside the robot would only see the inside of its shell.
+        inside = CameraDefinition(
+            id="inside", entity_id="go1_1", body="trunk", position=(0.25, 0, 0)
+        )
+        with pytest.raises(
+            ValueError, match=r"inside go1_1's trunk, whose surface spans x -0.13 to 0.30"
+        ):
+            session.submit(AddCamera(scene_version=2, camera=inside)).result(5)
+        assert session.snapshot().scene == state.scene
+        outside = inside.model_copy(update={"position": (0.32, 0, 0)})
+        assert (
+            session.submit(AddCamera(scene_version=2, camera=outside)).result(5).scene.cameras[-1]
+            == outside
+        )
+        state = session.snapshot()
+        removed = session.submit(RemoveObject(scene_version=3, entity_id="go1_1")).result(5)
         assert not removed.scene.cameras
         ProjectDocument.supported_scene(removed.scene)
     finally:

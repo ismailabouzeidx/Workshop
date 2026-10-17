@@ -31,7 +31,7 @@ from .contracts import (
 )
 from .engine import MjlabEngine
 from .execution import ActionRunner
-from .robots import robot_definition
+from .robots import check_camera_mount, robot_asset, robot_definition
 from .scene import EntityDefinition, SceneDefinition, Snapshot, TerrainDefinition, drop_scene
 
 # Separated spawn bays avoid the primitive drop test and one another.
@@ -203,7 +203,11 @@ class SimulationSession:
             c for c in scene.cameras if c.entity_id in {e.id for e in entities} or not c.entity_id
         )
         if isinstance(operation, AddCamera):
-            cameras = (*cameras, operation.camera)
+            camera = operation.camera
+            mount = next((e for e in entities if e.id == camera.entity_id and e.asset_id), None)
+            if mount is not None and camera.body in robot_asset(mount.asset_id).body_names:
+                check_camera_mount(mount, camera)
+            cameras = (*cameras, camera)
         if isinstance(operation, RemoveCamera):
             if not any(c.id == operation.camera_id for c in cameras):
                 raise ValueError("Unknown scene camera.")

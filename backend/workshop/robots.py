@@ -89,6 +89,55 @@ def robot_asset(asset_id: str) -> RobotAsset:
     )
 
 
+@lru_cache(maxsize=32)
+def body_shape(asset_id: str, body: str):
+    """Convex pieces of a body's visible geometry in the body's own frame, as half-space
+    equations, and their extent: where a camera mounted on that body would sit inside."""
+    from scipy.spatial import ConvexHull
+
+    model = robot_spec(asset_id).compile()
+    data = mujoco.MjData(model)
+    mujoco.mj_kinematics(model, data)
+    index = model.body(body).id
+    rotation, origin = data.xmat[index].reshape(3, 3), data.xpos[index]
+    corners = np.array(list(product((-1, 1), repeat=3)))
+    pieces = []
+    for geom in np.flatnonzero((model.geom_bodyid == index) & (model.geom_group == 2)):
+        if model.geom_type[geom] == mujoco.mjtGeom.mjGEOM_MESH:
+            mesh = model.geom_dataid[geom]
+            start = model.mesh_vertadr[mesh]
+            local = model.mesh_vert[start : start + model.mesh_vertnum[mesh]]
+        else:
+            center, half = model.geom_aabb[geom].reshape(2, 3)
+            local = center + corners * half
+        world = local @ data.geom_xmat[geom].reshape(3, 3).T + data.geom_xpos[geom]
+        pieces.append((world - origin) @ rotation)
+    if not pieces:
+        return (), None, None
+    points = np.concatenate(pieces)
+    hulls = tuple(ConvexHull(piece).equations for piece in pieces if len(piece) >= 4)
+    return hulls, points.min(axis=0), points.max(axis=0)
+
+
+def check_camera_mount(entity: EntityDefinition, camera) -> None:
+    """Refuse a robot camera whose origin is inside the body it is mounted on."""
+    hulls, low, high = body_shape(entity.asset_id, camera.body)
+    point = np.asarray(camera.position)
+    if not any((equations[:, :3] @ point + equations[:, 3] < -0.002).all() for equations in hulls):
+        return
+    x, y, z = (f"{a:.2f} to {b:.2f}" for a, b in zip(low, high, strict=True))
+    hint = (
+        f" (+X forward, +Z up). Place it outside, e.g. at ({high[0] + 0.02:.2f}, "
+        f"{point[1]:.2f}, {point[2]:.2f}) to look forward from the front."
+        if camera.body == robot_asset(entity.asset_id).body_names[0]
+        else ". Place it outside that surface."
+    )
+    raise ValueError(
+        f"Camera {camera.id} would sit inside {entity.id}'s {camera.body}, whose surface spans "
+        f"x {x}, y {y}, z {z} m in that body's frame{hint}"
+    )
+
+
 def robot_catalog() -> tuple[RobotAsset, ...]:
     return tuple(robot_asset(asset_id) for asset_id in ROBOT_FILES)
 

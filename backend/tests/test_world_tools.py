@@ -237,6 +237,33 @@ def test_bad_world_edits_preserve_identity_and_camera_links():
         session.close()
 
 
+def test_the_editor_draws_scene_cameras_but_not_robot_file_cameras():
+    from workshop.desktop.render_model import compile_render_model
+    from workshop.robots import robot_definition
+    from workshop.scene import drop_scene
+
+    ground = drop_scene().entities[0]
+    go1 = robot_definition("unitree_go1", "go1_1", (0, 0, 0.55))
+    scene = drop_scene().model_copy(
+        update={
+            "entities": (ground, go1),
+            "cameras": (
+                CameraDefinition(id="front", entity_id="go1_1", body="trunk"),
+                CameraDefinition(id="overhead", position=(0, 0, 3), quaternion=(1, 0, 0, 0)),
+            ),
+        }
+    )
+    model = compile_render_model(scene).model
+    # go1.xml brings its own "tracking" camera; only the scene's two are drawn.
+    assert sorted(model.camera(i).name for i in range(model.ncam)) == [
+        "camera/front",
+        "camera/overhead",
+    ]
+    front = model.camera("camera/front")
+    assert model.body(int(front.bodyid[0])).name == "go1_1/trunk"
+    assert np.allclose(front.pos, (0.3, 0, 0.1)) and front.fovy[0] == 60
+
+
 def test_training_batches_and_original_go1_physics():
     request = TrainingRequest(num_envs=128, rollout_steps=24, minibatch_size=1024)
     assert request.rollout_batch == 3072 and request.mini_batches == 3

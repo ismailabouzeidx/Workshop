@@ -29,12 +29,29 @@ def compile_render_model(definition: SceneDefinition, assets=None) -> RenderMode
         if entity.mass:
             frame = spec.worldbody.add_frame()
             spec.attach(entity_spec(entity), prefix=f"{entity.id}/", frame=frame)
+    # Scene cameras, which the viewport draws as small frustums where they look; a
+    # robot file's own cameras (such as a tracking view) are not part of the scene.
+    for camera in list(spec.cameras):
+        spec.delete(camera)
+    for camera in definition.cameras:
+        parent = (
+            spec.body(f"{camera.entity_id}/{camera.body}") if camera.entity_id else spec.worldbody
+        )
+        if parent is not None:
+            parent.add_camera(
+                name=f"camera/{camera.id}",
+                pos=camera.position,
+                quat=camera.quaternion,
+                fovy=camera.fovy,
+            )
     missing = add_world_geometry(spec, definition, assets)
     apply_look(spec, outdoor=definition.source_environment is not None)
     model = spec.compile()
     # MuJoCo scales the near clipping plane with the model's extent; imported
     # grounds reach tens of meters, which would clip the floor in front of a robot.
     model.vis.map.znear = min(model.vis.map.znear, 0.02 / max(model.stat.extent, 1e-6))
+    # Camera glyphs about 3 cm across, whatever the scene's size.
+    model.vis.scale.camera = 0.03 / max(model.stat.meansize, 1e-6)
     roots, joints, owners = {}, {}, {}
     for entity in definition.entities:
         if entity.mass:

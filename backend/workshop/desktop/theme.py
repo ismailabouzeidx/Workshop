@@ -76,6 +76,8 @@ QLabel#panelHeading { font-size: 19px; font-weight: 600; color: #edf2f9; }
 QLabel#railHeading { font-size: 13px; font-weight: 600; color: #edf2f9; padding-left: 6px; }
 QLabel#taskHeading { font-size: 22px; font-weight: 600; color: #edf2f9; }
 QLabel#eyebrow { font-size: 10px; color: #8795a6; letter-spacing: 1px; }
+QFrame#agentQuestion { background: #233041; border: 1px solid #3d6a9c; border-radius: 6px; }
+QFrame#agentQuestion QLabel { color: #e8eef6; font-weight: 600; }
 QLabel#runSummary { padding: 12px 0; border-top: 1px solid #303742;
   border-bottom: 1px solid #303742; }
 QLabel#stageMarker { font-size: 11px; color: #8795a6; }

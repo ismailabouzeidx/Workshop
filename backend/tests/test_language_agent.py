@@ -143,9 +143,10 @@ def test_language_model_discovers_selects_tools_and_receives_measured_feedback(w
         record = runtime.snapshot()
         assert record.status == "completed", record.message
         assert record.profile == "language" and record.request == request
-        assert model.bindings[0] == ("discover_tools",)
+        assert model.bindings[0] == ("discover_tools", "ask_user")
         assert set(model.bindings[1]) == {
             "discover_tools",
+            "ask_user",
             "observe",
             "simulate",
             "move_joints",
@@ -410,7 +411,10 @@ def test_native_ollama_adapter_serializes_tools_and_surfaces_server_failure(worl
         runtime.start(language_request(world))
         wait_for(lambda: not runtime.working)
         record = runtime.snapshot()
-        assert [t["function"]["name"] for t in requests[0]["tools"]] == ["discover_tools"]
+        assert [t["function"]["name"] for t in requests[0]["tools"]] == [
+            "discover_tools",
+            "ask_user",
+        ]
         if error:
             assert record.status == "failed" and "Ollama" in record.message
             assert world.snapshot() == before

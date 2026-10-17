@@ -26,6 +26,7 @@ from ..external.models import (
 from ..scene import Snapshot
 from ..training.models import JobRequest, TrainingJob, TrainingRequest
 from .models import (
+    AskUser,
     CaptureRequest,
     DiscoverRequest,
     SelectRobotRequest,
@@ -118,6 +119,21 @@ LANGUAGE_CONTRACTS = (
             "The language movement adapter waits for physical completion and pauses physics.",
         ),
         result_model=ToolDiscovery,
+    ),
+    ToolContract(
+        name="ask_user",
+        title="Ask the person",
+        request_model=AskUser,
+        description="Ask the person one short question when the task leaves out something "
+        "only they can decide (where, which, how many, how big) and the scene does not "
+        "answer it, e.g. 'add a camera' without saying where. Offer up to four concrete "
+        "options. Waits for the answer, which the person may also type themselves.",
+        rules=(
+            "Ask only when the choice changes the result and cannot be read from the scene.",
+            "Choose small details yourself and list them as assumptions in the final answer.",
+            "At most two questions per task. If no answer comes, continue with stated assumptions.",
+        ),
+        result_model=None,
     ),
     ToolContract(
         name="simulate",

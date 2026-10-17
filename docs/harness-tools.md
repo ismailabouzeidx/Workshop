@@ -1,7 +1,7 @@
 # Environment and learning tools
 
-**Inspect tools** exposes 31 implemented contracts. A language run initially sees
-only `discover_tools`; it can load `core`, `world`, `robots`, `cameras`, or
+**Inspect tools** exposes 32 implemented contracts. A language run initially sees
+only `discover_tools` and `ask_user`; it can load `core`, `world`, `robots`, `cameras`, or
 `training`, or `assets`. Focused discovery keeps the current model context small. Groups share
 `observe` and `discover_tools`; switching groups changes the available bindings.
 Availability also depends on the selected entity, backend, and device.
@@ -14,6 +14,14 @@ Availability also depends on the selected entity, backend, and device.
 | Robots | `list_robots`, `spawn_robot`, `select_robot` | Read the installed catalog; spawn Go2 or Go1; bind an existing instance or the `world` context. |
 | Cameras | `add_camera`, `list_cameras`, `capture_camera`, `remove_camera` | Define world/body cameras and save calibrated RGB-D captures from mjlab. |
 | Training | `list_training_tasks`, `validate_training`, `start_training`, `training_status`, `list_training_runs`, `cancel_training` | Discover supported tasks; validate configuration; run and inspect independent learning jobs. |
+
+Every group also has `ask_user`. When a request leaves out something that changes
+the result, such as where a camera goes, which robot, how big a room is or how long to
+train, the model asks one short question with up to four suggested answers instead of
+guessing. The run waits while the Agent panel shows the question, its options and an
+answer box; waiting does not count against the run's time limit, and **Stop** ends it.
+When the model goes ahead without asking, its final reply ends with an `Assumptions:`
+section listing each choice it made.
 
 The four training lifecycle tools are also available in the core group when a
 supported robot, CUDA backend and training service are present. Schema inspection

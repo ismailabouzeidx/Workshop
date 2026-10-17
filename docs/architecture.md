@@ -298,7 +298,7 @@ robot movements. The run adopts a successful owned transaction's version/episode
 and selection in `current_identity`, retaining its original request. During its
 rebuild it retains the previous observation; external changes still invalidate it.
 
-One policy run has at most 24 model calls, 32 tool calls, and 900 seconds of wall
+One policy run has at most 24 model calls, 32 tool calls, and an hour of wall
 time. Individual model requests have a 10 minute timeout and a 16,000 output-token
 limit (8,192 for Ollama). Stop interrupts asynchronous inference and terminates the owned action,
 then pauses through shared cleanup. Graph results are always retrieved, including

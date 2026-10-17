@@ -442,12 +442,15 @@ capture is available; the text-only model receives metadata, not image pixels.
 Grasping, IK, vision-model input and demo recording remain future adapters.
 
 Runs permit one tool call per model turn, at most 24 model calls and 32 tool calls,
-and 900 seconds of wall time. Goals keep existing source joint limits, scene/episode
+and an hour of wall time, not counting time spent waiting for your answers. Goals keep existing source joint limits, scene/episode
 validation, action deadlines, and motor limits. Invalid requests and changed episodes
 stop the run. A run adopts its own successful scene edits while retaining its
 original request in the report. **Stop** interrupts inference, cancels only the run's active movement,
 holds its reference, and pauses without reset. The latest report remains until rerun;
 it is sampled task evidence, not a control-rate demonstration dataset.
+When a task leaves out something that matters, such as "add a camera" without
+saying where, the model asks: the Agent panel shows its question with suggested
+answers and a box for your own. Otherwise its reply ends with the assumptions it made.
 Stopping a model turn also cancels a training job it started. After the turn finishes,
 use **Training → Cancel training** to stop its independent learning job.
 

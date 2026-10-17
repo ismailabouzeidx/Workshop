@@ -103,6 +103,33 @@ class Observation(BaseModel):
     robot: EntityState | None
 
 
+class AskUser(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    question: str = Field(
+        min_length=1, max_length=400, description="One short question the person can answer."
+    )
+    options: tuple[str, ...] = Field(
+        default=(),
+        max_length=4,
+        description="Up to four concrete answers offered as buttons; the person may type another.",
+    )
+
+    @field_validator("options")
+    @classmethod
+    def short(cls, options):
+        if any(not 1 <= len(option.strip()) <= 120 for option in options):
+            raise ValueError("Each option needs 1-120 characters.")
+        return tuple(option.strip() for option in options)
+
+
+class PendingQuestion(BaseModel):
+    """A question the agent is waiting on; the Agent panel shows it with its options."""
+
+    model_config = ConfigDict(frozen=True)
+    text: str
+    options: tuple[str, ...] = ()
+
+
 class Stage(BaseModel):
     model_config = ConfigDict(frozen=True)
     key: str
@@ -127,6 +154,7 @@ class AgentRun(BaseModel):
     current_identity: TaskIdentity | None = None
     model: str | None = None
     model_response: str = ""
+    question: PendingQuestion | None = None
     backend: str
     device: str
     timestep: float

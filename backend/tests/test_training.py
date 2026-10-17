@@ -103,10 +103,10 @@ def test_language_training_discovery_start_and_cancel_own_process(tmp_path):
         wait_for(lambda: not runtime.working, timeout=20)
         record = runtime.snapshot()
         assert record.status == "completed", record.message
-        assert model.bindings[0] == ("discover_tools",)
+        assert model.bindings[0] == ("discover_tools", "ask_user")
         assert model.bindings[-1] == ("training_status",)
         assert "start_training" in model.bindings[1]
-        assert len(record.stages[0].result["tools"]) == 9
+        assert len(record.stages[0].result["tools"]) == 10
         wait_for(lambda: not service.jobs()[0].active, timeout=20)
         job = service.jobs()[0]
         assert job.status == "failed" and job.evaluation is None

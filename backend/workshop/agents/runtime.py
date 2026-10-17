@@ -11,10 +11,19 @@ from ..actions import CancelAction, JointTarget, MoveJoints
 from ..contracts import CameraFrame, Command, Operation, SceneEdit, SpawnRobot
 from ..scene import Snapshot
 from .environment import Environment
-from .models import AgentRun, LanguageRequest, Observation, RunRequest, TaskIdentity
+from .models import (
+    AgentRun,
+    LanguageRequest,
+    Observation,
+    PendingQuestion,
+    RunRequest,
+    TaskIdentity,
+)
 from .provider import ModelConnection
 
 JOINT = "FR_hip_joint"
+# How long a question waits for the person before the agent continues with assumptions.
+ANSWER_SECONDS = 1800
 
 
 class RunCancelled(Exception):
@@ -75,6 +84,9 @@ class AgentRuntime:
         self._owned_environment = None
         self._generations = 0
         self._revisions = 0
+        self._answered = None
+        self._answer = None
+        self._waited = 0.0
         self._previews_shown: set = set()
         # None probes the connected model; tests and setup may force it.
         self.vision: bool | None = None
@@ -129,6 +141,9 @@ class AgentRuntime:
         self._owned_environment = None
         self._generations = 0
         self._revisions = 0
+        self._answered = None
+        self._answer = None
+        self._waited = 0.0
         self._previews_shown = set()
         self._vision = False
         self._identity = TaskIdentity.model_validate(
@@ -157,6 +172,42 @@ class AgentRuntime:
         self._thread = threading.Thread(target=self._execute, name="workshop-agent", daemon=True)
         self._thread.start()
         return record
+
+    def ask(self, request) -> str | None:
+        """Show a question in the Agent panel and wait for the person's answer.
+
+        Returns None when nobody answers in time. Waiting does not count against the
+        run's wall-clock limit; Stop cancels the run as usual.
+        """
+        answered = threading.Event()
+        with self._lock:
+            self._answer, self._answered = None, answered
+            question = PendingQuestion(text=request.question, options=request.options)
+            self._run = self._run.model_copy(update={"question": question})
+        started = time.monotonic()
+        try:
+            while not answered.wait(0.1):
+                if self._cancel.is_set():
+                    raise RunCancelled("Cancelled while waiting for an answer.")
+                if time.monotonic() - started > ANSWER_SECONDS:
+                    return None
+            return self._answer
+        finally:
+            with self._lock:
+                self._waited += time.monotonic() - started
+                self._answered = None
+                self._run = self._run.model_copy(update={"question": None})
+
+    def answer(self, text: str) -> None:
+        """The person's reply to the agent's pending question."""
+        text = text.strip()
+        if not text:
+            raise ValueError("Type an answer or choose one of the options.")
+        with self._lock:
+            if self._answered is None:
+                raise ValueError("The agent is not waiting for an answer.")
+            self._answer = text[:1000]
+            self._answered.set()
 
     def cancel(self) -> None:
         self._user_cancel.set()

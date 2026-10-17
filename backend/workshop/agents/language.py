@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict
 from ..actions import CancelAction, MoveJoints
 from ..contracts import Command
 from ..training.models import JobRequest, TrainingRequest
-from .models import DiscoverRequest, SimulateRequest, Stage, ToolDiscovery
+from .models import AskUser, DiscoverRequest, SimulateRequest, Stage, ToolDiscovery
 from .runtime import EnvironmentChanged, RunCancelled, describe_error
 from .tools import (
     ALL_TOOL_CONTRACTS,
@@ -36,6 +36,14 @@ SYSTEM_PROMPT = """You operate a robotics simulation through Workshop's harness.
 Do only what the user asks. For a greeting, small talk, or a question you can answer without
 the simulation, reply in text and call no tools. Never change the scene, robots, cameras or
 training unless the user asked for that change.
+Missing details: when a request leaves out something that changes the result and that you
+cannot read from the scene (for example "add a camera" without where it goes or what it
+looks at, or which of several robots to use), call ask_user with one short question and up
+to four concrete options before acting. Ask at most two questions per task and never ask
+about what observe can tell you. Choose minor details yourself instead of asking.
+Whenever you chose anything the user did not specify, end your final answer with a section
+"Assumptions:" listing each choice on its own line (for example the camera's position and
+field of view). Omit the section only when you assumed nothing.
 Before using other tools, call discover_tools. Observe before interactive movements.
 Use only discovered capabilities.
 A tool result starting with "Rejected:" changed nothing. Read its reason, then correct the
@@ -138,18 +146,25 @@ class LanguageTools:
 
     def available_names(self):
         if not self.discovered:
-            return {"discover_tools"}
+            # Asking about missing details needs no world knowledge.
+            return {"discover_tools", "ask_user"}
         if self.started_training:
             # Starting a background job hands off ownership. This model turn
             # can inspect the receipt once, then finish; later prompts can
             # inspect/cancel existing jobs. Never poll the editor to wait for RL.
             return set() if self.read_training_status else {"training_status"}
         if self.group != "core":
-            return {"discover_tools", "observe", *(t.name for t in self.group_contracts())}
+            return {
+                "discover_tools",
+                "observe",
+                "ask_user",
+                *(t.name for t in self.group_contracts()),
+            }
         caps = self.runtime.environment.capabilities(self.runtime.selected_id)
         return {
             "discover_tools",
             "simulate",
+            "ask_user",
             *caps.tools,
             *(t.name for t in self.training_contracts()),
         }
@@ -312,7 +327,7 @@ class LanguageTools:
                     tuple(
                         t
                         for t in (*TOOL_CONTRACTS, *LANGUAGE_CONTRACTS)
-                        if t.name in ("observe", "discover_tools")
+                        if t.name in ("observe", "discover_tools", "ask_user")
                     )
                     + self.group_contracts()
                 )
@@ -343,6 +358,16 @@ class LanguageTools:
                     "Returns a snapshot; the trace retains completion measurements.",
                 }
             ).model_dump(mode="json")
+        if name == "ask_user":
+            request = AskUser.model_validate(arguments)
+            answer = self.runtime.ask(request)
+            self.runtime._stage(key, message=f"Answered: {answer}" if answer else "No answer")
+            return {
+                "answer": answer
+                if answer
+                else "No answer came. Continue with sensible choices and list them as "
+                "assumptions, or stop if the task cannot be done without the answer."
+            }
         if name in {t.name for t in ASSET_CONTRACTS}:
             from .asset_tools import invoke_assets
 
@@ -638,12 +663,13 @@ async def execute_language(runtime):
     )
     # Three generation jobs (baked lighting takes minutes each) and the model time to
     # write long scene scripts must fit; Stop ends a run sooner.
-    deadline = time.monotonic() + RUN_SECONDS
+    started = time.monotonic()
     try:
         while not task.done():
             await asyncio.wait({task}, timeout=0.05)
             runtime._observe()
-            if time.monotonic() >= deadline:
+            # Time spent waiting for the person's answers does not count.
+            if time.monotonic() - started - runtime._waited >= RUN_SECONDS:
                 raise TimeoutError(
                     f"Language task exceeded its {RUN_SECONDS} second wall-clock limit."
                 )

@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QMenu,
     QPlainTextEdit,
     QPushButton,
@@ -228,6 +229,30 @@ class AgentPanel(QFrame):
         self.summary.setWordWrap(True)
         self.summary.setObjectName("runSummary")
         self.task_layout.addWidget(self.summary)
+        # The agent's question about a missing detail, with its suggested answers.
+        self.question = QFrame()
+        self.question.setObjectName("agentQuestion")
+        asking = QVBoxLayout(self.question)
+        asking.setContentsMargins(10, 8, 10, 8)
+        self.question_text = QLabel()
+        self.question_text.setWordWrap(True)
+        self.question_text.setAccessibleName("Agent question")
+        asking.addWidget(self.question_text)
+        self.question_options = QHBoxLayout()
+        asking.addLayout(self.question_options)
+        typed = QHBoxLayout()
+        self.answer_text = QLineEdit()
+        self.answer_text.setAccessibleName("Answer to the agent")
+        self.answer_text.setPlaceholderText("Or type your own answer…")
+        self.answer_text.returnPressed.connect(lambda: self._answer(self.answer_text.text()))
+        typed.addWidget(self.answer_text, 1)
+        self.answer_button = QPushButton("Answer")
+        self.answer_button.clicked.connect(lambda: self._answer(self.answer_text.text()))
+        typed.addWidget(self.answer_button)
+        asking.addLayout(typed)
+        self.question.hide()
+        self._asked = None
+        self.task_layout.addWidget(self.question)
 
         self.activity = QWidget()
         self.activity.setObjectName("taskActivity")
@@ -524,12 +549,42 @@ class AgentPanel(QFrame):
         self._show_details(0)
         self.refresh()
 
+    def _show_question(self, question):
+        if question == self._asked:
+            return
+        self._asked = question
+        self.question.setVisible(question is not None)
+        while self.question_options.count():
+            widget = self.question_options.takeAt(0).widget()
+            if widget is not None:
+                widget.deleteLater()
+        if question is None:
+            return
+        self.question_text.setText(question.text)
+        for option in question.options:
+            button = QPushButton(option)
+            button.clicked.connect(lambda checked=False, option=option: self._answer(option))
+            self.question_options.addWidget(button)
+        self.question_options.addStretch()
+        self.answer_text.clear()
+        self.answer_text.setFocus()
+
+    def _answer(self, text):
+        try:
+            self.runtime.answer(text)
+        except ValueError as error:
+            self.summary.setText(str(error))
+            return
+        self.answer_text.clear()
+        self.refresh()
+
     def refresh(self):
         working = self.working
         if working != self._working:
             self._working = working
             self.activity_changed.emit()
         record = self.runtime.snapshot()
+        self._show_question(record.question if record is not None else None)
         if record is not None and record != self._record:
             self._record = record
             if record.current_identity:
@@ -556,8 +611,12 @@ class AgentPanel(QFrame):
                         self.training_panel.refresh()
                         self.tabs.setCurrentWidget(self.training_panel)
             completed = sum(s.status == "succeeded" for s in record.stages)
-            stage = next(
-                (s.title for s in record.stages if s.status == "running"), "Choosing a tool…"
+            stage = (
+                "Waiting for your answer"
+                if record.question
+                else next(
+                    (s.title for s in record.stages if s.status == "running"), "Choosing a tool…"
+                )
             )
             self.summary.setText(
                 f"{completed} tools complete · {stage}"

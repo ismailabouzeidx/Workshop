@@ -738,7 +738,7 @@ async def execute_language(runtime):
             return f"{summary} · Submitted training {str(job.id)[:8]}. Follow the Training tab."
         if not movements:
             return summary + "."
-        return f"{summary} · {count} physical movements verified." + (
+        return f"{summary} · {count} physical movement{'s' if count != 1 else ''} verified." + (
             f" {failures} movement{'s' if failures != 1 else ''} did not succeed."
             if failures
             else ""

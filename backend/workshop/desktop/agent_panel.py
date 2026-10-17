@@ -6,7 +6,8 @@ import re
 from pathlib import Path
 from random import SystemRandom
 
-from PySide6.QtCore import QSignalBlocker, QTimer, Signal
+from PySide6.QtCore import QSignalBlocker, QSize, QTimer, Signal
+from PySide6.QtGui import QTextDocument
 from PySide6.QtWidgets import (
     QApplication,
     QBoxLayout,
@@ -90,7 +91,11 @@ def split_assumptions(text):
 
 
 class ReplyView(QTextBrowser):
-    """The model's answer in Markdown, as tall as its text up to a limit."""
+    """The model's answer in Markdown, then its assumptions in a highlighted box.
+
+    As tall as its text when there is room; it scrolls instead of squeezing the
+    tabs below it when the panel is short.
+    """
 
     def __init__(self):
         super().__init__()
@@ -99,9 +104,25 @@ class ReplyView(QTextBrowser):
         # Prose in the interface font, not the monospace of logs and evidence.
         font = QApplication.font()
         self.setStyleSheet(f"font-family: '{font.family()}'; font-size: {font.pixelSize()}px;")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.assumed = ()
+        self._height = 0
 
-    def show_text(self, text):
-        self.setMarkdown(text)
+    def show_answer(self, answer, assumed):
+        self.assumed = assumed
+        document = QTextDocument()
+        document.setMarkdown(answer)
+        page = document.toHtml()
+        if assumed:
+            items = "".join(f"<li>{html.escape(item)}</li>" for item in assumed)
+            box = (
+                "<table width='100%' cellpadding='8' bgcolor='#2d2a1e' "
+                "style='margin-top: 6px; border: 1px solid #806a35;'><tr><td>"
+                f"<p style='color: #f0e2bf;'><b>Assumptions</b></p>"
+                f"<ul style='color: #f0e2bf; margin-top: 2px;'>{items}</ul></td></tr></table>"
+            )
+            page = page.replace("</body>", box + "</body>")
+        self.setHtml(page)
         self.fit()
 
     def resizeEvent(self, event):
@@ -110,8 +131,17 @@ class ReplyView(QTextBrowser):
 
     def fit(self):
         self.document().setTextWidth(self.viewport().width())
-        height = int(self.document().size().height()) + 2 * self.frameWidth() + 2
-        self.setFixedHeight(max(28, min(240, height)))
+        height = int(self.document().size().height()) + 2 * self.frameWidth() + 4
+        height = max(28, min(260, height))
+        if height != self._height:
+            self._height = height
+            # At least about five lines stay readable when the tabs need the room.
+            self.setMinimumHeight(min(112, height))
+            self.setMaximumHeight(height)
+            self.updateGeometry()
+
+    def sizeHint(self):
+        return QSize(super().sizeHint().width(), self._height)
 
 
 class AgentPanel(QFrame):
@@ -279,15 +309,9 @@ class AgentPanel(QFrame):
         # The model's final answer, and the choices it made that nobody specified.
         self.reply = ReplyView()
         self.reply.setObjectName("agentReply")
-        self.reply.setAccessibleName("Model response")
+        self.reply.setAccessibleName("Model response and assumptions")
         self.reply.hide()
         self.task_layout.addWidget(self.reply)
-        self.assumptions = QLabel()
-        self.assumptions.setObjectName("agentAssumptions")
-        self.assumptions.setWordWrap(True)
-        self.assumptions.setAccessibleName("Assumptions the model made")
-        self.assumptions.hide()
-        self.task_layout.addWidget(self.assumptions)
         self._shown_reply = None
         # The agent's question about a missing detail, with its suggested answers.
         self.question = QFrame()
@@ -634,15 +658,9 @@ class AgentPanel(QFrame):
         answer, assumed = split_assumptions(record.model_response or "")
         if record.model_response != self._shown_reply:
             self._shown_reply = record.model_response
-            self.reply.show_text(answer)
-            self.assumptions.setText(
-                "<b>Assumptions</b><ul style='margin-left: -24px'>"
-                + "".join(f"<li>{html.escape(item)}</li>" for item in assumed)
-                + "</ul>"
-            )
+            self.reply.show_answer(answer, assumed)
         expanded = not self._primary or self._details_open
-        self.reply.setVisible(expanded and not record.active and bool(answer))
-        self.assumptions.setVisible(expanded and not record.active and bool(assumed))
+        self.reply.setVisible(expanded and not record.active and bool(answer or assumed))
 
     def _answer(self, text):
         try:

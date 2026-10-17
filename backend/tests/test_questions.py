@@ -134,8 +134,11 @@ def test_agent_panel_shows_the_question_and_sends_a_chosen_answer(qt_app, world)
         assert not panel.question.isVisibleTo(panel)
         assert panel.runtime.snapshot().stages[0].message.endswith("looking down at the scene")
         # The answer and its assumptions show under the summary, not in a tab.
-        assert panel.reply.isVisibleTo(panel) and panel.reply.toPlainText() == "Added head_cam."
-        assert panel.assumptions.isVisibleTo(panel)
-        assert "<li>60 degree view</li><li>320x240</li>" in panel.assumptions.text()
+        assert panel.reply.isVisibleTo(panel) and panel.reply.assumed == (
+            "60 degree view",
+            "320x240",
+        )
+        text = panel.reply.toPlainText()
+        assert text.startswith("Added head_cam.") and "Assumptions" in text and "320x240" in text
     finally:
         panel.close_runtime()

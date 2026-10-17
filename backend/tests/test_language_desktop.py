@@ -70,7 +70,7 @@ def test_native_language_prompt_tool_feedback_stop_and_model_setup(qt_app, tmp_p
         assert record.request.prompt in requests[0]["messages"][-1]["content"]
         assert panel.execution.topLevelItemCount() == panel.trace.topLevelItemCount() == 7
         assert panel.reply.isVisible() and record.model_response in panel.reply.toPlainText()
-        assert not panel.assumptions.isVisible()  # The fixture's answer assumed nothing.
+        assert panel.reply.assumed == ()  # The fixture's answer assumed nothing.
         for stage, target in ((record.stages[3], 0.08), (record.stages[5], 0)):
             joint = next(j for j in stage.observation.robot.joints if j.name == "FR_hip_joint")
             assert stage.action.status == "succeeded"

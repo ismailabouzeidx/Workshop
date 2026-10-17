@@ -906,3 +906,45 @@ def test_viewport_renders_sky_and_sun_shadows_into_its_own_framebuffer(qt_app):
         assert darker.sum() > 500
     finally:
         view.close()
+
+
+def test_viewport_draws_where_each_scene_camera_looks(qt_app):
+    from PySide6.QtTest import QTest
+    from workshop.desktop.viewport import SceneView
+    from workshop.robots import robot_definition
+    from workshop.scene import CameraDefinition, Snapshot, drop_scene
+
+    base = drop_scene()
+    robot = robot_definition("unitree_go2", "go2_1", (0, 0, 0.55))
+    cameras = (
+        CameraDefinition(id="head", entity_id="go2_1", body="base", position=(0.35, 0, 0.05)),
+        CameraDefinition(id="overhead", position=(0, 0, 3), quaternion=(1, 0, 0, 0), fovy=90),
+    )
+    scene = base.model_copy(
+        update={"entities": (base.entities[0], robot), "next_robot": 2, "cameras": cameras}
+    )
+    view = SceneView(
+        Snapshot(device="cpu", scene=scene, entities=scene.initial_states(), ready=True)
+    )
+    view.set_grid(False)
+    view.resize(640, 360)
+    try:
+        view.show()
+        wait_for(lambda: view.isValid() and view._renderer is not None)
+        QTest.qWait(50)
+        lines = [
+            view.scene.geoms[i]
+            for i in range(view.scene.ngeom)
+            if view.scene.geoms[i].type == 103  # mjGEOM_LINE
+            and np.allclose(view.scene.geoms[i].rgba[:3], (0.45, 0.85, 0.5))
+        ]
+        assert len(lines) == 2 * 9  # Four edges, the image frame and an "up" tick each.
+        # The overhead camera looks straight down: its frustum ends below it.
+        overhead = [g for g in lines if g.pos[2] > 2]
+        assert all(g.pos[2] <= 3.0001 for g in overhead)
+        assert sum(g.pos[2] < 2.8 for g in overhead) == 5  # The image frame and tick.
+        # The head camera looks along +X from in front of the Go2's face.
+        head = [g for g in lines if g.pos[2] < 2]
+        assert head and min(g.pos[0] for g in head) > 0.3
+    finally:
+        view.close()

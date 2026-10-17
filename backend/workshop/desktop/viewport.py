@@ -236,6 +236,7 @@ class SceneView(QOpenGLWidget):
             if self.show_grid:
                 self._grid()
             self._selection_outline()
+            self._camera_frustums()
             scale = self.devicePixelRatio()
             rect = mujoco.MjrRect(0, 0, int(self.width() * scale), int(self.height() * scale))
             context = self._renderer
@@ -323,6 +324,29 @@ class SceneView(QOpenGLWidget):
             self._line((value, -10, 0.02), (value, 10, 0.02), color)
         self._line((-10, 0, 0.025), (10, 0, 0.025), (0.43, 0.24, 0.26), 1.2)
         self._line((0, -10, 0.025), (0, 10, 0.025), (0.27, 0.4, 0.34), 1.2)
+
+    def _camera_frustums(self) -> None:
+        """Lines from each scene camera along the edges of what it sees, with a tick
+        on the side that is up in its image."""
+        for camera in self._built.definition.cameras:
+            index = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_CAMERA, f"camera/{camera.id}")
+            if index < 0:
+                continue
+            origin = self.data.cam_xpos[index]
+            rotation = self.data.cam_xmat[index].reshape(3, 3)
+            depth = 0.35
+            high = depth * np.tan(np.radians(camera.fovy) / 2)
+            wide = high * camera.width / camera.height
+            corners = [
+                origin + rotation @ np.array((x * wide, y * high, -depth))
+                for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))
+            ]
+            color = (0.45, 0.85, 0.5)
+            for number, corner in enumerate(corners):
+                self._line(origin, corner, color, 1.2)
+                self._line(corner, corners[(number + 1) % 4], color, 1.2)
+            top = (corners[2] + corners[3]) / 2
+            self._line(top, top + rotation @ np.array((0, high * 0.5, 0)), color, 1.2)
 
     def _selection_outline(self) -> None:
         entity = next((item for item in self.entities if item.id == self.selected_id), None)

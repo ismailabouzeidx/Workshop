@@ -93,6 +93,7 @@ def test_native_language_prompt_tool_feedback_stop_and_model_setup(qt_app, tmp_p
         editor.resize(1440, 900)
 
         panel.runtime._model_factory = lambda: reach_return_model(session)
+        panel.prompt.setPlainText("Move the hip and return, then stop when requested.")
         QTest.mouseClick(panel.run_button, Qt.MouseButton.LeftButton)
         wait_for(lambda: editor.snapshot.action is not None and editor.snapshot.action.active)
         action_id = editor.snapshot.action.id
@@ -115,6 +116,7 @@ def test_native_language_prompt_tool_feedback_stop_and_model_setup(qt_app, tmp_p
         panel.runtime._model_factory = lambda: ToolModel(
             responses=[call("discover_tools")], delay=30
         )
+        panel.prompt.setPlainText("Inspect the current scene.")
         QTest.mouseClick(panel.run_button, Qt.MouseButton.LeftButton)
         wait_for(lambda: panel.runtime.working)
         QTest.mouseClick(panel.stop_button, Qt.MouseButton.LeftButton)

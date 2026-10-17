@@ -139,6 +139,7 @@ def test_agent_panel_shows_the_question_and_sends_a_chosen_answer(qt_app, world)
             "320x240",
         )
         text = panel.reply.toPlainText()
-        assert text.startswith("Added head_cam.") and "Assumptions" in text and "320x240" in text
+        assert "add a camera" in text and "Added head_cam." in text
+        assert "Assumptions" in text and "320x240" in text
     finally:
         panel.close_runtime()

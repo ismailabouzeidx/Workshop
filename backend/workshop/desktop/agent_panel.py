@@ -1,17 +1,15 @@
 """Native task workspace: configuration, execution stages, and physical evidence."""
 
-import html
 import json
 import re
 from pathlib import Path
 from random import SystemRandom
 
-from PySide6.QtCore import QSignalBlocker, QSize, QTimer, Signal
-from PySide6.QtGui import QTextDocument
+from PySide6.QtCore import QSignalBlocker, QTimer, Signal
 from PySide6.QtWidgets import (
-    QApplication,
     QBoxLayout,
     QComboBox,
+    QDialog,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
@@ -25,7 +23,6 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSpacerItem,
     QTabWidget,
-    QTextBrowser,
     QTextEdit,
     QToolButton,
     QTreeWidget,
@@ -41,9 +38,12 @@ from ..agents.runtime import JOINT, AgentRuntime
 from ..external.service import EnvironmentService
 from ..training.service import TrainingService
 from .camera_panel import CameraPanel
+from .conversation import Conversation, ConversationView
 from .environment_panel import EnvironmentPanel
+from .icons import icon
 from .model_connection import ModelConnectionDialog
 from .model_preferences import ModelPreferences
+from .prompt_examples import EXAMPLE_SEQUENCE
 from .tool_inspector import ToolInspector
 from .training_panel import TrainingPanel
 
@@ -91,60 +91,6 @@ def split_assumptions(text):
     return text[: found[-1].start()].strip(), tuple(item for item in items if item)
 
 
-class ReplyView(QTextBrowser):
-    """The model's answer in Markdown, then its assumptions in a highlighted box.
-
-    As tall as its text when there is room; it scrolls instead of squeezing the
-    tabs below it when the panel is short.
-    """
-
-    def __init__(self):
-        super().__init__()
-        self.setOpenExternalLinks(True)
-        self.setFrameShape(QFrame.Shape.NoFrame)
-        # Prose in the interface font, not the monospace of logs and evidence.
-        font = QApplication.font()
-        self.setStyleSheet(f"font-family: '{font.family()}'; font-size: {font.pixelSize()}px;")
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-        self.assumed = ()
-        self._height = 0
-
-    def show_answer(self, answer, assumed):
-        self.assumed = assumed
-        document = QTextDocument()
-        document.setMarkdown(answer)
-        page = document.toHtml()
-        if assumed:
-            items = "".join(f"<li>{html.escape(item)}</li>" for item in assumed)
-            box = (
-                "<table width='100%' cellpadding='8' bgcolor='#2d2a1e' "
-                "style='margin-top: 6px; border: 1px solid #806a35;'><tr><td>"
-                f"<p style='color: #f0e2bf;'><b>Assumptions</b></p>"
-                f"<ul style='color: #f0e2bf; margin-top: 2px;'>{items}</ul></td></tr></table>"
-            )
-            page = page.replace("</body>", box + "</body>")
-        self.setHtml(page)
-        self.fit()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.fit()
-
-    def fit(self):
-        self.document().setTextWidth(self.viewport().width())
-        height = int(self.document().size().height()) + 2 * self.frameWidth() + 4
-        height = max(28, min(260, height))
-        if height != self._height:
-            self._height = height
-            # At least about five lines stay readable when the tabs need the room.
-            self.setMinimumHeight(min(112, height))
-            self.setMaximumHeight(height)
-            self.updateGeometry()
-
-    def sizeHint(self):
-        return QSize(super().sizeHint().width(), self._height)
-
-
 class AgentPanel(QFrame):
     activity_changed = Signal()
     select_requested = Signal(str)
@@ -152,7 +98,7 @@ class AgentPanel(QFrame):
     def __init__(self, session, parent=None, *, training_root=None):
         super().__init__(parent)
         self.setObjectName("agentPanel")
-        self.setMinimumWidth(300)
+        self.setMinimumWidth(380)
         root = training_root or Path("artifacts/training")
         environments = EnvironmentService(root.parent / "environments", assets=session.assets)
         training = TrainingService(root, environments=environments)
@@ -161,6 +107,10 @@ class AgentPanel(QFrame):
         )
         self.preferences = ModelPreferences()
         self.runtime.connection = self.preferences.load()
+        self.conversation = Conversation(
+            root.parent / "conversation.json" if training_root is not None else None
+        )
+        self._saved_turns = {t.id for t in self.conversation.data.turns}
         self._snapshot = session.snapshot()
         self._blocked = False
         self._record = None
@@ -169,14 +119,15 @@ class AgentPanel(QFrame):
         self._shown_training = set()
         self._shown_captures = set()
         self._primary = True
-        self._details_open = False
-        self._appearance_key = None
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 16)
-        layout.setSpacing(12)
-        heading = QHBoxLayout()
-        title = QLabel("Agent")
-        title.setObjectName("panelHeading")
+        layout.setContentsMargins(24, 16, 24, 16)
+        layout.setSpacing(8)
+        self.header = QWidget()
+        heading = QHBoxLayout(self.header)
+        heading.setContentsMargins(0, 0, 0, 0)
+        heading.setSpacing(4)
+        title = QLabel("Conversation")
+        title.setObjectName("conversationHeading")
         heading.addWidget(title)
         heading.addStretch()
         self.activity_button = QToolButton()
@@ -184,14 +135,15 @@ class AgentPanel(QFrame):
         self.activity_button.setAccessibleName("Open task activity and artifacts")
         self.activity_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         heading.addWidget(self.activity_button)
-        self.inspect_tools = QPushButton("Inspect tools")
+        self.inspect_tools = QPushButton("Tools")
+        self.inspect_tools.setToolTip("Inspect agent tools")
         self.inspect_tools.setAccessibleName("Inspect agent tools")
         self.inspect_tools.clicked.connect(self._inspect_tools)
         heading.addWidget(self.inspect_tools)
         self.model_button = QPushButton("Model")
         self.model_button.clicked.connect(self._configure_model)
-        heading.addWidget(self.model_button)
-        layout.addLayout(heading)
+
+        layout.addWidget(self.header)
 
         body = QWidget()
         body.setObjectName("agentBody")
@@ -200,10 +152,10 @@ class AgentPanel(QFrame):
         center.addStretch()
         self.surface = QFrame()
         self.surface.setObjectName("taskSurface")
-        self.surface.setMaximumWidth(760)
+        self.surface.setMaximumWidth(720)
         self.task_layout = QVBoxLayout(self.surface)
         self.task_layout.setContentsMargins(0, 0, 0, 0)
-        self.task_layout.setSpacing(16)
+        self.task_layout.setSpacing(14)
         self._welcome_top = QSpacerItem(
             0, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding
         )
@@ -211,46 +163,50 @@ class AgentPanel(QFrame):
         self.hero = QWidget()
         self.hero.setObjectName("agentHero")
         intro = QVBoxLayout(self.hero)
-        intro.setContentsMargins(0, 0, 0, 6)
+        intro.setContentsMargins(0, 0, 0, 2)
         intro.setSpacing(10)
         self.welcome_title = QLabel(SystemRandom().choice(WELCOME_QUIPS))
         self.welcome_title.setObjectName("agentWelcomeTitle")
         self.welcome_title.setWordWrap(True)
         intro.addWidget(self.welcome_title)
-        subtitle = QLabel("Describe the robot, the world, and what you want it to do.")
-        subtitle.setObjectName("muted")
-        subtitle.setWordWrap(True)
-        intro.addWidget(subtitle)
         self.task_layout.addWidget(self.hero)
 
         composer = QFrame()
         composer.setObjectName("agentComposer")
+        composer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         compose = QVBoxLayout(composer)
-        compose.setContentsMargins(14, 14, 14, 12)
-        compose.setSpacing(10)
+        compose.setContentsMargins(12, 10, 10, 8)
+        compose.setSpacing(6)
         self.prompt = QPlainTextEdit()
         self.prompt.setObjectName("taskPrompt")
         self.prompt.setAccessibleName("Agent task prompt")
-        self.prompt.setPlaceholderText("Ask Workshop to build, train, or explore…")
-        self.prompt.setFixedHeight(120)
+        self.prompt.setPlaceholderText(next(EXAMPLE_SEQUENCE))
+        self.prompt.setFixedHeight(44)
         self.prompt.textChanged.connect(self._clear_start_error)
+        self.prompt.document().documentLayout().documentSizeChanged.connect(
+            lambda size: self._fit_prompt()
+        )
         compose.addWidget(self.prompt)
         options = QHBoxLayout()
         self.options_layout = options
+        options.setContentsMargins(0, 0, 0, 0)
         options.setSpacing(8)
         context = QHBoxLayout()
         context.setContentsMargins(0, 0, 0, 0)
         options.addLayout(context, 1)
         self.mode = QComboBox()
         self.mode.setAccessibleName("Agent task mode")
-        self.mode.addItems(["Language task", "Reference check"])
+        self.mode.addItems(["Task", "Reference check"])
         self.mode.setSizeAdjustPolicy(
             QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
         )
         self.mode.setMinimumContentsLength(10)
         self.mode.currentIndexChanged.connect(self._mode_changed)
-        context.addWidget(self.mode)
-        self.robot = QComboBox()
+        self.mode.hide()
+        self.model_button.setObjectName("composerModel")
+        self.model_button.setMaximumWidth(240)
+        context.addWidget(self.model_button)
+        self.robot = QComboBox(self)
         self.robot.setAccessibleName("Task robot")
         self.robot.setPlaceholderText("Scene")
         self.robot.setSizeAdjustPolicy(
@@ -258,16 +214,21 @@ class AgentPanel(QFrame):
         )
         self.robot.setMinimumContentsLength(10)
         self.robot.currentIndexChanged.connect(self._robot_changed)
-        context.addWidget(self.robot)
+        self.robot.hide()
         context.addStretch()
         submission = QHBoxLayout()
         submission.addStretch()
         options.addLayout(submission)
-        self.run_button = QPushButton("Start task")
-        self.run_button.setObjectName("primaryButton")
+        self.run_button = QPushButton(icon("send", "#18181b"), "")
+        self.run_button.setObjectName("sendButton")
+        self.run_button.setFixedSize(30, 30)
+        self.run_button.setToolTip("Send message")
         self.run_button.setAccessibleName("Run agent task")
         self.run_button.clicked.connect(self._start)
-        self.stop_button = QPushButton("Stop")
+        self.stop_button = QPushButton(icon("stop", "#e4e4e7"), "")
+        self.stop_button.setFixedSize(30, 30)
+        self.stop_button.setToolTip("Stop task")
+        self.stop_button.setAccessibleName("Stop agent task")
         self.stop_button.clicked.connect(self.runtime.cancel)
         submission.addWidget(self.run_button)
         submission.addWidget(self.stop_button)
@@ -283,17 +244,14 @@ class AgentPanel(QFrame):
         self.form = QFormLayout()
         self.form.addRow("Hip target", self.target)
         compose.addLayout(self.form)
-        self.model_label = QLabel()
-        self.model_label.setObjectName("muted")
-        self.model_label.setWordWrap(True)
-        compose.addWidget(self.model_label)
+        self.composer = composer
         self.task_layout.addWidget(composer)
 
         self.starters = QWidget()
         self.starters.setObjectName("taskStarters")
         starters = QHBoxLayout(self.starters)
         starters.setContentsMargins(0, 0, 0, 0)
-        starters.setSpacing(8)
+        starters.setSpacing(4)
         self.starter_buttons = []
         for title, prompt in STARTER_PROMPTS:
             button = QPushButton(title)
@@ -310,12 +268,10 @@ class AgentPanel(QFrame):
         self.summary.setObjectName("runSummary")
         self.task_layout.addWidget(self.summary)
         # The model's final answer, and the choices it made that nobody specified.
-        self.reply = ReplyView()
-        self.reply.setObjectName("agentReply")
-        self.reply.setAccessibleName("Model response and assumptions")
+        self.reply = ConversationView()
+        self.reply.activity_requested.connect(lambda: self._show_details(0))
         self.reply.hide()
-        self.task_layout.addWidget(self.reply)
-        self._shown_reply = None
+        self.task_layout.insertWidget(2, self.reply, 1)
         # The agent's question about a missing detail, with its suggested answers.
         self.question = QFrame()
         self.question.setObjectName("agentQuestion")
@@ -391,10 +347,18 @@ class AgentPanel(QFrame):
         self.export.clicked.connect(self._export)
         self.export.setEnabled(False)
         footer.addWidget(self.run_id, 1)
+        footer.addWidget(self.mode)
+        self.mode.show()
         footer.addWidget(self.back_to_prompt)
         footer.addWidget(self.export)
         activity.addLayout(footer)
-        self.task_layout.addWidget(self.activity, 1)
+        self.activity_dialog = QDialog(self)
+        self.activity_dialog.setWindowTitle("Project activity — Workshop")
+        self.activity_dialog.resize(820, 680)
+        self.activity_dialog.setMinimumSize(600, 480)
+        activity_layout = QVBoxLayout(self.activity_dialog)
+        activity_layout.setContentsMargins(18, 14, 18, 14)
+        activity_layout.addWidget(self.activity)
         self._welcome_bottom = QSpacerItem(
             0, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding
         )
@@ -412,6 +376,18 @@ class AgentPanel(QFrame):
         self._timer.setInterval(50)
         self._timer.timeout.connect(self.refresh)
         self._timer.start()
+        # Center the empty prompt group; completed conversations keep it at the bottom.
+        while self.task_layout.count():
+            self.task_layout.takeAt(0)
+        self.task_layout.addItem(self._welcome_top)
+        self.task_layout.addWidget(self.hero)
+        self.task_layout.addWidget(self.reply, 1)
+        self.task_layout.addWidget(self.summary)
+        self.task_layout.addWidget(self.question)
+        self.task_layout.addWidget(self.composer)
+        self.task_layout.addWidget(self.starters)
+        self.task_layout.addItem(self._welcome_bottom)
+        self.prompt.setPlainText(self.conversation.data.draft)
         self._mode_changed()
         self.update_environment(self._snapshot)
         self.tool_inspector = ToolInspector(self, training=training, environments=environments)
@@ -425,14 +401,16 @@ class AgentPanel(QFrame):
         self._presentation()
 
     def _show_details(self, index):
-        self._details_open = True
         self.tabs.setCurrentIndex(index)
+        if not self.activity_dialog.isVisible():
+            self.activity_dialog.show()
         self._presentation()
 
     def _back_to_prompt(self):
-        self._details_open = False
+        self.activity_dialog.hide()
         alternatives = tuple(q for q in WELCOME_QUIPS if q != self.welcome_title.text())
         self.welcome_title.setText(SystemRandom().choice(alternatives))
+        self._rotate_example()
         self._presentation()
         self.prompt.setFocus()
 
@@ -441,29 +419,23 @@ class AgentPanel(QFrame):
         self.prompt.setFocus()
 
     def _presentation(self):
-        if self._record is not None:
-            self._show_reply(self._record)
-        expanded = not self._primary or self._details_open or self.working
         language = self.mode.currentIndex() == 0
-        key = (
-            expanded,
-            self._primary,
-            language,
-            bool(self._start_error),
-            self._snapshot.ready,
-            self.working,
+        has_conversation = bool(self.conversation.data.turns) or (
+            self._record is not None and self._record.profile == "language"
         )
-        if key == self._appearance_key:
-            return
-        self._appearance_key = key
-        landing = self._primary and not expanded
-        self.hero.setVisible(landing and language)
-        self.starters.setVisible(landing and language)
-        self.activity.setVisible(expanded)
-        self.back_to_prompt.setVisible(self._primary)
+        landing = language and not has_conversation
+        self.hero.setVisible(landing)
+        self.starters.setVisible(landing)
+        self.reply.setVisible(language and has_conversation)
+        self.reply.show_turns(self.conversation.data.turns, self._record, split_assumptions)
+        self.summary.setVisible(
+            bool(self._start_error)
+            or not self._snapshot.ready
+            or not language
+            or bool(self.conversation.error)
+        )
         self.back_to_prompt.setEnabled(not self.working)
-        self.summary.setVisible(expanded or bool(self._start_error) or not self._snapshot.ready)
-        self.prompt.setFixedHeight(120 if landing else 82)
+        self._fit_prompt()
         policy = QSizePolicy.Policy.Expanding if landing else QSizePolicy.Policy.Fixed
         for spacer in (self._welcome_top, self._welcome_bottom):
             spacer.changeSize(0, 0, QSizePolicy.Policy.Minimum, policy)
@@ -487,21 +459,25 @@ class AgentPanel(QFrame):
         self.prompt.setVisible(language)
         self.form.setRowVisible(self.target, not language)
         connection = self.runtime.connection or ModelConnection.from_environment()
-        self.model_label.setText(
-            (
-                f"{connection.label} · {connection.model}"
-                if connection.model
-                else "Choose a model to run language tasks"
-            )
-            if language
-            else "Local · scripted verification baseline"
-        )
+        self.model_button.setText(connection.model.rsplit("/", 1)[-1] or "Choose model")
+        self.model_button.setToolTip(f"Model setup · {connection.label}")
         if hasattr(self, "run_button"):
             self._controls()
 
+    def _fit_prompt(self):
+        lines = max(1, self.prompt.document().lineCount())
+        height = max(44, min(128, lines * self.prompt.fontMetrics().lineSpacing() + 12))
+        if self.prompt.height() != height:
+            self.prompt.setFixedHeight(height)
+
     def _clear_start_error(self):
         self._start_error = ""
+        self._rotate_example()
         self._controls()
+
+    def _rotate_example(self):
+        if not self.prompt.toPlainText():
+            self.prompt.setPlaceholderText(next(EXAMPLE_SEQUENCE))
 
     def _inspect_tools(self):
         self._refresh_tools()
@@ -576,6 +552,7 @@ class AgentPanel(QFrame):
         self.run_button.setEnabled(
             available and (not language or bool(self.prompt.toPlainText().strip()))
         )
+        self.run_button.setVisible(not self.runtime.working)
         self.stop_button.setEnabled(self.runtime.working)
         self.stop_button.setVisible(self.runtime.working)
         self.robot.setEnabled(not working)
@@ -614,6 +591,8 @@ class AgentPanel(QFrame):
             )
             self.summary.setStyleSheet("")
 
+        if self.conversation.error:
+            self.summary.setText(self.conversation.error)
         self._presentation()
 
     def _start(self):
@@ -629,13 +608,18 @@ class AgentPanel(QFrame):
                 if self.mode.currentIndex() == 0
                 else RunRequest(**identity, target=self.target.value())
             )
+            self.runtime.conversation = self.conversation.context()
             self.runtime.start(request)
+            if isinstance(request, LanguageRequest):
+                self.prompt.clear()
+                self.conversation.save(draft="")
             self.select_requested.emit(request.entity_id)
         except ValueError as error:
             self._start_error = str(error)
             self.summary.setText(str(error))
             return
-        self._show_details(0)
+        if self.mode.currentIndex() != 0:
+            self._show_details(0)
         self.refresh()
 
     def _show_question(self, question):
@@ -662,12 +646,7 @@ class AgentPanel(QFrame):
         self.answer_text.setFocus()
 
     def _show_reply(self, record):
-        answer, assumed = split_assumptions(record.model_response or "")
-        if record.model_response != self._shown_reply:
-            self._shown_reply = record.model_response
-            self.reply.show_answer(answer, assumed)
-        expanded = not self._primary or self._details_open
-        self.reply.setVisible(expanded and not record.active and bool(answer or assumed))
+        self.reply.show_turns(self.conversation.data.turns, record, split_assumptions)
 
     def _answer(self, text):
         try:
@@ -687,6 +666,13 @@ class AgentPanel(QFrame):
         self._show_question(record.question if record is not None else None)
         if record is not None and record != self._record:
             self._record = record
+            if (
+                record.profile == "language"
+                and not record.active
+                and record.id not in self._saved_turns
+            ):
+                self.conversation.complete(record)
+                self._saved_turns.add(record.id)
             if record.current_identity:
                 index = self.robot.findData(record.current_identity.entity_id)
                 if index >= 0:
@@ -784,5 +770,15 @@ class AgentPanel(QFrame):
         self.tool_inspector.close()
         self._timer.stop()
         self.runtime.close()
+        record = self.runtime.snapshot()
+        if (
+            record
+            and record.profile == "language"
+            and not record.active
+            and record.id not in self._saved_turns
+        ):
+            self.conversation.complete(record)
+        self.conversation.save(draft=self.prompt.toPlainText())
+        self.activity_dialog.close()
         self.environment_panel.close_service()
         self.training_panel.close_service()

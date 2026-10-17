@@ -948,3 +948,87 @@ def test_viewport_draws_where_each_scene_camera_looks(qt_app):
         assert head and min(g.pos[0] for g in head) > 0.3
     finally:
         view.close()
+
+
+def test_sidebar_switch_retires_owner_and_restores_project_conversation(qt_app, tmp_path):
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from PySide6.QtCore import QSettings, Qt
+    from PySide6.QtTest import QTest
+    from test_session import TestEngine
+    from workshop.desktop.recent import RecentProjects
+    from workshop.desktop.workspace import DesktopWorkspace
+    from workshop.projects import create_project
+    from workshop.session import SimulationSession
+
+    sessions = []
+
+    def factory(**kwargs):
+        session = SimulationSession(engine_factory=TestEngine, **kwargs)
+        sessions.append(session)
+        return session
+
+    first = create_project(tmp_path, "First project", "empty")
+    second = create_project(tmp_path, "Second project", "empty")
+    recent = RecentProjects(QSettings(str(tmp_path / "recent.ini"), QSettings.Format.IniFormat))
+    recent.opened(second)
+    workspace = DesktopWorkspace(
+        qt_app, session_factory=factory, recent=recent, remember_layout=False
+    )
+    try:
+        workspace.open_project(str(first.file))
+        editor = workspace.editor
+        wait_for(lambda: editor.snapshot.ready and not editor.bridge.busy)
+        editor.agent.conversation.complete(
+            SimpleNamespace(
+                id=uuid4(),
+                request=SimpleNamespace(prompt="Keep this conversation"),
+                model_response="Project-specific answer.",
+                status="completed",
+                message="Policy ended.",
+            )
+        )
+        editor.agent.prompt.setPlainText("My unfinished prompt")
+        current = next(
+            editor.sidebar.projects.item(i)
+            for i in range(editor.sidebar.projects.count())
+            if editor.sidebar.projects.item(i).data(Qt.ItemDataRole.UserRole) == str(first.file)
+        )
+        QTest.mouseClick(
+            editor.sidebar.projects.viewport(),
+            Qt.MouseButton.LeftButton,
+            pos=editor.sidebar.projects.visualItemRect(current).center(),
+        )
+        assert workspace.editor is editor and not sessions[0].closed
+        other = next(
+            editor.sidebar.projects.item(i)
+            for i in range(editor.sidebar.projects.count())
+            if editor.sidebar.projects.item(i).data(Qt.ItemDataRole.UserRole) == str(second.file)
+        )
+        QTest.mouseClick(
+            editor.sidebar.projects.viewport(),
+            Qt.MouseButton.LeftButton,
+            pos=editor.sidebar.projects.visualItemRect(other).center(),
+        )
+        wait_for(
+            lambda: workspace.editor is not None and workspace.editor.project.file == second.file
+        )
+        assert sessions[0].closed and len(sessions) == 2
+        assert not workspace.editor.agent.conversation.data.turns
+        workspace.open_project(str(first.file))
+        wait_for(
+            lambda: workspace.editor is not None and workspace.editor.project.file == first.file
+        )
+        restored = workspace.editor
+        assert sessions[1].closed
+        assert restored.agent.prompt.toPlainText() == "My unfinished prompt"
+        assert "Project-specific answer." in restored.agent.reply.toPlainText()
+        assert not restored.view.show_grid and not restored.actions["grid"].isChecked()
+        assert not restored.agent.robot.isVisible()
+        assert restored.agent.runtime.snapshot() is None
+    finally:
+        workspace.close()
+        if workspace.editor:
+            workspace.editor.close()
+        workspace.welcome.close()

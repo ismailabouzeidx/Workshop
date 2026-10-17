@@ -1,5 +1,6 @@
 """Real native/GPU scene building and calibrated RGB-D through language tools."""
 
+import base64
 import os
 from pathlib import Path
 
@@ -40,7 +41,7 @@ def test_native_world_robot_camera_and_training_configuration(qt_app, tmp_path, 
             timeout=120,
         )
         panel = editor.agent
-        panel.runtime._model_factory = lambda: ToolModel(
+        model = ToolModel(
             responses=[
                 call("discover_tools", {"group": "robots"}),
                 call(
@@ -89,6 +90,8 @@ def test_native_world_robot_camera_and_training_configuration(qt_app, tmp_path, 
                 ),
             ]
         )
+        panel.runtime._model_factory = lambda: model
+        panel.runtime.vision = True  # An image-capable model sees what the camera captured.
         panel.prompt.setPlainText(
             "Build Go1 stairs, add a camera, capture RGB-D and validate mini-batches of 192."
         )
@@ -110,6 +113,19 @@ def test_native_world_robot_camera_and_training_configuration(qt_app, tmp_path, 
         assert depth.shape == (120, 160) and depth.dtype == np.float32
         assert 1 < depth[60, 80] < 2
         assert camera["metadata"]["scene_version"] == 5 and camera["metadata"]["step"] == 0
+        assert camera["image"].startswith("The RGB image follows")
+        shown = [
+            block["image_url"]["url"]
+            for inputs in model.inputs
+            for message in inputs
+            if isinstance(message.content, list)
+            for block in message.content
+            if isinstance(block, dict) and block.get("type") == "image_url"
+        ]
+        assert shown == [
+            "data:image/png;base64,"
+            + base64.b64encode(Path(camera["rgb_path"]).read_bytes()).decode()
+        ]
         assert session.snapshot().steps == 0
         assert not panel.runtime.training.jobs()
         panel.tabs.setCurrentWidget(panel.camera_panel)

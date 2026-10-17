@@ -114,6 +114,26 @@ def test_previews_reach_image_models_once(tmp_path):
         service.close()
 
 
+def test_captured_images_reach_image_models(tmp_path):
+    from workshop.agents.language import LanguageTools
+
+    path = tmp_path / "rgb.png"
+    Image.new("RGB", (8, 6), (200, 40, 10)).save(path)
+    toolkit = LanguageTools(SimpleNamespace(_vision=True))
+    metadata = {"camera_id": "head_cam", "width": 8, "height": 6, "step": 0}
+    result = {"rgb_path": str(path), "metadata": metadata}
+    toolkit.queue_capture(result)
+    message, previewed = toolkit.pending_message
+    assert previewed is None and result["image"].startswith("The RGB image follows")
+    (image,) = images_in([message])
+    data = base64.b64decode(image["image_url"]["url"].removeprefix("data:image/png;base64,"))
+    assert data == path.read_bytes() and "head_cam" in message.content[0]["text"]
+    gone = {"rgb_path": str(tmp_path / "gone.png"), "metadata": metadata}
+    toolkit.pending_message = None
+    toolkit.queue_capture(gone)
+    assert gone["image"].startswith("Image unavailable") and toolkit.pending_message is None
+
+
 def test_text_models_never_get_the_preview_tool(tmp_path):
     service, job = job_with_previews(tmp_path)
     model = ToolModel(

@@ -4,6 +4,7 @@ import asyncio
 import re
 import time
 from contextlib import suppress
+from pathlib import Path
 from uuid import UUID
 
 from langchain.agents import create_agent
@@ -110,8 +111,9 @@ materials, scale, a clear path ahead of the robot) and, if something is wrong, c
 generate_environment again with corrected code (at most 2 revisions), else validate and load.
 No shell/network/host files are available to authoring code. Do not claim collision-aware planning.
 RGB-D cameras can be created/captured using the cameras group; a text-only model cannot
-see their pixels. Continuous demonstration recording, grasping, IK and motion planning
-are not implemented. Camera and scene tools do not imply those capabilities.
+see their pixels. An image-capable model is shown each capture: confirm the camera sees what
+the user asked for, and move it if not. Continuous demonstration recording, grasping, IK and
+motion planning are not implemented. Camera and scene tools do not imply those capabilities.
 If the task needs an unavailable capability, explain that limitation and stop.
 End with a concise result grounded in tool observations. Your statement is a model response,
 not an independent certification that the user's entire task succeeded.
@@ -145,8 +147,8 @@ class LanguageTools:
         self.read_training_status = False
         self.group = "core"
         self.rejections = 0
-        # (job ID, seed, [(view, JPEG bytes)]) to show the model on its next call.
-        self.pending_images = None
+        # Pictures for an image-capable model's next call, and the job they preview.
+        self.pending_message = None
 
     def available_names(self):
         if not self.discovered:
@@ -297,8 +299,18 @@ class LanguageTools:
             result["previews"] = f"Previews unavailable: {error}"
             return
         if images:
-            self.pending_images = (job_id, seed, images)
+            self.pending_message = (preview_message(job_id, seed, images), UUID(job_id))
             result["previews"] = "Rendered previews follow as the next message."
+
+    def queue_capture(self, result):
+        """Show an image-capable model what the camera it captured actually sees."""
+        try:
+            data = Path(result["rgb_path"]).read_bytes()
+        except (KeyError, OSError) as error:
+            result["image"] = f"Image unavailable: {error}"
+            return
+        self.pending_message = (capture_message(result["metadata"], data), None)
+        result["image"] = "The RGB image follows as the next message."
 
     def reject(self, name, arguments, reason):
         """Record a call that never ran and return its reason to the model."""
@@ -382,7 +394,10 @@ class LanguageTools:
         if name in {t.name for t in EXTENSION_CONTRACTS}:
             from .world_tools import invoke_extension
 
-            return invoke_extension(self.runtime, name, arguments)
+            result = invoke_extension(self.runtime, name, arguments)
+            if name == "capture_camera" and self.runtime._vision:
+                self.queue_capture(result)
+            return result
         if name in {t.name for t in TRAINING_CONTRACTS}:
             record = self.runtime.snapshot()
             if name == "start_training":
@@ -515,6 +530,26 @@ def preview_message(job_id, seed, images):
     return HumanMessage(content=blocks)
 
 
+def capture_message(metadata, data):
+    import base64
+
+    return HumanMessage(
+        content=[
+            {
+                "type": "text",
+                "text": f"The RGB image camera {metadata['camera_id']} captured "
+                f"({metadata['width']}x{metadata['height']}, step {metadata['step']}). Check "
+                "that it shows what the user asked for; if the view is blocked or aimed wrong, "
+                "remove the camera and add it again in a better place.",
+            },
+            {
+                "type": "image_url",
+                "image_url": {"url": "data:image/png;base64," + base64.b64encode(data).decode()},
+            },
+        ]
+    )
+
+
 PREVIEW_CAPTIONS = {
     "overview": "an overview with a Go2 at the first spawn point for scale",
     "robot": "the view from that spawn point along +X, where the robot faces",
@@ -569,12 +604,14 @@ class CapabilityGate(AgentMiddleware):
             raise RuntimeError(failed.message)
         allowed = self.toolkit.available_names()
         messages = shorten_earlier_code(request.messages)
-        pending, self.toolkit.pending_images = self.toolkit.pending_images, None
+        pending, self.toolkit.pending_message = self.toolkit.pending_message, None
         if pending:
             # Only this request carries the images: they are not stored in the
             # conversation, so later calls do not resend them.
-            messages = [*messages, preview_message(*pending)]
-            self.toolkit.runtime._previews_shown.add(UUID(pending[0]))
+            message, previewed = pending
+            messages = [*messages, message]
+            if previewed is not None:
+                self.toolkit.runtime._previews_shown.add(previewed)
         request = request.override(
             tools=[tool for tool in request.tools if tool.name in allowed], messages=messages
         )

@@ -296,8 +296,8 @@ CAMERA_CONTRACTS = (
         (
             "Requires a prepared, paused scene. No arbitrary paths; at most 128 captures "
             "per project.",
-            "The text model receives metadata and artifact paths; this does not add "
-            "vision to a text-only model.",
+            "Image-capable models also see the RGB image on their next call; text-only "
+            "models receive metadata and artifact paths.",
         ),
         CameraArtifact,
     ),

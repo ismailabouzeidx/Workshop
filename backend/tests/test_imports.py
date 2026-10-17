@@ -306,6 +306,40 @@ def test_an_export_becomes_a_loadable_multi_material_world(tmp_path):
         service.close()
 
 
+@pytest.mark.skipif(
+    os.getenv("WORKSHOP_TEST_DESKTOP") != "1", reason="Requires the native Qt desktop"
+)
+def test_loading_an_environment_keeps_the_robot_selected(qt_app, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    from test_desktop import wait_for
+    from workshop.desktop.window import WorkshopWindow
+    from workshop.projects import create_project
+
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Discard)
+    service, job = built_job(tmp_path)
+    try:
+        assert service.validate(job.id, 0).passed
+        service.assets = AssetStore(tmp_path / "assets")
+        project = create_project(tmp_path, "Scenery", "go2_check")
+        session = SimulationSession(engine_factory=TestEngine, scene=project.document.scene)
+        window = WorkshopWindow(session, project=project, remember_layout=False)
+        try:
+            window.show()
+            initial = session.submit("prepare").result(5)
+            wait_for(lambda: window.snapshot.ready)
+            assert window.selected_id == "go2_1"
+            session.submit(service.load_command(job.id, 0, initial.scene.version)).result(10)
+            wait_for(lambda: window.snapshot.scene.source_environment is not None)
+            # The scenery's static parts arrive, but the robot stays selected.
+            assert any(e.shape == "mesh" for e in window.snapshot.scene.entities)
+            assert window.selected_id == window.view.selected_id == "go2_1"
+        finally:
+            window.close()
+            session.close()
+    finally:
+        service.close()
+
+
 @pytest.mark.parametrize(
     ("tamper", "message"),
     [

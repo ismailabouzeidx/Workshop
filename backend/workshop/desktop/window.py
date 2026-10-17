@@ -427,8 +427,11 @@ class WorkshopWindow(QMainWindow):
         self.snapshot = snapshot
         if changed:
             self.outliner.set_entities(snapshot.scene.entities)
+            # A loaded environment's static parts are scenery; keep the robot selected.
             added = [
-                entity.id for entity in snapshot.scene.entities if entity.id not in previous_ids
+                entity.id
+                for entity in snapshot.scene.entities
+                if entity.id not in previous_ids and entity.shape != "mesh"
             ]
             current_ids = {entity.id for entity in snapshot.scene.entities}
             if added:

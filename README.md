@@ -4,23 +4,30 @@ An agent harness for robotics: environment observations, validated tools, physic
 execution, and measurable feedback. Its native workspace uses Python, Qt (PySide6),
 MuJoCo OpenGL rendering, and mjlab physics.
 
-Open or create a local project from the project hub. Projects open in **Agent**:
-A rotating greeting such as "What are we building?" leads into a task prompt,
-with starter prompts and a live
-scene preview beside it. **Scene** in the header opens the larger viewport,
-entity list and inspector. Both views share the same world and active task;
-switching never resets physics. Playback controls float inside the viewport.
+Projects live in the left sidebar. Open one to work in a **Chat + scene** layout:
+a conversation with a composer at the bottom, beside the live 3D scene. **Scene**
+expands the viewport and reveals entities and their inspector. Both views share
+the same simulation and task. Playback controls float inside the viewport;
+the floor grid starts off and can be enabled from its header.
 
-![Native Agent workspace with a physically settled Go2](docs/images/workshop-agent-home.png)
+![Native project sidebar, conversation and live Go2 scene](docs/images/workshop-chat-scene.png)
 
-Describe a task, choose an Ollama or OpenRouter model, and click **Start task**. Starter
-buttons only fill the editable prompt. Greetings change when opening a project
-or returning with **Back to task**, and stay fixed while typing. Execution details
-appear when a task starts; **Activity** opens execution, traces, evidence, training, cameras and
-managed environments at any time. **Inspect tools** exposes current contracts.
-The model discovers available tools and receives actual physical results.
-The screenshot shows a Go2 settled with four contacts, before submitting a task;
-its original Menagerie model and motor limits are preserved.
+The empty view groups its rotating greeting, compact composer and starter prompts
+together. The composer grows with longer text and stays at the bottom during a
+conversation. Its gray example comes from 80 shuffled prompts; examples change
+when opening a project, sending or clearing a prompt, and stay fixed while typing.
+Choose a model, describe a task and click the **Send** arrow. OpenRouter is
+the default; Ollama is available in model setup. Your robot selection belongs to
+the scene rather than the composer. **Activity** opens execution, traces, evidence,
+training, cameras and managed environments. **Tools** in the project header exposes the current
+contracts. The model discovers tools and receives actual physical results.
+
+Each project remembers up to 40 conversation turns and its draft in
+`.workshop/conversation.json`. The latest six turns supply bounded prose context
+to follow-up tasks; each task validates the current scene afresh. Restoring a
+conversation never restores or replays tool calls. Switching projects uses the
+existing save/cancel and simulation shutdown flow, with one active project at a time.
+The screenshot shows a real Go2 settled with four contacts before submitting a task.
 
 ## Build and run from a fresh checkout
 
@@ -260,7 +267,7 @@ integration remain later phases.
 
 ## Inspect the harness tools
 
-Click **Inspect tools** in the Agent header. The native inspector lists the tool
+Click **Tools** in the project header. The native inspector lists the tool
 contracts, current availability, input/result schemas, and the selected robot's
 source joint limits. Request schemas come directly from the Pydantic models used
 by the executor; adding a catalog description alone does not grant a capability.
@@ -360,11 +367,14 @@ implemented velocity task; environment generation does not invent new rewards.
 
 ## Run a language task with OpenRouter
 
-Open **Agent → Model**, choose **OpenRouter**, enter a tool-capable model ID from
-OpenRouter and your API key, then accept. Enter a task and click **Start task**.
+Open **the model button in the composer**, choose **OpenRouter**, enter a tool-capable model ID from
+OpenRouter and your API key, then accept. Enter a task and click **Send**.
 The same discovery, world, Blender and training tools are available to either provider.
-The dialog retains these settings for this application session. For later launches,
-set these values in your local `.env`:
+Model choices are remembered across projects and launches. The masked API key is
+saved in your system credential store through `keyring` 25.7.0 (MIT, Python ≥3.9).
+Linux needs an unlocked Secret Service provider such as GNOME Keyring or KWallet.
+If the store is unavailable, Workshop reports that the key is session-only.
+You can also configure your local `.env`:
 
 ```dotenv
 WORKSHOP_AGENT_PROVIDER=openrouter
@@ -376,7 +386,7 @@ Replace `provider/model-id` with an actual OpenRouter model ID that supports too
 Tasks and environment observations go to OpenRouter and its selected model provider;
 OpenRouter bills API usage. The key is masked in setup and is not written to project
 files or agent run records. `WORKSHOP_AGENT_BASE_URL` applies only to Ollama.
-Switch back using **Agent → Model → Ollama**, or set `WORKSHOP_AGENT_PROVIDER=ollama`.
+Switch back using **the model button → Ollama**, or set `WORKSHOP_AGENT_PROVIDER=ollama`.
 
 The adapter uses [LangChain's native ChatOpenRouter integration](https://reference.langchain.com/python/langchain-openrouter/chat_models/ChatOpenRouter)
 (`langchain-openrouter` 0.2.8, MIT; OpenRouter SDK 0.10.8, Apache-2.0). Both support
@@ -409,23 +419,24 @@ memory are additional to Workshop's
 physics requirements; larger models need more RAM/VRAM. Workshop does not install
 Ollama, download weights, or start its server when opening a project.
 
-The supplied `.env.example` includes:
+For Ollama, set these values in `.env` or choose Ollama in model setup:
 
 ```bash
+WORKSHOP_AGENT_PROVIDER=ollama
 WORKSHOP_AGENT_MODEL=qwen3:1.7b
 WORKSHOP_AGENT_BASE_URL=http://127.0.0.1:11434
 ```
 
 Use the exact model tag you pulled. Existing `.env` files need these entries
-added. Alternatively, click **Agent → Model** to enter a model tag and Ollama
-server URL for the current application session. This connection needs no API key.
+added. Alternatively, click **the model button in the composer** to enter a model tag and Ollama
+server URL. Your saved model choice takes precedence over `.env`. This connection needs no API key.
 The task and observations go to the configured Ollama server; remote tracing is disabled.
 
 1. Launch `./workshop`, create a **Go2 agent workflow** project, and wait for preparation.
-2. Keep **Language task** selected, choose the robot, and enter a task such as:
+2. Select the robot in the scene, and enter a task such as:
    “Let the Go2 settle, move its front-right hip to 0.08 radians, then return it
    to its starting target and report the measured results.”
-3. Click **Start task**. The model initially sees only `discover_tools`. Discovery
+3. Click **Send**. The model initially sees only `discover_tools`. Discovery
    returns implemented schemas, current scene/episode identity, and source joint limits.
 4. Follow **Execution**, **Trace**, and **Evidence** for actual tool choices,
    arguments, action IDs, and measurements. **Export run** saves the report as JSON.
@@ -542,7 +553,7 @@ The evaluation viewer displays measured poses from the real physics rollout.
 ## Run the reference workflow
 
 Choose **Reference check** in Agent, keep the hip target at `0.080 rad`, and
-click **Start task**. This local scripted baseline needs no Ollama server or model.
+choose **Reference check** from the Activity window, then click **Send**. This local scripted baseline needs no Ollama server or model.
 It uses LangGraph to inspect, settle for two simulation seconds, reach, return,
 and verify through the same environment. It captures the held starting target
 and requires measured error ≤0.030 rad and speed ≤0.1 rad/s for both movements.

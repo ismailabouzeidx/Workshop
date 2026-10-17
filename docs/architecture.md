@@ -140,14 +140,16 @@ Recent-project paths and splitter widths are user preferences, independent of th
 project directory. The current file format references bundled robot catalog assets and embeds portable
 static mesh geometry for generated worlds. Format migration remains a later extension.
 
-The application is a native Qt process. Agent is the default project view, with
-a centered task composer and the live scene beside it. Scene restores the compact
-entity rail and larger viewport. One QSplitter rearranges the existing widgets;
-the viewport, bridge, session and agent runtime are never replaced by navigation.
-Each view retains its own splitter widths. Detailed properties and
-manual joint controls open in an on-demand inspector. There is no browser, embedded web engine, Node.js, or
-required HTTP server. Qt owns the graphics context and GUI thread; the
-simulation session owns its existing physics thread and clock.
+The application is a native Qt process. A project sidebar uses the existing local
+recent-project registry. Single-click switching follows the existing save/cancel,
+close and worker-retirement lifecycle; a second session starts after the first
+closes. Clicking the current project preserves the owner and active task.
+The default Chat + scene layout places conversation and the live viewport side
+by side. Scene mode hides the chat and reveals entities; its widgets, bridge,
+session and agent runtime remain the same. Each mode retains splitter widths.
+Properties and task artifacts open on demand. The floor grid defaults off.
+There is no browser, embedded web engine, Node.js or required HTTP server. Qt owns
+the graphics context and GUI thread; the session owns its physics thread and clock.
 
 `SessionBridge` submits commands without waiting on the GUI thread. Completion
 crosses a queued Qt signal, and a 30 Hz timer reads the latest immutable
@@ -192,17 +194,23 @@ start a second world and present its state as the editor's world.
 
 ## Agent workspace and environment port
 
-The UI opens with a rotating greeting such as “What are we building?”, taking
-its prompt entry approach
-from Codex and its side-by-side task/artifact composition from Claude. The Scene
-view retains NVIDIA Isaac Sim's scene composition, while task inspection draws
-on LangSmith Studio. Starter buttons fill the editable language prompt and never
-submit actions. Starting a task reveals existing execution details. Activity can
-open execution, traces, evidence, training, cameras and environments before a run;
-Back to task returns to the composer while keeping the latest run evidence.
-It exposes model setup, actual tool IDs and measured results. Navigation preserves
-run identity, selection, camera and simulation state, including during movements.
-The native project menu retains file and keyboard commands; the old docks and time ruler are no longer in the main view.
+The UI uses project navigation inspired by [Codex](https://openai.com/codex/) and
+conversation beside an artifact inspired by [Claude](https://claude.com/product/overview).
+A rotating greeting leads into an empty conversation. Starter buttons fill the
+composer and never submit actions. The empty greeting, compact composer and starter prompts form one centered group.
+The composer grows with text and remains at the bottom throughout a task. Robot selection stays in the scene, independently of the model choice.
+Questions are shown inline; completed responses and failures stay in the transcript.
+Activity in the project header opens execution, traces, evidence, training, cameras
+and environments in a separate native window. Tools opens the typed contract inspector.
+
+`Conversation` keeps at most 40 prose turns and the draft in the project's
+`.workshop/conversation.json`, using bounded Pydantic validation and atomic replace.
+The most recent six turns provide bounded user/assistant text for follow-up tasks.
+Past outcomes are labeled; historical tool calls, callbacks and scene transactions
+are never submitted or restored. Each run discovers capabilities and validates
+current scene/episode identities. The transcript is distinct from full run evidence;
+Export run still exports the latest actual execution record. Project switching
+never continues or replays a completed physical action.
 
 `Environment` is a Python protocol with `observe`, `capabilities`, and `submit`.
 It uses immutable domain snapshots, advertised named-joint limits, and the same
@@ -322,10 +330,12 @@ job. Project close still cancels its active learning worker. The worker is spawn
 and reaped by the training-owner thread, never the short-lived agent thread.
 
 Ollama installation, model downloads and server lifetime are external setup. The
-native Model dialog changes the connection for the current application session;
-`.env` configures later launches. Ollama requires no API key. OpenRouter uses a
-masked session key or `OPENROUTER_API_KEY`; it is excluded from project/run records
-and connection repr. Hosted tasks and tool observations are sent to OpenRouter
+native Model dialog remembers non-secret provider/model choices in QSettings.
+OpenRouter is the default. An entered key is saved with `keyring` 25.7.0
+(MIT; Python ≥3.9) in the OS credential store, separately from QSettings and projects.
+An unavailable/locked store is reported as session-only persistence. Saved choices
+take precedence over `.env`, which also accepts `OPENROUTER_API_KEY`. Ollama remains
+available with no API key. Keys are excluded from project/run records and connection repr. Hosted tasks and tool observations are sent to OpenRouter
 and the selected model provider. SDK retries are explicitly disabled. Remote
 tracing remains disabled. Provider selection never changes the tool contracts. Model
 memory is additional to the physics process. Tests execute the real agent framework,

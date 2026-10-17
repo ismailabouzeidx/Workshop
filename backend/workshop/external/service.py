@@ -168,7 +168,11 @@ class EnvironmentService:
                     return
                 provider = self.registry.get("blender")
                 environment = dict(os.environ)
-                environment["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
+                backend = str(Path(__file__).resolve().parents[2])
+                # Keep any downloaded physics runtime on the worker's path.
+                environment["PYTHONPATH"] = os.pathsep.join(
+                    filter(None, (backend, environment.get("PYTHONPATH")))
+                )
                 # Previews render headless with the editor's MuJoCo renderer.
                 environment.setdefault("MUJOCO_GL", "egl")
                 kind = self.get(job_id).request.kind

@@ -1,6 +1,5 @@
 """Project lifecycle: one editor and one simulation owner at a time."""
 
-import os
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -9,6 +8,7 @@ from PySide6.QtWidgets import QFileDialog, QMessageBox
 
 from ..contracts import Command
 from ..projects import Project, open_project
+from ..runtime_install import default_device
 from ..session import SimulationSession
 from .recent import RecentProjects
 from .welcome import NewProjectDialog, WelcomeWindow
@@ -73,7 +73,7 @@ class DesktopWorkspace(QObject):
 
     def _open(self, project: Project):
         session = self._session_factory(
-            device=os.getenv("WORKSHOP_DEVICE", "cuda:0"),
+            device=default_device(),
             scene=project.document.scene,
             assets=project.assets(),
         )

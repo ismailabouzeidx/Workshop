@@ -275,4 +275,7 @@ def main():
 
 
 if __name__ == "__main__":
+    from workshop.runtime_install import activate
+
+    activate()  # The downloaded physics runtime, with its .pth files.
     main()

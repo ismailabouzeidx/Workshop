@@ -1,7 +1,6 @@
 """Small HTTP and WebSocket boundary around the shared simulation session."""
 
 import asyncio
-import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
@@ -10,6 +9,7 @@ from pydantic import BaseModel, ConfigDict
 from .actions import CancelAction, MoveJoints
 from .contracts import Command, Operation, RemoveRobot, SpawnRobot
 from .robots import RobotAsset, robot_catalog
+from .runtime_install import default_device
 from .scene import Snapshot
 from .session import SimulationSession
 
@@ -23,7 +23,7 @@ class ControlRequest(BaseModel):
 def create_app(session_factory=SimulationSession) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        app.state.session = session_factory(device=os.getenv("WORKSHOP_DEVICE", "cuda:0"))
+        app.state.session = session_factory(device=default_device())
         try:
             yield
         finally:

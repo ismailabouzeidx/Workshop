@@ -2,12 +2,18 @@
 
 import sys
 
+from .. import runtime_install
 from .application import create_application
 from .workspace import DesktopWorkspace
 
 
 def main() -> int:
     app = create_application(sys.argv)
+    if runtime_install.managed() and runtime_install.activate() is None:
+        from .runtime_dialog import RuntimeDialog
+
+        # Skipping leaves the editor usable; physics asks again from the project menu.
+        RuntimeDialog().exec()
     workspace = DesktopWorkspace(app)
     try:
         workspace.show()

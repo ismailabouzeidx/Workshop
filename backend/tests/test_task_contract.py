@@ -150,3 +150,34 @@ def test_the_catalog_reads_mjlab_terms_with_their_parameters():
         {"base": "trunk"},
     )
     assert converted["asset_cfg"].body_names == ("trunk",)
+
+
+def test_specs_extend_built_in_ones_with_merge_patches():
+    assert templates.merge(
+        {"a": 1, "b": {"c": 2, "d": 3}, "g": [1, 2]}, {"b": {"c": None, "e": 4}, "g": [3]}
+    ) == {"a": 1, "b": {"d": 3, "e": 4}, "g": [3]}
+    walk = templates.load("walk")
+    spec = templates.resolve(
+        {
+            "extends": "walk",
+            "id": "walk-gently",
+            "title": "Walk gently",
+            "rewards": {
+                "pose": {"weight": 1.0},
+                "air_time": None,
+                "stand_tall": {"expression": "base.height", "weight": 0.5},
+            },
+            "observations": {"actor": {"terms": {"height": {"expression": "base.height"}}}},
+        }
+    )
+    assert spec.id == "walk-gently" and spec.rewards["pose"].weight == 1.0
+    assert spec.rewards["pose"].params == walk.rewards["pose"].params
+    assert "air_time" not in spec.rewards and spec.rewards["stand_tall"].weight == 0.5
+    # New observation terms join the end of the policy's input.
+    assert list(spec.observations["actor"].terms) == [*walk.observations["actor"].terms, "height"]
+    assert spec.observations["critic"] == walk.observations["critic"]
+    for name in ("../walk", "nothing"):
+        with pytest.raises(ValueError, match="not a built-in task"):
+            templates.resolve({"extends": name, "id": "x", "title": "x"})
+    with pytest.raises(ValueError, match="Give either a catalog term or an expression"):
+        templates.resolve({"extends": "walk", "rewards": {"pose": {"expression": "base.height"}}})

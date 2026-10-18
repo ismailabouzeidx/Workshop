@@ -7,6 +7,9 @@ compile.py turns a spec into mjlab's environment configuration for a robot and
 scene; nothing in a spec runs as code. Strings such as "{base}" or "{feet}" stand
 for the robot's own parts (bodies.py), so one spec fits robots that name them
 differently.
+
+Null never means anything but "not given", so a spec can extend another with a JSON
+merge patch (templates.py) in which null removes an entry.
 """
 
 import hashlib
@@ -99,8 +102,8 @@ class Match(Spec):
 class ContactSensor(Spec):
     type: Literal["contact"]
     robot: Match
-    against: Literal["terrain"] | None = Field(
-        default="terrain", description="'terrain', or null for contact with anything."
+    against: Literal["terrain", "anything"] = Field(
+        default="terrain", description="Count contact with the terrain only, or with anything."
     )
     fields: tuple[Literal["found", "force", "torque", "dist", "pos", "normal", "tangent"], ...] = (
         "found",
@@ -212,9 +215,10 @@ class Evaluation(Spec):
     """How held-out evaluation episodes differ from training ones."""
 
     episode_seconds: float = Field(default=30.0, gt=0, le=600)
-    events: dict[Name, Event | None] = Field(
-        default_factory=dict, description="Replaced events; null removes one."
+    events: dict[Name, Event] = Field(
+        default_factory=dict, description="Events added or replaced for evaluation."
     )
+    skip_events: tuple[Name, ...] = Field(default=(), description="Events not run in evaluation.")
 
 
 class TaskSpec(Spec):

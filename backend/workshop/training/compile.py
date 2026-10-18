@@ -269,11 +269,9 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
         )
     events = dict(spec.events)
     if evaluation:
-        for name, replacement in spec.evaluation.events.items():
-            if replacement is None:
-                events.pop(name, None)
-            else:
-                events[name] = replacement
+        events.update(spec.evaluation.events)
+        for name in spec.evaluation.skip_events:
+            events.pop(name, None)
     built_events = {}
     for name, event in events.items():
         func, params = term(event, "event", roles, spec)

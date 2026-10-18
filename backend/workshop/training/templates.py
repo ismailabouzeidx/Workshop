@@ -64,6 +64,6 @@ def for_request(request, scene):
     uneven = scene is not None and (
         scene.terrain.kind != "flat" or scene.source_environment is not None
     )
-    if request.task in ("walk", "stairs"):
+    if request.task == "walk":
         return load("walk-terrain" if uneven else "walk")
     return load(request.task)

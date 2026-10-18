@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..scene import BodyPose, JointPose, Quaternion, SceneDefinition, TerrainDefinition, Vector3
-from .spec import TaskSpec
+from .spec import Requirement, TaskSpec
 from .task import TASK_ID
 
 
@@ -47,7 +47,40 @@ class JobRequest(BaseModel):
     job_id: UUID
 
 
+class Measurement(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    title: str
+    unit: str = ""
+    value: float | None = Field(description="None when the measure was not finite.")
+
+
+class Check(Requirement):
+    """A task requirement with the value measured for it."""
+
+    value: float | None
+    passed: bool
+
+
+class TaskEvaluation(BaseModel):
+    """Held-out evaluation by the trained task spec's measures and requirements."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    spec_id: str
+    seed: int
+    environments: int
+    seconds: float
+    survival_fraction: float
+    measures: dict[str, Measurement]
+    checks: tuple[Check, ...]
+    passed: bool
+    terrain: str = "flat"
+    environment_seed: int | None = None
+    environment_sha256: str | None = None
+
+
 class Evaluation(BaseModel):
+    """The fixed walking evaluation recorded by jobs from before task specs."""
+
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     seed: int
     environments: int
@@ -123,8 +156,8 @@ class TrainingJob(BaseModel):
     metrics: dict[str, float] = Field(default_factory=dict)
     directory: str
     checkpoint: str | None = None
-    evaluation: Evaluation | None = None
-    baseline: Evaluation | None = None
+    evaluation: TaskEvaluation | Evaluation | None = None
+    baseline: TaskEvaluation | Evaluation | None = None
     versions: dict[str, str] = Field(default_factory=dict)
     checkpoint_sha256: str | None = None
     message: str = "Preparing mjlab training."

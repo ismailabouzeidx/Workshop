@@ -2,7 +2,7 @@
  "schema_version": 1,
  "id": "walk-terrain",
  "title": "Walk forward over terrain",
- "description": "Walk forward at 0.5 m/s over rough ground, stairs or a generated world, reading the terrain ahead with a height scan.",
+ "description": "Walk forward at 0.5 m/s over rough ground or a generated world, reading the terrain ahead with a height scan.",
  "robots": [
   "quadruped"
  ],
@@ -483,6 +483,9 @@
   "contact_matches": 500
  },
  "evaluation": {
+  "environments": 8,
+  "seconds": 20.0,
+  "warmup_seconds": 2.0,
   "episode_seconds": 30.0,
   "events": {
    "randomize_terrain": {
@@ -534,6 +537,69 @@
     },
     "mode": "reset"
    }
-  }
+  },
+  "measures": {
+   "forward_velocity": {
+    "title": "Forward velocity",
+    "expression": "base.lin_vel.x",
+    "unit": "m/s"
+   },
+   "velocity_error": {
+    "title": "Velocity error",
+    "expression": "abs(base.lin_vel.x - command.twist.x)",
+    "unit": "m/s"
+   },
+   "distance": {
+    "title": "Forward distance",
+    "expression": "base.pos.x",
+    "over": "change",
+    "unit": "m"
+   },
+   "feet_in_swing": {
+    "title": "Feet in swing",
+    "expression": "mean(not contact.feet_ground_contact.found)"
+   },
+   "body_height": {
+    "title": "Body height",
+    "expression": "base.height",
+    "unit": "m"
+   },
+   "body_clearance": {
+    "title": "Body clearance",
+    "expression": "base.pos.z - ground.terrain_scan",
+    "unit": "m"
+   },
+   "on_terrain": {
+    "title": "Time on the terrain",
+    "expression": "world.inside"
+   }
+  },
+  "requirements": [
+   {
+    "measure": "survival",
+    "at_least": 0.875
+   },
+   {
+    "measure": "velocity_error",
+    "below": 0.2
+   },
+   {
+    "measure": "distance",
+    "above": 6.0
+   },
+   {
+    "measure": "feet_in_swing",
+    "above": 0.1,
+    "below": 0.8
+   },
+   {
+    "measure": "body_clearance",
+    "at_least": 0.23
+   },
+   {
+    "measure": "on_terrain",
+    "at_least": 0.5
+   }
+  ]
  }
 }

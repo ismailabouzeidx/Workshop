@@ -6,9 +6,10 @@ from dataclasses import asdict
 from importlib.metadata import version
 from pathlib import Path
 
-from .compile import compile_task
+from .compile import compile_task, measures
+from .evaluation import Meter
 from .files import write_json
-from .models import Evaluation, TrainingJob
+from .models import Check, Measurement, TaskEvaluation, TrainingJob
 from .task import runner_cfg
 
 
@@ -17,77 +18,43 @@ def evaluate(job, checkpoint, *, seed, capture=False):
     from mjlab.envs import ManagerBasedRlEnv
     from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 
-    directory, device = Path(job.directory), job.device
+    directory, device, spec = Path(job.directory), job.device, job.spec
     scene = job.evaluation_scene or job.training_scene
+    environments = spec.evaluation.environments
     cfg = compile_task(
-        job.spec, asset_id=job.asset_id, num_envs=8, seed=seed, scene=scene, evaluation=True
+        spec,
+        asset_id=job.asset_id,
+        num_envs=environments,
+        seed=seed,
+        scene=scene,
+        evaluation=True,
     )
+    programs, described = measures(spec, scene)
     env = RslRlVecEnvWrapper(ManagerBasedRlEnv(cfg, device=device))
     try:
         runner = MjlabOnPolicyRunner(env, runner_cfg(seed=seed, request=job.request), device=device)
         runner.load(str(checkpoint))
         policy = runner.get_inference_policy(device)
         obs, _ = env.reset()
-        robot = env.unwrapped.scene["robot"]
-        initial = robot.data.root_link_pos_w.clone()
-        alive = torch.ones(8, dtype=torch.bool, device=device)
-        reached = torch.zeros(8, dtype=torch.bool, device=device)
-        max_height = initial[:, 2].clone()
-        goal = None
-        if job.request.task == "stairs":
-            from ..terrain import terrain_goal
-
-            goal = torch.tensor(terrain_goal(job.training_scene.terrain), device=device)
-        velocities, errors, lifts, heights = [], [], [], []
-        clearances, terrain_samples = [], []
-        rough = scene and (scene.terrain.kind == "rough" or scene.source_environment is not None)
+        world = env.unwrapped
+        robot = world.scene["robot"]
+        meter = Meter(spec, programs, world, described)
+        meter.start()
+        steps = round(spec.evaluation.seconds / world.step_dt)
         frames = []
-        # Failed episodes stay failed even though mjlab automatically resets them.
-        # Evaluate from rest for 20 seconds; only the first episode counts.
+        # Evaluate from rest. Failed episodes stay failed even though mjlab
+        # automatically resets them.
         with torch.inference_mode():
-            for step in range(1000):
-                obs, _, done, _ = env.step(policy(obs))
-                alive &= ~done.bool()
-                velocity = robot.data.root_link_lin_vel_b[:, 0]
-                if not torch.isfinite(velocity).all():
+            for step in range(steps):
+                obs, _, _, _ = env.step(policy(obs))
+                state = torch.cat((robot.data.root_link_pos_w, robot.data.root_link_lin_vel_b))
+                if not torch.isfinite(state).all():
                     raise RuntimeError("Non-finite evaluation state.")
-                velocities.append(velocity.clone())
-                heights.append(robot.data.root_link_pos_w[:, 2].clone())
-                if rough:
-                    # Read mjlab's actual terrain rays; world Z alone is not
-                    # body clearance on a height field. Use the nearest valid
-                    # ray under the root and report time inside the rough patch.
-                    root = robot.data.root_link_pos_w
-                    scan = env.unwrapped.scene["terrain_scan"].data
-                    distances = (scan.hit_pos_w[:, :, :2] - root[:, None, :2]).square().sum(-1)
-                    nearest = distances.masked_fill(scan.distances < 0, float("inf")).argmin(1)
-                    ground_z = scan.hit_pos_w[:, :, 2].gather(1, nearest[:, None]).squeeze(1)
-                    clearances.append((root[:, 2] - ground_z).clone())
-                    if scene.source_environment:
-                        low, high = scene.source_environment.bounds
-                        inside = (
-                            (root[:, 0] >= low[0])
-                            & (root[:, 0] <= high[0])
-                            & (root[:, 1] >= low[1])
-                            & (root[:, 1] <= high[1])
-                        )
-                    else:
-                        inside = (root[:, :2].abs() < scene.terrain.size / 2).all(1)
-                    terrain_samples.append(inside.float())
-                max_height = torch.maximum(max_height, robot.data.root_link_pos_w[:, 2])
-                errors.append((velocity - 0.5).abs())
-                contact = env.unwrapped.scene["feet_ground_contact"].data.found
-                lifts.append((~contact.bool()).float().mean())
-                if goal is not None:
-                    root = robot.data.root_link_pos_w
-                    supported = contact.bool().reshape(8, -1).sum(dim=1) >= 2
-                    on_top = ((root[:, :2] - goal[:2]).abs() < 0.6).all(dim=1)
-                    clearance = root[:, 2] - goal[2]
-                    reached |= alive & supported & on_top & (clearance >= 0.23) & (clearance <= 0.5)
+                meter.step(step, world.termination_manager.terminated)
                 if capture and step % 2 == 0:
                     frames.append(
                         {
-                            "time": (step + 1) * env.unwrapped.step_dt,
+                            "time": (step + 1) * world.step_dt,
                             "position": robot.data.root_link_pos_w[0].tolist(),
                             "quaternion": robot.data.root_link_quat_w[0].tolist(),
                             "joints": [
@@ -107,66 +74,34 @@ def evaluate(job, checkpoint, *, seed, capture=False):
                                     strict=True,
                                 )
                             ],
-                            "episode_failed": not bool(alive[0]),
+                            "episode_failed": not bool(meter.alive[0]),
                         }
                     )
-        # Survival is a separate requirement: reset/fallen episodes cannot pass
-        # merely by receiving a high average velocity after a reset.
-        survival = float(alive.float().mean())
-        velocity = float(torch.stack(velocities)[100:].mean())
-        error = float(torch.stack(errors)[100:].mean())
-        distance = float((robot.data.root_link_pos_w[:, 0] - initial[:, 0]).mean())
-        lift = float(torch.stack(lifts)[100:].mean())
-        height = float(torch.stack(heights)[100:].mean())
-        ascent = float((max_height - initial[:, 2]).mean())
-        top_fraction = float(reached.float().mean())
-        clearance = float(torch.stack(clearances)[100:].mean()) if clearances else None
-        terrain_fraction = (
-            float(torch.stack(terrain_samples)[100:].mean()) if terrain_samples else None
-        )
-        gate = (
-            survival >= 0.875
-            and error < 0.2
-            and distance > 6
-            and 0.1 < lift < 0.8
-            and (clearance if clearance is not None else height) >= 0.23
-        )
-        if rough:
-            gate = gate and terrain_fraction >= 0.5
-        if goal is not None:
-            gate = (
-                survival >= 0.875
-                and top_fraction >= 0.875
-                and ascent >= job.training_scene.terrain.step_height * 2
-                and distance > 2
+        values = meter.results()
+        checks = tuple(
+            Check(
+                **requirement.model_dump(),
+                value=values[requirement.measure],
+                passed=requirement.holds(values[requirement.measure]),
             )
-        result = Evaluation(
+            for requirement in spec.evaluation.requirements
+        )
+        source = scene.source_environment if scene else None
+        result = TaskEvaluation(
+            spec_id=spec.id,
             seed=seed,
-            environments=8,
-            seconds=1000 * env.unwrapped.step_dt,
-            command_m_s=0.5,
-            survival_fraction=survival,
-            mean_forward_velocity=velocity,
-            mean_velocity_error=error,
-            mean_distance=distance,
-            foot_lift_fraction=lift,
-            mean_body_height=height,
-            passed=gate,
-            terrain="generated"
-            if scene and scene.source_environment
-            else scene.terrain.kind
-            if scene
-            else "flat",
-            environment_seed=scene.source_environment.seed
-            if scene and scene.source_environment
-            else None,
-            environment_sha256=scene.source_environment.content_sha256
-            if scene and scene.source_environment
-            else None,
-            top_reached_fraction=top_fraction,
-            mean_ascent=ascent,
-            mean_body_clearance=clearance,
-            terrain_fraction=terrain_fraction,
+            environments=environments,
+            seconds=steps * world.step_dt,
+            survival_fraction=values["survival"],
+            measures={
+                name: Measurement(title=measure.title, unit=measure.unit, value=values[name])
+                for name, measure in spec.evaluation.measures.items()
+            },
+            checks=checks,
+            passed=all(check.passed for check in checks),
+            terrain="generated" if source else scene.terrain.kind if scene else "flat",
+            environment_seed=source.seed if source else None,
+            environment_sha256=source.content_sha256 if source else None,
         )
         if capture:
             write_json(

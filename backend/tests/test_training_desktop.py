@@ -103,6 +103,10 @@ def test_native_training_job_and_evaluation_replay(qt_app, tmp_path):
         training.refresh()
         assert training.progress.value() == 30 and training.replay.isEnabled()
         assert not training.cancel.isEnabled() and "did not pass" in training.summary.text()
+        # The task's own measures, each beside the untrained policy's.
+        evidence = training.evidence.toPlainText()
+        assert "Task evaluation · Did not pass" in evidence and "Requirements" in evidence
+        assert "Velocity error:" in evidence and "untrained" in evidence and "✗" in evidence
         assert (
             session.snapshot().steps == before.steps
             and session.snapshot().episode == before.episode

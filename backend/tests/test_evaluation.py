@@ -1,0 +1,90 @@
+"""Task evaluation: measures aggregate per environment; requirements judge them."""
+
+import pytest
+import torch
+from test_expressions import environment
+from workshop.training import templates
+from workshop.training.compile import measures
+from workshop.training.evaluation import Meter
+from workshop.training.spec import Requirement, TaskSpec
+
+
+def spec_measuring(measured, requirements=({"measure": "survival", "at_least": 0.5},)):
+    data = templates.load("walk").model_dump(mode="json")
+    data["evaluation"].update(
+        seconds=1.0, warmup_seconds=0.04, measures=measured, requirements=list(requirements)
+    )
+    return TaskSpec.model_validate(data)
+
+
+def test_measures_aggregate_over_steps_then_environments():
+    spec = spec_measuring(
+        {
+            "height": {"title": "Height", "expression": "base.height"},
+            "final": {"title": "Final", "expression": "base.height", "over": "final"},
+            "change": {"title": "Change", "expression": "base.height", "over": "change"},
+            "rise": {"title": "Rise", "expression": "base.height", "over": "rise"},
+            "tall": {"title": "Tall", "expression": "base.height > 0.44", "over": "ever"},
+            "taller": {"title": "Taller", "expression": "base.height > 0.48", "over": "ever"},
+            "broken": {"title": "Broken", "expression": "log(base.height - 1)"},
+        }
+    )
+    env = environment()
+    programs, described = measures(spec, None)
+    meter = Meter(spec, programs, env, described)
+    meter.start()  # Heights 0.3 and 0.4 above each environment's origin.
+    root = env.scene["robot"].data.root_link_pos_w
+    heights = [(0.32, 1.45), (0.36, 1.50), (0.30, 1.38), (0.34, 1.40)]
+    # The second environment fails on the second step; mjlab resets it at once.
+    failures = [(False, False), (False, True), (False, False), (False, False)]
+    for index, (z, failed) in enumerate(zip(heights, failures, strict=True)):
+        root[:, 2] = torch.tensor(z)
+        meter.step(index, torch.tensor(failed))
+    values = meter.results()
+    # The two-step warm-up leaves steps three and four in the mean.
+    assert values["height"] == pytest.approx((0.32 + 0.39) / 2)
+    assert values["final"] == pytest.approx((0.34 + 0.40) / 2)
+    assert values["change"] == pytest.approx((0.04 + 0.0) / 2)
+    assert values["rise"] == pytest.approx((0.06 + 0.1) / 2)
+    # "ever" counts the first step's 0.45 m, not the 0.5 m reached as it failed.
+    assert values["tall"] == 0.5 and values["taller"] == 0.0
+    assert values["broken"] is None and values["survival"] == 0.5
+
+
+def test_requirements_hold_within_their_bounds():
+    gait = Requirement(measure="feet_in_swing", above=0.1, below=0.8)
+    assert gait.holds(0.489) and not gait.holds(0.1) and not gait.holds(0.8)
+    assert not gait.holds(None)
+    assert Requirement(measure="survival", at_least=0.875).holds(0.875)
+    assert Requirement(measure="error", at_most=0.2).holds(0.2)
+    with pytest.raises(ValueError, match="Bound a requirement"):
+        Requirement(measure="survival")
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"requirements": [{"measure": "speed", "above": 1}]}, "names measure 'speed'"),
+        ({"requirements": []}, "at least 1 item"),
+        ({"warmup_seconds": 20.0}, "warm-up must end"),
+        (
+            {"measures": {"survival": {"title": "S", "expression": "1"}}},
+            "Workshop measures 'survival' itself",
+        ),
+        (
+            {"commands": {"target": {"type": "velocity", "forward": [1, 1]}}},
+            "replaces commands the task lacks",
+        ),
+    ],
+)
+def test_evaluation_settings_are_checked(change, message):
+    data = templates.load("walk").model_dump(mode="json")
+    data["evaluation"].update(change)
+    with pytest.raises(ValueError, match=message):
+        TaskSpec.model_validate(data)
+
+
+def test_measures_may_only_read_what_the_task_provides():
+    spec = spec_measuring({"top": {"title": "Top", "expression": "base.height > world.goal.z"}})
+    with pytest.raises(ValueError, match="reads world.goal, which needs stairs terrain"):
+        measures(spec, None)

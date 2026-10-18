@@ -211,14 +211,80 @@ class Physics(Spec):
     contact_matches: int = Field(default=64, ge=1, le=100000)
 
 
-class Evaluation(Spec):
-    """How held-out evaluation episodes differ from training ones."""
+class Measure(Spec):
+    """A number measured in held-out evaluation: an expression's value in each
+    environment, aggregated over the measured steps, then averaged over environments."""
 
+    title: str = Field(min_length=1, max_length=80)
+    expression: str = Field(min_length=1, max_length=2000)
+    over: Literal["mean", "final", "change", "rise", "ever"] = Field(
+        default="mean",
+        description="mean: average after the warm-up; final: the last value; change: last "
+        "minus first; rise: highest minus first; ever: share of environments in which it "
+        "held at some step before any failure.",
+    )
+    unit: str = Field(default="", max_length=16)
+
+
+class Requirement(Spec):
+    """A pass condition on one measure, or on 'survival': the share of environments
+    that never failed."""
+
+    measure: Name
+    above: float | None = None
+    at_least: float | None = None
+    below: float | None = None
+    at_most: float | None = None
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if (self.above, self.at_least, self.below, self.at_most) == (None,) * 4:
+            raise ValueError("Bound a requirement with above, at_least, below or at_most.")
+        return self
+
+    def holds(self, value):
+        return value is not None and (
+            (self.above is None or value > self.above)
+            and (self.at_least is None or value >= self.at_least)
+            and (self.below is None or value < self.below)
+            and (self.at_most is None or value <= self.at_most)
+        )
+
+
+class Evaluation(Spec):
+    """Held-out episodes from rest: how they differ from training ones, what is
+    measured, and what passing requires. The untrained policy is measured the same way."""
+
+    environments: int = Field(default=8, ge=1, le=64)
+    seconds: float = Field(default=20.0, gt=0, le=120, description="Measured time from rest.")
+    warmup_seconds: float = Field(default=2.0, ge=0, description="Left out of 'mean' measures.")
     episode_seconds: float = Field(default=30.0, gt=0, le=600)
     events: dict[Name, Event] = Field(
         default_factory=dict, description="Events added or replaced for evaluation."
     )
     skip_events: tuple[Name, ...] = Field(default=(), description="Events not run in evaluation.")
+    commands: dict[Name, Command] = Field(
+        default_factory=dict, description="Commands replaced for evaluation."
+    )
+    measures: dict[Name, Measure] = Field(default_factory=dict)
+    requirements: tuple[Requirement, ...] = Field(
+        min_length=1, description="All must hold for the task to pass."
+    )
+
+    @model_validator(mode="after")
+    def judged(self):
+        if self.warmup_seconds >= self.seconds:
+            raise ValueError("The warm-up must end before the measured time does.")
+        if "survival" in self.measures:
+            raise ValueError("Workshop measures 'survival' itself; name the measure differently.")
+        known = {"survival", *self.measures}
+        for requirement in self.requirements:
+            if requirement.measure not in known:
+                raise ValueError(
+                    f"A requirement names measure {requirement.measure!r}; the task measures "
+                    f"{', '.join(sorted(known))}."
+                )
+        return self
 
 
 class TaskSpec(Spec):
@@ -239,7 +305,7 @@ class TaskSpec(Spec):
     metrics: dict[Name, Metric] = Field(default_factory=dict)
     episode_seconds: float = Field(gt=0, le=600)
     physics: Physics = Field(default_factory=Physics)
-    evaluation: Evaluation = Field(default_factory=Evaluation)
+    evaluation: Evaluation
 
     @property
     def sha256(self):
@@ -252,4 +318,7 @@ class TaskSpec(Spec):
             raise ValueError("The policy reads the 'actor' observation group; define it.")
         if not any(t.time_out for t in self.terminations.values()):
             raise ValueError("Add a time_out termination so episodes end.")
+        unknown = set(self.evaluation.commands) - set(self.commands)
+        if unknown:
+            raise ValueError(f"Evaluation replaces commands the task lacks: {sorted(unknown)}.")
         return self

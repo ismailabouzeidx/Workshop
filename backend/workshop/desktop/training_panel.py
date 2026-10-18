@@ -17,8 +17,50 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..training.models import TaskEvaluation
 from .training_view import TrainingView, policy_scene, policy_snapshot
 from .viewport import SceneView
+
+
+def amount(measurement):
+    if measurement.value is None:
+        return "not finite"
+    return f"{measurement.value:.3f} {measurement.unit}".strip()
+
+
+def bounds(check):
+    limits = (("above", ">"), ("at_least", "≥"), ("below", "<"), ("at_most", "≤"))
+    return " and ".join(
+        f"{sign} {getattr(check, name):g}"
+        for name, sign in limits
+        if getattr(check, name) is not None
+    )
+
+
+def evaluation_lines(job):
+    """A task-spec evaluation: each measure beside the untrained policy's, then each
+    requirement with whether it held."""
+    result, baseline = job.evaluation, job.baseline
+    untrained = baseline.measures if isinstance(baseline, TaskEvaluation) else {}
+    lines = [
+        "Task evaluation · " + ("Passed" if result.passed else "Did not pass"),
+        f"{result.environments} held-out episodes · {result.seconds:g} s from rest",
+        f"Survived: {round(result.survival_fraction * result.environments)}"
+        f" / {result.environments}",
+    ]
+    for name, measurement in result.measures.items():
+        line = f"{measurement.title}: {amount(measurement)}"
+        if name in untrained:
+            line += f" · untrained {amount(untrained[name])}"
+        lines.append(line)
+    lines.extend(["", "Requirements"])
+    for check in result.checks:
+        measure = result.measures.get(check.measure)
+        title, unit = (measure.title, measure.unit) if measure else ("Survival", "")
+        value = "not finite" if check.value is None else f"{check.value:.3f} {unit}".strip()
+        limit = f"{bounds(check)} {unit}".strip()
+        lines.append(f"{'✓' if check.passed else '✗'} {title} {limit} · {value}")
+    return [*lines, ""]
 
 
 class EvaluationReplay(QDialog):
@@ -36,7 +78,9 @@ class EvaluationReplay(QDialog):
         self.job = job
         layout = QVBoxLayout(self)
         label = QLabel(
-            "Recorded physical evaluation · 0.5 m/s forward command · "
+            "Recorded physical evaluation · "
+            + (job.spec.title if job.spec else "0.5 m/s forward command")
+            + " · "
             + ("task gate passed" if job.evaluation.passed else "task gate did not pass")
         )
         label.setWordWrap(True)
@@ -72,7 +116,7 @@ class EvaluationReplay(QDialog):
         if self.follow.isChecked():
             self.view.camera.lookat[:] = frame["position"]
         self.time.setText(
-            f"{frame['time']:.2f} / 20.00 s"
+            f"{frame['time']:.2f} / {self.job.evaluation.seconds:.2f} s"
             + (" · episode failed" if frame["episode_failed"] else "")
         )
         self.index += 1
@@ -177,7 +221,7 @@ class TrainingPanel(QWidget):
         self.progress.setValue(job.iteration)
         self.progress.setFormat(f"{job.iteration} / {job.request.iterations} iterations")
         lines = [
-            f"{job.asset_id} · {job.request.task} · "
+            f"{job.asset_id} · {job.spec.title if job.spec else job.request.task} · "
             f"{job.training_scene.terrain.kind if job.training_scene else 'flat'}",
             f"{job.request.num_envs} environments · Seed {job.request.seed}",
             f"Job {job.id}",
@@ -195,7 +239,9 @@ class TrainingPanel(QWidget):
                     title = key.rsplit("/", 1)[-1].replace("_", " ").capitalize()
                     lines.append(f"{title}: {job.metrics[key]:.3f}")
             lines.append("")
-        if job.evaluation:
+        if isinstance(job.evaluation, TaskEvaluation):
+            lines.extend(evaluation_lines(job))
+        elif job.evaluation:
             result = job.evaluation
             survivors = round(result.survival_fraction * result.environments)
             lines.extend(
@@ -229,7 +275,7 @@ class TrainingPanel(QWidget):
         )
         if job.excluded_entities:
             lines.append("Excluded entities and sensors: " + ", ".join(job.excluded_entities))
-        if job.baseline:
+        if job.baseline and not isinstance(job.baseline, TaskEvaluation):
             lines.append(f"Untrained baseline: {job.baseline.mean_forward_velocity:.3f} m/s")
         lines.extend(["", "Run files", job.directory])
         if job.checkpoint:

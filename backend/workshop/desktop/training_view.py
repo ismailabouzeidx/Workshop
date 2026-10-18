@@ -83,7 +83,10 @@ class TrainingView(QDialog):
         self.follow = QCheckBox("Follow robot")
         self.follow.setChecked(True)
         controls.addWidget(self.follow)
-        self.details = QLabel("Environment 0 · 0.5 m/s forward command")
+        self.details = QLabel(
+            "Environment 0 · "
+            + (self.job.spec.title if self.job.spec else "0.5 m/s forward command")
+        )
         controls.addWidget(self.details, 1)
         layout.addLayout(controls)
         note = QLabel(

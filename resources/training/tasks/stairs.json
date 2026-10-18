@@ -1,0 +1,41 @@
+{
+ "extends": "walk-terrain",
+ "id": "stairs",
+ "title": "Climb stairs",
+ "description": "Walk forward at 0.5 m/s up a flight of stairs onto its top platform, reading the steps ahead with a height scan.",
+ "evaluation": {
+  "measures": {
+   "body_clearance": null,
+   "on_terrain": null,
+   "on_top": {
+    "title": "Reached the top platform",
+    "expression": "count(contact.feet_ground_contact.found) >= 2 and abs(base.pos.x - world.goal.x) < 0.6 and abs(base.pos.y - world.goal.y) < 0.6 and 0.23 <= base.pos.z - world.goal.z <= 0.5",
+    "over": "ever"
+   },
+   "ascent": {
+    "title": "Ascent",
+    "expression": "base.pos.z / world.step_height",
+    "over": "rise",
+    "unit": "steps"
+   }
+  },
+  "requirements": [
+   {
+    "measure": "survival",
+    "at_least": 0.875
+   },
+   {
+    "measure": "on_top",
+    "at_least": 0.875
+   },
+   {
+    "measure": "ascent",
+    "at_least": 2.0
+   },
+   {
+    "measure": "distance",
+    "above": 2.0
+   }
+  ]
+ }
+}

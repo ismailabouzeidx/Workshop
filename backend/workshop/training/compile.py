@@ -272,6 +272,16 @@ def robot_entity(spec, plan, scene):
     )
 
 
+def measures(spec, scene):
+    """The task's evaluation measures as checked expression programs."""
+    described = world(scene)
+    programs = {}
+    for name, measure in spec.evaluation.measures.items():
+        programs[name] = compile_expression(measure.expression)
+        provided(measure.expression, programs[name].uses, spec, described)
+    return programs, described
+
+
 def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evaluation=False):
     """mjlab's ManagerBasedRlEnvCfg for `spec` on robot `asset_id` in `scene`."""
     from mjlab.envs import ManagerBasedRlEnvCfg
@@ -291,7 +301,9 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
             f"{spec.title} is for {', '.join(spec.robots)} robots; {asset_id} is a "
             f"{', '.join(plan.kinds)}."
         )
-    roles, described = plan.roles, world(scene)
+    # Measures are checked before training too, so a bad one cannot waste a run.
+    _, described = measures(spec, scene)
+    roles = plan.roles
     rewards = {}
     for name, reward in spec.rewards.items():
         func, params = term(reward, "reward", roles, spec, described)
@@ -367,6 +379,12 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
         episode_length_s=spec.evaluation.episode_seconds if evaluation else spec.episode_seconds,
         rewards=rewards,
         terminations=terminations,
-        commands={name: command(value) for name, value in spec.commands.items()},
+        commands={
+            name: command(value)
+            for name, value in {
+                **spec.commands,
+                **(spec.evaluation.commands if evaluation else {}),
+            }.items()
+        },
         metrics=metrics,
     )

@@ -221,30 +221,75 @@ the editor's step and episode counters stayed unchanged. Eleven training/native
 checks and a further native lifecycle run passed. All 63 non-desktop regression
 checks also passed. The README image comes from this real 30-iteration smoke run.
 
-## Walking evidence
+## Task evaluation
 
-Training completion and walking success are separate results. After training, the
-worker evaluates the initial policy and the learned policy with the same held-out
-seed, eight independently perturbed starting poses, no pushes/observation noise,
-and a constant 0.5 m/s
-forward command for 20 seconds from rest. Falls stay failures even when mjlab
-automatically resets an environment.
+Training completion and task success are separate results. After training, the
+worker evaluates the initial policy and the learned policy the same way, with the
+same held-out seed. Each task spec defines its own evaluation:
 
-The initial gate requires at least 7/8 episodes to remain upright, mean absolute
-forward-velocity error below 0.2 m/s, mean forward distance above six meters, and
-feet off the ground for 10–80% of measured samples, and mean body height at least
-0.23 m. Non-foot ground support terminates an episode. Velocity statistics exclude
-the first two seconds. This is a reproducible flat-ground simulation benchmark;
-it does not establish rough-terrain capability or hardware deployment readiness.
-The UI shows the gate and the baseline separately from the model's final response.
+- how many environments, and how many seconds from rest;
+- the events and commands that differ from training;
+- the **measures** it reads;
+- the **requirements** a pass needs.
 
-Rough walking additionally uses terrain-relative body clearance ≥0.23 m and
-requires at least 50% of measured samples inside the generated patch. Stair tasks
-use a separate gate: at least 7/8 episodes survive and reach the generator's top
-platform with two feet in contact and root clearance 0.23–0.5 m, mean ascent is
-at least two step heights, and mean forward travel exceeds two meters. Static
-obstacle contact participates in foot/nonfoot sensing. These gates are initial
-simulation benchmarks; a finished new-profile job is not proof it learned.
+A measure is an expression in the same language as rewards. It is read in every
+environment after reset and after each policy step, and aggregated per environment
+in one of these ways:
+
+- `mean`: average after the warm-up;
+- `final`: the last value;
+- `change`: last minus first;
+- `rise`: highest minus first;
+- `ever`: whether it held before any failure.
+
+The result is then averaged over the environments. Workshop measures `survival`
+itself: the share of environments with no failure termination. Falls stay failures
+even when mjlab automatically resets an environment. A requirement bounds one
+measure (`above`, `at_least`, `below` or `at_most`), and every requirement must
+hold. Each spec needs at least one.
+
+The built-in walking tasks use eight independently perturbed starting poses and no
+pushes or observation noise. They command a constant 0.5 m/s forward for
+20 seconds from rest. The `walk` gate needs:
+
+| Requirement | Measure |
+|---|---|
+| At least 7/8 episodes survive | `survival` |
+| Velocity error below 0.2 m/s | `abs(base.lin_vel.x - command.twist.x)`, mean |
+| Forward distance above 6 m | `base.pos.x`, change |
+| Feet in swing for 10–80% of samples | `mean(not contact.feet_ground_contact.found)`, mean |
+| Body height at least 0.23 m | `base.height`, mean |
+
+Means exclude the first two seconds. Non-foot ground support terminates an episode.
+This is a reproducible flat-ground simulation benchmark; it does not establish
+rough-terrain capability or hardware deployment readiness. The UI shows each
+measure beside the untrained policy's, separately from the model's final response.
+
+`walk-terrain` covers rough patches and generated worlds. World height is not
+clearance there, so it replaces body height with clearance above the scanned
+ground, `base.pos.z - ground.terrain_scan`, of at least 0.23 m. It also requires at
+least 50% of samples on the terrain (`world.inside`). `stairs` extends
+`walk-terrain` with its own gate:
+
+- at least 7/8 episodes survive;
+- at least 7/8 reach the top platform (`world.goal`) with two feet in contact and
+  root clearance of 0.23–0.5 m;
+- mean ascent is at least two step heights;
+- mean forward travel exceeds two meters.
+
+Static obstacle contact participates in foot/nonfoot sensing. These gates are
+initial simulation benchmarks; a finished new-profile job is not proof it learned.
+
+The task evaluation reproduces the hand-written gate it replaced. Both versions
+measured the same checkpoints with the same seeds:
+
+- the verified flat walking policy below, which passes;
+- a generated-world walking policy;
+- that policy again on stairs.
+
+Untrained policies measured identically to four decimals, including the scanned
+clearance. Learned policies differed only within the earlier code's own run-to-run
+variation, because GPU contact simulation does not repeat bit for bit.
 
 The native evaluation viewer replays measured link and joint poses sampled at
 25 Hz. It is explicitly labeled a recorded evaluation, uses the existing MuJoCo

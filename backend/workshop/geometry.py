@@ -38,7 +38,7 @@ def add_geometry(
     if entity.shape == "plane":
         size[2] = 0.1
     color = [int(entity.color[index : index + 2], 16) / 255 for index in (1, 3, 5)]
-    body.add_geom(
+    primitive = body.add_geom(
         name=name,
         type=kinds[entity.shape],
         size=size,
@@ -46,6 +46,11 @@ def add_geometry(
         mass=entity.mass,
         friction=[0.8, 0.005, 0.0001],
     )
+    # A primitive may wear a real model's look and still collide as the primitive;
+    # physics-only compiles never load the look.
+    if entity.mesh is not None and entity.mesh.surfaces and assets is not None and spec:
+        if add_surfaces(spec, body, entity, f"{name}_look", assets, lighting):
+            primitive.group = 3  # Hidden, as collision shapes are.
     return True
 
 
@@ -59,6 +64,8 @@ def add_mesh_geometry(
     if shown:
         shown = add_surfaces(spec, body, entity, name, assets, lighting)
     color = [int(entity.color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    # A movable mesh spreads its mass over its convex parts by their volume.
+    volumes = [volume(mesh) for mesh in entity.mesh.colliders]
     for index, mesh in enumerate((entity.mesh.visual, *entity.mesh.colliders)):
         if index == 0 and shown:
             continue  # The textured surface replaces the welded proxy on screen.
@@ -78,7 +85,7 @@ def add_mesh_geometry(
             contype=0 if index == 0 else 1,
             conaffinity=0 if index == 0 else 1,
             rgba=[*color, 1],
-            mass=0,
+            mass=entity.mass * volumes[index - 1] / sum(volumes) if index and entity.mass else 0,
             friction=[0.8, 0.005, 0.0001],
         )
     # Only a requested-but-unavailable appearance is incomplete; physics-only
@@ -181,7 +188,18 @@ def add_texture(spec, ref, data: bytes) -> str:
     return name
 
 
-def entity_spec(entity: EntityDefinition) -> mujoco.MjSpec:
+def volume(mesh) -> float:
+    """A closed triangle mesh's volume, from the divergence theorem."""
+    import numpy as np
+
+    corners = np.asarray(mesh.vertices)[np.asarray(mesh.faces)]
+    return abs(
+        float(np.einsum("ij,ij->i", corners[:, 0], np.cross(corners[:, 1], corners[:, 2])).sum())
+        / 6
+    )
+
+
+def entity_spec(entity: EntityDefinition, assets=None) -> mujoco.MjSpec:
     if entity.shape == "robot":
         from .robots import robot_spec
 
@@ -201,5 +219,5 @@ def entity_spec(entity: EntityDefinition) -> mujoco.MjSpec:
     spec = mujoco.MjSpec()
     body = spec.worldbody.add_body(name="body", pos=entity.position, quat=entity.quaternion)
     body.add_freejoint(name="root")
-    add_geometry(body, entity)
+    add_geometry(body, entity, spec=spec, assets=assets)
     return spec

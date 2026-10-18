@@ -134,9 +134,21 @@ reward weight without restating the other five hundred lines. The schema never
 uses `null` as a value distinct from leaving a field out, so patches stay
 unambiguous.
 
-A task may add movable objects to every environment: boxes and spheres with a
-size, mass and colour, placed relative to the robot's starting point. They are
-mjlab entities like the robot:
+A task may add movable objects to every environment, placed relative to the
+robot's starting point. An object's shape and size are its physics, and a
+[Poly Haven](https://polyhaven.com) model (`"model": "dirty_football"`) gives it a
+real look:
+
+- **Box or sphere.** A box or sphere stays exactly that primitive for physics, so
+  a ball rolls as a true sphere. The model is fitted inside it and drawn instead,
+  and training never loads it.
+- **Mesh.** Shape `mesh` collides as the model's convex parts, split the way
+  imported scenes are, with CoACD, and its mass is spread over them by volume.
+
+trimesh reads a model's glTF once. The converted geometry and textured surfaces
+are kept beside the download, and a job copies the surface files into the
+project's assets, so the editor, replays and evaluation videos draw the real
+model. The objects are mjlab entities like the robot:
 
 - expressions read `object.<name>.pos` and the object's velocities;
 - mjlab terms take objects by entity name, for example

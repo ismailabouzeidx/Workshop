@@ -38,7 +38,7 @@ def compile_render_model(definition: SceneDefinition, assets=None) -> RenderMode
     for entity in definition.entities:
         if entity.mass:
             frame = spec.worldbody.add_frame()
-            spec.attach(entity_spec(entity), prefix=f"{entity.id}/", frame=frame)
+            spec.attach(entity_spec(entity, assets), prefix=f"{entity.id}/", frame=frame)
     # Scene cameras, which the viewport draws as small frustums where they look; a
     # robot file's own cameras (such as a tracking view) are not part of the scene.
     for camera in list(spec.cameras):

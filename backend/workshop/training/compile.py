@@ -297,20 +297,28 @@ def start(scene):
 def object_definitions(spec, scene):
     """The task's movable objects as scene entities, placed from the robot's start."""
     from ..scene import EntityDefinition
+    from . import objects as models
 
     x, y, _ = start(scene)
-    return {
-        name: EntityDefinition(
+    placed = {}
+    for name, item in spec.objects.items():
+        mesh, size = None, item.size
+        if item.shape == "mesh":
+            mesh = models.geometry(item.model, item.scale, colliding=True)
+            size = tuple(float(value) for value in models.extent(item.model) * item.scale)
+        elif item.model is not None:
+            mesh = models.fitted(item.model, item.shape, item.size)
+        placed[name] = EntityDefinition(
             id=name,
             name=name,
             shape=item.shape,
-            size=item.size,
+            size=size,
             position=(x + item.position[0], y + item.position[1], item.position[2]),
             color=item.color,
             mass=item.mass,
+            mesh=mesh,
         )
-        for name, item in spec.objects.items()
-    }
+    return placed
 
 
 def objects(spec, scene):

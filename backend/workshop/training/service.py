@@ -10,9 +10,11 @@ import time
 from pathlib import Path
 from uuid import UUID
 
+from ..assets import AssetStore
+from ..projects import PROJECT_FILENAME
 from ..scene import SceneDefinition, Snapshot
-from . import bodies, templates
-from .compile import compile_task
+from . import bodies, objects, templates
+from .compile import compile_task, object_definitions
 from .files import write_json
 from .models import Preflight, PreflightRequest, TrainingJob, TrainingPreview, TrainingRequest
 from .video import NAME
@@ -117,6 +119,7 @@ class TrainingService:
             seed=request.seed,
             scene=scene,
         )
+        self._publish_looks(spec, scene)
         if (
             not snapshot.ready
             or snapshot.status != "paused"
@@ -167,6 +170,17 @@ class TrainingService:
             )
             self._thread.start()
             return job
+
+    def _publish_looks(self, spec, scene):
+        """Copy task objects' model files into the project, for the editor and videos."""
+        project = self.root.parents[1]
+        if not (project / PROJECT_FILENAME).is_file():
+            return
+        store = AssetStore(project / "assets")
+        placed = object_definitions(spec, scene)
+        for name, item in spec.objects.items():
+            if item.model is not None:
+                objects.publish(item.model, placed[name].mesh, store)
 
     def preflight(
         self, request: TrainingRequest, snapshot: Snapshot, entity_id: str, spec=None

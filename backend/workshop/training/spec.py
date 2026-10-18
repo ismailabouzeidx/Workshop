@@ -189,17 +189,35 @@ Length = Annotated[float, Field(gt=0, le=10)]
 
 
 class TaskObject(Spec):
-    """A movable box or sphere the task adds to every environment."""
+    """A movable object the task adds to every environment. Its shape and size are its
+    physics; a Poly Haven model gives it a real look, and for shape "mesh" the model's
+    convex parts collide as well."""
 
-    shape: Literal["box", "sphere"]
-    size: tuple[Length, Length, Length] = Field(
-        description="Full box dimensions in meters; a sphere's radius first."
+    shape: Literal["box", "sphere", "mesh"]
+    size: tuple[Length, Length, Length] | None = Field(
+        default=None,
+        description="Full box dimensions in meters; a sphere's radius first. A mesh "
+        "takes its model's own size.",
     )
+    model: str | None = Field(
+        default=None,
+        pattern=r"^[A-Za-z0-9_]{1,80}$",
+        description="A Poly Haven model id from search_assets, fitted inside a box or sphere.",
+    )
+    scale: float = Field(default=1.0, gt=0, le=10, description="Scales a mesh's model.")
     mass: float = Field(gt=0, le=100)
     position: tuple[float, float, float] = Field(
         description="x and y from the robot's starting point, z above the ground."
     )
     color: str = Field(default="#d08a3a", pattern=r"^#[0-9a-fA-F]{6}$")
+
+    @model_validator(mode="after")
+    def shaped(self):
+        if self.shape == "mesh" and self.model is None:
+            raise ValueError("A mesh object needs a model to take its shape from.")
+        if self.shape != "mesh" and self.size is None:
+            raise ValueError("Box and sphere objects need a size.")
+        return self
 
 
 class Control(Spec):

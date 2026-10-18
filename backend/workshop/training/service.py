@@ -10,6 +10,7 @@ from pathlib import Path
 from uuid import UUID
 
 from ..scene import SceneDefinition, Snapshot
+from . import templates
 from .files import write_json
 from .models import TrainingJob, TrainingPreview, TrainingRequest
 
@@ -95,6 +96,7 @@ class TrainingService:
     ) -> TrainingJob:
         request = TrainingRequest.model_validate(request.model_dump())
         scene, excluded = self.validate(request, snapshot, entity_id)
+        spec = templates.for_request(request, scene)
         entity = next(e for e in scene.entities if e.id == entity_id)
         if (
             not snapshot.ready
@@ -125,6 +127,8 @@ class TrainingService:
                 scene_version=snapshot.scene.version,
                 episode=snapshot.episode,
                 request=request,
+                spec=spec,
+                spec_sha256=spec.sha256,
                 training_scene=scene,
                 evaluation_scene=self._evaluation_scene(scene),
                 excluded_entities=excluded,

@@ -391,7 +391,9 @@ def test_generated_floor_ray_clearance_uses_physical_hulls(tmp_path):
     from mjlab.envs import ManagerBasedRlEnv
     from workshop.robots import robot_definition
     from workshop.scene import SceneDefinition, drop_scene
-    from workshop.training.task import environment_cfg
+    from workshop.training import templates
+    from workshop.training.compile import compile_task
+    from workshop.training.models import TrainingRequest
 
     service, job, asset = managed_asset(tmp_path)
     actor = robot_definition("unitree_go2", "go2_1", (0, 0, 0.3))
@@ -400,7 +402,11 @@ def test_generated_floor_ray_clearance_uses_physical_hulls(tmp_path):
         next_robot=2,
         source_environment=asset.source,
     )
-    cfg = environment_cfg(2, evaluation=True, scene=scene)
+    spec = templates.for_request(TrainingRequest(), scene)
+    assert spec.id == "walk-terrain"
+    cfg = compile_task(
+        spec, asset_id="unitree_go2", num_envs=2, seed=42, scene=scene, evaluation=True
+    )
     env = ManagerBasedRlEnv(cfg, device="cuda:0")
     try:
         env.reset()

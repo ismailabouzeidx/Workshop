@@ -6,28 +6,25 @@ from dataclasses import asdict
 from importlib.metadata import version
 from pathlib import Path
 
+from .compile import compile_task
 from .files import write_json
 from .models import Evaluation, TrainingJob
-from .task import environment_cfg, runner_cfg
+from .task import runner_cfg
 
 
-def evaluate(checkpoint, directory, device, *, seed, capture=False, job=None):
+def evaluate(job, checkpoint, *, seed, capture=False):
     import torch
     from mjlab.envs import ManagerBasedRlEnv
     from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 
-    scene = (job.evaluation_scene or job.training_scene) if job else None
-    cfg = environment_cfg(
-        8,
-        evaluation=True,
-        seed=seed,
-        **({"asset_id": job.asset_id, "scene": scene} if job else {}),
+    directory, device = Path(job.directory), job.device
+    scene = job.evaluation_scene or job.training_scene
+    cfg = compile_task(
+        job.spec, asset_id=job.asset_id, num_envs=8, seed=seed, scene=scene, evaluation=True
     )
     env = RslRlVecEnvWrapper(ManagerBasedRlEnv(cfg, device=device))
     try:
-        runner = MjlabOnPolicyRunner(
-            env, runner_cfg(seed=seed, request=job.request if job else None), device=device
-        )
+        runner = MjlabOnPolicyRunner(env, runner_cfg(seed=seed, request=job.request), device=device)
         runner.load(str(checkpoint))
         policy = runner.get_inference_policy(device)
         obs, _ = env.reset()
@@ -37,7 +34,7 @@ def evaluate(checkpoint, directory, device, *, seed, capture=False, job=None):
         reached = torch.zeros(8, dtype=torch.bool, device=device)
         max_height = initial[:, 2].clone()
         goal = None
-        if job and job.request.task == "stairs":
+        if job.request.task == "stairs":
             from ..terrain import terrain_goal
 
             goal = torch.tensor(terrain_goal(job.training_scene.terrain), device=device)
@@ -191,10 +188,16 @@ def run(job):
     from .preview import TrainingPreviewRecorder
 
     directory = Path(job.directory)
+    if job.spec is None:
+        raise ValueError("This job predates task specs and cannot be trained again.")
     configure_torch_backends()
     torch.set_num_threads(4)
-    cfg = environment_cfg(
-        job.request.num_envs, seed=job.request.seed, asset_id=job.asset_id, scene=job.training_scene
+    cfg = compile_task(
+        job.spec,
+        asset_id=job.asset_id,
+        num_envs=job.request.num_envs,
+        seed=job.request.seed,
+        scene=job.training_scene,
     )
     agent = runner_cfg(job.request.iterations, job.request.seed, request=job.request)
     cfg.recorders["training_preview"] = RecorderTermCfg(
@@ -227,12 +230,8 @@ def run(job):
     gc.collect()
     torch.cuda.empty_cache()
     write_json(directory / "phase.json", {"status": "evaluating", "checkpoint": str(checkpoint)})
-    baseline = evaluate(
-        directory / "initial.pt", directory, job.device, seed=job.request.seed + 1000, job=job
-    )
-    learned = evaluate(
-        checkpoint, directory, job.device, seed=job.request.seed + 1000, capture=True, job=job
-    )
+    baseline = evaluate(job, directory / "initial.pt", seed=job.request.seed + 1000)
+    learned = evaluate(job, checkpoint, seed=job.request.seed + 1000, capture=True)
     write_json(
         directory / "result.json",
         {
@@ -240,6 +239,7 @@ def run(job):
             "baseline": baseline.model_dump(),
             "evaluation": learned.model_dump(),
             "checkpoint_sha256": hashlib.file_digest(checkpoint.open("rb"), "sha256").hexdigest(),
+            "spec_sha256": job.spec_sha256,
             "versions": {
                 package: version(package)
                 for package in (

@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..scene import BodyPose, JointPose, Quaternion, SceneDefinition, TerrainDefinition, Vector3
+from .spec import TaskSpec
 from .task import TASK_ID
 
 
@@ -108,6 +109,9 @@ class TrainingJob(BaseModel):
     scene_version: int
     episode: int
     request: TrainingRequest
+    # The task the policy learns; jobs recorded before task specs have none.
+    spec: TaskSpec | None = None
+    spec_sha256: str | None = None
     training_scene: SceneDefinition | None = None
     evaluation_scene: SceneDefinition | None = None
     excluded_entities: tuple[str, ...] = ()
@@ -124,6 +128,12 @@ class TrainingJob(BaseModel):
     versions: dict[str, str] = Field(default_factory=dict)
     checkpoint_sha256: str | None = None
     message: str = "Preparing mjlab training."
+
+    @model_validator(mode="after")
+    def recorded_spec(self):
+        if self.spec is not None and self.spec_sha256 != self.spec.sha256:
+            raise ValueError("The job's task spec does not match its recorded digest.")
+        return self
 
     @property
     def active(self):

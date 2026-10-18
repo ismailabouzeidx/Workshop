@@ -18,9 +18,11 @@ from workshop.agents.runtime import AgentRuntime
 from workshop.contracts import SpawnRobot
 from workshop.robots import robot_spec
 from workshop.session import SimulationSession
+from workshop.training import templates
+from workshop.training.compile import compile_task
 from workshop.training.models import TrainingRequest
 from workshop.training.service import TrainingService, learning_progress
-from workshop.training.task import environment_cfg, go2_spec
+from workshop.training.task import go2_spec
 
 
 def world():
@@ -58,7 +60,7 @@ def test_task_preserves_source_physics_and_names():
             field = "dof_damping"
         np.testing.assert_array_equal(getattr(source, field), getattr(task, field))
     assert task.nu == 12 and task.nbody == 14
-    cfg = environment_cfg(32)
+    cfg = compile_task(templates.load("walk"), asset_id="unitree_go2", num_envs=32, seed=42)
     assert cfg.decimation * cfg.sim.mujoco.timestep == 0.02
     # The normalized action space respects the different hip/calf motor limits.
     assert cfg.actions["joint_pos"].scale["FL_hip_joint"] == pytest.approx(23.7 / (4 * 45))

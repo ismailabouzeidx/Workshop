@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..scene import BodyPose, JointPose, Quaternion, SceneDefinition, TerrainDefinition, Vector3
 from .spec import Requirement, TaskSpec
@@ -16,12 +16,24 @@ class TrainingRequest(BaseModel):
     iterations: int = Field(default=1500, ge=10, le=3000)
     num_envs: int = Field(default=256, ge=32, le=512)
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
-    task: Literal["walk", "stairs"] = "walk"
+    task: str = Field(
+        default="walk",
+        description="A built-in task from list_training_tasks; walk suits its terrain itself.",
+    )
     environment: TerrainDefinition | None = None
     algorithm: Literal["ppo"] = "ppo"
     rollout_steps: int = Field(default=24, ge=8, le=64)
     minibatch_size: int | None = Field(default=None, ge=64, le=32768)
     learning_rate: float = Field(default=0.001, gt=0, le=0.01, allow_inf_nan=False)
+
+    @field_validator("task")
+    @classmethod
+    def built_in(cls, task):
+        from . import templates
+
+        if task not in templates.available():
+            raise ValueError(f"No task {task!r}; built in: {', '.join(templates.available())}.")
+        return task
 
     @model_validator(mode="after")
     def batches(self):

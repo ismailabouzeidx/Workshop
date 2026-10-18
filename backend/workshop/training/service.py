@@ -12,6 +12,7 @@ from uuid import UUID
 
 from ..scene import SceneDefinition, Snapshot
 from . import templates
+from .compile import compile_task
 from .files import write_json
 from .models import Preflight, PreflightRequest, TrainingJob, TrainingPreview, TrainingRequest
 
@@ -107,6 +108,14 @@ class TrainingService:
         scene, excluded = self.validate(request, snapshot, entity_id)
         spec = templates.for_request(request, scene)
         entity = next(e for e in scene.entities if e.id == entity_id)
+        # A spec that does not fit this robot or world fails here, not in the worker.
+        compile_task(
+            spec,
+            asset_id=entity.asset_id,
+            num_envs=request.num_envs,
+            seed=request.seed,
+            scene=scene,
+        )
         if (
             not snapshot.ready
             or snapshot.status != "paused"
@@ -201,10 +210,9 @@ class TrainingService:
         ):
             raise ValueError("This learning task requires a Menagerie Go2 or Go1 and mjlab.")
         source = snapshot.scene.source_environment
-        if source and (source.split != "train" or request.task != "walk" or request.environment):
+        if source and (source.split != "train" or request.environment):
             raise ValueError(
-                "Generated worlds support walk training on a train split, "
-                "without a terrain override."
+                "Generated worlds train on their train split, without a terrain override."
             )
         terrain = request.environment or snapshot.scene.terrain
         if request.task == "stairs" and terrain.kind != "stairs":
@@ -231,7 +239,7 @@ class TrainingService:
         excluded = tuple(e.id for e in snapshot.scene.entities if e.id not in included_ids) + tuple(
             c.id for c in snapshot.scene.cameras
         )
-        return SceneDefinition(
+        scene = SceneDefinition(
             id=snapshot.scene.id,
             version=snapshot.scene.version,
             next_robot=snapshot.scene.next_robot,
@@ -239,7 +247,14 @@ class TrainingService:
             entities=entities,
             cameras=(),
             source_environment=source,
-        ), excluded
+        )
+        world = "generated" if source else terrain.kind
+        spec = templates.for_request(request, scene)
+        if world not in spec.worlds:
+            raise ValueError(
+                f"{spec.title} trains in {' or '.join(spec.worlds)} worlds; this one is {world}."
+            )
+        return scene, excluded
 
     def _evaluation_scene(self, scene):
         source = scene.source_environment

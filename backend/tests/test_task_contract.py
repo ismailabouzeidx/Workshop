@@ -181,3 +181,25 @@ def test_specs_extend_built_in_ones_with_merge_patches():
             templates.resolve({"extends": name, "id": "x", "title": "x"})
     with pytest.raises(ValueError, match="Give either a catalog term or an expression"):
         templates.resolve({"extends": "walk", "rewards": {"pose": {"expression": "base.height"}}})
+
+
+@pytest.mark.parametrize("task", templates.available())
+@pytest.mark.parametrize("asset", ["unitree_go2", "unitree_go1"])
+def test_every_built_in_task_compiles_in_each_world_it_declares(task, asset):
+    spec = templates.load(task)
+    sources = cases()["go2-generated"][2].source_environment
+    for world in spec.worlds:
+        definition = scene(
+            asset,
+            terrain=TerrainDefinition(kind="flat" if world == "generated" else world),
+            source=sources if world == "generated" else None,
+        )
+        request = TrainingRequest(
+            task=task, environment=None if world in ("flat", "generated") else definition.terrain
+        )
+        built = training_scene(request, definition)
+        assert templates.for_request(request, built).id == task
+        for evaluation in (False, True):
+            compile_task(
+                spec, asset_id=asset, num_envs=4, seed=0, scene=built, evaluation=evaluation
+            )

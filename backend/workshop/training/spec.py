@@ -295,6 +295,9 @@ class TaskSpec(Spec):
     robots: tuple[str, ...] = Field(
         default=(), description="Body plans this task fits, e.g. 'quadruped'; empty for any."
     )
+    worlds: tuple[Literal["flat", "rough", "stairs", "generated"], ...] = Field(
+        default=("flat",), min_length=1, description="Training worlds this task suits."
+    )
     control: Control = Field(default_factory=Control)
     sensors: dict[Name, Sensor] = Field(default_factory=dict)
     commands: dict[Name, Command] = Field(default_factory=dict)

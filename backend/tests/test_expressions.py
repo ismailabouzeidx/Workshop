@@ -69,7 +69,13 @@ def environment():
         current_air_time=t([[0.0, 0.3], [0.0, 0.0]]),
         current_contact_time=t([[0.5, 0.0], [1.0, 2.0]]),
     )
-    scan = SimpleNamespace(heights=t([[0.3, 0.32], [0.4, 0.38]]), distances=t([[0.5, -1.0]] * 2))
+    # The second ray misses; ground is read from the nearest ray that hits.
+    scan = SimpleNamespace(
+        heights=t([[0.3, 0.32], [0.4, 0.38]]),
+        distances=t([[0.5, -1.0]] * 2),
+        hit_pos_w=t([[[0.1, 0.2, 0.05], [0.1, 0.2, 0.3]], [[5.0, 0.5, 1.1], [5.0, 0.5, 1.4]]]),
+        pos_w=t([[0.1, 0.2, 0.3], [5.0, 0.5, 1.4]]),
+    )
     scene = Scene(
         robot=Robot(data), feet=SimpleNamespace(data=feet), scan=SimpleNamespace(data=scan)
     )
@@ -87,10 +93,10 @@ def environment():
     )
 
 
-def value(source, kind="reward"):
+def value(source, kind="reward", world=None):
     env = environment()
     term = ExpressionTerm(SimpleNamespace(params={"source": source, "kind": kind}), env)
-    return term(env, source, kind)
+    return term(env, source, kind, world)
 
 
 @pytest.mark.parametrize(
@@ -117,6 +123,7 @@ def value(source, kind="reward"):
         ("cos(pi) + 2", [1.0, 1.0]),
         ("-joint.torque[0] ** 2 % 5", [1.0, 0.0]),
         ("base.gravity.z", [-1.0, -0.8]),
+        ("base.pos.z - ground.scan", [0.25, 0.3]),
     ],
 )
 def test_expressions_compute_per_environment_values(source, expected):
@@ -137,6 +144,15 @@ def test_terminations_are_true_or_false_and_observations_keep_their_width():
     assert value("1.5", "observation").tolist() == [[1.5], [1.5]]
     with pytest.raises(ExpressionError, match=r"gives \(4,\) values .* a reward needs one"):
         value("joint.pos")
+
+
+def test_world_quantities_describe_the_training_world():
+    world = {"bounds": [[-0.5, -0.5], [0.5, 0.4]], "goal": [2.0, 0.0, 1.2], "step_height": 0.08}
+    assert value("world.inside", "termination", world).tolist() == [True, False]
+    assert value("world.goal.z - base.height", world=world).tolist() == pytest.approx([0.9, 0.8])
+    assert value("base.height / world.step_height", world=world).tolist() == pytest.approx(
+        [3.75, 5.0]
+    )
 
 
 def test_huge_powers_overflow_instead_of_hanging():
@@ -200,6 +216,9 @@ def spec_with(**changes):
         ("height.feet_ground_contact", "reads height sensor 'feet_ground_contact'"),
         ("command.target.x", "reads command 'target'; the task has twist"),
         ("sum(contact.nonfoot_ground_contact.air_time)", "to track air time"),
+        ("ground.feet_ground_contact", "reads ground sensor 'feet_ground_contact'"),
+        ("world.goal.x", "reads world.goal, which needs stairs terrain"),
+        ("world.inside", "reads world.inside, which needs terrain or a generated world"),
     ],
 )
 def test_expressions_may_only_read_what_the_task_provides(expression, message):

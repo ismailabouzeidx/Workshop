@@ -16,7 +16,10 @@ gravity, heading}; joint.{pos, vel, acc, torque, default, offset} and body.{pos,
 height, lin_vel, ang_vel} and site.{pos, height}, each selectable by a name pattern
 such as joint.pos["FL_.*"]; contact.<sensor>.{found, force, air_time, contact_time};
 height.<sensor> (terrain clearance) and distance.<sensor> (ray lengths, -1 for a miss);
-command.<name>; action; last_action; time. Vectors take .x, .y and
+ground.<sensor> (ground height under a ray sensor's frame, from its nearest hit);
+world.{goal, step_height, inside} (the stairs' top platform and step height, and
+whether the base is within the terrain patch or generated world); command.<name>;
+action; last_action; time. Vectors take .x, .y and
 .z or an index. Positions and heights are relative to each environment's origin.
 """
 
@@ -27,7 +30,19 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-NAMESPACES = ("base", "joint", "body", "site", "contact", "height", "distance", "command")
+NAMESPACES = (
+    "base",
+    "joint",
+    "body",
+    "site",
+    "contact",
+    "height",
+    "distance",
+    "ground",
+    "world",
+    "command",
+)
+WORLD = ("goal", "step_height", "inside")
 SCALARS = ("action", "last_action", "time")
 BASE = {
     "pos": lambda e: robot(e).data.root_link_pos_w - e.scene.env_origins,
@@ -166,9 +181,10 @@ class Quantities:
     """Reads named quantities from an mjlab environment, each once per evaluation.
     `memo` keeps what stays fixed between steps: constants and part selections."""
 
-    def __init__(self, env, memo):
+    def __init__(self, env, memo, world=None):
         self.env = env
         self.memo = memo
+        self.world = world or {}
         self.cache = {}
 
     def constant(self, value):
@@ -218,6 +234,22 @@ class Quantities:
 
     def distance(self, sensor):
         return self.env.scene[sensor].data.distances
+
+    def ground(self, sensor):
+        data = self.env.scene[sensor].data
+        apart = (data.hit_pos_w[..., :2] - data.pos_w[:, None, :2]).square().sum(-1)
+        nearest = apart.masked_fill(data.distances < 0, math.inf).argmin(-1)
+        height = data.hit_pos_w[..., 2].gather(1, nearest[:, None]).squeeze(1)
+        return height - self.env.scene.env_origins[:, 2]
+
+    def place(self, field):
+        """world.<field>, from the description compile.py gives of the training world."""
+        if field == "inside":
+            low, high = (self.constant(tuple(map(float, b))) for b in self.world["bounds"])
+            xy = self.base("pos")[:, :2]
+            return ((xy >= low) & (xy <= high)).all(dim=-1)
+        value = self.world[field]
+        return self.constant(tuple(value) if isinstance(value, list) else float(value))
 
     def command(self, name):
         return self.env.command_manager.get_command(name)
@@ -381,10 +413,14 @@ class Compiler:
             sensor, field = fields
             self.uses.add(("contact", sensor, field))
             return lambda q: q.get(("contact", sensor, field), lambda: q.contact(sensor, field))
-        if root in ("height", "distance", "command") and len(fields) == 1:
+        if root in ("height", "distance", "ground", "command") and len(fields) == 1:
             name, read = fields[0], getattr(Quantities, root)
             self.uses.add((root, name))
             return lambda q: q.get((root, name), lambda: read(q, name))
+        if root == "world" and len(fields) == 1 and fields[0] in WORLD:
+            field = fields[0]
+            self.uses.add(("world", field))
+            return lambda q: q.get(("world", field), lambda: q.place(field))
         if root in NAMESPACES:
             refuse(node, f"Unknown quantity {'.'.join(chain)}; try {self.example(root)}")
         refuse(node, f"Unknown name '{root}'; quantities start with " + self.known())
@@ -424,6 +460,8 @@ class Compiler:
             "contact": "contact.<sensor>.found",
             "height": "height.<sensor>",
             "distance": "distance.<sensor>",
+            "ground": "ground.<sensor>",
+            "world": "world.goal",
             "command": "command.<name>",
         }[root]
 
@@ -451,8 +489,8 @@ class ExpressionTerm:
         self.program = compile_expression(cfg.params["source"]).evaluate
         self.memo = {}
 
-    def __call__(self, env, source, kind):
-        value = self.program(Quantities(env, self.memo))
+    def __call__(self, env, source, kind, world=None):
+        value = self.program(Quantities(env, self.memo, world))
         if value.ndim == 0:
             value = value.expand(env.num_envs)
         if kind == "observation":

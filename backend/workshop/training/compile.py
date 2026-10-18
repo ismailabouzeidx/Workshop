@@ -16,17 +16,49 @@ READS = {
     "contact": ("contact",),
     "height": ("terrain_height",),
     "distance": ("terrain_height", "ray_scan"),
+    "ground": ("terrain_height", "ray_scan"),
 }
 RECORDS = {"found": "found", "force": "force", "air_time": None, "contact_time": None}
+# What world.<field> needs from the training world.
+PLACES = {
+    "goal": ("goal", "stairs terrain"),
+    "step_height": ("step_height", "stairs terrain"),
+    "inside": ("bounds", "terrain or a generated world"),
+}
 
 
-def provided(source, uses, spec):
-    """Refuse an expression that reads a sensor, field or command the task lacks."""
+def world(scene):
+    """What expressions may read about a training world as world.<field>."""
+    if scene is None:
+        return {}
+    described = {}
+    if scene.source_environment is not None:
+        low, high = scene.source_environment.bounds
+        described["bounds"] = [list(low[:2]), list(high[:2])]
+    elif scene.terrain.kind != "flat":
+        half = scene.terrain.size / 2
+        described["bounds"] = [[-half, -half], [half, half]]
+    if scene.terrain.kind == "stairs" and scene.source_environment is None:
+        from ..terrain import terrain_goal
+
+        described["goal"] = list(terrain_goal(scene.terrain))
+        described["step_height"] = scene.terrain.step_height
+    return described
+
+
+def provided(source, uses, spec, described):
+    """Refuse an expression that reads a sensor, field, command or part of the world
+    that the task or its training world lacks."""
     for namespace, name, *field in sorted(uses):
         if namespace == "command":
             if name not in spec.commands:
                 have = ", ".join(spec.commands) or "none"
                 raise ValueError(f"'{source}' reads command {name!r}; the task has {have}.")
+            continue
+        if namespace == "world":
+            key, needs = PLACES[name]
+            if key not in described:
+                raise ValueError(f"'{source}' reads world.{name}, which needs {needs}.")
             continue
         sensor = spec.sensors.get(name)
         if sensor is None or sensor.type not in READS[namespace]:
@@ -43,15 +75,18 @@ def provided(source, uses, spec):
                 raise ValueError(f"'{source}' needs sensor {name!r} to record {needed}.")
 
 
-def term(spec_term, kind, roles, spec):
+def term(spec_term, kind, roles, spec, described=None):
     """(function, params) for a spec term: a catalog entry or an expression."""
     if spec_term.expression is not None:
         if kind == "event":
             raise ValueError("Events change the simulation; use catalog event terms.")
         # Refuse a bad expression before any simulation is built.
         program = compile_expression(spec_term.expression)
-        provided(spec_term.expression, program.uses, spec)
-        return ExpressionTerm, {"source": spec_term.expression, "kind": kind}
+        provided(spec_term.expression, program.uses, spec, described or {})
+        params = {"source": spec_term.expression, "kind": kind}
+        if any(use[0] == "world" for use in program.uses):
+            params["world"] = described
+        return ExpressionTerm, params
     found = catalog.entry(spec_term.term, kind)
     return found.target, catalog.parameters(found, spec_term.params, roles)
 
@@ -65,14 +100,14 @@ def noise(value):
     return UniformNoiseCfg(n_min=low, n_max=high)
 
 
-def observations(spec, roles):
+def observations(spec, roles, described):
     from mjlab.managers.observation_manager import ObservationGroupCfg, ObservationTermCfg
 
     groups = {}
     for name, group in spec.observations.items():
         terms = {}
         for key, observation in group.terms.items():
-            func, params = term(observation, "observation", roles, spec)
+            func, params = term(observation, "observation", roles, spec, described)
             terms[key] = ObservationTermCfg(
                 func=func,
                 params=params,
@@ -256,14 +291,14 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
             f"{spec.title} is for {', '.join(spec.robots)} robots; {asset_id} is a "
             f"{', '.join(plan.kinds)}."
         )
-    roles = plan.roles
+    roles, described = plan.roles, world(scene)
     rewards = {}
     for name, reward in spec.rewards.items():
-        func, params = term(reward, "reward", roles, spec)
+        func, params = term(reward, "reward", roles, spec, described)
         rewards[name] = RewardTermCfg(func=func, weight=reward.weight, params=params)
     terminations = {}
     for name, termination in spec.terminations.items():
-        func, params = term(termination, "termination", roles, spec)
+        func, params = term(termination, "termination", roles, spec, described)
         terminations[name] = TerminationTermCfg(
             func=func, params=params, time_out=termination.time_out
         )
@@ -280,7 +315,7 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
         )
     metrics = {}
     for name, metric in spec.metrics.items():
-        func, params = term(metric, "metric", roles, spec)
+        func, params = term(metric, "metric", roles, spec, described)
         metrics[name] = MetricsTermCfg(func=func, params=params, reduce=metric.reduce)
     physics = spec.physics
     scene_cfg = SceneCfg(
@@ -297,7 +332,7 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
     return ManagerBasedRlEnvCfg(
         decimation=physics.decimation,
         scene=scene_cfg,
-        observations=observations(spec, roles),
+        observations=observations(spec, roles, described),
         actions={
             "joint_pos": JointPositionActionCfg(
                 entity_name="robot",

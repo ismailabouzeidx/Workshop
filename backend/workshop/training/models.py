@@ -220,7 +220,7 @@ class TrainingJob(BaseModel):
     id: UUID = Field(default_factory=uuid4)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     task: str = TASK_ID
-    asset_id: Literal["unitree_go2", "unitree_go1"] = "unitree_go2"
+    asset_id: str = "unitree_go2"
     entity_id: str
     agent_run_id: UUID
     scene_id: str

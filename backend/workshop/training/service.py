@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import UUID
 
 from ..scene import SceneDefinition, Snapshot
-from . import templates
+from . import bodies, templates
 from .compile import compile_task
 from .files import write_json
 from .models import Preflight, PreflightRequest, TrainingJob, TrainingPreview, TrainingRequest
@@ -203,12 +203,10 @@ class TrainingService:
     def validate(request: TrainingRequest, snapshot: Snapshot, entity_id: str):
         request = TrainingRequest.model_validate(request.model_dump())
         entity = next((e for e in snapshot.scene.entities if e.id == entity_id), None)
-        if (
-            entity is None
-            or entity.asset_id not in ("unitree_go2", "unitree_go1")
-            or snapshot.backend != "mjlab"
-        ):
-            raise ValueError("This learning task requires a Menagerie Go2 or Go1 and mjlab.")
+        if entity is None or entity.asset_id not in bodies.PLANS or snapshot.backend != "mjlab":
+            raise ValueError(
+                f"Training needs a robot with a body plan on mjlab: {', '.join(bodies.PLANS)}."
+            )
         source = snapshot.scene.source_environment
         if source and (source.split != "train" or request.environment):
             raise ValueError(

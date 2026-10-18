@@ -135,7 +135,7 @@ def test_training_rejects_incompatible_world_before_launch(tmp_path):
         snapshot = session.snapshot().model_copy(update={"device": "cpu"})
         with pytest.raises(ValueError, match="CUDA"):
             service.start(TrainingRequest(), snapshot, "go2_1", uuid4())
-        with pytest.raises(ValueError, match="Go2"):
+        with pytest.raises(ValueError, match="robot with a body plan on mjlab: unitree_go2"):
             service.start(TrainingRequest(), session.snapshot(), "cube", uuid4())
         assert not service.jobs() and not service.root.exists()
     finally:
@@ -322,9 +322,7 @@ def test_language_custom_task_is_looked_up_validated_and_started(tmp_path):
             model.bindings[1]
         )
         stages = record.stages
-        assert {"walk", "turn", "stairs"} <= {
-            task["task"] for task in stages[1].result["tasks"]
-        }
+        assert {"walk", "turn", "stairs"} <= {task["task"] for task in stages[1].result["tasks"]}
         assert stages[2].result["terms"][0]["name"] == "velocity.upright"
         assert 'joint.pos["FL_.*"]' in stages[2].result["expressions"]
         assert stages[3].result["id"] == "walk" and "upright" in stages[3].result["rewards"]

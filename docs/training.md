@@ -134,6 +134,20 @@ reward weight without restating the other five hundred lines. The schema never
 uses `null` as a value distinct from leaving a field out, so patches stay
 unambiguous.
 
+A task may add movable objects to every environment: boxes and spheres with a
+size, mass and colour, placed relative to the robot's starting point. They are
+mjlab entities like the robot:
+
+- expressions read `object.<name>.pos` and the object's velocities;
+- mjlab terms take objects by entity name, for example
+  `manipulation.ee_to_object_distance`, which observes the ball from the Go2's IMU
+  site in `push-ball`;
+- reset events place them each episode.
+
+Training previews and evaluation replays show them where they were. Movable props
+in the saved scene are still excluded from training and listed in the receipt;
+a task declares the objects it needs.
+
 ### Preflight
 
 `TrainingService.preflight` runs a spec before any training. It builds the task
@@ -153,6 +167,59 @@ It flags two kinds of problem:
 A spec that cannot even be built or stepped fails with the error itself. A
 preflight takes about 20 seconds. Most of that is importing mjlab and Warp, which
 every training worker also pays. Nothing is trained or saved.
+
+## Built-in tasks
+
+| Task | Worlds | Passes when |
+|---|---|---|
+| `walk` | flat | See [task evaluation](#task-evaluation). |
+| `walk-terrain` | rough, generated | Walking, with clearance above the scanned ground and time on the terrain. |
+| `stairs` | stairs | Reaching the top platform; see [task evaluation](#task-evaluation). |
+| `turn` | flat | At a 1 rad/s turn command: 7/8 survive, turn-rate error below 0.25 rad/s, drift below 0.2 m/s, feet in swing for 10–80% of samples, body at least 0.23 m. |
+| `stand-up` | flat | From lying between the side and the back: at least 7/8 stand after 5 s (base above 0.22 m, upright), with a final height of at least 0.22 m. |
+| `jump` | flat | 7/8 survive 20 s; at least 7/8 jump with all four feet off the ground and the base above 0.35 m; highest rise at least 0.1 m; drift below 0.3 m/s. |
+| `push-ball` | flat | 7/8 survive; the ball goes more than 4 m forward, stays within 1 m of the body, and sits at least 0.35 m ahead of it on average. |
+
+`turn` extends `walk` with a turn command. `stand-up` replaces `walk`'s rewards
+with getting upright and returning to the home pose. mjlab's `upright` term reads
+only the sideways part of gravity, which is zero upside down as well, so
+`stand-up` writes its own: `square(0.5 - 0.5 * base.gravity.z)`. `jump` rewards
+height gained with all four feet off the ground, upward speed and staying in place.
+`push-ball` adds a ball object. The ball's position, from the Go2's IMU site,
+becomes an observation; rewards keep it rolling at walking speed just ahead of the
+chest; an episode fails if the ball gets more than 1.5 m away.
+
+Each task was trained once from scratch on 2026-10-18 through `TrainingService`, as
+the app does: Go2, 1,500 PPO iterations, seed 42. Each evaluated the learned and
+untrained policies on held-out episodes:
+
+| Task | Environments | Minutes | Learned policy | Untrained policy |
+|---|---:|---:|---|---|
+| `turn` | 256 | 13.6 | turn rate 0.990 rad/s (error 0.044 rad/s), drift 0.055 m/s, feet in swing 47%, 8/8 survived | turn rate 0.000 rad/s |
+| `stand-up` | 512 | 14.1 | 8/8 standing, final height 0.282 m | 0/8 standing, 0.119 m |
+| `jump` | 512 | 13.9 | 8/8 jumped, highest rise 0.372 m, drift 0.216 m/s, 8/8 survived | 0/8 jumped, rise 0.000 m |
+| `push-ball` | 512 | 23.5 | ball pushed 8.25 m, 0.47 m ahead of the body, 8/8 survived | ball pushed 0.00 m |
+
+Renders of every recorded rollout confirmed the behaviour:
+
+- `turn`: a stepping turn on the spot.
+- `stand-up`: a roll from the back onto the feet within 0.6 s, then standing still.
+- `jump`: repeated jumps with the base cycling between 0.24 and 0.65 m, pitch
+  within 12°.
+- `push-ball`: walking for 20 s with the ball just ahead of the chest.
+
+The requirements also caught policies that were not doing the task:
+
+- A first `jump` spec passed with legs splaying in flight and drift just under its
+  limit. Stronger pose and drift terms fixed both.
+- A first `push-ball` policy kicked the ball away and chased it: an 18.6 m ball run
+  with an average gap of 5.2 m failed the 1 m requirement.
+- The second `push-ball` policy passed every requirement then in place, but by
+  trapping the ball under its chest. The spec now measures the ball's offset in the
+  robot's own frame and requires it ahead.
+
+[The record](task-verification.json) has job IDs, spec and checkpoint SHA-256s,
+library versions, and both evaluations in full.
 
 ## Walking task
 

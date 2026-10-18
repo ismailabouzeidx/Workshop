@@ -360,8 +360,8 @@ materials and lights. Rendering uses the CPU unless you set `WORKSHOP_BLENDER_GP
 which lets the sandboxed Blender use an NVIDIA GPU.
 
 [Setup, contracts, library choices and limits](docs/blender-environments.md)
-explain the full pipeline, imports and held-out-layout learning. Training still uses the
-implemented velocity task; environment generation does not invent new rewards.
+explain the full pipeline, imports and held-out-layout learning. Walking in a generated
+world uses the built-in walking task; environment generation does not invent new rewards.
 
 ![Go2 in a physically generated Blender environment](docs/images/workshop-blender-environment.png)
 
@@ -457,7 +457,10 @@ first; it does not equate acceptance with success. Physics stays paused between 
 **Completed** means the model finished its tool-calling run. The harness separately
 counts physically verified and unsuccessful movements. The displayed **Model response**
 is the model's statement, not an independent task-success certification. Go2 and
-Go1 support PPO walking on flat/rough terrain and stair tasks on stairs. Camera
+Go1 train PPO policies from [task specs](docs/training.md#task-specs). The built-in
+tasks are walking, climbing stairs, turning in place, standing up after a fall,
+jumping and pushing a ball. A model can also write its own spec from mjlab's terms
+and checked math expressions, which preflight tries before training. Camera
 capture is available; the text-only model receives metadata, not image pixels.
 Grasping, IK, vision-model input and demo recording remain future adapters.
 

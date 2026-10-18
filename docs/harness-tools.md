@@ -13,7 +13,7 @@ Availability also depends on the selected entity, backend, and device.
 | World | `create_environment`, `add_object`, `update_object`, `remove_object` | Configure flat/stairs/rough terrain; add static or dynamic boxes/spheres; change saved transforms; remove objects or robots. |
 | Robots | `list_robots`, `spawn_robot`, `select_robot` | Read the installed catalog; spawn Go2 or Go1; bind an existing instance or the `world` context. |
 | Cameras | `add_camera`, `list_cameras`, `capture_camera`, `remove_camera` | Define world/body cameras and save calibrated RGB-D captures from mjlab. A camera placed inside its robot's own body is refused, with that body's extents; image-capable models are shown each capture; the editor draws every scene camera where it looks. |
-| Training | `list_training_tasks`, `validate_training`, `start_training`, `training_status`, `list_training_runs`, `cancel_training` | Discover supported tasks; validate configuration; run and inspect independent learning jobs. |
+| Training | `list_training_tasks`, `describe_training_task`, `list_training_terms`, `validate_training`, `preflight_training`, `start_training`, `training_status`, `list_training_runs`, `cancel_training` | Discover tasks and mjlab terms; write, validate and preflight custom task specs; run and inspect independent learning jobs. |
 
 Every group also has `ask_user`. When a request leaves out something that changes
 the result, such as where a camera goes, which robot, how big a room is or how long to
@@ -76,11 +76,39 @@ rendering. This version is pinned alongside the verified Python 3.11–3.13 stac
 
 ## Learning configuration
 
-Both original Menagerie Go2 and Go1 support `walk` on flat/rough terrain and
-`stairs` on stairs. `algorithm` currently accepts only `ppo`; other algorithms
-fail validation. `list_training_tasks` exposes this matrix and the complete
-configuration schema. `validate_training` returns the derived batch sizes,
-terrain, normalized start and excluded entities without starting a job.
+Both original Menagerie Go2 and Go1 train the built-in task specs in
+`resources/training/tasks`:
+
+- `walk` on flat or rough terrain and in generated worlds;
+- `stairs` on stairs;
+- `turn`, `stand-up` and `jump` on flat ground.
+
+Each spec declares the worlds it suits, and others are refused.
+`list_training_tasks` lists each task's title, worlds, rewards and pass
+requirements, the trainable robots and the configuration schema. `algorithm`
+currently accepts only `ppo`; other algorithms fail validation.
+
+A task no built-in spec covers is passed as `spec`, a spec document that usually
+extends the closest built-in task, for example:
+
+```json
+{"extends": "walk", "id": "walk-tall", "title": "Walk tall",
+ "rewards": {"tall": {"expression": "clamp(base.height / 0.3, 0, 1)", "weight": 0.5}}}
+```
+
+The model has three tools for writing one:
+
+- `describe_training_task` shows a built-in spec with its exact names.
+- `list_training_terms` searches mjlab's reward, observation, termination, event and
+  metric functions, and returns the expression language for anything they don't
+  cover.
+- `validate_training` checks term names, parameters and expressions without the
+  GPU. It also returns the task, derived batch sizes, terrain, normalized start
+  and excluded entities, without starting a job.
+
+`preflight_training` then builds the task on four real environments and reports
+problems before any GPU-hours are spent. Specs are data, never code (see
+[training](training.md)).
 
 The worker copies the selected robot, saved terrain and static obstacles.
 Other robots, dynamic props and cameras are excluded and listed in the receipt.

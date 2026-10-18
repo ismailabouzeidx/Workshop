@@ -95,11 +95,19 @@ The task report is deliberately distinct from a demonstration dataset.
 
 ## Phase 4 — Motion planning and demonstrations
 
+The purpose is demonstration data for training vision-language-action (VLA)
+policies. A motion planner produces many varied, collision-free executions of a
+task, for example reaching, picking and placing the task's objects. Their camera
+frames, joint states and actions are recorded as a dataset.
+
 1. Plan one concrete movement on the selected robot and scene.
 2. Validate and execute its trajectory through the verified action path.
 3. Record observations and applied actions at control time with episode metadata.
 4. Replay the recording and verify action/frame/timing interpretation.
-5. Add camera recording if required by the selected VLA approach.
+5. Record camera frames alongside, as the selected VLA approach requires.
+6. Generate many planned demonstrations with varied object poses and scenes, and
+   save them in an established dataset format (for example LeRobot's) for VLA
+   training.
 
 Gate: a physical movement can be planned, executed, recorded, and replayed;
 recordings reveal failures and dropped samples. Select a planner and dataset
@@ -152,12 +160,27 @@ confirmed a stepping gait with the torso clear of the ground. See
 
 Training tasks are JSON specs over mjlab's own terms and checked math expressions.
 The built-in walking specs reproduce the earlier hand-written recipe exactly.
+
+Each task now defines its own evaluation, and preflight checks a spec on real
+environments before training. Tasks can add movable objects, and agents can write
+custom specs. Go2 turning in place, standing up after a fall, jumping and pushing
+a ball each trained from scratch and passed their gates; see
+[the task record](task-verification.json).
+
 Next:
 
-- preflight checks for specs;
-- evaluation defined by each task;
-- new tasks and robots;
-- the command/disturbance curriculum.
+- **Any robot.** Derive body plans from each robot's own model instead of writing
+  them by hand. Train fixed bases and torque motors, and add task specs for each
+  kind of body (humanoid walking, arm reaching). This goes together with the robot
+  catalog.
+- **Real-looking objects.** Task objects from real models, such as Poly Haven
+  assets or the scene's own props, with convex colliders for physics and their
+  real look in previews and replays.
+- **A state-of-the-art tool.** Report the current state of the art for a task,
+  with citations: methods, benchmarks, reward designs and results from scholarly
+  sources such as arXiv, Semantic Scholar or OpenReview. The agent then grounds its
+  task specs and algorithm choices in published work.
+- **The command/disturbance curriculum.**
 The expanded tasks accept terrain, exact mini-batch size, rollout length and
 learning rate. Native scene/robot/camera edits and configuration validation use
 focused discovery within the 31-tool catalog. CUDA smoke runs produced real

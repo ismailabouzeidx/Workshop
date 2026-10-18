@@ -66,7 +66,8 @@ validated path; agents never receive engine objects.
 | External jobs | `backend/workshop/external/` | Managed isolated Blender authorship, Trimesh/CoACD import, seed/provenance and independent physical probes |
 | Learning contracts | `backend/workshop/training/models.py` | Validated budgets, jobs, identities and physical evaluation |
 | Learning owner | `backend/workshop/training/service.py` | Worker launch/reaping, metrics, durable immutable job evidence |
-| Learning adapter | `backend/workshop/training/task.py`, `worker.py` | mjlab task configuration and RSL-RL execution |
+| Learning tasks | `backend/workshop/training/spec.py`, `catalog.py`, `expressions.py`, `compile.py` | JSON task specs over mjlab's own terms and checked expressions, compiled to mjlab configuration |
+| Learning adapter | `backend/workshop/training/task.py`, `worker.py` | Robot models prepared for mjlab, and RSL-RL execution |
 | Agent UI | `backend/workshop/desktop/agent_panel.py` | Task configuration, stages, trace, evidence, export |
 | Models | `backend/workshop/geometry.py`, `robots.py` | Shared primitive/Menagerie specs, catalog and source metadata |
 | Terrain | `backend/workshop/terrain.py` | Saved mjlab generator configuration shared by editor, viewport and learning |

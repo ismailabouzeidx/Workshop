@@ -67,18 +67,76 @@ and agent status read the same record; checkpoint/configuration files remain on
 disk under that record's UUID. `contracts.py` and `agents/environment.py` separately
 define the shared interactive command/observation boundary.
 
-## Library task
+## Task specs
 
-`Workshop-Go2-Walk-v1` adapts mjlab 1.3.0's flat Go1 velocity configuration to
-Workshop's bundled Go2 model. mjlab owns the physics, action/observation managers,
-PD actuator, contact sensors, rewards, resets and terminations. RSL-RL 5.0.1 owns
-PPO, networks, rollout collection and checkpoint serialization. Workshop supplies
-the robot/task configuration, lifecycle and typed evidence. No learning algorithm
-or locomotion controller is implemented from scratch.
+A training task is a JSON spec ([spec.py](../backend/workshop/training/spec.py)).
+It declares:
 
-The same thin adapter selects the original Go1 model and the library's rough
-configuration for nonflat terrain. Job task IDs include robot and walk/stairs
-identity. Go1 preserves its original kp=100 XML position actuators and force
+- what the policy controls;
+- its sensors and commands;
+- its observation groups, rewards, terminations, events and metrics;
+- episode length and physics settings;
+- how evaluation episodes differ from training ones.
+
+The built-in tasks live in `resources/training/tasks/`:
+
+- `walk` is for flat ground.
+- `walk-terrain` adds a height scan, for rough terrain, stairs and generated worlds.
+
+Each job records its spec and SHA-256 in `job.json`. The worker repeats the digest
+in `result.json`, and the service rejects results whose digest differs.
+
+Terms are mjlab's own functions. [The catalog](../backend/workshop/training/catalog.py)
+reads mjlab's MDP modules and names each function after its family, for example
+`mdp.time_out`, `velocity.track_linear_velocity` or `dr.geom_friction`. Parameters
+are checked against the function's real signature, and entity selections become
+mjlab `SceneEntityCfg`s. Strings such as `{base}` and `{feet}` stand for the robot's
+own parts ([bodies.py](../backend/workshop/training/bodies.py)). That lets one spec
+fit both the Go2, whose base body is `base`, and the Go1, whose is `trunk`.
+
+Where no library term fits, a reward, observation, termination or metric can be a
+math expression over named quantities
+([expressions.py](../backend/workshop/training/expressions.py)):
+
+```json
+{"expression": "exp(-square(base.height - 0.3) / 0.01)", "weight": 1.0}
+```
+
+Python's parser reads the expression, and only a short list of node kinds,
+quantities and math functions compiles, into PyTorch operations on the simulator's
+tensors. Nothing in a spec runs as code. Anything else is refused with the reason
+and column: other calls, other attribute access, comprehensions, lambdas, and
+strings outside part-name patterns. An expression may read only the sensors and
+commands its task declares. Events change the simulation, so they must be catalog
+terms. No library covers this: sympy's parser evaluates its input, and numexpr
+computes on NumPy arrays rather than the simulator's GPU tensors.
+
+[compile.py](../backend/workshop/training/compile.py) turns a spec into mjlab's
+`ManagerBasedRlEnvCfg` for one robot and scene. The built-in specs reproduce the
+hand-written walking recipe they replaced exactly. `backend/tests/golden/training/`
+holds that recipe's complete configuration for:
+
+- Go2 and Go1 on flat ground and stairs;
+- Go2 on rough terrain and in generated worlds;
+- each in training and evaluation mode.
+
+`test_task_contract.py` compares the compiled specs against them field by field.
+
+## Walking task
+
+The walking specs derive from mjlab 1.3.0's Go1 velocity configuration, adapted
+to Workshop's bundled Go2 model. mjlab owns:
+
+- the physics and the action/observation managers;
+- the PD actuator and contact sensors;
+- rewards, resets and terminations.
+
+RSL-RL 5.0.1 owns PPO, the networks, rollout collection and checkpoint
+serialization. Workshop supplies the task specs, lifecycle and typed evidence. No
+learning algorithm or locomotion controller is implemented from scratch.
+
+The same spec trains the original Go1 model, and nonflat terrain selects
+`walk-terrain`. Job task IDs include robot and walk/stairs identity. Go1 preserves its original kp=100 XML position actuators and force
 limits; it does not inherit Go2's software PD gains. Nonflat observations include
 the library terrain and foot-height sensors. Static geometry is constructed with
 the same deterministic mjlab generator configuration used by the native editor.
@@ -195,11 +253,13 @@ dataset or a new interactive policy controller.
 
 Run files live under `<project>/.workshop/training/<job UUID>/`:
 
-- `job.json`: task/robot/world/run identity, budget, seed, lifecycle and evidence.
+- `job.json`: task spec and its SHA-256, robot/world/run identity, budget, seed,
+  lifecycle and evidence.
 - `params/env.yaml`, `params/agent.yaml`: complete library configuration.
 - `worker.log` and TensorBoard event files: diagnostics and learning metrics.
 - `initial.pt`, periodic `model_*.pt`, `policy.pt`: library checkpoints.
-- `result.json`: baseline and learned evaluation, library versions and policy SHA-256.
+- `result.json`: baseline and learned evaluation, library versions, and the policy
+  and spec SHA-256s.
 - `rollout.json`: measured evaluation poses for native inspection.
 - `preview.json`: latest sampled physical training pose, replaced atomically.
 

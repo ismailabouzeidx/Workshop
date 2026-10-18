@@ -150,7 +150,14 @@ The forward-walking gate passed with all eight held-out episodes surviving,
 confirmed a stepping gait with the torso clear of the ground. See
 [the measured run](training-verification.json).
 
-Next: grow the command/disturbance curriculum.
+Training tasks are JSON specs over mjlab's own terms and checked math expressions.
+The built-in walking specs reproduce the earlier hand-written recipe exactly.
+Next:
+
+- preflight checks for specs;
+- evaluation defined by each task;
+- new tasks and robots;
+- the command/disturbance curriculum.
 The expanded tasks accept terrain, exact mini-batch size, rollout length and
 learning rate. Native scene/robot/camera edits and configuration validation use
 focused discovery within the 31-tool catalog. CUDA smoke runs produced real

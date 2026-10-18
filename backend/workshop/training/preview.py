@@ -56,6 +56,7 @@ class TrainingPreviewRecorder(RecorderTerm):
         self._job_id = cfg.params["job_id"]
         self._steps_per_iteration = cfg.params["steps_per_iteration"]
         self._feet = cfg.params.get("feet")
+        self._objects = tuple(cfg.params.get("objects", ()))
         self._writer = LatestPreviewWriter(Path(cfg.params["path"]))
         self._next_sample = 0.0
         self._episode = torch.full((), -1, dtype=torch.int64, device=env.device)
@@ -102,6 +103,13 @@ class TrainingPreviewRecorder(RecorderTerm):
             )
         )
         root = root.tolist()
+        poses = (
+            torch.stack([env.scene[name].data.root_link_pose_w[0] for name in self._objects])
+            .cpu()
+            .tolist()
+            if self._objects
+            else []
+        )
         step = env.common_step_counter
         self._writer.submit(
             TrainingPreview(
@@ -127,6 +135,10 @@ class TrainingPreviewRecorder(RecorderTerm):
                 ),
                 forward_velocity=float(velocity.item()),
                 foot_contacts=tuple(bool(value) for value in contacts.tolist()),
+                objects=tuple(
+                    {"id": name, "position": pose[:3], "quaternion": pose[3:]}
+                    for name, pose in zip(self._objects, poses, strict=True)
+                ),
             )
         )
 

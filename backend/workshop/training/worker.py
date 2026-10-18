@@ -74,6 +74,16 @@ def evaluate(job, checkpoint, *, seed, capture=False):
                                     strict=True,
                                 )
                             ],
+                            "objects": [
+                                {
+                                    "id": name,
+                                    "position": world.scene[name].data.root_link_pos_w[0].tolist(),
+                                    "quaternion": world.scene[name]
+                                    .data.root_link_quat_w[0]
+                                    .tolist(),
+                                }
+                                for name in spec.objects
+                            ],
                             "episode_failed": not bool(meter.alive[0]),
                         }
                     )
@@ -150,6 +160,7 @@ def run(job):
             "job_id": str(job.id),
             "steps_per_iteration": agent["num_steps_per_env"],
             "feet": feet,
+            "objects": list(job.spec.objects),
         },
     )
     dump_yaml(directory / "params" / "env.yaml", asdict(cfg))

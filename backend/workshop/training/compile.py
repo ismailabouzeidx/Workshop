@@ -55,6 +55,11 @@ def provided(source, uses, spec, described):
                 have = ", ".join(spec.commands) or "none"
                 raise ValueError(f"'{source}' reads command {name!r}; the task has {have}.")
             continue
+        if namespace == "object":
+            if name not in spec.objects:
+                have = ", ".join(spec.objects) or "none"
+                raise ValueError(f"'{source}' reads object {name!r}; the task's objects: {have}.")
+            continue
         if namespace == "world":
             key, needs = PLACES[name]
             if key not in described:
@@ -282,6 +287,47 @@ def measures(spec, scene):
     return programs, described
 
 
+def start(scene):
+    """Where the robot starts: its saved place in the scene, or mjlab's default."""
+    if scene is None:
+        return (0.0, 0.0, 0.3)
+    return next(e for e in scene.entities if e.shape == "robot").position
+
+
+def object_definitions(spec, scene):
+    """The task's movable objects as scene entities, placed from the robot's start."""
+    from ..scene import EntityDefinition
+
+    x, y, _ = start(scene)
+    return {
+        name: EntityDefinition(
+            id=name,
+            name=name,
+            shape=item.shape,
+            size=item.size,
+            position=(x + item.position[0], y + item.position[1], item.position[2]),
+            color=item.color,
+            mass=item.mass,
+        )
+        for name, item in spec.objects.items()
+    }
+
+
+def objects(spec, scene):
+    """The task's movable objects as mjlab entities."""
+    from mjlab.entity import EntityCfg
+
+    from ..geometry import entity_spec
+
+    return {
+        name: EntityCfg(
+            spec_fn=partial(entity_spec, definition),
+            init_state=EntityCfg.InitialStateCfg(pos=definition.position),
+        )
+        for name, definition in object_definitions(spec, scene).items()
+    }
+
+
 def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evaluation=False):
     """mjlab's ManagerBasedRlEnvCfg for `spec` on robot `asset_id` in `scene`."""
     from mjlab.envs import ManagerBasedRlEnvCfg
@@ -334,7 +380,7 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
         num_envs=num_envs,
         extent=2.0,
         terrain=None if scene is not None else TerrainEntityCfg(),
-        entities={"robot": robot_entity(spec, plan, scene)},
+        entities={"robot": robot_entity(spec, plan, scene), **objects(spec, scene)},
         sensors=sensors(spec, roles, scene),
     )
     if scene is not None:

@@ -11,6 +11,17 @@ from .viewport import SceneView
 
 
 def policy_scene(job=None, *, evaluation=False):
+    """The world a job trained or evaluated in, with its task's movable objects."""
+    scene = base_scene(job, evaluation)
+    if job and job.spec and job.spec.objects:
+        from ..training.compile import object_definitions
+
+        placed = object_definitions(job.spec, job.training_scene).values()
+        scene = scene.model_copy(update={"entities": (*scene.entities, *placed)})
+    return scene
+
+
+def base_scene(job, evaluation):
     if job and evaluation and job.evaluation_scene:
         return job.evaluation_scene
     if job and job.training_scene:
@@ -32,6 +43,8 @@ def policy_scene(job=None, *, evaluation=False):
 
 def policy_snapshot(job, scene, frame):
     entity_id = job.entity_id if job.training_scene else "go2_1"
+    # Training samples and evaluation frames carry the task's movable objects.
+    moved = {item["id"]: item for item in frame.get("objects", ())}
     return Snapshot(
         scene=scene,
         ready=True,
@@ -40,7 +53,11 @@ def policy_snapshot(job, scene, frame):
         time=frame["time"],
         timestep=0.005,
         entities=(
-            *(state for state in scene.initial_states() if state.id != entity_id),
+            *(
+                state.model_copy(update=moved[state.id]) if state.id in moved else state
+                for state in scene.initial_states()
+                if state.id != entity_id
+            ),
             EntityState.model_validate(
                 {
                     "id": entity_id,

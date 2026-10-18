@@ -185,6 +185,23 @@ class VelocityCommand(Spec):
 Command = Annotated[VelocityCommand, Field(discriminator="type")]
 
 
+Length = Annotated[float, Field(gt=0, le=10)]
+
+
+class TaskObject(Spec):
+    """A movable box or sphere the task adds to every environment."""
+
+    shape: Literal["box", "sphere"]
+    size: tuple[Length, Length, Length] = Field(
+        description="Full box dimensions in meters; a sphere's radius first."
+    )
+    mass: float = Field(gt=0, le=100)
+    position: tuple[float, float, float] = Field(
+        description="x and y from the robot's starting point, z above the ground."
+    )
+    color: str = Field(default="#d08a3a", pattern=r"^#[0-9a-fA-F]{6}$")
+
+
 class Control(Spec):
     """Actions set joint position targets around the robot's default pose."""
 
@@ -300,6 +317,7 @@ class TaskSpec(Spec):
     )
     control: Control = Field(default_factory=Control)
     sensors: dict[Name, Sensor] = Field(default_factory=dict)
+    objects: dict[Name, TaskObject] = Field(default_factory=dict, max_length=8)
     commands: dict[Name, Command] = Field(default_factory=dict)
     observations: dict[Name, ObservationGroup]
     rewards: dict[Name, Reward] = Field(min_length=1)
@@ -322,6 +340,9 @@ class TaskSpec(Spec):
             raise ValueError("The policy reads the 'actor' observation group; define it.")
         if not any(t.time_out for t in self.terminations.values()):
             raise ValueError("Add a time_out termination so episodes end.")
+        taken = {"robot", *self.sensors} & set(self.objects)
+        if taken:
+            raise ValueError(f"Objects need names of their own, not {sorted(taken)}.")
         unknown = set(self.evaluation.commands) - set(self.commands)
         if unknown:
             raise ValueError(f"Evaluation replaces commands the task lacks: {sorted(unknown)}.")

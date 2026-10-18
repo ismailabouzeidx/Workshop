@@ -283,6 +283,9 @@ def test_previews_fit_any_robot_within_their_viewing_limits():
     assert arm.foot_contacts == () and len(arm.joints) == 7
     humanoid = TrainingPreview.model_validate(preview(29, 30, (True, False)))
     assert humanoid.foot_contacts == (True, False)
+    pushing = preview(12, 13)
+    pushing["objects"] = [{"id": "ball", "position": (1, 0, 0.1), "quaternion": (1, 0, 0, 0)}]
+    assert TrainingPreview.model_validate(pushing).objects[0].id == "ball"
     with pytest.raises(ValueError):
         TrainingPreview.model_validate(preview(65, 8))
 

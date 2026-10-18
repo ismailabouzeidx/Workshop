@@ -3,6 +3,7 @@ hand-written walking recipe they replaced (tests/golden/training)."""
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -204,6 +205,43 @@ def test_every_built_in_task_compiles_in_each_world_it_declares(task, asset):
             compile_task(
                 spec, asset_id=asset, num_envs=4, seed=0, scene=built, evaluation=evaluation
             )
+
+
+def test_task_objects_join_every_environment_from_the_robots_start():
+    built = training_scene(TrainingRequest(task="push-ball"), scene())
+    spec = templates.load("push-ball")
+    cfg = compile_task(spec, asset_id="unitree_go2", num_envs=4, seed=0, scene=built)
+    ball = cfg.scene.entities["ball"]
+    # The ball starts half a meter ahead of the robot's saved place.
+    assert ball.init_state.pos == pytest.approx((0.9, -0.2, 0.1))
+    assert describe(cfg)["scene"]["entities"]["ball"]["spec_fn"]["partial"].endswith("entity_spec")
+    data = spec.model_dump(mode="json")
+    data["objects"]["feet_ground_contact"] = data["objects"]["ball"]
+    with pytest.raises(ValueError, match="Objects need names of their own"):
+        TaskSpec.model_validate(data)
+
+
+def test_replays_show_the_tasks_objects_where_the_frames_put_them():
+    from workshop.desktop.training_view import policy_scene, policy_snapshot
+
+    built = training_scene(TrainingRequest(task="push-ball"), scene())
+    spec = templates.load("push-ball")
+    job = SimpleNamespace(
+        spec=spec, training_scene=built, evaluation_scene=None, entity_id="robot_1", device="cpu"
+    )
+    shown = policy_scene(job, evaluation=True)
+    assert [e.id for e in shown.entities][-1] == "ball"
+    robot = next(e for e in built.entities if e.id == "robot_1")
+    frame = {
+        "time": 1.0,
+        "position": robot.position,
+        "quaternion": (1, 0, 0, 0),
+        "joints": [],
+        "bodies": [],
+        "objects": [{"id": "ball", "position": (2.0, 0.0, 0.1), "quaternion": (1, 0, 0, 0)}],
+    }
+    states = {s.id: s for s in policy_snapshot(job, shown, frame).entities}
+    assert tuple(states["ball"].position) == (2.0, 0.0, 0.1)
 
 
 def test_spec_digests_cover_what_a_spec_states_not_later_defaults():

@@ -1,0 +1,174 @@
+{
+ "extends": "walk",
+ "id": "push-ball",
+ "title": "Push a ball forward",
+ "description": "Walk forward at 0.5 m/s pushing a ball ahead, keeping it in front of the body.",
+ "objects": {
+  "ball": {
+   "shape": "sphere",
+   "size": [
+    0.1,
+    0.1,
+    0.1
+   ],
+   "mass": 0.3,
+   "position": [
+    0.5,
+    0.0,
+    0.1
+   ],
+   "color": "#d9482b"
+  }
+ },
+ "observations": {
+  "actor": {
+   "terms": {
+    "ball": {
+     "term": "manipulation.ee_to_object_distance",
+     "params": {
+      "object_name": "ball",
+      "asset_cfg": {
+       "entity": "robot",
+       "sites": [
+        "{imu}"
+       ]
+      }
+     }
+    }
+   }
+  },
+  "critic": {
+   "terms": {
+    "ball": {
+     "term": "manipulation.ee_to_object_distance",
+     "params": {
+      "object_name": "ball",
+      "asset_cfg": {
+       "entity": "robot",
+       "sites": [
+        "{imu}"
+       ]
+      }
+     }
+    },
+    "ball_velocity": {
+     "expression": "object.ball.lin_vel"
+    }
+   }
+  }
+ },
+ "events": {
+  "reset_base": {
+   "params": {
+    "pose_range": {
+     "x": [
+      -0.1,
+      0.1
+     ],
+     "y": [
+      -0.1,
+      0.1
+     ],
+     "yaw": [
+      -0.1,
+      0.1
+     ]
+    }
+   }
+  },
+  "reset_ball": {
+   "term": "mdp.reset_root_state_uniform",
+   "params": {
+    "asset_cfg": {
+     "entity": "ball"
+    },
+    "pose_range": {
+     "y": [
+      -0.1,
+      0.1
+     ]
+    },
+    "velocity_range": {}
+   },
+   "mode": "reset"
+  }
+ },
+ "rewards": {
+  "track_angular_velocity": {
+   "weight": 0.5
+  },
+  "ball_forward": {
+   "expression": "exp(-square(object.ball.lin_vel.x - 0.5) / 0.1)",
+   "weight": 1.0
+  },
+  "ball_ahead": {
+   "expression": "exp(-(square(((object.ball.pos.x - base.pos.x) * cos(base.heading) + (object.ball.pos.y - base.pos.y) * sin(base.heading)) - 0.45) + square(((object.ball.pos.y - base.pos.y) * cos(base.heading) - (object.ball.pos.x - base.pos.x) * sin(base.heading)))) / 0.05)",
+   "weight": 2.0
+  },
+  "ball_under": {
+   "expression": "((object.ball.pos.x - base.pos.x) * cos(base.heading) + (object.ball.pos.y - base.pos.y) * sin(base.heading)) < 0.3",
+   "weight": -2.0
+  }
+ },
+ "evaluation": {
+  "events": {
+   "reset_ball": {
+    "term": "mdp.reset_root_state_uniform",
+    "params": {
+     "asset_cfg": {
+      "entity": "ball"
+     },
+     "pose_range": {
+      "y": [
+       -0.05,
+       0.05
+      ]
+     },
+     "velocity_range": {}
+    },
+    "mode": "reset"
+   }
+  },
+  "measures": {
+   "ball_distance": {
+    "title": "Ball pushed forward",
+    "expression": "object.ball.pos.x",
+    "over": "change",
+    "unit": "m"
+   },
+   "ball_gap": {
+    "title": "Ball distance from the body",
+    "expression": "sqrt(square(object.ball.pos.x - base.pos.x) + square(object.ball.pos.y - base.pos.y))",
+    "unit": "m"
+   },
+   "ball_ahead": {
+    "title": "Ball ahead of the body",
+    "expression": "((object.ball.pos.x - base.pos.x) * cos(base.heading) + (object.ball.pos.y - base.pos.y) * sin(base.heading))",
+    "unit": "m"
+   }
+  },
+  "requirements": [
+   {
+    "measure": "survival",
+    "at_least": 0.875
+   },
+   {
+    "measure": "ball_distance",
+    "above": 4.0
+   },
+   {
+    "measure": "ball_gap",
+    "below": 1.0
+   },
+   {
+    "measure": "ball_ahead",
+    "at_least": 0.35
+   }
+  ]
+ },
+ "terminations": {
+  "lost_ball": {
+   "expression": "sqrt(square(object.ball.pos.x - base.pos.x) + square(object.ball.pos.y - base.pos.y)) > 1.5"
+  }
+ }
+}

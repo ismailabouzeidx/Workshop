@@ -155,6 +155,13 @@ class PreviewBodyPose(BodyPose):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
 
 
+class PreviewObject(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    id: str
+    position: Vector3
+    quaternion: Quaternion
+
+
 class TrainingPreview(BaseModel):
     """Latest sampled physical pose of training environment zero; not a rollout."""
 
@@ -174,6 +181,7 @@ class TrainingPreview(BaseModel):
     forward_velocity: float
     # From the task's contact sensor on the robot's feet; empty when it has none.
     foot_contacts: tuple[bool, ...] = Field(default=(), max_length=16)
+    objects: tuple[PreviewObject, ...] = Field(default=(), max_length=8)
 
 
 class PreflightRequest(BaseModel):

@@ -18,7 +18,9 @@ such as joint.pos["FL_.*"]; contact.<sensor>.{found, force, air_time, contact_ti
 height.<sensor> (terrain clearance) and distance.<sensor> (ray lengths, -1 for a miss);
 ground.<sensor> (ground height under a ray sensor's frame, from its nearest hit);
 world.{goal, step_height, inside} (the stairs' top platform and step height, and
-whether the base is within the terrain patch or generated world); command.<name>;
+whether the base is within the terrain patch or generated world);
+object.<name>.{pos, height, quat, lin_vel, ang_vel} (the task's movable objects,
+velocities in the world frame); command.<name>;
 action; last_action; time. Vectors take .x, .y and
 .z or an index. Positions and heights are relative to each environment's origin.
 """
@@ -40,9 +42,11 @@ NAMESPACES = (
     "distance",
     "ground",
     "world",
+    "object",
     "command",
 )
 WORLD = ("goal", "step_height", "inside")
+OBJECT = ("pos", "height", "quat", "lin_vel", "ang_vel")
 SCALARS = ("action", "last_action", "time")
 BASE = {
     "pos": lambda e: robot(e).data.root_link_pos_w - e.scene.env_origins,
@@ -94,7 +98,8 @@ def guide():
         f"{', '.join(FUNCTIONS)} (min and max reduce one vector or compare two). Quantities: "
         f"base.{{{', '.join(BASE)}}}; {parts}, each selectable by a name pattern such as "
         f'joint.pos["FL_.*"]; contact.<sensor>.{{{", ".join(CONTACT)}}}; height.<sensor>; '
-        f"distance.<sensor>; ground.<sensor>; world.{{{', '.join(WORLD)}}}; command.<name>; "
+        f"distance.<sensor>; ground.<sensor>; world.{{{', '.join(WORLD)}}}; "
+        f"object.<name>.{{{', '.join(OBJECT)}}}; command.<name>; "
         f"{', '.join(SCALARS)}; {', '.join(CONSTANTS)}. Vectors take .x .y .z or [index]. "
         "Rewards, terminations and measures reduce to one value per environment with sum, "
         "mean, norm, any, all, count, min or max. Positions and heights are relative to each "
@@ -251,6 +256,17 @@ class Quantities:
 
     def distance(self, sensor):
         return self.env.scene[sensor].data.distances
+
+    def item(self, name, field):
+        data = self.env.scene[name].data
+        if field in ("pos", "height"):
+            position = data.root_link_pos_w - self.env.scene.env_origins
+            return position if field == "pos" else position[:, 2]
+        return {
+            "quat": data.root_link_quat_w,
+            "lin_vel": data.root_link_lin_vel_w,
+            "ang_vel": data.root_link_ang_vel_w,
+        }[field]
 
     def ground(self, sensor):
         data = self.env.scene[sensor].data
@@ -434,6 +450,10 @@ class Compiler:
             name, read = fields[0], getattr(Quantities, root)
             self.uses.add((root, name))
             return lambda q: q.get((root, name), lambda: read(q, name))
+        if root == "object" and len(fields) == 2 and fields[1] in OBJECT:
+            name, field = fields
+            self.uses.add(("object", name, field))
+            return lambda q: q.get(("object", name, field), lambda: q.item(name, field))
         if root == "world" and len(fields) == 1 and fields[0] in WORLD:
             field = fields[0]
             self.uses.add(("world", field))
@@ -479,6 +499,7 @@ class Compiler:
             "distance": "distance.<sensor>",
             "ground": "ground.<sensor>",
             "world": "world.goal",
+            "object": "object.<name>.pos",
             "command": "command.<name>",
         }[root]
 

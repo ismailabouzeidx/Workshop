@@ -76,8 +76,17 @@ def environment():
         hit_pos_w=t([[[0.1, 0.2, 0.05], [0.1, 0.2, 0.3]], [[5.0, 0.5, 1.1], [5.0, 0.5, 1.4]]]),
         pos_w=t([[0.1, 0.2, 0.3], [5.0, 0.5, 1.4]]),
     )
+    ball = SimpleNamespace(
+        root_link_pos_w=t([[0.6, 0.2, 0.1], [5.5, 0.4, 1.1]]),
+        root_link_quat_w=t([[1.0, 0.0, 0.0, 0.0]] * 2),
+        root_link_lin_vel_w=t([[0.4, 0.0, 0.0], [0.0, -0.1, 0.0]]),
+        root_link_ang_vel_w=torch.zeros(2, 3),
+    )
     scene = Scene(
-        robot=Robot(data), feet=SimpleNamespace(data=feet), scan=SimpleNamespace(data=scan)
+        robot=Robot(data),
+        feet=SimpleNamespace(data=feet),
+        scan=SimpleNamespace(data=scan),
+        ball=SimpleNamespace(data=ball),
     )
     scene.env_origins = t([[0.0, 0.0, 0.0], [5.0, 0.0, 1.0]])
     return SimpleNamespace(
@@ -124,6 +133,9 @@ def value(source, kind="reward", world=None):
         ("-joint.torque[0] ** 2 % 5", [1.0, 0.0]),
         ("base.gravity.z", [-1.0, -0.8]),
         ("base.pos.z - ground.scan", [0.25, 0.3]),
+        ("object.ball.pos.x - base.pos.x", [0.5, 0.5]),
+        ("object.ball.height", [0.1, 0.1]),
+        ("norm(object.ball.lin_vel)", [0.4, 0.1]),
     ],
 )
 def test_expressions_compute_per_environment_values(source, expected):
@@ -219,6 +231,7 @@ def spec_with(**changes):
         ("ground.feet_ground_contact", "reads ground sensor 'feet_ground_contact'"),
         ("world.goal.x", "reads world.goal, which needs stairs terrain"),
         ("world.inside", "reads world.inside, which needs terrain or a generated world"),
+        ("object.ball.pos.x", "reads object 'ball'; the task's objects: none"),
     ],
 )
 def test_expressions_may_only_read_what_the_task_provides(expression, message):

@@ -109,6 +109,9 @@ def test_language_training_discovery_start_and_cancel_own_process(tmp_path):
         assert model.bindings[-1] == ("training_status",)
         assert "start_training" in model.bindings[1]
         assert len(record.stages[0].result["tools"]) == 10
+        # The model reads which spec trained, not the whole spec.
+        reply = next(s.result for s in record.stages if s.result and "spec_sha256" in s.result)
+        assert "spec" not in reply and reply["spec_id"] == "walk"
         wait_for(lambda: not service.jobs()[0].active, timeout=20)
         job = service.jobs()[0]
         assert job.status == "failed" and job.evaluation is None

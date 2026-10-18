@@ -122,6 +122,21 @@ not an independent certification that the user's entire task succeeded.
 """
 
 
+def job_record(job):
+    """A training job for the model: its task spec by ID and digest rather than in full,
+    and saved scenes without mesh data."""
+    record = job.model_dump(
+        mode="json",
+        exclude={
+            "spec": True,
+            "training_scene": {"entities": {"__all__": {"mesh"}}},
+            "evaluation_scene": {"entities": {"__all__": {"mesh"}}},
+        },
+    )
+    record["spec_id"] = job.spec.id if job.spec else None
+    return record
+
+
 class EmptyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -412,13 +427,7 @@ class LanguageTools:
             elif name == "list_training_runs":
                 EmptyRequest.model_validate(arguments)
                 jobs = [
-                    j.model_dump(
-                        mode="json",
-                        exclude={
-                            "training_scene": {"entities": {"__all__": {"mesh"}}},
-                            "evaluation_scene": {"entities": {"__all__": {"mesh"}}},
-                        },
-                    )
+                    job_record(j)
                     for j in self.runtime.training.jobs()
                     if j.scene_id == snapshot.scene.id and j.entity_id == self.runtime.selected_id
                 ]
@@ -435,13 +444,7 @@ class LanguageTools:
             self.runtime._stage(
                 key, message=f"{job.status} · iteration {job.iteration}/{job.request.iterations}"
             )
-            return job.model_dump(
-                mode="json",
-                exclude={
-                    "training_scene": {"entities": {"__all__": {"mesh"}}},
-                    "evaluation_scene": {"entities": {"__all__": {"mesh"}}},
-                },
-            )
+            return job_record(job)
         if name == "observe":
             EmptyRequest.model_validate(arguments)
         elif name == "simulate":

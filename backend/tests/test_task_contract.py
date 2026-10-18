@@ -20,6 +20,7 @@ from workshop.training.compile import compile_task
 from workshop.training.describe import describe
 from workshop.training.models import TrainingRequest
 from workshop.training.service import TrainingService
+from workshop.training.spec import TaskSpec
 
 GOLDEN = Path(__file__).parent / "golden" / "training"
 COSMETIC = {"viz", "debug_vis", "debug", "_tensor_cache"}
@@ -203,3 +204,14 @@ def test_every_built_in_task_compiles_in_each_world_it_declares(task, asset):
             compile_task(
                 spec, asset_id=asset, num_envs=4, seed=0, scene=built, evaluation=evaluation
             )
+
+
+def test_spec_digests_cover_what_a_spec_states_not_later_defaults():
+    walk = templates.load("walk")
+    assert TaskSpec.model_validate(walk.model_dump()).sha256 == walk.sha256
+    # A job recorded before a field existed still matches its digest.
+    recorded = walk.model_dump(mode="json", exclude_defaults=True)
+    assert "objects" not in recorded
+    assert TaskSpec.model_validate(recorded).sha256 == walk.sha256
+    changed = walk.model_copy(update={"episode_seconds": 21.0})
+    assert changed.sha256 != walk.sha256

@@ -312,8 +312,9 @@ class TaskSpec(Spec):
 
     @property
     def sha256(self):
-        """Digest of the spec as recorded with each job trained on it."""
-        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
+        """Digest of what the spec states, recorded with each job trained on it. Defaults
+        are left out, so a field added to the schema later keeps old digests valid."""
+        return hashlib.sha256(self.model_dump_json(exclude_defaults=True).encode()).hexdigest()
 
     @model_validator(mode="after")
     def complete(self):

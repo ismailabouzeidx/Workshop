@@ -25,6 +25,7 @@ from ..external.models import (
     SearchAssets,
     VariantRequest,
 )
+from ..robot_library import DownloadRobot, SearchRobots
 from ..scene import Snapshot
 from ..training.models import (
     JobRequest,
@@ -257,13 +258,38 @@ ROBOT_CONTRACTS = (
         "List installed robots with source body names, joint limits, controllers and "
         "training support.",
         None,
-        ("Read-only catalog; no assets are downloaded by an agent tool.",),
+        ("Read-only installed catalog; use search_robots to find downloadable descriptions.",),
+        None,
+    ),
+    ToolContract(
+        "search_robots",
+        "Find downloadable robots",
+        "Search the pinned MuJoCo Menagerie catalog by robot, maker or type. Returns "
+        "description IDs, licenses and installation status without downloading assets.",
+        SearchRobots,
+        ("Metadata only; compatibility is checked after the person chooses a download.",),
+        None,
+    ),
+    ToolContract(
+        "download_robot",
+        "Choose and download a robot",
+        "Offer one to three search_robots description IDs. Workshop asks the person to "
+        "select one, then robot_descriptions downloads it and MuJoCo checks compatibility. "
+        "No download starts without that answer.",
+        DownloadRobot,
+        (
+            "The first download caches a large pinned Menagerie snapshot. Cancel/Stop leaves "
+            "the scene unchanged.",
+            "Only compatible floating-base position-actuated robots are installed. "
+            "Installation adds no training or balance policy; spawn is a separate scene edit.",
+        ),
         None,
     ),
     ToolContract(
         "spawn_robot",
         "Spawn an installed robot",
-        "Spawn an allowlisted Go2 or Go1 at an optional saved position. Selects the new "
+        "Spawn a bundled or verified downloaded robot at an optional saved root position. "
+        "Selects the new "
         "robot for subsequent tools.",
         SpawnRobot,
         SCENE_RULES,

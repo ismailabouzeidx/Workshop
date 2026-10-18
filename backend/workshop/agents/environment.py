@@ -46,9 +46,7 @@ class SessionEnvironment:
             return RobotCapabilities(entity_id="world", tools=("observe",), joints=())
         if entity is None or entity.shape != "robot":
             raise ValueError("Select a robot in this environment.")
-        supported = (
-            entity.asset_id in ("unitree_go2", "unitree_go1") and entity.controller != "passive"
-        )
+        supported = entity.controller in ("home_hold", "source_position")
         return RobotCapabilities(
             entity_id=entity_id,
             tools=("observe", "move_joints", "cancel_action") if supported else ("observe",),

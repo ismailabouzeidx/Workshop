@@ -191,9 +191,10 @@ def entity_spec(entity: EntityDefinition) -> mujoco.MjSpec:
         for key in list(spec.keys):
             spec.delete(key)
         # Attachment drops child options; the physics adapter applies these
-        # explicitly to the complete world (elliptic cone, impratio=100).
+        # explicitly to the complete world (implicitfast, elliptic cone, impratio=100).
         spec.option.cone = mujoco.mjtCone.mjCONE_PYRAMIDAL
         spec.option.impratio = 1
+        spec.option.integrator = mujoco.mjtIntegrator.mjINT_EULER
         spec.bodies[1].pos = entity.position
         spec.bodies[1].quat = entity.quaternion
         return spec

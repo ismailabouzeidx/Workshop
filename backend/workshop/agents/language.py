@@ -56,6 +56,13 @@ The harness already binds the selected entity instance. An instance such as go2_
 not a spawnable asset name. To answer which robots can be spawned, call list_robots
 in the robots group and use its returned asset IDs and titles. Discovery describes
 tools, not the installed robot catalog. Never present the selected instance as that catalog.
+To find additional robots, search_robots by name, maker or type in the robots group.
+Offer suitable returned description IDs to download_robot. That tool asks the person to
+choose in the UI and downloads only their selection. Do not ask_user separately for this
+selection, invent approval, or assume an unanswered question permits a download.
+Use its installed asset_id for spawn_robot only if the user requested spawning.
+A catalog entry is not proof of compatibility. Unsupported controllers/fixed bases are
+rejected; a download never adds a training task, locomotion controller or balance policy.
 observe and list_training_runs take exactly {}: never add robot or entity_id arguments.
 discover_tools({}) loads core tools. Use discover_tools with group='world', 'robots',
 'cameras', 'training' or 'assets' to load a focused group. Only that group is bound at once.

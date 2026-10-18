@@ -47,6 +47,14 @@ position-actuator gains and force limits, delegated to mjlab's XML actuator adap
 Source fidelity and real gravity/contact are checked. Grow the catalog one verified
 model/controller at a time. Go2's hold uses the source-motor PD adapter.
 
+Robot discovery now delegates to `robot_descriptions`: metadata search, native
+human selection before download, pinned immutable packages and source licenses.
+Compatible floating-base position-actuated models can join the installed catalog
+and use the existing Spawn boundary. Fixed-base and other actuator adapters remain
+future increments; downloading never advertises a new learning task or balance
+policy. The G1 integration check covers source fidelity, gravity/contact/reset and
+the native viewport, rather than learned humanoid locomotion.
+
 ## Phase 3 — Robot actions and observations
 
 Implemented: named Go2 joint-position goals in radians, scene/episode identity

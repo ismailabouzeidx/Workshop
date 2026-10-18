@@ -62,7 +62,7 @@ class ProjectDocument(BaseModel):
             elif entity.mass < 0 or min(entity.size) <= 0:
                 raise ValueError("Objects need positive dimensions and nonnegative mass.")
             if entity.shape != "robot":
-                if entity.id.startswith(("go2_", "go1_")):
+                if entity.id.startswith(("go2_", "go1_", "robot_")):
                     raise ValueError("Robot entity IDs are reserved for robot instances.")
                 if entity.asset_id or entity.initial_joints or entity.controller != "passive":
                     raise ValueError("Primitive entities cannot reference robot assets or joints.")
@@ -82,13 +82,11 @@ class ProjectDocument(BaseModel):
             if entity.mesh is not None:
                 raise ValueError("Robot meshes come from their catalog asset.")
 
-            match = re.fullmatch(r"go[12]_([1-9][0-9]*)", entity.id)
+            match = re.fullmatch(r"(?:go[12]|robot)_([1-9][0-9]*)", entity.id)
             if not match or int(match[1]) >= scene.next_robot:
                 raise ValueError("Robot IDs must precede the scene's next robot ID.")
             asset = robot_asset(entity.asset_id)
-            if entity.controller != (
-                "home_hold" if entity.asset_id == "unitree_go2" else "source_position"
-            ):
+            if entity.controller != asset.controller:
                 raise ValueError("Robot controller must match its catalog profile.")
             if not math.isclose(entity.mass, asset.mass) or entity.size != asset.size:
                 raise ValueError("Robot physical metadata must match its catalog asset.")

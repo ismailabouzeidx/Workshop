@@ -20,7 +20,7 @@ from ..training.expressions import guide
 from ..training.models import TaskQuery, TermQuery, TrainingRequest
 from ..training.service import TrainingService
 from .asset_tools import compact_snapshot
-from .models import CaptureRequest, SelectRobotRequest
+from .models import AskUser, CaptureRequest, SelectRobotRequest
 
 EDIT_TYPES = {
     "create_environment": CreateEnvironment,
@@ -56,6 +56,62 @@ def task_summary(spec):
 
 def invoke_extension(runtime, name, arguments):
     snapshot = runtime._observe()
+    if name == "search_robots":
+        from ..robot_library import SearchRobots, search
+
+        return search(SearchRobots.model_validate(arguments))
+    if name == "download_robot":
+        from ..robot_library import DownloadRobot, description, download
+        from .runtime import RunCancelled
+
+        request = DownloadRobot.model_validate(arguments)
+        choices = {}
+        for key in request.candidates:
+            item = description(key)
+            label = f"{item.maker or ''} {item.robot}".strip()
+            if label in choices:
+                label = key
+            choices[label] = key
+        answer = runtime.ask(
+            AskUser(
+                question="Which robot should I download? The first download caches a large "
+                "Menagerie snapshot. Compatibility is checked before installation.",
+                options=(*choices, "Cancel"),
+            )
+        )
+        chosen = choices.get(answer)
+        # Free text must also identify an offered robot exactly. A model's arguments
+        # or a previous chat turn are never treated as the person's selection.
+        if answer in request.candidates:
+            chosen = answer
+        if chosen is None:
+            return {
+                "status": "not_downloaded",
+                "reason": "No offered robot was selected.",
+                "answer": answer,
+            }
+        bundled = {"go1_mj_description": "unitree_go1", "go2_mj_description": "unitree_go2"}
+        if chosen in bundled:
+            return {
+                "status": "already_installed",
+                "asset_id": bundled[chosen],
+                "scene_changed": False,
+            }
+        try:
+            record = download(chosen, runtime._cancel)
+        except InterruptedError as error:
+            raise RunCancelled(str(error)) from error
+        return {
+            "status": "installed",
+            "asset_id": record.asset_id,
+            "description_id": record.description_id,
+            "commit": record.commit,
+            "license": record.license,
+            "scene_changed": False,
+            "training_supported": False,
+            "next": "Use list_robots for source limits, then spawn_robot with this asset_id "
+            "if requested. No walking or balance policy was installed.",
+        }
     if name in EDIT_TYPES:
         request = EDIT_TYPES[name].model_validate(arguments)
         if name == "remove_object" and request.entity_id == runtime.selected_id:
@@ -131,7 +187,15 @@ def invoke_extension(runtime, name, arguments):
     if name == "list_cameras":
         return {"cameras": [c.model_dump(mode="json") for c in snapshot.scene.cameras]}
     if name == "list_robots":
-        return {"robots": [r.model_dump(mode="json") for r in robot_catalog()]}
+        return {
+            "robots": [
+                {
+                    **r.model_dump(mode="json"),
+                    "training_supported": r.id in ("unitree_go1", "unitree_go2"),
+                }
+                for r in robot_catalog()
+            ]
+        }
     if name == "list_training_tasks":
         return {
             "robots": {asset: list(plan.kinds) for asset, plan in bodies.PLANS.items()},

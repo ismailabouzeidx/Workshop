@@ -187,7 +187,12 @@ class ToolInspector(QDialog):
                 "Headless training job action; independent of the viewport's physics clock.",
             )
         if name in {t.name for t in EXTENSION_CONTRACTS}:
-            if name in ("list_robots", "list_cameras", "list_training_tasks"):
+            if name == "download_robot":
+                return (
+                    "Choose robot",
+                    "Waits for a human selection before downloading; does not edit physics.",
+                )
+            if name in ("list_robots", "search_robots", "list_cameras", "list_training_tasks"):
                 return "Available", "Read-only installed capability catalog."
             snapshot = self._snapshot
             if snapshot is None or not snapshot.ready:

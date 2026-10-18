@@ -1,0 +1,102 @@
+{
+ "extends": "walk",
+ "id": "jump",
+ "title": "Jump in place",
+ "description": "Jump straight up with all four feet leaving the ground and land upright, staying on the spot.",
+ "control": {
+  "scale": 0.5
+ },
+ "commands": {
+  "twist": null
+ },
+ "observations": {
+  "actor": {
+   "terms": {
+    "command": null
+   }
+  },
+  "critic": {
+   "terms": {
+    "command": null
+   }
+  }
+ },
+ "rewards": {
+  "track_linear_velocity": null,
+  "track_angular_velocity": null,
+  "air_time": null,
+  "foot_clearance": null,
+  "foot_swing_height": null,
+  "foot_slip": null,
+  "pose": null,
+  "angular_momentum": null,
+  "body_ang_vel": null,
+  "flight": {
+   "expression": "clamp(base.height - 0.27, 0, 0.3) * (count(contact.feet_ground_contact.found) == 0)",
+   "weight": 20.0
+  },
+  "push_off": {
+   "expression": "clamp(base.world_lin_vel.z, 0, 2)",
+   "weight": 1.0
+  },
+  "stay": {
+   "expression": "square(base.world_lin_vel.x) + square(base.world_lin_vel.y)",
+   "weight": -2.0
+  },
+  "symmetric": {
+   "expression": "exp(-sum(square(joint.offset)) / 2)",
+   "weight": 1.0
+  },
+  "soft_landing": {
+   "params": {
+    "command_name": null,
+    "command_threshold": null
+   }
+  }
+ },
+ "terminations": {
+  "body_too_low": null
+ },
+ "evaluation": {
+  "measures": {
+   "forward_velocity": null,
+   "velocity_error": null,
+   "distance": null,
+   "feet_in_swing": null,
+   "jumped": {
+    "title": "Jumped with all feet off the ground",
+    "expression": "count(contact.feet_ground_contact.found) == 0 and base.height > 0.35",
+    "over": "ever"
+   },
+   "peak": {
+    "title": "Highest rise",
+    "expression": "base.height",
+    "over": "rise",
+    "unit": "m"
+   },
+   "drift": {
+    "title": "Drift speed",
+    "expression": "sqrt(square(base.lin_vel.x) + square(base.lin_vel.y))",
+    "unit": "m/s"
+   }
+  },
+  "requirements": [
+   {
+    "measure": "survival",
+    "at_least": 0.875
+   },
+   {
+    "measure": "jumped",
+    "at_least": 0.875
+   },
+   {
+    "measure": "peak",
+    "at_least": 0.1
+   },
+   {
+    "measure": "drift",
+    "below": 0.3
+   }
+  ]
+ }
+}

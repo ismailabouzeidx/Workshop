@@ -1,0 +1,152 @@
+{
+ "extends": "walk",
+ "id": "stand-up",
+ "title": "Stand up after a fall",
+ "description": "Roll over from lying on the side or back, get up on four feet and stand at the home pose.",
+ "control": {
+  "scale": 0.5
+ },
+ "commands": {
+  "twist": null
+ },
+ "observations": {
+  "actor": {
+   "terms": {
+    "command": null
+   }
+  },
+  "critic": {
+   "terms": {
+    "command": null
+   }
+  }
+ },
+ "rewards": {
+  "track_linear_velocity": null,
+  "track_angular_velocity": null,
+  "air_time": null,
+  "foot_clearance": null,
+  "foot_swing_height": null,
+  "foot_slip": null,
+  "soft_landing": null,
+  "pose": null,
+  "angular_momentum": null,
+  "body_ang_vel": null,
+  "upright": {
+   "term": null,
+   "params": null,
+   "expression": "square(0.5 - 0.5 * base.gravity.z)"
+  },
+  "height": {
+   "expression": "clamp(base.height / 0.27, 0, 1)",
+   "weight": 1.0
+  },
+  "home_pose": {
+   "expression": "exp(-sum(square(joint.offset))) * (base.gravity.z < -0.9)",
+   "weight": 1.0
+  },
+  "action_rate_l2": {
+   "weight": -0.01
+  }
+ },
+ "terminations": {
+  "body_too_low": null,
+  "fell_over": null,
+  "nonfoot_contact": null
+ },
+ "events": {
+  "reset_base": {
+   "params": {
+    "pose_range": {
+     "roll": [
+      -3.14,
+      3.14
+     ],
+     "pitch": [
+      -0.5,
+      0.5
+     ],
+     "z": [
+      -0.1,
+      -0.05
+     ]
+    }
+   }
+  },
+  "reset_robot_joints": {
+   "params": {
+    "position_range": [
+     -0.5,
+     0.5
+    ]
+   }
+  }
+ },
+ "episode_seconds": 6.0,
+ "evaluation": {
+  "seconds": 5.0,
+  "warmup_seconds": 1.0,
+  "episode_seconds": 6.0,
+  "events": {
+   "reset_base": {
+    "params": {
+     "pose_range": {
+      "roll": [
+       1.57,
+       3.14
+      ],
+      "z": [
+       -0.1,
+       -0.1
+      ],
+      "yaw": [
+       -3.14,
+       3.14
+      ]
+     }
+    }
+   },
+   "reset_robot_joints": {
+    "params": {
+     "position_range": [
+      -0.2,
+      0.2
+     ]
+    }
+   }
+  },
+  "measures": {
+   "forward_velocity": null,
+   "velocity_error": null,
+   "distance": null,
+   "feet_in_swing": null,
+   "body_height": null,
+   "standing": {
+    "title": "Standing at the end",
+    "expression": "base.height > 0.22 and base.gravity.z < -0.9",
+    "over": "final"
+   },
+   "stood": {
+    "title": "Stood up at some point",
+    "expression": "base.height > 0.22 and base.gravity.z < -0.9",
+    "over": "ever"
+   },
+   "height": {
+    "title": "Final body height",
+    "expression": "base.height",
+    "over": "final",
+    "unit": "m"
+   }
+  },
+  "requirements": [
+   {
+    "measure": "standing",
+    "at_least": 0.875
+   },
+   {
+    "measure": "height",
+    "at_least": 0.22
+   }
+  ]
+ }
+}

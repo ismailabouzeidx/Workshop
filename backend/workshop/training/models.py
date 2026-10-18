@@ -253,6 +253,7 @@ class TrainingJob(BaseModel):
     baseline: TaskEvaluation | Evaluation | None = None
     versions: dict[str, str] = Field(default_factory=dict)
     checkpoint_sha256: str | None = None
+    video: str | None = Field(default=None, description="The learned policy's evaluation video.")
     message: str = "Preparing mjlab training."
 
     @model_validator(mode="after")

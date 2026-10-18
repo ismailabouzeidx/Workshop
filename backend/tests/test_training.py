@@ -190,6 +190,13 @@ def test_real_training_job_checkpoint_evaluation_and_cancellation(tmp_path):
         )
         rollout = json.loads((directory / "rollout.json").read_text())
         assert len(rollout["frames"]) == 500
+        # The learned policy's evaluation is filmed at 25 fps, frame for recorded frame.
+        import imageio_ffmpeg
+
+        assert job.video == str(directory / "evaluation.mp4")
+        frames, seconds = imageio_ffmpeg.count_frames_and_secs(job.video)
+        assert frames == 500 and seconds == pytest.approx(20, abs=0.1)
+        assert not (directory / "evaluation.partial.mp4").exists()
         assert len(rollout["frames"][-1]["joints"]) == 12
         assert len(rollout["frames"][-1]["bodies"]) == 13
         assert all(np.isfinite(frame["position"]).all() for frame in rollout["frames"])
@@ -349,3 +356,12 @@ def test_custom_specs_are_checked_when_requested():
         TrainingRequest(spec={"extends": "walk", "description": "x" * 70000})
     request = TrainingRequest(spec={"extends": "turn", "id": "turn-left", "title": "Turn left"})
     assert templates.for_request(request, None).id == "turn-left"
+
+
+def test_video_captions_keep_the_frame():
+    from workshop.training.video import caption
+
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    captioned = caption(frame, "Jump in place · 3.0 s")
+    assert captioned.shape == frame.shape and captioned.dtype == np.uint8
+    assert captioned[:80, :400].any() and not captioned[200:].any()

@@ -11,7 +11,7 @@ from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from ..render_look import focus_shadows, scene_flags
 from ..scene import Snapshot
-from .render_model import RenderModel, compile_render_model
+from .render_model import RenderModel, compile_render_model, geom_capacity
 from .selection import MeshOutline
 
 GL_FRAMEBUFFER = 0x8D40
@@ -21,14 +21,6 @@ GL_COLOR = 0x4000
 GL_NEAREST = 0x2600
 GL_TEXTURE_2D = 0x0DE1
 GL_TEXTURE_MAX_ANISOTROPY = 0x84FE
-# Grid, outline and annotation lines drawn on top of the model's own geoms.
-DECORATION_GEOMS = 512
-
-
-def geom_capacity(model) -> int:
-    """Scene slots for every geom the viewport can show; hidden groups use none."""
-    visible = int(np.count_nonzero((model.geom_group != 3) & (model.geom_group != 5)))
-    return max(1024, visible + DECORATION_GEOMS)
 
 
 class SceneView(QOpenGLWidget):

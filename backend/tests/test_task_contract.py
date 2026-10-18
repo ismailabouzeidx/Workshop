@@ -222,7 +222,7 @@ def test_task_objects_join_every_environment_from_the_robots_start():
 
 
 def test_replays_show_the_tasks_objects_where_the_frames_put_them():
-    from workshop.desktop.training_view import policy_scene, policy_snapshot
+    from workshop.training.replay import policy_scene, policy_snapshot
 
     built = training_scene(TrainingRequest(task="push-ball"), scene())
     spec = templates.load("push-ball")

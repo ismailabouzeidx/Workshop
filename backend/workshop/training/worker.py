@@ -2,6 +2,8 @@
 
 import argparse
 import hashlib
+import json
+import logging
 from dataclasses import asdict
 from importlib.metadata import version
 from pathlib import Path
@@ -11,6 +13,7 @@ from .evaluation import Meter
 from .files import write_json
 from .models import Check, Measurement, TaskEvaluation, TrainingJob
 from .task import runner_cfg
+from .video import render
 
 
 def evaluate(job, checkpoint, *, seed, capture=False):
@@ -187,6 +190,15 @@ def run(job):
     write_json(directory / "phase.json", {"status": "evaluating", "checkpoint": str(checkpoint)})
     baseline = evaluate(job, directory / "initial.pt", seed=job.request.seed + 1000)
     learned = evaluate(job, checkpoint, seed=job.request.seed + 1000, capture=True)
+    # The recorded rollout, filmed with the editor's look. A job whose training and
+    # evaluation succeeded does not fail for want of a video.
+    frames = json.loads((directory / "rollout.json").read_text())["frames"]
+    try:
+        fps = round(1 / (frames[1]["time"] - frames[0]["time"]))
+        video = str(render(job, frames, job.spec.title, fps))
+    except Exception:
+        logging.exception("The evaluation video could not be rendered.")
+        video = None
     write_json(
         directory / "result.json",
         {
@@ -194,6 +206,7 @@ def run(job):
             "baseline": baseline.model_dump(),
             "evaluation": learned.model_dump(),
             "checkpoint_sha256": hashlib.file_digest(checkpoint.open("rb"), "sha256").hexdigest(),
+            "video": video,
             "spec_sha256": job.spec_sha256,
             "versions": {
                 package: version(package)

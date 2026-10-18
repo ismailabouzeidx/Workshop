@@ -3,11 +3,21 @@
 from dataclasses import dataclass
 
 import mujoco
+import numpy as np
 
 from ..geometry import entity_spec
 from ..render_look import FLOOR, apply_look
 from ..scene import SceneDefinition
 from ..terrain import add_world_geometry
+
+# Grid, outline and annotation lines drawn on top of the model's own geoms.
+DECORATION_GEOMS = 512
+
+
+def geom_capacity(model) -> int:
+    """Scene slots for every geom a view can show; hidden groups use none."""
+    visible = int(np.count_nonzero((model.geom_group != 3) & (model.geom_group != 5)))
+    return max(1024, visible + DECORATION_GEOMS)
 
 
 @dataclass(frozen=True)

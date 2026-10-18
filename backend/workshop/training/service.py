@@ -15,6 +15,7 @@ from . import bodies, templates
 from .compile import compile_task
 from .files import write_json
 from .models import Preflight, PreflightRequest, TrainingJob, TrainingPreview, TrainingRequest
+from .video import NAME
 
 
 def worker_environment():
@@ -364,6 +365,11 @@ class TrainingService:
                         baseline=complete.baseline,
                         versions=complete.versions,
                         checkpoint_sha256=complete.checkpoint_sha256,
+                        # Only the worker's own file in this job's folder is published.
+                        video=complete.video
+                        if complete.video == str(directory / NAME)
+                        and Path(complete.video).is_file()
+                        else None,
                         message="Training and evaluation finished. Task gate passed."
                         if complete.evaluation.passed
                         else "Training finished. Task gate did not pass. Inspect evaluation.",

@@ -18,7 +18,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
-def test_native_training_job_and_evaluation_replay(qt_app, tmp_path):
+def test_native_training_job_and_evaluation_replay(qt_app, tmp_path, monkeypatch):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     from workshop.desktop.window import WorkshopWindow
@@ -107,6 +107,17 @@ def test_native_training_job_and_evaluation_replay(qt_app, tmp_path):
         evidence = training.evidence.toPlainText()
         assert "Task evaluation · Did not pass" in evidence and "Requirements" in evidence
         assert "Velocity error:" in evidence and "untrained" in evidence and "✗" in evidence
+        # The evaluation video exports wherever the person chooses.
+        from PySide6.QtWidgets import QFileDialog
+
+        exported = tmp_path / "walk.mp4"
+        monkeypatch.setattr(
+            QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(exported), "")
+        )
+        assert training.export.isEnabled()
+        QTest.mouseClick(training.export, Qt.MouseButton.LeftButton)
+        assert exported.read_bytes() == Path(job.video).read_bytes()
+        assert "Exported the evaluation video" in training.summary.text()
         assert (
             session.snapshot().steps == before.steps
             and session.snapshot().episode == before.episode

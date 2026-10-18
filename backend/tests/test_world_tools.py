@@ -334,7 +334,7 @@ def test_training_scene_copies_static_geometry_and_reports_exclusions():
         assert set(excluded) == {"cube", "sphere", "front"} and not scene.cameras
         assert next(e.position for e in scene.entities if e.id == "go1_1") == (-3.4, 0, 0.3)
         ProjectDocument.supported_scene(scene)
-        from workshop.desktop.training_view import policy_scene, policy_snapshot
+        from workshop.training.replay import policy_scene, policy_snapshot
 
         job = TrainingJob(
             entity_id="go1_1",

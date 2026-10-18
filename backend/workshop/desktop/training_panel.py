@@ -1,6 +1,7 @@
 """Native learning-job progress, live viewing, and measured evaluation replay."""
 
 import json
+import shutil
 from pathlib import Path
 
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer
@@ -8,6 +9,7 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QProgressBar,
@@ -18,7 +20,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..training.models import TaskEvaluation
-from .training_view import TrainingView, policy_scene, policy_snapshot
+from ..training.replay import policy_scene, policy_snapshot
+from .training_view import TrainingView
 from .viewport import SceneView
 
 
@@ -159,7 +162,7 @@ class TrainingPanel(QWidget):
         self.jobs.setAccessibleName("Training jobs")
         self.jobs.currentIndexChanged.connect(self.refresh)
         layout.addWidget(self.jobs)
-        self.summary = QLabel("Prompt the agent to train a Go2 or Go1 locomotion policy.")
+        self.summary = QLabel("Prompt the agent to train a robot on a task.")
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
         self.progress = QProgressBar()
@@ -171,6 +174,10 @@ class TrainingPanel(QWidget):
         self.replay = QPushButton("View evaluation")
         self.replay.clicked.connect(self._show_replay)
         buttons.addWidget(self.replay)
+        self.export = QPushButton("Export video…")
+        self.export.setToolTip("Save the learned policy's evaluation video as an MP4.")
+        self.export.clicked.connect(self._export_video)
+        buttons.addWidget(self.export)
         layout.addLayout(buttons)
         self.cancel = QPushButton("Cancel training")
         self.cancel.clicked.connect(self._cancel)
@@ -195,8 +202,8 @@ class TrainingPanel(QWidget):
                 self.jobs.clear()
                 for job in jobs:
                     self.jobs.addItem(
-                        f"{job.asset_id.removeprefix('unitree_')} {job.request.task} · "
-                        f"{str(job.id)[:8]}",
+                        f"{job.asset_id.removeprefix('unitree_')} "
+                        f"{job.spec.id if job.spec else job.request.task} · {str(job.id)[:8]}",
                         job.id,
                     )
                 self.jobs.setCurrentIndex(max(0, self.jobs.findData(selected)))
@@ -208,6 +215,7 @@ class TrainingPanel(QWidget):
         self.replay.setEnabled(
             bool(job and job.evaluation and (Path(job.directory) / "rollout.json").is_file())
         )
+        self.export.setEnabled(bool(job and job.video and Path(job.video).is_file()))
         if job == self._last:
             return
         self._last = job
@@ -278,9 +286,25 @@ class TrainingPanel(QWidget):
         if job.baseline and not isinstance(job.baseline, TaskEvaluation):
             lines.append(f"Untrained baseline: {job.baseline.mean_forward_velocity:.3f} m/s")
         lines.extend(["", "Run files", job.directory])
+        if job.video:
+            lines.extend(["", "Evaluation video", job.video])
         if job.checkpoint:
             lines.extend(["", "Checkpoint", job.checkpoint])
         self.evidence.setPlainText("\n".join(lines))
+
+    def _export_video(self):
+        job = self.service.get(self.jobs.currentData())
+        name = f"{job.spec.id if job.spec else job.request.task}-{str(job.id)[:8]}.mp4"
+        target, _ = QFileDialog.getSaveFileName(
+            self, "Export evaluation video", str(Path.home() / name), "MP4 video (*.mp4)"
+        )
+        if not target:
+            return
+        try:
+            shutil.copyfile(job.video, target)
+            self.summary.setText(f"Exported the evaluation video to {target}.")
+        except OSError as error:
+            self.summary.setText(f"Could not export the evaluation video: {error}")
 
     def _cancel(self):
         self.service.cancel(self.jobs.currentData())

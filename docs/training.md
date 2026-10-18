@@ -392,6 +392,15 @@ Untrained policies measured identically to four decimals, including the scanned
 clearance. Learned policies differed only within the earlier code's own run-to-run
 variation, because GPU contact simulation does not repeat bit for bit.
 
+When training finishes, the worker also films the recorded evaluation of the
+learned policy as `evaluation.mp4`: 20 s at 720p and 25 fps, drawn like the editor.
+It uses the same render model, lighting, shadows and project textures, follows the
+robot, and shows the task's objects. **Training → Export video…** saves a copy
+anywhere. MuJoCo renders the frames offscreen, and mediapy streams them into the
+MP4 with the ffmpeg that imageio-ffmpeg bundles (both are mjlab dependencies). A
+job whose training and evaluation succeeded still succeeds if the video cannot be
+rendered.
+
 The native evaluation viewer replays measured link and joint poses sampled at
 25 Hz. It is explicitly labeled a recorded evaluation, uses the existing MuJoCo
 renderer, and advances no live physics clock. It is not a control-rate demonstration
@@ -407,6 +416,7 @@ Run files live under `<project>/.workshop/training/<job UUID>/`:
 - `result.json`: baseline and learned evaluation, library versions, and the policy
   and spec SHA-256s.
 - `rollout.json`: measured evaluation poses for native inspection.
+- `evaluation.mp4`: the learned policy's evaluation, 720p at 25 fps.
 - `preview.json`: latest sampled physical training pose, replaced atomically.
 
 Project scene files remain independent of these artifacts. Checkpoint loading is

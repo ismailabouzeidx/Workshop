@@ -59,8 +59,10 @@ def load(task_id):
 
 
 def for_request(request, scene):
-    """The built-in spec a request's task trains on its training scene: walking over
-    anything but flat ground reads the terrain ahead with a height scan."""
+    """The spec a request trains on its training scene: its custom spec, or a built-in
+    one. Walking over anything but flat ground reads the terrain ahead with a scan."""
+    if request.spec is not None:
+        return resolve(request.spec)
     uneven = scene is not None and (
         scene.terrain.kind != "flat" or scene.source_environment is not None
     )

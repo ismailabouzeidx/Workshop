@@ -85,6 +85,23 @@ CONSTANTS = {"pi": math.pi, "e": math.e}
 COMPONENTS = {"x": 0, "y": 1, "z": 2}
 
 
+def guide():
+    """The expression language in a paragraph, for whoever writes a spec."""
+    parts = "; ".join(f"{kind}.{{{', '.join(fields)}}}" for kind, fields in PARTS.items())
+    return (
+        "Math over named quantities, one value per environment: + - * / ** %, comparisons, "
+        "and, or, not, 'a if condition else b'. Functions: "
+        f"{', '.join(FUNCTIONS)} (min and max reduce one vector or compare two). Quantities: "
+        f"base.{{{', '.join(BASE)}}}; {parts}, each selectable by a name pattern such as "
+        f'joint.pos["FL_.*"]; contact.<sensor>.{{{", ".join(CONTACT)}}}; height.<sensor>; '
+        f"distance.<sensor>; ground.<sensor>; world.{{{', '.join(WORLD)}}}; command.<name>; "
+        f"{', '.join(SCALARS)}; {', '.join(CONSTANTS)}. Vectors take .x .y .z or [index]. "
+        "Rewards, terminations and measures reduce to one value per environment with sum, "
+        "mean, norm, any, all, count, min or max. Positions and heights are relative to each "
+        "environment's origin."
+    )
+
+
 def torch():
     import torch
 

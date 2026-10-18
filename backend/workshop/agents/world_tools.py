@@ -14,7 +14,10 @@ from ..contracts import (
     UpdateObject,
 )
 from ..robots import robot_catalog
-from ..training.models import TrainingRequest
+from ..training import bodies, catalog, templates
+from ..training.compile import compile_task
+from ..training.expressions import guide
+from ..training.models import TaskQuery, TermQuery, TrainingRequest
 from ..training.service import TrainingService
 from .asset_tools import compact_snapshot
 from .models import CaptureRequest, SelectRobotRequest
@@ -28,6 +31,27 @@ EDIT_TYPES = {
     "add_camera": AddCamera,
     "remove_camera": RemoveCamera,
 }
+
+
+def task_summary(spec):
+    """A task as an agent chooses it: what it is, where it trains, and what passing needs."""
+    measures = spec.evaluation.measures
+    return {
+        "task": spec.id,
+        "title": spec.title,
+        "description": spec.description,
+        "robots": list(spec.robots),
+        "worlds": list(spec.worlds),
+        "rewards": list(spec.rewards),
+        "passes_when": [
+            " and ".join(
+                f"{measures[r.measure].title if r.measure in measures else 'survival'} {sign} {v:g}"
+                for sign, v in ((">", r.above), ("≥", r.at_least), ("<", r.below), ("≤", r.at_most))
+                if v is not None
+            )
+            for r in spec.evaluation.requirements
+        ],
+    }
 
 
 def invoke_extension(runtime, name, arguments):
@@ -61,15 +85,38 @@ def invoke_extension(runtime, name, arguments):
             else Path("artifacts/captures")
         )
         return save_capture(root, frame).model_dump(mode="json")
+    if name == "describe_training_task":
+        return templates.load(TaskQuery.model_validate(arguments).task).model_dump(mode="json")
+    if name == "list_training_terms":
+        request = TermQuery.model_validate(arguments)
+        found = catalog.search(request.kind, request.query)
+        return {
+            "terms": [entry.summary() for entry in found[: request.limit]],
+            "matched": len(found),
+            "expressions": guide(),
+        }
+    if name == "preflight_training":
+        request = TrainingRequest.model_validate(arguments)
+        report = runtime.training.preflight(request, snapshot, runtime.selected_id)
+        return report.model_dump(mode="json")
     if name == "validate_training":
         request = TrainingRequest.model_validate(arguments)
         scene, excluded = TrainingService.validate(request, snapshot, runtime.selected_id)
         entity = next(e for e in scene.entities if e.id == runtime.selected_id)
+        spec = templates.for_request(request, scene)
+        # Term names, parameters and expressions are checked without the GPU.
+        compile_task(
+            spec,
+            asset_id=entity.asset_id,
+            num_envs=request.num_envs,
+            seed=request.seed,
+            scene=scene,
+        )
         return {
             "valid": True,
             "asset_id": entity.asset_id,
             "robot_start": entity.position,
-            "task": request.task,
+            "task": task_summary(spec),
             "environment": scene.terrain.model_dump(mode="json"),
             "static_objects": [e.id for e in scene.entities if not e.mass],
             "excluded_entities": excluded,
@@ -87,21 +134,14 @@ def invoke_extension(runtime, name, arguments):
         return {"robots": [r.model_dump(mode="json") for r in robot_catalog()]}
     if name == "list_training_tasks":
         return {
-            "robots": ["unitree_go2", "unitree_go1"],
-            "tasks": [
-                {
-                    "task": "walk",
-                    "environments": ["flat", "rough"],
-                    "evaluation": "velocity tracking, survival, gait and body support",
-                },
-                {
-                    "task": "stairs",
-                    "environments": ["stairs"],
-                    "evaluation": "reach platform with foot support, survival and measured ascent",
-                },
-            ],
+            "robots": {asset: list(plan.kinds) for asset, plan in bodies.PLANS.items()},
+            "tasks": [task_summary(templates.load(task)) for task in templates.available()],
             "algorithms": ["ppo"],
-            "verified_policy": "Go2 flat walking; other tasks require measured evaluation",
+            "custom_tasks": "Pass spec instead of task: {'extends': '<task>', ...changes} "
+            "patches a built-in task as a JSON merge patch (null removes an entry). "
+            "describe_training_task shows a task's exact names; list_training_terms finds "
+            "mjlab terms. Rewards, observations, terminations and evaluation measures may "
+            "instead be {'expression': ...}; every spec states requirements for passing.",
             "configuration_schema": TrainingRequest.model_json_schema(),
         }
     raise ValueError("Unknown extension tool.")

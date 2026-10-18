@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ..actions import CancelAction, MoveJoints
 from ..contracts import Command
+from ..training import bodies
 from ..training.models import JobRequest, TrainingRequest
 from .models import AskUser, DiscoverRequest, SimulateRequest, Stage, ToolDiscovery
 from .runtime import EnvironmentChanged, RunCancelled, describe_error
@@ -63,9 +64,12 @@ World edits require the returned scene_version. They reset all objects to saved 
 add_object needs a new id that no existing entity uses; observe lists the existing IDs.
 Use returned version/episode for the next operation. spawn_robot selects the new robot.
 select_robot can bind an existing entity_id; select 'world' before removing your selected robot.
-start_training accepts task, environment, algorithm, rollout_steps, minibatch_size,
+start_training accepts task or spec, environment, algorithm, rollout_steps, minibatch_size,
 learning_rate, iterations, num_envs and seed. The robot is bound by selection, not an argument.
 Use list_training_tasks and validate_training before a new robot/environment/task combination.
+When no built-in task fits, write spec={'extends': '<closest task>', ...changes}: read
+describe_training_task and list_training_terms for exact names, then call validate_training and
+preflight_training, and fix every reported problem before start_training.
 Only PPO is supported. task='stairs' needs stairs terrain; no silent flat-ground substitute.
 To inspect previous training, call list_training_runs({}) first to obtain actual job UUIDs.
 training_status and cancel_training require a UUID returned by start_training or
@@ -83,7 +87,7 @@ Training runs independently. Start it, read training_status once, then report it
 actual state. Do not poll repeatedly or simulate waiting. The native Training tab monitors it.
 After starting training, observe and simulate cannot show its progress: they inspect the editor.
 Read training_status at most once and finish this model turn. Do not wait for learning to finish.
-Never claim walking learned until evaluation.passed is true. Finished jobs can still fail that gate.
+Never claim a task learned until evaluation.passed is true. Finished jobs can still fail that gate.
 The assets group supports genuine Blender authoring. Write authoring_code using bpy,
 seed and seeded random to build a complete scene: floor, walls with open doorways, furniture,
 props, materials and lights (a SUN at least; AREA or POINT lights indoors). Use bevel and
@@ -221,14 +225,13 @@ class LanguageTools:
             entity = next(
                 (e for e in snapshot.scene.entities if e.id == self.runtime.selected_id), None
             )
-            if not entity or entity.asset_id not in ("unitree_go1", "unitree_go2"):
-                return tuple(t for t in contracts if t.name == "list_training_tasks")
-            return (
-                tuple(
-                    t for t in contracts if t.name in ("list_training_tasks", "validate_training")
-                )
-                + self.training_contracts()
-            )
+            reading = ("list_training_tasks", "describe_training_task", "list_training_terms")
+            if not entity or entity.asset_id not in bodies.PLANS:
+                return tuple(t for t in contracts if t.name in reading)
+            training = self.training_contracts()
+            # Preflight builds the task on the GPU, as training would.
+            setup = ("validate_training", *(("preflight_training",) if training else ()))
+            return tuple(t for t in contracts if t.name in (*reading, *setup)) + training
         return contracts
 
     def training_contracts(self):
@@ -242,7 +245,7 @@ class LanguageTools:
             if (
                 self.runtime.training is not None
                 and entity
-                and entity.asset_id in ("unitree_go2", "unitree_go1")
+                and entity.asset_id in bodies.PLANS
                 and snapshot.backend == "mjlab"
                 and snapshot.device.startswith("cuda:")
             )

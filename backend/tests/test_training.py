@@ -285,3 +285,66 @@ def test_previews_fit_any_robot_within_their_viewing_limits():
     assert humanoid.foot_contacts == (True, False)
     with pytest.raises(ValueError):
         TrainingPreview.model_validate(preview(65, 8))
+
+
+def test_language_custom_task_is_looked_up_validated_and_started(tmp_path):
+    session = world()
+    # /bin/false: the job is accepted and recorded, without GPU training.
+    service = TrainingService(tmp_path / "runs", python="/bin/false")
+    custom = {
+        "extends": "walk",
+        "id": "walk-tall",
+        "title": "Walk tall",
+        "rewards": {"tall": {"expression": "clamp(base.height / 0.3, 0, 1)", "weight": 0.5}},
+    }
+    misnamed = {**custom, "rewards": {"tall": {"term": "velocity.stand_tall", "weight": 1.0}}}
+    model = ToolModel(
+        responses=[
+            call("discover_tools", {"group": "training"}),
+            call("list_training_tasks"),
+            call("list_training_terms", {"kind": "reward", "query": "upright"}),
+            call("describe_training_task", {"task": "walk"}),
+            call("validate_training", {"spec": misnamed}),
+            call("validate_training", {"spec": custom, "iterations": 10, "num_envs": 32}),
+            call("start_training", {"spec": custom, "iterations": 10, "num_envs": 32}),
+            AIMessage(content="Started the walk-tall task."),
+        ]
+    )
+    runtime = AgentRuntime(
+        SessionEnvironment(session), model_factory=lambda: model, training=service
+    )
+    try:
+        runtime.start(language_request(session, "teach the go2 to walk tall"))
+        wait_for(lambda: not runtime.working, timeout=30)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        assert {"describe_training_task", "list_training_terms", "preflight_training"} <= set(
+            model.bindings[1]
+        )
+        stages = record.stages
+        assert {"walk", "turn", "stairs"} <= {
+            task["task"] for task in stages[1].result["tasks"]
+        }
+        assert stages[2].result["terms"][0]["name"] == "velocity.upright"
+        assert 'joint.pos["FL_.*"]' in stages[2].result["expressions"]
+        assert stages[3].result["id"] == "walk" and "upright" in stages[3].result["rewards"]
+        assert stages[4].status == "rejected"
+        assert "No term 'velocity.stand_tall' in the catalog" in stages[4].message
+        assert stages[5].result["task"]["task"] == "walk-tall"
+        assert "tall" in stages[5].result["task"]["rewards"]
+        job = service.jobs()[0]
+        assert job.spec.id == "walk-tall" and job.spec.rewards["tall"].weight == 0.5
+        assert job.request.spec == custom and job.spec_sha256 == job.spec.sha256
+    finally:
+        runtime.close()
+        service.close()
+        session.close()
+
+
+def test_custom_specs_are_checked_when_requested():
+    with pytest.raises(ValueError, match="custom task spec is invalid: .*not a built-in task"):
+        TrainingRequest(spec={"extends": "fly", "id": "x", "title": "X"})
+    with pytest.raises(ValueError, match="at most 64 KB"):
+        TrainingRequest(spec={"extends": "walk", "description": "x" * 70000})
+    request = TrainingRequest(spec={"extends": "turn", "id": "turn-left", "title": "Turn left"})
+    assert templates.for_request(request, None).id == "turn-left"

@@ -43,6 +43,16 @@ class Entry:
     def doc(self):
         return inspect.getdoc(self.target) or ""
 
+    def summary(self):
+        """Name, kind, parameters and the first paragraph of the docstring."""
+        described = self.describe()
+        return {
+            "name": self.name,
+            "kind": self.kind,
+            "parameters": described["parameters"],
+            "doc": self.doc.split("\n\n", 1)[0][:300],
+        }
+
     def describe(self):
         """What a spec author needs: kind, parameters with defaults, and the docstring."""
         parameters = {}
@@ -111,6 +121,17 @@ def catalog():
             name = f"{family(defined)}.{target.__name__}"
             entries[name] = Entry(name, kind(defined), target, tuple(parameters))
     return dict(sorted(entries.items()))
+
+
+def search(kind=None, query=""):
+    """Catalog entries of `kind` whose name or docstring contains every word of `query`."""
+    words = query.lower().split()
+    return [
+        found
+        for found in catalog().values()
+        if (kind is None or found.kind == kind)
+        and all(word in f"{found.name} {found.doc}".lower() for word in words)
+    ]
 
 
 def entry(name, expected):

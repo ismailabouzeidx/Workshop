@@ -1,7 +1,8 @@
 """Validated training actions and reproducible job evidence."""
 
+import json
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -20,6 +21,11 @@ class TrainingRequest(BaseModel):
         default="walk",
         description="A built-in task from list_training_tasks; walk suits its terrain itself.",
     )
+    spec: dict[str, Any] | None = Field(
+        default=None,
+        description="A custom task instead of task: a spec document, usually "
+        "{'extends': '<built-in task>', ...changes} as a JSON merge patch.",
+    )
     environment: TerrainDefinition | None = None
     algorithm: Literal["ppo"] = "ppo"
     rollout_steps: int = Field(default=24, ge=8, le=64)
@@ -34,6 +40,19 @@ class TrainingRequest(BaseModel):
         if task not in templates.available():
             raise ValueError(f"No task {task!r}; built in: {', '.join(templates.available())}.")
         return task
+
+    @model_validator(mode="after")
+    def custom(self):
+        if self.spec is not None:
+            from . import templates
+
+            if len(json.dumps(self.spec)) > 65536:
+                raise ValueError("A custom task spec is at most 64 KB of JSON.")
+            try:
+                templates.resolve(self.spec)
+            except ValueError as error:
+                raise ValueError(f"The custom task spec is invalid: {error}") from None
+        return self
 
     @model_validator(mode="after")
     def batches(self):
@@ -57,6 +76,20 @@ class TrainingRequest(BaseModel):
 class JobRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     job_id: UUID
+
+
+class TaskQuery(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    task: str = Field(description="A built-in task ID from list_training_tasks.")
+
+
+class TermQuery(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    kind: Literal["reward", "observation", "termination", "event", "metric"] | None = None
+    query: str = Field(
+        default="", max_length=64, description="Words in the term's name or description."
+    )
+    limit: int = Field(default=20, ge=1, le=60)
 
 
 class Measurement(BaseModel):

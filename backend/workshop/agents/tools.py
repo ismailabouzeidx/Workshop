@@ -26,7 +26,14 @@ from ..external.models import (
     VariantRequest,
 )
 from ..scene import Snapshot
-from ..training.models import JobRequest, TrainingJob, TrainingRequest
+from ..training.models import (
+    JobRequest,
+    Preflight,
+    TaskQuery,
+    TermQuery,
+    TrainingJob,
+    TrainingRequest,
+)
 from .models import (
     AskUser,
     CaptureRequest,
@@ -153,22 +160,23 @@ LANGUAGE_CONTRACTS = (
 TRAINING_CONTRACTS = (
     ToolContract(
         name="start_training",
-        title="Train a locomotion policy",
+        title="Train a policy for a task",
         request_model=TrainingRequest,
         result_model=TrainingJob,
-        description="Start mjlab / RSL-RL PPO for the selected Go2/Go1, task and environment. "
-        "Defaults: 1500 iterations, 256 environments, seed 42. Returns a job ID immediately; "
-        "automatically saves checkpoints and evaluates walking from rest.",
+        description="Start mjlab / RSL-RL PPO for the selected robot on a built-in task or a "
+        "custom task spec. Defaults: walk, 1500 iterations, 256 environments, seed 42. Returns a "
+        "job ID immediately; saves checkpoints and evaluates the task's own measures from rest.",
         rules=(
             "A headless process owns vectorized training; the editor stays paused.",
-            "Uses preserved Menagerie actuators and mjlab joint-position actions/velocity rewards.",
+            "Uses preserved Menagerie actuators and the task's mjlab terms and expressions.",
             "Copies scene terrain and static obstacles unless environment is explicitly "
             "overridden.",
             "Other robots, movable props and cameras are excluded and listed in the job receipt.",
-            "task='stairs' requires stairs terrain; unsupported algorithms and bad batch "
-            "sizes fail validation.",
+            "Each task trains only in the worlds it declares; task='stairs' requires stairs "
+            "terrain. Unsupported algorithms and bad batch sizes fail validation.",
+            "Run preflight_training on a custom spec and fix its problems first.",
             "One job at a time. Repeated starts in the same agent run return the same job.",
-            "Started or finished is not walking success. Read evaluation.passed and baseline.",
+            "Started or finished is not success. Read evaluation.passed, checks and baseline.",
         ),
     ),
     ToolContract(
@@ -178,7 +186,7 @@ TRAINING_CONTRACTS = (
         result_model=TrainingJob,
         description="Read a job by job_id: actual iteration, TensorBoard metrics, checkpoint "
         "and measured evaluation. Use a real UUID from start_training or list_training_runs; "
-        "never guess one. Never infer walking success from training status alone.",
+        "never guess one. Never infer task success from training status alone.",
         rules=("Only jobs for the selected robot and project world can be inspected.",),
     ),
     ToolContract(
@@ -312,21 +320,55 @@ CAMERA_CONTRACTS = (
 TRAINING_SETUP_CONTRACTS = (
     ToolContract(
         "list_training_tasks",
-        "Discover training profiles",
-        "List implemented robot/task/environment combinations and supported algorithms. "
-        "Smoke-tested task support is distinct from learned-policy success.",
+        "Discover training tasks",
+        "List the built-in tasks with the robots and worlds each suits and what passing "
+        "requires, trainable robots, algorithms, and how to write a custom task spec.",
         None,
         ("Read-only. Use before selecting a new task; never invent task IDs or algorithms.",),
         None,
     ),
     ToolContract(
+        "describe_training_task",
+        "Read a built-in task spec",
+        "Return one built-in task's complete spec: control, sensors, commands, observations, "
+        "rewards, terminations, events and evaluation, with the exact names a custom spec "
+        "that extends it can change.",
+        TaskQuery,
+        ("Read-only.",),
+        None,
+    ),
+    ToolContract(
+        "list_training_terms",
+        "Find mjlab task terms",
+        "Search mjlab's reward, observation, termination, event and metric functions by kind "
+        "and words; returns their parameters and descriptions, and the expression language "
+        "for anything no term covers.",
+        TermQuery,
+        ("Read-only. Use only returned term names and parameters.",),
+        None,
+    ),
+    ToolContract(
         "validate_training",
         "Inspect a training configuration",
-        "Validate training arguments without starting a job. Returns selected robot, "
-        "copied environment, excluded entities, rollout batch and optimizer mini-batches.",
+        "Validate training arguments and the task spec without starting a job. Returns the "
+        "task, selected robot, copied environment, excluded entities, rollout batch and "
+        "optimizer mini-batches.",
         TrainingRequest,
-        ("No GPU allocation or learning. minibatch_size must divide num_envs × rollout_steps.",),
+        (
+            "No GPU allocation or learning. minibatch_size must divide num_envs × rollout_steps.",
+            "Checks term names, parameters and expressions; preflight_training runs them.",
+        ),
         None,
+    ),
+    ToolContract(
+        "preflight_training",
+        "Try a task on a few real environments",
+        "Build the task on four environments for one simulated second, holding the robot's "
+        "default pose, and report every term's range and any problem: values that are not "
+        "finite, terminations that end every episode at rest. Takes about 20 seconds.",
+        TrainingRequest,
+        ("Uses the GPU briefly in its own process; trains and saves nothing.",),
+        Preflight,
     ),
 )
 TOOL_GROUPS = {

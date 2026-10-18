@@ -1,0 +1,71 @@
+{
+ "extends": "walk",
+ "id": "turn",
+ "title": "Turn in place",
+ "description": "Turn on the spot at 1 rad/s, stepping rather than sliding, without drifting forward or sideways.",
+ "commands": {
+  "twist": {
+   "forward": [
+    0.0,
+    0.0
+   ],
+   "turn": [
+    1.0,
+    1.0
+   ]
+  }
+ },
+ "rewards": {
+  "track_angular_velocity": {
+   "weight": 4.0
+  },
+  "track_linear_velocity": {
+   "weight": 2.0
+  }
+ },
+ "evaluation": {
+  "measures": {
+   "forward_velocity": null,
+   "velocity_error": null,
+   "distance": null,
+   "turn_rate": {
+    "title": "Turn rate",
+    "expression": "base.ang_vel.z",
+    "unit": "rad/s"
+   },
+   "turn_error": {
+    "title": "Turn-rate error",
+    "expression": "abs(base.ang_vel.z - command.twist.z)",
+    "unit": "rad/s"
+   },
+   "drift": {
+    "title": "Drift speed",
+    "expression": "sqrt(square(base.lin_vel.x) + square(base.lin_vel.y))",
+    "unit": "m/s"
+   }
+  },
+  "requirements": [
+   {
+    "measure": "survival",
+    "at_least": 0.875
+   },
+   {
+    "measure": "turn_error",
+    "below": 0.25
+   },
+   {
+    "measure": "drift",
+    "below": 0.2
+   },
+   {
+    "measure": "feet_in_swing",
+    "above": 0.1,
+    "below": 0.8
+   },
+   {
+    "measure": "body_height",
+    "at_least": 0.23
+   }
+  ]
+ }
+}

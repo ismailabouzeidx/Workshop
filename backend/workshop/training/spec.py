@@ -1,0 +1,251 @@
+"""The training task contract: what a policy controls, senses and is rewarded for.
+
+A task spec is plain JSON. Each term names one of mjlab's own reward, observation,
+termination, event or metric functions from the catalog (catalog.py) with its
+parameters, or gives a math expression over named quantities (expressions.py).
+compile.py turns a spec into mjlab's environment configuration for a robot and
+scene; nothing in a spec runs as code. Strings such as "{base}" or "{feet}" stand
+for the robot's own parts (bodies.py), so one spec fits robots that name them
+differently.
+"""
+
+import hashlib
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+NAME = r"^[a-z][a-z0-9_]{0,47}$"
+Name = Annotated[str, Field(pattern=NAME)]
+Range = tuple[float, float]
+Pattern = str | tuple[str, ...]
+
+
+class Spec(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+
+
+class Term(Spec):
+    """One mjlab function from the catalog, or a Workshop expression."""
+
+    term: str | None = Field(
+        default=None, max_length=96, description="Catalog name, e.g. 'velocity.upright'."
+    )
+    expression: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="Math over named quantities, e.g. 'exp(-square(base.height - 0.35) / 0.01)'.",
+    )
+    params: dict[str, Any] = Field(
+        default_factory=dict, description="The catalog function's parameters by name."
+    )
+
+    @model_validator(mode="after")
+    def one_source(self):
+        if (self.term is None) == (self.expression is None):
+            raise ValueError("Give either a catalog term or an expression.")
+        if self.expression is not None and self.params:
+            raise ValueError("Expressions take no params; write the values into them.")
+        return self
+
+
+class Reward(Term):
+    weight: float = Field(ge=-1e4, le=1e4)
+
+
+class Observation(Term):
+    noise: float | Range | None = Field(
+        default=None, description="Uniform noise added in training: ±noise, or [low, high]."
+    )
+    scale: float | None = None
+    clip: Range | None = None
+    history: int = Field(default=0, ge=0, le=64)
+
+
+class ObservationGroup(Spec):
+    terms: dict[Name, Observation] = Field(min_length=1)
+    noise: bool = Field(default=False, description="Whether this group's terms get their noise.")
+    history: int | None = Field(default=None, ge=1, le=64)
+
+
+class Termination(Term):
+    time_out: bool = Field(
+        default=False, description="A time limit, not a failure: the episode is truncated."
+    )
+
+
+class Event(Term):
+    mode: Literal["startup", "reset", "interval"] = "reset"
+    interval_seconds: Range | None = None
+
+    @model_validator(mode="after")
+    def interval(self):
+        if (self.mode == "interval") != (self.interval_seconds is not None):
+            raise ValueError("Interval events, and only they, need interval_seconds.")
+        return self
+
+
+class Metric(Term):
+    reduce: Literal["mean", "last"] = "mean"
+
+
+class Match(Spec):
+    """Robot parts a contact sensor watches; patterns are regular expressions."""
+
+    mode: Literal["geom", "body", "subtree"] = "geom"
+    pattern: Pattern
+    exclude: tuple[str, ...] = ()
+
+
+class ContactSensor(Spec):
+    type: Literal["contact"]
+    robot: Match
+    against: Literal["terrain"] | None = Field(
+        default="terrain", description="'terrain', or null for contact with anything."
+    )
+    fields: tuple[Literal["found", "force", "torque", "dist", "pos", "normal", "tangent"], ...] = (
+        "found",
+        "force",
+    )
+    reduce: Literal["none", "mindist", "maxforce", "netforce"] = "maxforce"
+    slots: int = Field(default=1, ge=1, le=16)
+    air_time: bool = False
+    history: int = Field(default=0, ge=0, le=64)
+
+
+class Grid(Spec):
+    type: Literal["grid"]
+    size: Range = (1.0, 1.0)
+    resolution: float = Field(default=0.1, gt=0)
+
+
+class Ring(Spec):
+    radius: float = Field(gt=0)
+    samples: int = Field(ge=1, le=64)
+
+
+class Rings(Spec):
+    type: Literal["rings"]
+    rings: tuple[Ring, ...] = Field(min_length=1)
+    center: bool = True
+
+
+class Frame(Spec):
+    """Where rays start: a body or site of the robot."""
+
+    kind: Literal["body", "site"]
+    name: str
+
+
+class HeightSensor(Spec):
+    """Terrain height under each frame, reduced over that frame's rays."""
+
+    type: Literal["terrain_height"]
+    frames: tuple[Frame, ...] = Field(min_length=1, max_length=16)
+    pattern: Annotated[Grid | Rings, Field(discriminator="type")]
+    alignment: Literal["base", "yaw", "world"] = "yaw"
+    max_distance: float = Field(default=10.0, gt=0)
+    reduction: Literal["min", "max", "mean"] = "min"
+
+
+class ScanSensor(Spec):
+    """Distances to the terrain along a pattern of rays cast from one frame."""
+
+    type: Literal["ray_scan"]
+    frame: Frame
+    pattern: Annotated[Grid | Rings, Field(discriminator="type")]
+    alignment: Literal["base", "yaw", "world"] = "yaw"
+    max_distance: float = Field(default=10.0, gt=0)
+
+
+Sensor = Annotated[ContactSensor | HeightSensor | ScanSensor, Field(discriminator="type")]
+
+
+class VelocityCommand(Spec):
+    """Desired base velocity, resampled every few seconds."""
+
+    type: Literal["velocity"]
+    forward: Range = (0.0, 0.0)
+    lateral: Range = (0.0, 0.0)
+    turn: Range = (0.0, 0.0)
+    heading: Range | None = Field(
+        default=None, description="Steer toward a sampled heading instead of a turn rate."
+    )
+    heading_stiffness: float = 1.0
+    resample_seconds: Range = (3.0, 8.0)
+    standing_fraction: float = Field(default=0.0, ge=0, le=1)
+    heading_fraction: float = Field(default=1.0, ge=0, le=1)
+    world_fraction: float = Field(default=0.0, ge=0, le=1)
+    forward_fraction: float = Field(default=0.0, ge=0, le=1)
+    start_moving: float = Field(default=0.0, ge=0, le=1)
+
+
+Command = Annotated[VelocityCommand, Field(discriminator="type")]
+
+
+class Control(Spec):
+    """Actions set joint position targets around the robot's default pose."""
+
+    type: Literal["joint_position"] = "joint_position"
+    joints: tuple[str, ...] = (".*",)
+    scale: float | dict[str, float] | Literal["motor"] = Field(
+        default="motor",
+        description="'motor': one unit of action asks for a quarter of each motor's limit.",
+    )
+    soft_limits: float = Field(default=0.9, gt=0, le=1)
+
+
+class Physics(Spec):
+    timestep: float = Field(default=0.005, gt=0, le=0.05)
+    decimation: int = Field(default=4, ge=1, le=50)
+    iterations: int = Field(default=10, ge=1, le=1000)
+    line_search_iterations: int = Field(default=20, ge=1, le=1000)
+    cone: Literal["pyramidal", "elliptic"] = "elliptic"
+    impratio: float = Field(default=100.0, ge=1)
+    disable: tuple[str, ...] = ("multiccd", "nativeccd")
+    ccd_iterations: int = Field(default=50, ge=1, le=10000)
+    contacts: int = Field(default=64, ge=1, le=100000)
+    constraints: int = Field(default=256, ge=1, le=100000)
+    contact_matches: int = Field(default=64, ge=1, le=100000)
+
+
+class Evaluation(Spec):
+    """How held-out evaluation episodes differ from training ones."""
+
+    episode_seconds: float = Field(default=30.0, gt=0, le=600)
+    events: dict[Name, Event | None] = Field(
+        default_factory=dict, description="Replaced events; null removes one."
+    )
+
+
+class TaskSpec(Spec):
+    schema_version: Literal[1] = 1
+    id: str = Field(pattern=r"^[a-z][a-z0-9-]{0,47}$")
+    title: str = Field(min_length=1, max_length=120)
+    description: str = Field(default="", max_length=2000)
+    robots: tuple[str, ...] = Field(
+        default=(), description="Body plans this task fits, e.g. 'quadruped'; empty for any."
+    )
+    control: Control = Field(default_factory=Control)
+    sensors: dict[Name, Sensor] = Field(default_factory=dict)
+    commands: dict[Name, Command] = Field(default_factory=dict)
+    observations: dict[Name, ObservationGroup]
+    rewards: dict[Name, Reward] = Field(min_length=1)
+    terminations: dict[Name, Termination] = Field(min_length=1)
+    events: dict[Name, Event] = Field(default_factory=dict)
+    metrics: dict[Name, Metric] = Field(default_factory=dict)
+    episode_seconds: float = Field(gt=0, le=600)
+    physics: Physics = Field(default_factory=Physics)
+    evaluation: Evaluation = Field(default_factory=Evaluation)
+
+    @property
+    def sha256(self):
+        """Digest of the spec as recorded with each job trained on it."""
+        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()
+
+    @model_validator(mode="after")
+    def complete(self):
+        if "actor" not in self.observations:
+            raise ValueError("The policy reads the 'actor' observation group; define it.")
+        if not any(t.time_out for t in self.terminations.values()):
+            raise ValueError("Add a time_out termination so episodes end.")
+        return self

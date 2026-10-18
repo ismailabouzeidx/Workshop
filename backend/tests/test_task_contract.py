@@ -1,0 +1,152 @@
+"""The training task contract: specs, catalog, expressions and exact parity with the
+hand-written walking recipe they replaced (tests/golden/training)."""
+
+import json
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+from workshop.robots import robot_definition
+from workshop.scene import (
+    EntityDefinition,
+    EnvironmentSource,
+    SceneDefinition,
+    Snapshot,
+    TerrainDefinition,
+    drop_scene,
+)
+from workshop.training import catalog, templates
+from workshop.training.compile import compile_task
+from workshop.training.describe import describe
+from workshop.training.models import TrainingRequest
+from workshop.training.service import TrainingService
+
+GOLDEN = Path(__file__).parent / "golden" / "training"
+COSMETIC = {"viz", "debug_vis", "debug", "_tensor_cache"}
+
+
+def semantic(value):
+    """A description without display settings and with the scene object elided."""
+    if isinstance(value, dict):
+        if value.get("partial") == "workshop.terrain.add_world_geometry":
+            return {"partial": value["partial"], "kwargs": {"scene": "<scene>"}}
+        return {k: semantic(v) for k, v in value.items() if k not in COSMETIC}
+    if isinstance(value, list):
+        return [semantic(item) for item in value]
+    return value
+
+
+def scene(asset="unitree_go2", terrain=None, source=None):
+    ground = drop_scene().entities[0]
+    robot = robot_definition(asset, "robot_1", (0.4, -0.2, 0.55))
+    box = EntityDefinition(
+        id="crate",
+        name="Crate",
+        shape="box",
+        size=(0.5, 0.5, 0.5),
+        position=(2.0, 1.0, 0.25),
+        color="#aa7744",
+        mass=0,
+    )
+    ball = EntityDefinition(
+        id="ball",
+        name="Ball",
+        shape="sphere",
+        size=(0.1, 0.1, 0.1),
+        position=(1.0, 2.0, 0.5),
+        color="#3355aa",
+        mass=1,
+    )
+    return SceneDefinition(
+        entities=(ground, robot, box, ball),
+        terrain=terrain or TerrainDefinition(),
+        source_environment=source,
+    )
+
+
+def training_scene(request, definition):
+    snapshot = Snapshot(
+        device="cuda:0",
+        scene=definition,
+        entities=definition.initial_states(),
+        ready=True,
+        backend="mjlab",
+    )
+    return TrainingService.validate(request, snapshot, "robot_1")[0]
+
+
+def cases():
+    walk = TrainingRequest()
+    stairs = TrainingRequest(task="stairs", environment=TerrainDefinition(kind="stairs"))
+    source = EnvironmentSource.model_construct(
+        job_id=UUID("00000000-0000-4000-8000-000000000001"),
+        seed=42,
+        split="train",
+        description="golden",
+        content_sha256="a" * 64,
+        manifest_sha256="b" * 64,
+        spawn_points=((0.0, 0.0, 0.55),),
+        bounds=((-4.0, -4.0, 0.0), (4.0, 4.0, 2.0)),
+        origin="generated",
+    )
+    return {
+        "go2-flat": ("unitree_go2", walk, scene()),
+        "go1-flat": ("unitree_go1", walk, scene("unitree_go1")),
+        "go2-rough": ("unitree_go2", walk, scene(terrain=TerrainDefinition(kind="rough"))),
+        "go2-stairs": ("unitree_go2", stairs, scene()),
+        "go1-stairs": ("unitree_go1", stairs, scene("unitree_go1")),
+        "go2-generated": ("unitree_go2", walk, scene(source=source)),
+    }
+
+
+@pytest.mark.parametrize("case", sorted(cases()))
+@pytest.mark.parametrize("mode", ["train", "eval"])
+def test_walking_templates_compile_exactly_as_the_old_recipe(case, mode):
+    asset, request, definition = cases()[case]
+    built = training_scene(request, definition)
+    spec = templates.for_request(request, built)
+    options = dict(num_envs=256, seed=42) if mode == "train" else dict(num_envs=8, seed=1042)
+    cfg = compile_task(spec, asset_id=asset, scene=built, evaluation=mode == "eval", **options)
+    golden = json.loads((GOLDEN / f"{case}-{mode}.json").read_text())
+    assert semantic(json.loads(json.dumps(describe(cfg)))) == semantic(golden)
+    # Observation order is the policy's input layout; sensor order follows the recipe.
+    orders = json.loads((GOLDEN / "orders.json").read_text())
+    expected = orders[f"{'flat' if case.endswith('flat') else 'rough'}-{mode}"]
+    assert {g: list(cfg.observations[g].terms) for g in cfg.observations} == expected[
+        "observations"
+    ]
+    assert [s.name for s in cfg.scene.sensors] == expected["sensors"]
+
+
+def test_without_a_scene_the_walk_template_uses_mjlab_flat_ground():
+    cfg = compile_task(templates.load("walk"), asset_id="unitree_go2", num_envs=256, seed=42)
+    golden = json.loads((GOLDEN / "go2-noscene-train.json").read_text())
+    assert golden["scene"]["terrain"]["terrain_type"] == "plane"
+    # mjlab reads the starting curriculum level only for generated terrain grids.
+    golden["scene"]["terrain"]["max_init_terrain_level"] = None
+    assert semantic(json.loads(json.dumps(describe(cfg)))) == semantic(golden)
+
+
+def test_the_catalog_reads_mjlab_terms_with_their_parameters():
+    entries = catalog.catalog()
+    assert len(entries) > 60
+    upright = entries["velocity.upright"]
+    assert upright.kind == "reward" and "std" in {p.name for p in upright.parameters}
+    assert entries["mdp.time_out"].kind == "termination"
+    assert entries["dr.geom_friction"].kind == "event"
+    assert "upright" in upright.describe()["doc"].lower()
+    with pytest.raises(ValueError, match="No term 'velocity.uprite'"):
+        catalog.entry("velocity.uprite", "reward")
+    with pytest.raises(ValueError, match="is a termination term, not a reward"):
+        catalog.entry("mdp.time_out", "reward")
+    found = catalog.entry("velocity.track_linear_velocity", "reward")
+    with pytest.raises(ValueError, match="no parameter speed"):
+        catalog.parameters(found, {"speed": 1, "std": 0.5, "command_name": "twist"}, {})
+    with pytest.raises(ValueError, match="needs std"):
+        catalog.parameters(found, {"command_name": "twist"}, {})
+    converted = catalog.parameters(
+        catalog.entry("velocity.upright", "reward"),
+        {"std": 0.5, "asset_cfg": {"entity": "robot", "bodies": ["{base}"]}},
+        {"base": "trunk"},
+    )
+    assert converted["asset_cfg"].body_names == ("trunk",)

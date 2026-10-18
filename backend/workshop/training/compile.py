@@ -1,0 +1,339 @@
+"""Turn a task spec into mjlab's environment configuration for one robot and scene.
+
+The spec says what the policy controls, senses and is rewarded for; the body plan
+fills in the robot's own part names and motors; the scene supplies the ground and
+obstacles. Evaluation episodes apply the spec's evaluation changes.
+"""
+
+from functools import partial
+
+from . import bodies, catalog
+from .expressions import ExpressionTerm, compile_expression
+from .spec import Command, ContactSensor, HeightSensor, ScanSensor, TaskSpec
+
+# Sensor types each expression namespace reads; contact fields a sensor must record.
+READS = {
+    "contact": ("contact",),
+    "height": ("terrain_height",),
+    "distance": ("terrain_height", "ray_scan"),
+}
+RECORDS = {"found": "found", "force": "force", "air_time": None, "contact_time": None}
+
+
+def provided(source, uses, spec):
+    """Refuse an expression that reads a sensor, field or command the task lacks."""
+    for namespace, name, *field in sorted(uses):
+        if namespace == "command":
+            if name not in spec.commands:
+                have = ", ".join(spec.commands) or "none"
+                raise ValueError(f"'{source}' reads command {name!r}; the task has {have}.")
+            continue
+        sensor = spec.sensors.get(name)
+        if sensor is None or sensor.type not in READS[namespace]:
+            have = [n for n, s in spec.sensors.items() if s.type in READS[namespace]]
+            raise ValueError(
+                f"'{source}' reads {namespace} sensor {name!r}; the task's "
+                f"{' or '.join(READS[namespace])} sensors are {', '.join(have) or 'none'}."
+            )
+        if field:
+            needed = RECORDS[field[0]]
+            if needed is None and not sensor.air_time:
+                raise ValueError(f"'{source}' needs sensor {name!r} to track air time.")
+            if needed is not None and needed not in sensor.fields:
+                raise ValueError(f"'{source}' needs sensor {name!r} to record {needed}.")
+
+
+def term(spec_term, kind, roles, spec):
+    """(function, params) for a spec term: a catalog entry or an expression."""
+    if spec_term.expression is not None:
+        if kind == "event":
+            raise ValueError("Events change the simulation; use catalog event terms.")
+        # Refuse a bad expression before any simulation is built.
+        program = compile_expression(spec_term.expression)
+        provided(spec_term.expression, program.uses, spec)
+        return ExpressionTerm, {"source": spec_term.expression, "kind": kind}
+    found = catalog.entry(spec_term.term, kind)
+    return found.target, catalog.parameters(found, spec_term.params, roles)
+
+
+def noise(value):
+    from mjlab.utils.noise import UniformNoiseCfg
+
+    if value is None:
+        return None
+    low, high = (-value, value) if isinstance(value, int | float) else value
+    return UniformNoiseCfg(n_min=low, n_max=high)
+
+
+def observations(spec, roles):
+    from mjlab.managers.observation_manager import ObservationGroupCfg, ObservationTermCfg
+
+    groups = {}
+    for name, group in spec.observations.items():
+        terms = {}
+        for key, observation in group.terms.items():
+            func, params = term(observation, "observation", roles, spec)
+            terms[key] = ObservationTermCfg(
+                func=func,
+                params=params,
+                noise=noise(observation.noise),
+                clip=observation.clip,
+                scale=observation.scale,
+                history_length=observation.history,
+            )
+        groups[name] = ObservationGroupCfg(
+            terms=terms,
+            concatenate_terms=True,
+            enable_corruption=group.noise,
+            history_length=group.history,
+        )
+    return groups
+
+
+def sensors(spec, roles, scene):
+    from mjlab.sensor import (
+        ContactMatch,
+        ContactSensorCfg,
+        GridPatternCfg,
+        ObjRef,
+        RayCastSensorCfg,
+        RingPatternCfg,
+        TerrainHeightSensorCfg,
+    )
+
+    # Rays see the terrain; in a generated world also its collision shapes (group 5).
+    groups = (0, 5) if scene is not None and scene.source_environment else (0,)
+
+    def pattern(value):
+        if value.type == "grid":
+            return GridPatternCfg(size=value.size, resolution=value.resolution)
+        return RingPatternCfg(
+            rings=tuple(RingPatternCfg.Ring(r.radius, r.samples) for r in value.rings),
+            include_center=value.center,
+        )
+
+    def frame(value):
+        return ObjRef(type=value.kind, name=catalog.substitute(value.name, roles), entity="robot")
+
+    built = []
+    for name, sensor in spec.sensors.items():
+        if isinstance(sensor, ContactSensor):
+            parts = catalog.substitute(sensor.robot.pattern, roles)
+            built.append(
+                ContactSensorCfg(
+                    name=name,
+                    primary=ContactMatch(
+                        mode=sensor.robot.mode,
+                        pattern=tuple(parts) if isinstance(parts, list) else parts,
+                        entity="robot",
+                        exclude=sensor.robot.exclude,
+                    ),
+                    secondary=ContactMatch(mode="subtree", pattern="terrain")
+                    if sensor.against == "terrain"
+                    else None,
+                    fields=sensor.fields,
+                    reduce=sensor.reduce,
+                    num_slots=sensor.slots,
+                    track_air_time=sensor.air_time,
+                    history_length=sensor.history,
+                )
+            )
+        elif isinstance(sensor, HeightSensor):
+            built.append(
+                TerrainHeightSensorCfg(
+                    name=name,
+                    frame=tuple(frame(f) for f in sensor.frames),
+                    pattern=pattern(sensor.pattern),
+                    ray_alignment=sensor.alignment,
+                    max_distance=sensor.max_distance,
+                    exclude_parent_body=True,
+                    include_geom_groups=groups,
+                    reduction=sensor.reduction,
+                )
+            )
+        elif isinstance(sensor, ScanSensor):
+            built.append(
+                RayCastSensorCfg(
+                    name=name,
+                    frame=frame(sensor.frame),
+                    pattern=pattern(sensor.pattern),
+                    ray_alignment=sensor.alignment,
+                    max_distance=sensor.max_distance,
+                    exclude_parent_body=True,
+                    include_geom_groups=groups,
+                )
+            )
+    return tuple(built)
+
+
+def command(value: Command):
+    from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg
+
+    return UniformVelocityCommandCfg(
+        entity_name="robot",
+        resampling_time_range=value.resample_seconds,
+        debug_vis=True,
+        heading_command=value.heading is not None,
+        heading_control_stiffness=value.heading_stiffness,
+        rel_standing_envs=value.standing_fraction,
+        rel_heading_envs=value.heading_fraction,
+        rel_world_envs=value.world_fraction,
+        rel_forward_envs=value.forward_fraction,
+        init_velocity_prob=value.start_moving,
+        ranges=UniformVelocityCommandCfg.Ranges(
+            lin_vel_x=value.forward,
+            lin_vel_y=value.lateral,
+            ang_vel_z=value.turn,
+            heading=value.heading,
+        ),
+    )
+
+
+def action_scale(spec, plan):
+    """'motor': one unit of action asks for a quarter of each motor's limit."""
+    from ..robots import robot_spec
+
+    if spec.control.scale != "motor":
+        return spec.control.scale
+    source = robot_spec(plan.asset_id).compile()
+    limits = getattr(source, f"actuator_{plan.motor_limit}")
+    return {
+        source.joint(int(source.actuator_trnid[i, 0])).name: 0.25
+        * float(limits[i, 1])
+        / plan.stiffness
+        for i in range(source.nu)
+    }
+
+
+def robot_entity(spec, plan, scene):
+    from mjlab.actuator import XmlActuatorCfg
+    from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
+
+    from ..controller import MenageriePdActuatorCfg
+    from ..robots import robot_asset
+    from .task import learning_spec
+
+    actuator = (
+        MenageriePdActuatorCfg(
+            target_names_expr=(".*_joint",), stiffness=plan.stiffness, damping=plan.damping
+        )
+        if plan.actuators == "pd"
+        else XmlActuatorCfg(target_names_expr=(".*_joint",), command_field="position")
+    )
+    state = {"pos": (0, 0, 0.3)}
+    if scene is not None:
+        definition = next(e for e in scene.entities if e.shape == "robot")
+        state = {"pos": definition.position, "rot": definition.quaternion}
+    return EntityCfg(
+        spec_fn=partial(learning_spec, plan.asset_id),
+        init_state=EntityCfg.InitialStateCfg(
+            **state,
+            joint_pos={j.name: j.position for j in robot_asset(plan.asset_id).home_joints},
+            joint_vel={".*": 0.0},
+        ),
+        articulation=EntityArticulationInfoCfg(
+            actuators=(actuator,), soft_joint_pos_limit_factor=spec.control.soft_limits
+        ),
+    )
+
+
+def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evaluation=False):
+    """mjlab's ManagerBasedRlEnvCfg for `spec` on robot `asset_id` in `scene`."""
+    from mjlab.envs import ManagerBasedRlEnvCfg
+    from mjlab.envs.mdp.actions import JointPositionActionCfg
+    from mjlab.managers.event_manager import EventTermCfg
+    from mjlab.managers.metrics_manager import MetricsTermCfg
+    from mjlab.managers.reward_manager import RewardTermCfg
+    from mjlab.managers.termination_manager import TerminationTermCfg
+    from mjlab.scene import SceneCfg
+    from mjlab.sim import MujocoCfg, SimulationCfg
+    from mjlab.terrains import TerrainEntityCfg
+    from mjlab.viewer import ViewerConfig
+
+    plan = bodies.plan(asset_id)
+    if spec.robots and not set(spec.robots) & set(plan.kinds):
+        raise ValueError(
+            f"{spec.title} is for {', '.join(spec.robots)} robots; {asset_id} is a "
+            f"{', '.join(plan.kinds)}."
+        )
+    roles = plan.roles
+    rewards = {}
+    for name, reward in spec.rewards.items():
+        func, params = term(reward, "reward", roles, spec)
+        rewards[name] = RewardTermCfg(func=func, weight=reward.weight, params=params)
+    terminations = {}
+    for name, termination in spec.terminations.items():
+        func, params = term(termination, "termination", roles, spec)
+        terminations[name] = TerminationTermCfg(
+            func=func, params=params, time_out=termination.time_out
+        )
+    events = dict(spec.events)
+    if evaluation:
+        for name, replacement in spec.evaluation.events.items():
+            if replacement is None:
+                events.pop(name, None)
+            else:
+                events[name] = replacement
+    built_events = {}
+    for name, event in events.items():
+        func, params = term(event, "event", roles, spec)
+        built_events[name] = EventTermCfg(
+            func=func, params=params, mode=event.mode, interval_range_s=event.interval_seconds
+        )
+    metrics = {}
+    for name, metric in spec.metrics.items():
+        func, params = term(metric, "metric", roles, spec)
+        metrics[name] = MetricsTermCfg(func=func, params=params, reduce=metric.reduce)
+    physics = spec.physics
+    scene_cfg = SceneCfg(
+        num_envs=num_envs,
+        extent=2.0,
+        terrain=None if scene is not None else TerrainEntityCfg(),
+        entities={"robot": robot_entity(spec, plan, scene)},
+        sensors=sensors(spec, roles, scene),
+    )
+    if scene is not None:
+        from ..terrain import add_world_geometry
+
+        scene_cfg.spec_fn = partial(add_world_geometry, scene=scene)
+    return ManagerBasedRlEnvCfg(
+        decimation=physics.decimation,
+        scene=scene_cfg,
+        observations=observations(spec, roles),
+        actions={
+            "joint_pos": JointPositionActionCfg(
+                entity_name="robot",
+                actuator_names=spec.control.joints,
+                scale=action_scale(spec, plan),
+                use_default_offset=True,
+            )
+        },
+        events=built_events,
+        seed=seed,
+        sim=SimulationCfg(
+            nconmax=physics.contacts,
+            njmax=physics.constraints,
+            contact_sensor_maxmatch=physics.contact_matches,
+            mujoco=MujocoCfg(
+                timestep=physics.timestep,
+                iterations=physics.iterations,
+                ls_iterations=physics.line_search_iterations,
+                cone=physics.cone,
+                impratio=physics.impratio,
+                disableflags=physics.disable,
+                ccd_iterations=physics.ccd_iterations,
+            ),
+        ),
+        viewer=ViewerConfig(
+            origin_type=ViewerConfig.OriginType.ASSET_BODY,
+            entity_name="robot",
+            body_name=plan.base,
+            distance=1.5,
+            elevation=-10.0,
+        ),
+        episode_length_s=spec.evaluation.episode_seconds if evaluation else spec.episode_seconds,
+        rewards=rewards,
+        terminations=terminations,
+        commands={name: command(value) for name, value in spec.commands.items()},
+        metrics=metrics,
+    )

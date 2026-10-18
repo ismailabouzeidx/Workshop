@@ -122,6 +122,38 @@ holds that recipe's complete configuration for:
 
 `test_task_contract.py` compares the compiled specs against them field by field.
 
+A spec document may name a built-in spec in `"extends"`. The rest of the document
+is then an RFC 7396 merge patch onto it:
+
+- objects merge key by key;
+- `null` removes an entry;
+- anything else replaces.
+
+`stairs` is `walk-terrain` with its own evaluation. A custom task can change one
+reward weight without restating the other five hundred lines. The schema never
+uses `null` as a value distinct from leaving a field out, so patches stay
+unambiguous.
+
+### Preflight
+
+`TrainingService.preflight` runs a spec before any training. It builds the task
+for real on four environments in a separate process, and holds the robot's default
+pose for one simulated second. It then reports:
+
+- each reward, termination, observation and evaluation measure, with its range;
+- the observation and action sizes;
+- any problems.
+
+It flags two kinds of problem:
+
+- **Non-finite values.** mjlab's reward manager would silently turn NaN rewards
+  into zero, so preflight calls each term directly.
+- **Terminations that end every episode at rest.**
+
+A spec that cannot even be built or stepped fails with the error itself. A
+preflight takes about 20 seconds. Most of that is importing mjlab and Warp, which
+every training worker also pays. Nothing is trained or saved.
+
 ## Walking task
 
 The walking specs derive from mjlab 1.3.0's Go1 velocity configuration, adapted
@@ -190,7 +222,9 @@ memory available. The implementation currently requires Linux and NVIDIA CUDA.
 
 **Training → Watch training** opens a native 3D view of environment zero in the
 actual learning batch. It shows the collecting iteration, reset/episode count,
-simulation time, measured forward speed and feet touching the ground. The camera
+simulation time and measured forward speed. When the task declares a contact
+sensor on the robot's `{feet}`, it also shows the feet touching the ground. The
+view fits any robot of up to 64 joints and 128 bodies. The camera
 can follow the robot. Freezing or closing the view leaves PPO running; cancellation
 remains an explicit job action. Startup and evaluation phases show their status;
 the last training sample remains available after completion or cancellation.

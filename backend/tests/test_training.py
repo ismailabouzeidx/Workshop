@@ -209,3 +209,49 @@ def test_real_training_job_checkpoint_evaluation_and_cancellation(tmp_path):
     finally:
         service.close()
         session.close()
+
+
+@pytest.mark.skipif(
+    os.getenv("WORKSHOP_TEST_PHYSICS") != "1" or os.getenv("WORKSHOP_DEVICE") == "cpu",
+    reason="Requires CUDA physics",
+)
+def test_preflight_steps_the_real_task_and_reports_problems(tmp_path):
+    session = world()
+    service = TrainingService(tmp_path / "runs", python=sys.executable)
+    try:
+        snapshot = session.snapshot()
+        report = service.preflight(TrainingRequest(), snapshot, "go2_1")
+        assert report.passed and not report.problems and report.spec_id == "walk"
+        assert report.actions == 12 and report.observations["actor"] == 48
+        names = {(term.kind, term.name) for term in report.terms}
+        assert {("reward", "upright"), ("termination", "fell_over")} <= names
+        assert ("observation", "actor/joint_pos") in names
+        height = next(t for t in report.terms if (t.kind, t.name) == ("measure", "body_height"))
+        assert 0.2 < height.mean < 0.4
+        broken = templates.resolve(
+            {
+                "extends": "walk",
+                "id": "broken",
+                "title": "Broken",
+                "rewards": {"nan": {"expression": "log(base.height - 1)", "weight": 1.0}},
+                "terminations": {"always": {"expression": "base.height > 0"}},
+            }
+        )
+        report = service.preflight(TrainingRequest(), snapshot, "go2_1", spec=broken)
+        assert not report.passed
+        assert any(p.startswith("reward nan is not finite") for p in report.problems)
+        assert any(p.startswith("Termination always ended every episode") for p in report.problems)
+        unbuildable = templates.resolve(
+            {
+                "extends": "walk",
+                "id": "unbuildable",
+                "title": "Unbuildable",
+                "rewards": {"upright": {"params": {"std": "wide"}}},
+            }
+        )
+        with pytest.raises(ValueError, match="could not be built and stepped: TypeError"):
+            service.preflight(TrainingRequest(), snapshot, "go2_1", spec=unbuildable)
+        assert not service.jobs() and not service.root.exists()
+    finally:
+        service.close()
+        session.close()

@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -12,7 +13,15 @@ from uuid import UUID
 from ..scene import SceneDefinition, Snapshot
 from . import templates
 from .files import write_json
-from .models import TrainingJob, TrainingPreview, TrainingRequest
+from .models import Preflight, PreflightRequest, TrainingJob, TrainingPreview, TrainingRequest
+
+
+def worker_environment():
+    """Environment for Workshop's learning processes: this backend, headless rendering."""
+    environment = dict(os.environ, MUJOCO_GL="egl", PYTHONUNBUFFERED="1")
+    backend = str(Path(__file__).resolve().parents[2])
+    environment["PYTHONPATH"] = backend + os.pathsep + environment.get("PYTHONPATH", "")
+    return environment
 
 
 def learning_progress(events):
@@ -149,6 +158,38 @@ class TrainingService:
             self._thread.start()
             return job
 
+    def preflight(
+        self, request: TrainingRequest, snapshot: Snapshot, entity_id: str, spec=None
+    ) -> Preflight:
+        """Build the task for real on a few environments in its own process and hold
+        the robot's default pose briefly. Nothing is trained or saved."""
+        scene, _ = self.validate(request, snapshot, entity_id)
+        if not snapshot.device.startswith("cuda:"):
+            raise ValueError("Preflight builds the task on a CUDA device.")
+        spec = spec or templates.for_request(request, scene)
+        asset_id = next(e for e in scene.entities if e.id == entity_id).asset_id
+        with tempfile.TemporaryDirectory(prefix="workshop-preflight-") as directory:
+            manifest, report = Path(directory) / "request.json", Path(directory) / "report.json"
+            write_json(
+                manifest,
+                PreflightRequest(
+                    spec=spec, asset_id=asset_id, scene=scene, device=snapshot.device
+                ).model_dump(mode="json"),
+            )
+            finished = subprocess.run(
+                [self.python, "-m", "workshop.training.preflight", str(manifest), str(report)],
+                env=worker_environment(),
+                capture_output=True,
+                text=True,
+                stdin=subprocess.DEVNULL,
+                timeout=600,
+            )
+            if finished.returncode != 0 or not report.exists():
+                # The last line of a Python traceback states the error itself.
+                lines = finished.stderr.strip().splitlines() or ["no output"]
+                raise ValueError(f"The task could not be built and stepped: {lines[-1]}")
+            return Preflight.model_validate_json(report.read_text())
+
     @staticmethod
     def validate(request: TrainingRequest, snapshot: Snapshot, entity_id: str):
         request = TrainingRequest.model_validate(request.model_dump())
@@ -239,9 +280,7 @@ class TrainingService:
                 return
             directory = Path(job.directory)
             try:
-                environment = dict(os.environ, MUJOCO_GL="egl", PYTHONUNBUFFERED="1")
-                backend = str(Path(__file__).resolve().parents[2])
-                environment["PYTHONPATH"] = backend + os.pathsep + environment.get("PYTHONPATH", "")
+                environment = worker_environment()
                 with (directory / "worker.log").open("w") as output:
                     self._process = subprocess.Popen(
                         [

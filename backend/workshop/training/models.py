@@ -130,6 +130,45 @@ class TrainingPreview(BaseModel):
     foot_contacts: tuple[bool, bool, bool, bool]
 
 
+class PreflightRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    spec: TaskSpec
+    asset_id: str
+    scene: SceneDefinition | None = None
+    device: str
+    environments: int = Field(default=4, ge=1, le=64)
+    seconds: float = Field(default=1.0, gt=0, le=10)
+
+
+class TermRange(BaseModel):
+    """What one term or measure gave while the robot held its default pose."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    kind: Literal["reward", "termination", "observation", "measure"]
+    name: str
+    size: int = Field(description="Values per environment.")
+    finite: bool
+    low: float | None
+    high: float | None
+    mean: float | None
+
+
+class Preflight(BaseModel):
+    """A task built for real on a few environments and stepped briefly; nothing trained."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    spec_id: str
+    spec_sha256: str
+    asset_id: str
+    environments: int
+    seconds: float
+    actions: int
+    observations: dict[str, int]
+    terms: tuple[TermRange, ...]
+    problems: tuple[str, ...]
+    passed: bool
+
+
 class TrainingJob(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     id: UUID = Field(default_factory=uuid4)

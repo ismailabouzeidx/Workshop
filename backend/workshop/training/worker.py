@@ -135,12 +135,21 @@ def run(job):
         scene=job.training_scene,
     )
     agent = runner_cfg(job.request.iterations, job.request.seed, request=job.request)
+    feet = next(
+        (
+            name
+            for name, sensor in job.spec.sensors.items()
+            if sensor.type == "contact" and sensor.robot.pattern == "{feet}"
+        ),
+        None,
+    )
     cfg.recorders["training_preview"] = RecorderTermCfg(
         func=TrainingPreviewRecorder,
         params={
             "path": str(directory / "preview.json"),
             "job_id": str(job.id),
             "steps_per_iteration": agent["num_steps_per_env"],
+            "feet": feet,
         },
     )
     dump_yaml(directory / "params" / "env.yaml", asdict(cfg))

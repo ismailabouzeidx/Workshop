@@ -116,7 +116,12 @@ class TrainingView(QDialog):
                 self.sample = sample
                 self.details.setText(
                     f"Environment 0 · Episode {sample.episode + 1} · {sample.time:.2f} sim s · "
-                    f"{sample.forward_velocity:.2f} m/s · {sum(sample.foot_contacts)} feet touching"
+                    f"{sample.forward_velocity:.2f} m/s"
+                    + (
+                        f" · {sum(sample.foot_contacts)} feet touching"
+                        if sample.foot_contacts
+                        else ""
+                    )
                 )
         except (OSError, ValueError) as error:
             self.status.setText(f"Preview unavailable · {error}")

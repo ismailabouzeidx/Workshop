@@ -124,10 +124,11 @@ class TrainingPreview(BaseModel):
     time: float = Field(ge=0)
     position: Vector3
     quaternion: Quaternion
-    joints: tuple[PreviewJointPose, ...] = Field(min_length=12, max_length=12)
-    bodies: tuple[PreviewBodyPose, ...] = Field(min_length=13, max_length=13)
+    joints: tuple[PreviewJointPose, ...] = Field(min_length=1, max_length=64)
+    bodies: tuple[PreviewBodyPose, ...] = Field(min_length=1, max_length=128)
     forward_velocity: float
-    foot_contacts: tuple[bool, bool, bool, bool]
+    # From the task's contact sensor on the robot's feet; empty when it has none.
+    foot_contacts: tuple[bool, ...] = Field(default=(), max_length=16)
 
 
 class PreflightRequest(BaseModel):

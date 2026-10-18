@@ -55,6 +55,7 @@ class TrainingPreviewRecorder(RecorderTerm):
         super().__init__(cfg, env)
         self._job_id = cfg.params["job_id"]
         self._steps_per_iteration = cfg.params["steps_per_iteration"]
+        self._feet = cfg.params.get("feet")
         self._writer = LatestPreviewWriter(Path(cfg.params["path"]))
         self._next_sample = 0.0
         self._episode = torch.full((), -1, dtype=torch.int64, device=env.device)
@@ -69,6 +70,11 @@ class TrainingPreviewRecorder(RecorderTerm):
         self._next_sample = now + 0.1
         env = self._env
         robot = env.scene["robot"]
+        feet = (
+            env.scene[self._feet].data.found[0].flatten()
+            if self._feet
+            else robot.data.joint_pos.new_zeros(0)
+        )
         # Copy one environment, never the complete batch or GPU tensors to Qt.
         root, positions, velocities, bodies, velocity, contacts, episode = (
             torch.cat(
@@ -78,12 +84,22 @@ class TrainingPreviewRecorder(RecorderTerm):
                     robot.data.joint_vel[0],
                     robot.data.body_link_pose_w[0].flatten(),
                     robot.data.root_link_lin_vel_b[0, :1],
-                    env.scene["feet_ground_contact"].data.found[0].flatten(),
+                    feet.float(),
                     self._episode.reshape(1),
                 )
             )
             .cpu()
-            .split((7, robot.num_joints, robot.num_joints, robot.num_bodies * 7, 1, 4, 1))
+            .split(
+                (
+                    7,
+                    robot.num_joints,
+                    robot.num_joints,
+                    robot.num_bodies * 7,
+                    1,
+                    feet.numel(),
+                    1,
+                )
+            )
         )
         root = root.tolist()
         step = env.common_step_counter

@@ -255,3 +255,33 @@ def test_preflight_steps_the_real_task_and_reports_problems(tmp_path):
     finally:
         service.close()
         session.close()
+
+
+def test_previews_fit_any_robot_within_their_viewing_limits():
+    from workshop.training.models import TrainingPreview
+
+    def preview(joints, bodies, contacts=()):
+        return {
+            "job_id": str(uuid4()),
+            "published_at": 1.0,
+            "step": 1,
+            "iteration": 1,
+            "episode": 0,
+            "time": 0.02,
+            "position": (0, 0, 0.5),
+            "quaternion": (1, 0, 0, 0),
+            "joints": [{"name": f"j{i}", "position": 0.0, "velocity": 0.0} for i in range(joints)],
+            "bodies": [
+                {"name": f"b{i}", "position": (0, 0, 0), "quaternion": (1, 0, 0, 0)}
+                for i in range(bodies)
+            ],
+            "forward_velocity": 0.0,
+            "foot_contacts": contacts,
+        }
+
+    arm = TrainingPreview.model_validate(preview(7, 8))
+    assert arm.foot_contacts == () and len(arm.joints) == 7
+    humanoid = TrainingPreview.model_validate(preview(29, 30, (True, False)))
+    assert humanoid.foot_contacts == (True, False)
+    with pytest.raises(ValueError):
+        TrainingPreview.model_validate(preview(65, 8))

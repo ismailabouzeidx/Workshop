@@ -191,14 +191,18 @@ def invoke_extension(runtime, name, arguments):
             "robots": [
                 {
                     **r.model_dump(mode="json"),
-                    "training_supported": r.id in ("unitree_go1", "unitree_go2"),
+                    "training_supported": bodies.trainable(r.id),
                 }
                 for r in robot_catalog()
             ]
         }
     if name == "list_training_tasks":
         return {
-            "robots": {asset: list(plan.kinds) for asset, plan in bodies.PLANS.items()},
+            "robots": {
+                robot.id: list(bodies.plan(robot.id).kinds)
+                for robot in robot_catalog()
+                if bodies.trainable(robot.id)
+            },
             "tasks": [task_summary(templates.load(task)) for task in templates.available()],
             "algorithms": ["ppo"],
             "custom_tasks": "Pass spec instead of task: {'extends': '<task>', ...changes} "

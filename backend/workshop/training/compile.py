@@ -230,19 +230,23 @@ def command(value: Command):
 
 
 def action_scale(spec, plan):
-    """'motor': one unit of action asks for a quarter of each motor's limit."""
+    """'motor': one unit of action asks for a quarter of each motor's limit, or a
+    quarter radian for motors without one."""
     from ..robots import robot_spec
 
     if spec.control.scale != "motor":
         return spec.control.scale
     source = robot_spec(plan.asset_id).compile()
-    limits = getattr(source, f"actuator_{plan.motor_limit}")
-    return {
-        source.joint(int(source.actuator_trnid[i, 0])).name: 0.25
-        * float(limits[i, 1])
-        / plan.stiffness
-        for i in range(source.nu)
-    }
+    scales = {}
+    for i in range(source.nu):
+        joint = source.joint(int(source.actuator_trnid[i, 0])).name
+        if plan.motor_limit == "none":
+            scales[joint] = 0.25
+            continue
+        limit = float(getattr(source, f"actuator_{plan.motor_limit}")[i, 1])
+        stiffness = plan.stiffness or float(source.actuator_gainprm[i, 0])
+        scales[joint] = 0.25 * limit / stiffness
+    return scales
 
 
 def robot_entity(spec, plan, scene):
@@ -258,9 +262,9 @@ def robot_entity(spec, plan, scene):
             target_names_expr=(".*_joint",), stiffness=plan.stiffness, damping=plan.damping
         )
         if plan.actuators == "pd"
-        else XmlActuatorCfg(target_names_expr=(".*_joint",), command_field="position")
+        else XmlActuatorCfg(target_names_expr=plan.actuated, command_field="position")
     )
-    state = {"pos": (0, 0, 0.3)}
+    state = {"pos": (0, 0, standing(plan))}
     if scene is not None:
         definition = next(e for e in scene.entities if e.shape == "robot")
         state = {"pos": definition.position, "rot": definition.quaternion}
@@ -285,6 +289,11 @@ def measures(spec, scene):
         programs[name] = compile_expression(measure.expression)
         provided(measure.expression, programs[name].uses, spec, described)
     return programs, described
+
+
+def standing(plan):
+    """Root height to start from, just above the ground at the home pose."""
+    return 0.3 if plan.height is None else round(plan.height + 0.02, 3)
 
 
 def start(scene):

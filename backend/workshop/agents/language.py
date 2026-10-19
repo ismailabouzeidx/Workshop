@@ -233,7 +233,7 @@ class LanguageTools:
                 (e for e in snapshot.scene.entities if e.id == self.runtime.selected_id), None
             )
             reading = ("list_training_tasks", "describe_training_task", "list_training_terms")
-            if not entity or entity.asset_id not in bodies.PLANS:
+            if not entity or not bodies.trainable(entity.asset_id):
                 return tuple(t for t in contracts if t.name in reading)
             training = self.training_contracts()
             # Preflight builds the task on the GPU, as training would.
@@ -252,7 +252,7 @@ class LanguageTools:
             if (
                 self.runtime.training is not None
                 and entity
-                and entity.asset_id in bodies.PLANS
+                and bodies.trainable(entity.asset_id)
                 and snapshot.backend == "mjlab"
                 and snapshot.device.startswith("cuda:")
             )

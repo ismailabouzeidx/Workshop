@@ -135,7 +135,7 @@ def test_training_rejects_incompatible_world_before_launch(tmp_path):
         snapshot = session.snapshot().model_copy(update={"device": "cpu"})
         with pytest.raises(ValueError, match="CUDA"):
             service.start(TrainingRequest(), snapshot, "go2_1", uuid4())
-        with pytest.raises(ValueError, match="robot with a body plan on mjlab: unitree_go2"):
+        with pytest.raises(ValueError, match="Training needs a selected robot on mjlab"):
             service.start(TrainingRequest(), session.snapshot(), "cube", uuid4())
         assert not service.jobs() and not service.root.exists()
     finally:

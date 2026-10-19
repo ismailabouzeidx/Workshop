@@ -1,4 +1,4 @@
-"""Menagerie quadruped models prepared for mjlab, and RSL-RL PPO settings."""
+"""Robot models prepared for mjlab training, and RSL-RL PPO settings."""
 
 from dataclasses import asdict
 
@@ -10,30 +10,38 @@ def go2_spec():
 
 
 def learning_spec(asset_id):
+    """The robot's own model with named feet, collision shapes and IMU sensors."""
     import mujoco
 
     from ..robots import robot_spec
+    from .bodies import name_parts, plan
 
+    body = plan(asset_id)
     spec = robot_spec(asset_id)
     for key in list(spec.keys):
         spec.delete(key)
-    for index, geom in enumerate(spec.geoms):
-        if geom.group == 3 and geom.name not in ("FL", "FR", "RL", "RR"):
-            geom.name = f"collision_{index}"
-    for leg in ("FL", "FR", "RL", "RR"):
-        foot = spec.geom(leg)
+    if body.foot_bodies:
+        name_parts(spec, body)
+    else:
+        # Go2 and Go1 name their feet already; their other collision shapes are group 3.
+        for index, geom in enumerate(spec.geoms):
+            if geom.group == 3 and geom.name not in body.feet:
+                geom.name = f"collision_{index}"
+    for leg in body.feet:
+        # MjSpec.geom() misses names changed after a compile in MuJoCo 3.8.1.
+        foot = next(geom for geom in spec.geoms if geom.name == leg)
         if leg not in {s.name for s in spec.sites}:
             foot.parent.add_site(name=leg, pos=foot.pos, size=[0.01, 0.01, 0.01], group=5)
     for name, kind in (
         ("imu_ang_vel", mujoco.mjtSensor.mjSENS_GYRO),
         ("imu_lin_vel", mujoco.mjtSensor.mjSENS_VELOCIMETER),
     ):
-        spec.add_sensor(name=name, type=kind, objtype=mujoco.mjtObj.mjOBJ_SITE, objname="imu")
+        spec.add_sensor(name=name, type=kind, objtype=mujoco.mjtObj.mjOBJ_SITE, objname=body.imu)
     spec.add_sensor(
         name="root_angmom",
         type=mujoco.mjtSensor.mjSENS_SUBTREEANGMOM,
         objtype=mujoco.mjtObj.mjOBJ_BODY,
-        objname="base" if asset_id == "unitree_go2" else "trunk",
+        objname=body.base,
     )
     return spec
 

@@ -166,7 +166,11 @@ def substitute(value, roles):
             expanded.extend(item if isinstance(item, list) else [item])
         return expanded
     if isinstance(value, dict):
-        return {key: substitute(item, roles) for key, item in value.items()}
+        # A key that is a role, such as a joint pattern, is substituted too.
+        return {
+            (substitute(key, roles) if ROLE.fullmatch(key) else key): substitute(item, roles)
+            for key, item in value.items()
+        }
     return value
 
 

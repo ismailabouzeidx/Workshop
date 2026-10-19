@@ -14,7 +14,7 @@ from ..assets import AssetStore
 from ..projects import PROJECT_FILENAME
 from ..scene import SceneDefinition, Snapshot
 from . import bodies, objects, templates
-from .compile import compile_task, object_definitions
+from .compile import compile_task, object_definitions, standing
 from .files import write_json
 from .models import Preflight, PreflightRequest, TrainingJob, TrainingPreview, TrainingRequest
 from .video import NAME
@@ -218,10 +218,9 @@ class TrainingService:
     def validate(request: TrainingRequest, snapshot: Snapshot, entity_id: str):
         request = TrainingRequest.model_validate(request.model_dump())
         entity = next((e for e in snapshot.scene.entities if e.id == entity_id), None)
-        if entity is None or entity.asset_id not in bodies.PLANS or snapshot.backend != "mjlab":
-            raise ValueError(
-                f"Training needs a robot with a body plan on mjlab: {', '.join(bodies.PLANS)}."
-            )
+        if entity is None or entity.shape != "robot" or snapshot.backend != "mjlab":
+            raise ValueError("Training needs a selected robot on mjlab.")
+        bodies.plan(entity.asset_id)  # Says why a robot cannot be trained yet.
         source = snapshot.scene.source_environment
         if source and (source.split != "train" or request.environment):
             raise ValueError(
@@ -240,8 +239,9 @@ class TrainingService:
             if request.task == "stairs"
             else ((-terrain.size / 2 + 0.6, 0) if terrain.kind == "rough" else entity.position[:2])
         )
+        height = standing(bodies.plan(entity.asset_id))
         entities = tuple(
-            e.model_copy(update={"position": entity.position if source else (*start_xy, 0.3)})
+            e.model_copy(update={"position": entity.position if source else (*start_xy, height)})
             if e.id == entity_id
             else e
             for e in entities

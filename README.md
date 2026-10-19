@@ -550,12 +550,14 @@ robot** tracks it; **Freeze view** pauses the display while learning continues.
 Closing this window also leaves learning running. Use **Cancel training** to stop
 the job. Training runs faster than real time, so the view samples its latest poses
 and shows exploration and resets as the policy learns.
-**View evaluation** replays the physical rollout in a native 3D window.
+**View evaluation** replays the physical rollout in a native 3D window, and
+**Export video…** saves the learned policy's evaluation as a 720p MP4, drawn
+with the scene's own look.
 
-This uses mjlab's velocity task and RSL-RL PPO with the original Menagerie Go2
-physics. It trains on flat ground independently of editor obstacles. Full task,
-action-space, ownership, evaluation, artifact, and library details are in
-[the training workflow](docs/training.md).
+Tasks are JSON specs over mjlab's own terms, trained with RSL-RL PPO on each robot's
+original Menagerie physics. Training copies the scene's terrain and static
+obstacles. Full task, robot, action-space, ownership, evaluation, artifact and
+library details are in [the training workflow](docs/training.md).
 
 ![Native live view of a Go2 in the actual training batch](docs/images/workshop-live-training.png)
 

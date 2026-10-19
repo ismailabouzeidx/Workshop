@@ -45,6 +45,8 @@ def test_quadrupeds_are_read_from_their_own_models(library, asset, base, feet, h
     plan = bodies.plan(asset)
     assert plan.kinds == ("quadruped",) and plan.base == base and plan.foot_bodies == feet
     assert plan.height == pytest.approx(height, abs=0.02)
+    # Crouching starts well below its own standing height, not the Go2's.
+    assert plan.crouch_height == pytest.approx(0.8 * plan.height, abs=1e-3)
     # The training model names feet, sites, collision shapes and the IMU like the Go2's.
     model = learning_spec(asset).compile()
     for foot in bodies.QUADRUPED_FEET:

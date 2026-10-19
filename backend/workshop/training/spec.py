@@ -261,15 +261,32 @@ class Measure(Spec):
     unit: str = Field(default="", max_length=16)
 
 
+# A requirement bound: a number, or a body plan role such as "{crouch_height}".
+Bound = float | Annotated[str, Field(pattern=r"^\{\w+\}$")]
+BOUNDS = ("above", "at_least", "below", "at_most")
+
+
 class Requirement(Spec):
     """A pass condition on one measure, or on 'survival': the share of environments
     that never failed."""
 
     measure: Name
-    above: float | None = None
-    at_least: float | None = None
-    below: float | None = None
-    at_most: float | None = None
+    above: Bound | None = None
+    at_least: Bound | None = None
+    below: Bound | None = None
+    at_most: Bound | None = None
+
+    def resolved(self, roles):
+        """This requirement with role bounds as the robot's own numbers."""
+        from .catalog import substitute
+
+        return self.model_copy(
+            update={
+                name: float(substitute(bound, roles))
+                for name in BOUNDS
+                if isinstance(bound := getattr(self, name), str)
+            }
+        )
 
     @model_validator(mode="after")
     def bounded(self):

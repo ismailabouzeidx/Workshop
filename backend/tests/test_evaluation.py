@@ -88,3 +88,13 @@ def test_measures_may_only_read_what_the_task_provides():
     spec = spec_measuring({"top": {"title": "Top", "expression": "base.height > world.goal.z"}})
     with pytest.raises(ValueError, match="reads world.goal, which needs stairs terrain"):
         measures(spec, None)
+
+
+def test_requirement_bounds_may_name_body_plan_roles():
+    from workshop.training import bodies
+
+    crouch = Requirement(measure="body_height", at_least="{crouch_height}")
+    go2 = crouch.resolved(bodies.plan("unitree_go2").roles)
+    assert go2.at_least == 0.23 and go2.holds(0.27) and not go2.holds(0.2)
+    with pytest.raises(ValueError):
+        Requirement(measure="body_height", at_least="crouch")

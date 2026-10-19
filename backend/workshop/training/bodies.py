@@ -46,6 +46,8 @@ class BodyPlan:
     actuated: tuple[str, ...] = (".*_joint",)
     # Root height standing at the home pose; None keeps the walking recipe's 0.3 m.
     height: float | None = None
+    # Below this root height a robot is crouching rather than walking.
+    crouch_height: float = 0.23
     # Derived plans: the robot's own foot bodies, in the order of `feet`.
     foot_bodies: tuple[str, ...] = ()
 
@@ -57,6 +59,7 @@ class BodyPlan:
             "imu": self.imu,
             "upper_leg_joints": self.upper_leg_joints,
             "lower_leg_joints": self.lower_leg_joints,
+            "crouch_height": self.crouch_height,
         }
 
 
@@ -224,6 +227,8 @@ def derived(asset_id):
             re.escape(model.joint(int(model.actuator_trnid[i, 0])).name) for i in range(model.nu)
         ),
         height=float(data.xpos[1][2] - floor),
+        # The Go2 walks at about 0.27 m and crouches below 0.23 m.
+        crouch_height=round(0.8 * float(data.xpos[1][2] - floor), 3),
         foot_bodies=tuple(model.body(named[name]).name for name in names),
     )
 

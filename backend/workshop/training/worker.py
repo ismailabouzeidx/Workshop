@@ -8,6 +8,7 @@ from dataclasses import asdict
 from importlib.metadata import version
 from pathlib import Path
 
+from .bodies import plan
 from .compile import compile_task, measures
 from .evaluation import Meter
 from .files import write_json
@@ -91,13 +92,14 @@ def evaluate(job, checkpoint, *, seed, capture=False):
                         }
                     )
         values = meter.results()
+        roles = plan(job.asset_id).roles
         checks = tuple(
             Check(
                 **requirement.model_dump(),
                 value=values[requirement.measure],
                 passed=requirement.holds(values[requirement.measure]),
             )
-            for requirement in spec.evaluation.requirements
+            for requirement in (r.resolved(roles) for r in spec.evaluation.requirements)
         )
         source = scene.source_environment if scene else None
         result = TaskEvaluation(

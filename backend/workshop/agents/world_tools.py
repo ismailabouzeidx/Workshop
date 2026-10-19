@@ -45,7 +45,8 @@ def task_summary(spec):
         "rewards": list(spec.rewards),
         "passes_when": [
             " and ".join(
-                f"{measures[r.measure].title if r.measure in measures else 'survival'} {sign} {v:g}"
+                f"{measures[r.measure].title if r.measure in measures else 'survival'} {sign} "
+                + (v if isinstance(v, str) else f"{v:g}")
                 for sign, v in ((">", r.above), ("≥", r.at_least), ("<", r.below), ("≤", r.at_most))
                 if v is not None
             )

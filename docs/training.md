@@ -180,6 +180,49 @@ A spec that cannot even be built or stepped fails with the error itself. A
 preflight takes about 20 seconds. Most of that is importing mjlab and Warp, which
 every training worker also pays. Nothing is trained or saved.
 
+## Robots
+
+A task spec names robot parts through roles such as `{base}`, `{feet}`, `{imu}`,
+`{upper_leg_joints}` and `{lower_leg_joints}`, and lists the kinds of body it fits.
+A robot's [body plan](../backend/workshop/training/bodies.py) fills those roles and
+says how its motors are driven. The Go2 and Go1 keep the plans their walking recipe
+was tuned with.
+
+Any other robot with a floating base, such as a Menagerie robot downloaded into the
+catalog, has its plan read from its own model at its home pose:
+
+- **Base.** The root body.
+- **Feet.** The end bodies whose collision shapes reach the ground, judged from
+  each shape's exact lowest point. Four feet, one at each corner of the body, make
+  a quadruped. Two, one on each side, make a biped.
+- **Leg joints.** Each leg's joints from the body outward: the knee is the lower
+  leg and the joints before it are the upper leg.
+- **Motors.** The robot's own position actuators. One unit of action asks for a
+  quarter of each motor's force limit over its gain, or a quarter radian when the
+  model sets no force limit.
+- **Start.** Training starts just above the ground at the robot's standing height.
+
+The training model then names those parts the way the Go2's are:
+
+- feet `FL`, `FR`, `RL` and `RR`, each with a site;
+- the rest of a foot body's collision shapes as part of the foot (compliant foot
+  pads let a shin brush the ground while standing);
+- every other collision shape `collision_*`;
+- an `imu` site with gyro and velocimeter sensors.
+
+So every quadruped task fits every quadruped. The robot's joints keep their own
+names, so previews, replays and videos draw it as the editor does.
+
+Menagerie's ANYmal C and Spot download as compatible robots, and get quadruped plans.
+`walk`, `turn`, `stand-up` and `jump` pass preflight on both. Preflight caught Spot's
+soft foot pads first: they let its shins touch down, which the walking task's
+illegal-contact termination ended every episode for. That is why a foot body's other
+shapes count as part of the foot. G1 and Booster T1 are recognized as bipeds, but no
+built-in task fits bipeds yet. Fixed bases (arms, cartpole) and robots driven by
+torque motors without position actuators (such as H1) cannot be trained yet. The
+quadruped tasks' thresholds, such as a 0.23 m body height, were set for Go-sized
+robots.
+
 ## Built-in tasks
 
 | Task | Worlds | Passes when |

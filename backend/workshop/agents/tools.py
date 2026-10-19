@@ -281,7 +281,7 @@ ROBOT_CONTRACTS = (
             "The first download caches a large pinned Menagerie snapshot. Cancel/Stop leaves "
             "the scene unchanged.",
             "Only compatible floating-base position-actuated robots are installed. "
-            "Installation adds no training or balance policy; spawn is a separate scene edit.",
+            "Installation adds no trained or balance policy; spawn is a separate scene edit.",
         ),
         None,
     ),

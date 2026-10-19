@@ -20,6 +20,19 @@ from .models import Preflight, PreflightRequest, TrainingJob, TrainingPreview, T
 from .video import NAME
 
 
+def facing_x(quaternion):
+    """`quaternion` turned about the vertical to face +x, keeping its roll and pitch."""
+    import math
+
+    w, x, y, z = quaternion
+    yaw = math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+    c, s = math.cos(-yaw / 2), math.sin(-yaw / 2)
+    # The yaw-undoing rotation applied first in the world frame: (c, 0, 0, s) * q.
+    turned = (c * w - s * z, c * x - s * y, c * y + s * x, c * z + s * w)
+    norm = math.sqrt(sum(value * value for value in turned))
+    return tuple(round(value / norm, 12) + 0.0 for value in turned)
+
+
 def worker_environment():
     """Environment for Workshop's learning processes: this backend, headless rendering."""
     environment = dict(os.environ, MUJOCO_GL="egl", PYTHONUNBUFFERED="1")
@@ -240,12 +253,14 @@ class TrainingService:
             else ((-terrain.size / 2 + 0.6, 0) if terrain.kind == "rough" else entity.position[:2])
         )
         height = standing(bodies.plan(entity.asset_id))
-        entities = tuple(
-            e.model_copy(update={"position": entity.position if source else (*start_xy, height)})
-            if e.id == entity_id
-            else e
-            for e in entities
+        # Tasks measure progress along +x, where stairs and rough patches lie; a robot
+        # starts facing it, whatever yaw its own model gives it.
+        start = (
+            {"position": entity.position}
+            if source
+            else {"position": (*start_xy, height), "quaternion": facing_x(entity.quaternion)}
         )
+        entities = tuple(e.model_copy(update=start) if e.id == entity_id else e for e in entities)
         # Vectorized worlds clone static geometry. Other robots/movable props
         # are explicitly excluded and listed in the immutable job receipt.
         included_ids = {e.id for e in entities}

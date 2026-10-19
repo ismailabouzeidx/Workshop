@@ -171,7 +171,7 @@ def search(request: SearchRobots):
         "commit": revision(),
         "compatibility": "Downloads are checked for one floating root, scalar limited joints "
         "and direct position actuators. Other model types are not yet supported. "
-        "Downloading adds no training task or balance policy.",
+        "Downloading adds no trained policy; quadrupeds can train the quadruped tasks.",
         "download_scope": "The library caches a complete Menagerie snapshot on the first "
         "download; it may be large. Only your chosen compatible robot is installed in Workshop.",
     }

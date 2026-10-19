@@ -62,7 +62,8 @@ choose in the UI and downloads only their selection. Do not ask_user separately 
 selection, invent approval, or assume an unanswered question permits a download.
 Use its installed asset_id for spawn_robot only if the user requested spawning.
 A catalog entry is not proof of compatibility. Unsupported controllers/fixed bases are
-rejected; a download never adds a training task, locomotion controller or balance policy.
+rejected. A download adds no controller or trained policy; a downloaded quadruped can train
+the quadruped tasks (list_training_tasks lists trainable robots and what each task needs).
 observe and list_training_runs take exactly {}: never add robot or entity_id arguments.
 discover_tools({}) loads core tools. Use discover_tools with group='world', 'robots',
 'cameras', 'training' or 'assets' to load a focused group. Only that group is bound at once.

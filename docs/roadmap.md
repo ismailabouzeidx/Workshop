@@ -170,20 +170,28 @@ Training tasks are JSON specs over mjlab's own terms and checked math expression
 The built-in walking specs reproduce the earlier hand-written recipe exactly.
 
 Each task now defines its own evaluation, and preflight checks a spec on real
-environments before training. Tasks can add movable objects, and agents can write
-custom specs. Go2 turning in place, standing up after a fall, jumping and pushing
-a ball each trained from scratch and passed their gates; see
-[the task record](task-verification.json).
+environments before training. Agents can write custom specs.
+
+- **Tasks.** Go2 turning in place, standing up after a fall, jumping and pushing a
+  ball each trained from scratch and passed their gates.
+- **Objects.** Tasks can add movable objects with real Poly Haven looks; the ball is
+  a real football.
+- **Videos.** Every finished job films its evaluation for export.
+- **Robots.** Body plans are read from each robot's own model, so any quadruped
+  trains every quadruped task. Menagerie's ANYmal C and Spot learned `walk` on their
+  first runs under the robot-relative crouch rule.
+
+See [the task record](task-verification.json).
 
 Next:
 
-- **Any robot.** Derive body plans from each robot's own model instead of writing
-  them by hand. Train fixed bases and torque motors, and add task specs for each
-  kind of body (humanoid walking, arm reaching). This goes together with the robot
-  catalog.
-- **Real-looking objects.** Task objects from real models, such as Poly Haven
-  assets or the scene's own props, with convex colliders for physics and their
-  real look in previews and replays.
+- **Humanoids.** G1 and Booster T1 get biped plans, but no biped task exists yet.
+  mjlab's G1 velocity recipe trains for 30,000 iterations, roughly 80 times the
+  current budget of 3,000 iterations and 512 environments. That needs a bigger
+  budget or GPU, or a simpler first task such as standing balance.
+- **Fixed bases and torque motors.** Arms, cartpole, and robots such as H1 without
+  position actuators, together with the robot catalog. Then reach tasks with target
+  commands.
 - **A state-of-the-art tool.** Report the current state of the art for a task,
   with citations: methods, benchmarks, reward designs and results from scholarly
   sources such as arXiv, Semantic Scholar or OpenReview. The agent then grounds its

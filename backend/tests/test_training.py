@@ -365,3 +365,14 @@ def test_video_captions_keep_the_frame():
     captioned = caption(frame, "Jump in place · 3.0 s")
     assert captioned.shape == frame.shape and captioned.dtype == np.uint8
     assert captioned[:80, :400].any() and not captioned[200:].any()
+
+
+def test_training_starts_robots_facing_plus_x_with_their_own_roll_and_pitch():
+    import math
+
+    from workshop.training.service import facing_x
+
+    assert facing_x((0, 0, 0, 1)) == pytest.approx((1, 0, 0, 0))  # Turned around.
+    assert facing_x((math.cos(0.4), 0, 0, math.sin(0.4))) == pytest.approx((1, 0, 0, 0))
+    rolled = (math.cos(0.1), math.sin(0.1), 0, 0)
+    assert facing_x(rolled) == pytest.approx(rolled)

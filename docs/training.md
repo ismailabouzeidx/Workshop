@@ -210,7 +210,7 @@ untrained policies on held-out episodes:
 | `turn` | 256 | 13.6 | turn rate 0.990 rad/s (error 0.044 rad/s), drift 0.055 m/s, feet in swing 47%, 8/8 survived | turn rate 0.000 rad/s |
 | `stand-up` | 512 | 14.1 | 8/8 standing, final height 0.282 m | 0/8 standing, 0.119 m |
 | `jump` | 512 | 13.9 | 8/8 jumped, highest rise 0.372 m, drift 0.216 m/s, 8/8 survived | 0/8 jumped, rise 0.000 m |
-| `push-ball` | 512 | 23.5 | ball pushed 8.25 m, 0.47 m ahead of the body, 8/8 survived | ball pushed 0.00 m |
+| `push-ball` | 512 | 19.0 | ball pushed 8.46 m, 0.46 m ahead of the body, 8/8 survived | ball pushed 0.00 m |
 
 Renders of every recorded rollout confirmed the behaviour:
 
@@ -218,7 +218,7 @@ Renders of every recorded rollout confirmed the behaviour:
 - `stand-up`: a roll from the back onto the feet within 0.6 s, then standing still.
 - `jump`: repeated jumps with the base cycling between 0.24 and 0.65 m, pitch
   within 12°.
-- `push-ball`: walking for 20 s with the ball just ahead of the chest.
+- `push-ball`: walking for 20 s with Poly Haven's football just ahead of the chest.
 
 The requirements also caught policies that were not doing the task:
 

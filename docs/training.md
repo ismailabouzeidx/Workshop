@@ -200,7 +200,13 @@ catalog, has its plan read from its own model at its home pose:
 - **Motors.** The robot's own position actuators. One unit of action asks for a
   quarter of each motor's force limit over its gain, or a quarter radian when the
   model sets no force limit.
-- **Start.** Training starts just above the ground at the robot's standing height.
+- **Start.** Training starts just above the ground at the robot's standing height,
+  facing +x, where the stairs and rough patches lie and where tasks measure forward
+  progress. A model's own yaw is dropped: Menagerie's ANYmal C faces −x.
+- **Crouch height.** `{crouch_height}` is 80% of the standing height, or 0.23 m for
+  the Go2 and Go1. The walking tasks end episodes below it and require the body to
+  stay above it. Requirement bounds may name a role like this, so each robot is
+  judged by its own size.
 
 The training model then names those parts the way the Go2's are:
 
@@ -219,9 +225,22 @@ soft foot pads first: they let its shins touch down, which the walking task's
 illegal-contact termination ended every episode for. That is why a foot body's other
 shapes count as part of the foot. G1 and Booster T1 are recognized as bipeds, but no
 built-in task fits bipeds yet. Fixed bases (arms, cartpole) and robots driven by
-torque motors without position actuators (such as H1) cannot be trained yet. The
-quadruped tasks' thresholds, such as a 0.23 m body height, were set for Go-sized
-robots.
+torque motors without position actuators (such as H1) cannot be trained yet. A first
+Spot run "passed" the walking gate in a deep sprawled crouch, its body at 0.24 m
+against a 0.46 m standing height. The gate still used the Go2's absolute 0.23 m, and
+its video showed the problem. That led to the crouch-height role. The `jump` and
+`stand-up` thresholds are still absolute heights set for Go-sized robots.
+
+Both then trained the unchanged `walk` spec from scratch on 2026-10-19. Each was
+spawned from the catalog like any robot and went through `TrainingService`, for
+1,500 PPO iterations with seed 42. Both passed, and their evaluation videos show
+upright gaits:
+
+<!-- robot results -->
+| Robot (`walk`) | Environments | Minutes | Learned policy | Untrained policy |
+|---|---:|---:|---|---|
+| ANYmal C | 512 | 15.6 | 0.490 m/s (error 0.029 m/s), 9.60 m forward, body 0.64 m, 8/8 survived | 0.000 m/s, 0.00 m |
+| Spot | 512 | 15.8 | 0.484 m/s (error 0.016 m/s), 9.55 m forward, body 0.38 m, 8/8 survived | -0.013 m/s, -0.30 m |
 
 ## Built-in tasks
 
@@ -230,7 +249,7 @@ robots.
 | `walk` | flat | See [task evaluation](#task-evaluation). |
 | `walk-terrain` | rough, generated | Walking, with clearance above the scanned ground and time on the terrain. |
 | `stairs` | stairs | Reaching the top platform; see [task evaluation](#task-evaluation). |
-| `turn` | flat | At a 1 rad/s turn command: 7/8 survive, turn-rate error below 0.25 rad/s, drift below 0.2 m/s, feet in swing for 10–80% of samples, body at least 0.23 m. |
+| `turn` | flat | At a 1 rad/s turn command: 7/8 survive, turn-rate error below 0.25 rad/s, drift below 0.2 m/s, feet in swing for 10–80% of samples, body above the robot's crouch height. |
 | `stand-up` | flat | From lying between the side and the back: at least 7/8 stand after 5 s (base above 0.22 m, upright), with a final height of at least 0.22 m. |
 | `jump` | flat | 7/8 survive 20 s; at least 7/8 jump with all four feet off the ground and the base above 0.35 m; highest rise at least 0.1 m; drift below 0.3 m/s. |
 | `push-ball` | flat | 7/8 survive; the ball goes more than 4 m forward, stays within 1 m of the body, and sits at least 0.35 m ahead of it on average. |
@@ -244,16 +263,16 @@ height gained with all four feet off the ground, upward speed and staying in pla
 becomes an observation; rewards keep it rolling at walking speed just ahead of the
 chest; an episode fails if the ball gets more than 1.5 m away.
 
-Each task was trained once from scratch on 2026-10-18 through `TrainingService`, as
+Each task was trained from scratch on 2026-10-18 or 19 through `TrainingService`, as
 the app does: Go2, 1,500 PPO iterations, seed 42. Each evaluated the learned and
 untrained policies on held-out episodes:
 
 | Task | Environments | Minutes | Learned policy | Untrained policy |
 |---|---:|---:|---|---|
-| `turn` | 256 | 13.6 | turn rate 0.990 rad/s (error 0.044 rad/s), drift 0.055 m/s, feet in swing 47%, 8/8 survived | turn rate 0.000 rad/s |
+| `turn` | 256 | 12.2 | turn rate 0.986 rad/s (error 0.039 rad/s), drift 0.030 m/s, feet in swing 46%, 8/8 survived | turn rate 0.000 rad/s |
 | `stand-up` | 512 | 14.1 | 8/8 standing, final height 0.282 m | 0/8 standing, 0.119 m |
 | `jump` | 512 | 13.9 | 8/8 jumped, highest rise 0.372 m, drift 0.216 m/s, 8/8 survived | 0/8 jumped, rise 0.000 m |
-| `push-ball` | 512 | 19.0 | ball pushed 8.46 m, 0.46 m ahead of the body, 8/8 survived | ball pushed 0.00 m |
+| `push-ball` | 512 | 18.9 | ball pushed 10.08 m, 0.48 m ahead of the body, 8/8 survived | ball pushed 0.00 m |
 
 Renders of every recorded rollout confirmed the behaviour:
 

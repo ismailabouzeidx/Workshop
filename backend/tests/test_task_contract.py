@@ -1,5 +1,6 @@
-"""The training task contract: specs, catalog, expressions and exact parity with the
-hand-written walking recipe they replaced (tests/golden/training)."""
+"""The training task contract: specs, catalog, expressions and the walking recipe's
+complete configuration (tests/golden/training): the hand-written recipe the specs
+replaced, plus the gait-balance reward added since."""
 
 import json
 from pathlib import Path
@@ -103,7 +104,7 @@ def cases():
 
 @pytest.mark.parametrize("case", sorted(cases()))
 @pytest.mark.parametrize("mode", ["train", "eval"])
-def test_walking_templates_compile_exactly_as_the_old_recipe(case, mode):
+def test_walking_templates_compile_exactly_as_recorded(case, mode):
     asset, request, definition = cases()[case]
     built = training_scene(request, definition)
     spec = templates.for_request(request, built)

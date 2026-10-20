@@ -102,8 +102,10 @@ class Match(Spec):
 class ContactSensor(Spec):
     type: Literal["contact"]
     robot: Match
-    against: Literal["terrain", "anything"] = Field(
-        default="terrain", description="Count contact with the terrain only, or with anything."
+    against: Name = Field(
+        default="terrain",
+        description="Count contact with 'terrain', with 'anything', or with one of the "
+        "task's objects by name.",
     )
     fields: tuple[Literal["found", "force", "torque", "dist", "pos", "normal", "tangent"], ...] = (
         "found",
@@ -210,6 +212,14 @@ class TaskObject(Spec):
         description="x and y from the robot's starting point, z above the ground."
     )
     color: str = Field(default="#d08a3a", pattern=r"^#[0-9a-fA-F]{6}$")
+    rolling: float = Field(
+        default=0.0,
+        ge=0,
+        le=1,
+        description="Rolling resistance: the share of the object's weight that holds back "
+        "rolling, about 0.01 on a hard floor and 0.1 or more on grass. Without it a "
+        "pushed ball rolls on forever.",
+    )
 
     @model_validator(mode="after")
     def shaped(self):
@@ -375,9 +385,16 @@ class TaskSpec(Spec):
             raise ValueError("The policy reads the 'actor' observation group; define it.")
         if not any(t.time_out for t in self.terminations.values()):
             raise ValueError("Add a time_out termination so episodes end.")
-        taken = {"robot", *self.sensors} & set(self.objects)
+        taken = {"robot", "terrain", "anything", *self.sensors} & set(self.objects)
         if taken:
             raise ValueError(f"Objects need names of their own, not {sorted(taken)}.")
+        for name, sensor in self.sensors.items():
+            against = getattr(sensor, "against", "terrain")
+            if against not in {"terrain", "anything", *self.objects}:
+                raise ValueError(
+                    f"Sensor {name!r} counts contact with {against!r}; name 'terrain', "
+                    f"'anything' or one of the task's objects: {', '.join(self.objects) or 'none'}."
+                )
         unknown = set(self.evaluation.commands) - set(self.commands)
         if unknown:
             raise ValueError(f"Evaluation replaces commands the task lacks: {sorted(unknown)}.")

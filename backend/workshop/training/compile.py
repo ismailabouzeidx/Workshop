@@ -232,9 +232,11 @@ def sensors(spec, roles, scene):
                         entity="robot",
                         exclude=sensor.robot.exclude,
                     ),
-                    secondary=ContactMatch(mode="subtree", pattern="terrain")
+                    secondary=None
+                    if sensor.against == "anything"
+                    else ContactMatch(mode="subtree", pattern="terrain")
                     if sensor.against == "terrain"
-                    else None,
+                    else ContactMatch(mode="subtree", pattern="body", entity=sensor.against),
                     fields=sensor.fields,
                     reduce=sensor.reduce,
                     num_slots=sensor.slots,
@@ -410,15 +412,30 @@ def object_definitions(spec, scene):
     return placed
 
 
+def object_spec(definition, rolling):
+    """A task object's model. MuJoCo's rolling friction is a torque per unit of normal
+    force, so the rolling resistance is scaled by the object's rolling radius; only
+    six-dimensional contacts apply it."""
+    from ..geometry import entity_spec
+
+    spec = entity_spec(definition)
+    if rolling:
+        size = definition.size
+        radius = size[0] if definition.shape == "sphere" else min(size) / 2
+        for geom in spec.geoms:
+            if geom.contype or geom.conaffinity:
+                geom.condim = 6
+                geom.friction = (geom.friction[0], geom.friction[1], rolling * radius)
+    return spec
+
+
 def objects(spec, scene):
     """The task's movable objects as mjlab entities."""
     from mjlab.entity import EntityCfg
 
-    from ..geometry import entity_spec
-
     return {
         name: EntityCfg(
-            spec_fn=partial(entity_spec, definition),
+            spec_fn=partial(object_spec, definition, spec.objects[name].rolling),
             init_state=EntityCfg.InitialStateCfg(pos=definition.position),
         )
         for name, definition in object_definitions(spec, scene).items()

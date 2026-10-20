@@ -13,7 +13,7 @@ from workshop.external import polyhaven
 from workshop.geometry import entity_spec
 from workshop.scene import EntityDefinition, SceneDefinition, drop_scene
 from workshop.training import objects, templates
-from workshop.training.compile import object_definitions
+from workshop.training.compile import compile_task, object_definitions
 from workshop.training.spec import TaskObject, TaskSpec
 
 
@@ -142,6 +142,7 @@ def test_object_definitions_place_models_by_shape(model_cache):
     data["observations"]["critic"]["terms"].pop("ball_velocity")
     data["rewards"] = {k: v for k, v in data["rewards"].items() if "ball" not in k}
     data["terminations"].pop("lost_ball")
+    data["sensors"].pop("ball_contact")
     data["events"].pop("reset_ball")
     data["evaluation"]["events"].pop("reset_ball")
     data["evaluation"]["measures"] = {}
@@ -150,3 +151,41 @@ def test_object_definitions_place_models_by_shape(model_cache):
     assert placed["crate"].size == pytest.approx((0.4, 0.2, 0.3), abs=1e-3)
     assert len(placed["crate"].mesh.colliders) >= 1
     assert placed["box"].shape == "box" and placed["box"].mesh.surfaces
+
+
+@pytest.mark.skipif(
+    os.getenv("WORKSHOP_TEST_PHYSICS") != "1" or os.getenv("WORKSHOP_DEVICE") == "cpu",
+    reason="Requires CUDA physics",
+)
+def test_rolling_resistance_brings_a_ball_to_rest_unless_pushed():
+    import torch
+    from mjlab.envs import ManagerBasedRlEnv
+
+    speeds = {}
+    for rolling in (0.0, 0.05):
+        data = templates.load("push-ball").model_dump(mode="json")
+        data["objects"]["ball"].update(model=None, rolling=rolling)
+        spec = TaskSpec.model_validate(data)
+        cfg = compile_task(spec, asset_id="unitree_go2", num_envs=1, seed=0)
+        cfg.terminations = {name: t for name, t in cfg.terminations.items() if t.time_out}
+        env = ManagerBasedRlEnv(cfg, device="cuda:0")
+        try:
+            env.reset()
+            ball = env.scene["ball"]
+            pose = ball.data.root_link_pose_w.clone()
+            pose[:, 0] += 1.0  # Out of the standing robot's reach.
+            ball.write_root_link_pose_to_sim(pose)
+            # Rolling at 0.5 m/s without slipping: 5 rad/s about y for a 0.1 m radius.
+            ball.write_root_link_velocity_to_sim(
+                torch.tensor([[0.5, 0.0, 0.0, 0.0, 5.0, 0.0]], device="cuda:0")
+            )
+            hold = torch.zeros((1, env.action_manager.total_action_dim), device="cuda:0")
+            for _ in range(100):  # Two seconds.
+                env.step(hold)
+            speeds[rolling] = ball.data.root_link_lin_vel_w[0, 0].item()
+        finally:
+            env.close()
+    # Without resistance the ball rolls on for ever, so a robot could kick it once and
+    # follow it. A solid ball at 0.05 slows at 0.05 g / 1.4 and stops within 1.5 s.
+    assert speeds[0.0] == pytest.approx(0.5, abs=0.02)
+    assert abs(speeds[0.05]) < 0.01

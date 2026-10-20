@@ -3,6 +3,20 @@
  "id": "push-ball",
  "title": "Push a ball forward",
  "description": "Walk forward at 0.5 m/s dribbling a football, keeping it just ahead of the chest.",
+ "sensors": {
+  "ball_contact": {
+   "type": "contact",
+   "robot": {
+    "mode": "subtree",
+    "pattern": "{base}"
+   },
+   "against": "ball",
+   "fields": [
+    "found"
+   ],
+   "reduce": "netforce"
+  }
+ },
  "objects": {
   "ball": {
    "shape": "sphere",
@@ -18,7 +32,8 @@
     0.0,
     0.1
    ],
-   "color": "#d9482b"
+   "color": "#d9482b",
+   "rolling": 0.05
   }
  },
  "observations": {
@@ -146,6 +161,10 @@
     "title": "Ball ahead of the body",
     "expression": "((object.ball.pos.x - base.pos.x) * cos(base.heading) + (object.ball.pos.y - base.pos.y) * sin(base.heading))",
     "unit": "m"
+   },
+   "ball_touch": {
+    "title": "Touching the ball",
+    "expression": "any(contact.ball_contact.found)"
    }
   },
   "requirements": [

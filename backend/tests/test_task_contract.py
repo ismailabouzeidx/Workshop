@@ -214,7 +214,18 @@ def test_task_objects_join_every_environment_from_the_robots_start():
     ball = cfg.scene.entities["ball"]
     # The ball starts half a meter ahead of the robot's saved place.
     assert ball.init_state.pos == pytest.approx((0.9, -0.2, 0.1))
-    assert describe(cfg)["scene"]["entities"]["ball"]["spec_fn"]["partial"].endswith("entity_spec")
+    assert describe(cfg)["scene"]["entities"]["ball"]["spec_fn"]["partial"].endswith("object_spec")
+    # A pushed ball slows to a stop: MuJoCo's rolling friction is the resistance
+    # times the ball's 0.1 m radius, and needs six-dimensional contacts.
+    collider = next(g for g in ball.spec_fn().geoms if g.contype or g.conaffinity)
+    assert collider.condim == 6 and collider.friction[2] == pytest.approx(0.05 * 0.1)
+    # Contact sensors may count touches with an object; the robot feels the ball.
+    touch = next(s for s in cfg.scene.sensors if s.name == "ball_contact")
+    assert (touch.secondary.entity, touch.secondary.pattern) == ("ball", "body")
+    data = spec.model_dump(mode="json")
+    data["sensors"]["ball_contact"]["against"] = "crate"
+    with pytest.raises(ValueError, match="counts contact with 'crate'; name 'terrain'"):
+        TaskSpec.model_validate(data)
     data = spec.model_dump(mode="json")
     data["objects"]["feet_ground_contact"] = data["objects"]["ball"]
     with pytest.raises(ValueError, match="Objects need names of their own"):

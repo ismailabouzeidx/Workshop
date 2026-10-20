@@ -9,7 +9,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 from .bodies import plan
-from .compile import compile_task, measures
+from .compile import compile_task, fitted, measures
 from .evaluation import Meter
 from .files import write_json
 from .models import Check, Measurement, TaskEvaluation, TrainingJob
@@ -22,7 +22,8 @@ def evaluate(job, checkpoint, *, seed, capture=False):
     from mjlab.envs import ManagerBasedRlEnv
     from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 
-    directory, device, spec = Path(job.directory), job.device, job.spec
+    directory, device = Path(job.directory), job.device
+    spec = fitted(job.spec, plan(job.asset_id))
     scene = job.evaluation_scene or job.training_scene
     environments = spec.evaluation.environments
     cfg = compile_task(

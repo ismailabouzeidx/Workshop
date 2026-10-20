@@ -80,6 +80,64 @@ def provided(source, uses, spec, described):
                 raise ValueError(f"'{source}' needs sensor {name!r} to record {needed}.")
 
 
+def reads(spec_term, sensors):
+    """The sensors a term reads: those its expression names, or its params name."""
+    if spec_term.expression is not None:
+        uses = compile_expression(spec_term.expression).uses
+        return {use[1] for use in uses if use[0] in READS}
+    return {value for value in spec_term.params.values() if isinstance(value, str)} & set(sensors)
+
+
+def fitted(spec, plan):
+    """`spec` for one robot. A contact sensor watching a role the robot lacks, such as
+    "{foot_cores}" on a robot whose feet have none, is left out, and so is every term,
+    measure and requirement that reads it."""
+    roles = plan.roles
+    absent = {
+        name
+        for name, sensor in spec.sensors.items()
+        if isinstance(sensor, ContactSensor)
+        and catalog.substitute(sensor.robot.pattern, roles) == []
+    }
+    if not absent:
+        return spec
+
+    def kept(terms):
+        return {name: t for name, t in terms.items() if not reads(t, spec.sensors) & absent}
+
+    measures = {
+        name: measure
+        for name, measure in spec.evaluation.measures.items()
+        if not {use[1] for use in compile_expression(measure.expression).uses if use[0] in READS}
+        & absent
+    }
+    evaluation = spec.evaluation.model_copy(
+        update={
+            "events": kept(spec.evaluation.events),
+            "measures": measures,
+            "requirements": tuple(
+                r for r in spec.evaluation.requirements if r.measure in {"survival", *measures}
+            ),
+        }
+    )
+    data = spec.model_copy(
+        update={
+            "sensors": {n: s for n, s in spec.sensors.items() if n not in absent},
+            "rewards": kept(spec.rewards),
+            "terminations": kept(spec.terminations),
+            "events": kept(spec.events),
+            "metrics": kept(spec.metrics),
+            "observations": {
+                name: group.model_copy(update={"terms": kept(group.terms)})
+                for name, group in spec.observations.items()
+            },
+            "evaluation": evaluation,
+        }
+    ).model_dump(mode="json")
+    # Validated again, so leaving parts out cannot leave an empty group or gate.
+    return TaskSpec.model_validate(data)
+
+
 def term(spec_term, kind, roles, spec, described=None):
     """(function, params) for a spec term: a catalog entry or an expression."""
     if spec_term.expression is not None:
@@ -380,6 +438,7 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
             f"{spec.title} is for {', '.join(spec.robots)} robots; {asset_id} is a "
             f"{', '.join(plan.kinds)}."
         )
+    spec = fitted(spec, plan)
     # Measures are checked before training too, so a bad one cannot waste a run.
     _, described = measures(spec, scene)
     roles = plan.roles

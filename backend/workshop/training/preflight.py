@@ -11,7 +11,8 @@ import argparse
 import math
 from pathlib import Path
 
-from .compile import compile_task, measures
+from .bodies import plan
+from .compile import compile_task, fitted, measures
 from .evaluation import Meter
 from .files import write_json
 from .models import Preflight, PreflightRequest, TermRange
@@ -38,7 +39,7 @@ def preflight(request: PreflightRequest) -> Preflight:
     import torch
     from mjlab.envs import ManagerBasedRlEnv
 
-    spec = request.spec
+    spec = fitted(request.spec, plan(request.asset_id))
     cfg = compile_task(
         spec,
         asset_id=request.asset_id,
@@ -94,7 +95,7 @@ def preflight(request: PreflightRequest) -> Preflight:
         ]
         return Preflight(
             spec_id=spec.id,
-            spec_sha256=spec.sha256,
+            spec_sha256=request.spec.sha256,
             asset_id=request.asset_id,
             environments=env.num_envs,
             seconds=steps * env.step_dt,

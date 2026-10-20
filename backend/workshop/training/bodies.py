@@ -11,6 +11,12 @@ feet are the end bodies whose collision shapes reach the ground, and the motors 
 the robot's own position actuators. The training model then names those feet, the
 remaining collision shapes and the IMU the way the Go2's are (learning_spec), so a
 quadruped task fits every quadruped.
+
+A compliant foot pad can sink until a harder shape of the same body touches down:
+Spot's soft feet compress 1.5 cm standing still, and its shin meshes reach to 1.7 cm
+above their lowest point. Such a shape is the foot's core, "{foot_cores}". Tasks let
+a core touch the ground only while its own pad does, so a pad bottoming out is no
+fall, but a robot sliding on its shins with its feet lifted is.
 """
 
 import re
@@ -22,6 +28,8 @@ QUADRUPED_FEET = ("FL", "FR", "RL", "RR")
 BIPED_FEET = ("left_foot", "right_foot")
 # Collision shapes this close to the lowest one touch the ground at the home pose.
 GROUND = 0.02
+# A shape this close above a foot's pad is level with it, a second sole, not a core.
+LEVEL = 0.001
 
 
 @dataclass(frozen=True)
@@ -50,6 +58,8 @@ class BodyPlan:
     crouch_height: float = 0.23
     # Derived plans: the robot's own foot bodies, in the order of `feet`.
     foot_bodies: tuple[str, ...] = ()
+    # Each foot's core, or its pad for a foot without one; empty when no foot has one.
+    foot_cores: tuple[str, ...] = ()
 
     @property
     def roles(self):
@@ -60,6 +70,7 @@ class BodyPlan:
             "upper_leg_joints": self.upper_leg_joints,
             "lower_leg_joints": self.lower_leg_joints,
             "crouch_height": self.crouch_height,
+            "foot_cores": list(self.foot_cores),
         }
 
 
@@ -165,6 +176,26 @@ def footing(model, data):
     return feet, floor
 
 
+def cores(model, data, feet):
+    """Each foot's core: the lowest other collision shape of its body that sits above
+    the pad by less than the pad's compliance (its solimp width), so the pad
+    bottoms out on it under load. Keyed by foot body, like `feet`."""
+    found = {}
+    for body, pad in feet.items():
+        low, width = lowest(model, data, pad), float(model.geom_solimp[pad][2])
+        rises = {
+            geom: lowest(model, data, geom) - low
+            for geom in range(model.ngeom)
+            if model.geom_bodyid[geom] == body
+            and geom != pad
+            and (model.geom_contype[geom] or model.geom_conaffinity[geom])
+        }
+        inside = [geom for geom, rise in rises.items() if LEVEL < rise < width]
+        if inside:
+            found[body] = min(inside, key=rises.get)
+    return found
+
+
 @lru_cache(maxsize=64)
 def derived(asset_id):
     """A body plan read from a robot's own model at its home pose."""
@@ -211,6 +242,7 @@ def derived(asset_id):
         lower += chain[-1:]
     forces = model.actuator_forcerange[:, 1]
     sites = [model.site(i).name for i in range(model.nsite)]
+    core = cores(model, data, feet)
     return BodyPlan(
         asset_id=asset_id,
         kinds=kinds,
@@ -230,29 +262,28 @@ def derived(asset_id):
         # The Go2 walks at about 0.27 m and crouches below 0.23 m.
         crouch_height=round(0.8 * float(data.xpos[1][2] - floor), 3),
         foot_bodies=tuple(model.body(named[name]).name for name in names),
+        foot_cores=tuple(f"{name}_core" if named[name] in core else name for name in names)
+        if core
+        else (),
     )
 
 
 def name_parts(spec, plan):
-    """Name a derived robot's feet, collision shapes and IMU the way the Go2's are."""
+    """Name a derived robot's feet, their cores, collision shapes and IMU the way the
+    Go2's are."""
     model = spec.compile()
-    feet, _ = footing(model, home(model))
-    lowest_geom = {model.body(body).name: geom for body, geom in feet.items()}
+    data = home(model)
+    feet, _ = footing(model, data)
+    core = cores(model, data, feet)
     for name, body in zip(plan.feet, plan.foot_bodies, strict=True):
-        own = [g for g in range(model.ngeom) if model.geom_bodyid[g] == model.body(body).id]
-        spec.body(body).geoms[own.index(lowest_geom[body])].name = name
-    # A foot body's other collision shapes belong to the foot: compliant pads let a
-    # shin brush the ground while standing, which is no fall.
-    feet_of = {model.body(body).id: name for name, body in zip(plan.feet, plan.foot_bodies)}
-    counts = {}
+        number = model.body(body).id
+        own = [g for g in range(model.ngeom) if model.geom_bodyid[g] == number]
+        spec.body(body).geoms[own.index(feet[number])].name = name
+        if number in core:
+            spec.body(body).geoms[own.index(core[number])].name = f"{name}_core"
+    named = {*plan.feet, *plan.foot_cores}
     for number, geom in enumerate(spec.geoms):
-        if not (geom.contype or geom.conaffinity) or geom.name in plan.feet:
-            continue
-        foot = feet_of.get(int(model.geom_bodyid[number]))
-        if foot is None:
+        if (geom.contype or geom.conaffinity) and geom.name not in named:
             geom.name = f"collision_{number}"
-        else:
-            counts[foot] = counts.get(foot, 0) + 1
-            geom.name = f"{foot}_{counts[foot]}"
     if plan.imu not in {site.name for site in spec.sites}:
         spec.body(plan.base).add_site(name=plan.imu, size=[0.01, 0.01, 0.01], group=5)

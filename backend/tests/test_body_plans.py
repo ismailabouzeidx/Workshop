@@ -81,3 +81,31 @@ def test_quadruped_tasks_run_on_other_quadrupeds(library, asset):
             PreflightRequest(spec=templates.load(task), asset_id=asset, device="cuda:0")
         )
         assert report.passed, report.problems
+
+
+@LIBRARY
+def test_soft_feet_bottom_out_on_cores_that_touch_down_only_with_their_pads(library):
+    spot, anymal = bodies.plan(SPOT), bodies.plan(ANYMAL)
+    # Spot's shin meshes reach to 1.7 cm above pads that give 3.6 cm. ANYmal's shank
+    # shapes sit 3.5 cm above pads that give 3 cm, so touching with them is a fall.
+    assert spot.foot_cores == ("FL_core", "FR_core", "RL_core", "RR_core")
+    assert anymal.foot_cores == ()
+    walk = templates.load("walk")
+    cfg = compile_task(walk, asset_id=SPOT, num_envs=4, seed=0)
+    assert "core_without_pad" in cfg.terminations
+    # Both contact sensors list their parts in model order, so the rule compares
+    # each core with its own pad.
+    model = learning_spec(SPOT).compile()
+
+    def owners(names):
+        return [model.geom(n).bodyid[0] for n in sorted(names, key=lambda n: model.geom(n).id)]
+
+    assert owners(spot.foot_cores) == owners(spot.feet)
+    # Spot's contacts have a 4 ms time constant, which MuJoCo would soften at 5 ms
+    # steps; it steps at 2 ms and still acts at 50 Hz.
+    assert cfg.sim.mujoco.timestep == pytest.approx(0.002) and cfg.decimation == 10
+    # Robots whose feet have no cores train without the rule, as before.
+    cfg = compile_task(walk, asset_id=ANYMAL, num_envs=4, seed=0)
+    assert "core_without_pad" not in cfg.terminations
+    assert "foot_core_contact" not in {sensor.name for sensor in cfg.scene.sensors}
+    assert cfg.sim.mujoco.timestep == pytest.approx(0.005) and cfg.decimation == 4

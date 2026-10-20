@@ -18,11 +18,11 @@ def learning_spec(asset_id):
 
     body = plan(asset_id)
     spec = robot_spec(asset_id)
+    if body.foot_bodies:
+        name_parts(spec, body)  # At the home pose, so before its keyframe goes.
     for key in list(spec.keys):
         spec.delete(key)
-    if body.foot_bodies:
-        name_parts(spec, body)
-    else:
+    if not body.foot_bodies:
         # Go2 and Go1 name their feet already; their other collision shapes are group 3.
         for index, geom in enumerate(spec.geoms):
             if geom.group == 3 and geom.name not in body.feet:

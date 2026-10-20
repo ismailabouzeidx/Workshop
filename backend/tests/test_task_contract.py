@@ -244,6 +244,34 @@ def test_replays_show_the_tasks_objects_where_the_frames_put_them():
     assert tuple(states["ball"].position) == (2.0, 0.0, 0.1)
 
 
+def test_sensors_on_parts_a_robot_lacks_are_left_out_with_their_readers():
+    from workshop.training import bodies
+    from workshop.training.compile import fitted
+
+    data = templates.load("walk").model_dump(mode="json")
+    data["evaluation"]["measures"]["core_touch"] = {
+        "title": "Core touch",
+        "expression": "any(contact.foot_core_contact.found)",
+    }
+    data["evaluation"]["requirements"].append({"measure": "core_touch", "at_most": 0.0})
+    spec = TaskSpec.model_validate(data)
+    # The Go2's feet have no cores, so "{foot_cores}" is empty.
+    go2 = fitted(spec, bodies.plan("unitree_go2"))
+    assert "foot_core_contact" not in go2.sensors and "core_without_pad" not in go2.terminations
+    assert "core_touch" not in go2.evaluation.measures
+    assert [r.measure for r in go2.evaluation.requirements] == [
+        r.measure for r in templates.load("walk").evaluation.requirements
+    ]
+    assert go2.rewards == spec.rewards and go2.observations == spec.observations
+    # A spec with nothing to leave out is used as it is.
+    data["sensors"].pop("foot_core_contact")
+    data["terminations"].pop("core_without_pad")
+    data["evaluation"]["measures"].pop("core_touch")
+    data["evaluation"]["requirements"].pop()
+    plain = TaskSpec.model_validate(data)
+    assert fitted(plain, bodies.plan("unitree_go2")) is plain
+
+
 def test_spec_digests_cover_what_a_spec_states_not_later_defaults():
     walk = templates.load("walk")
     assert TaskSpec.model_validate(walk.model_dump()).sha256 == walk.sha256

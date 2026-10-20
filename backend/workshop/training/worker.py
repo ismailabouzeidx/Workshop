@@ -46,6 +46,9 @@ def evaluate(job, checkpoint, *, seed, capture=False):
         meter = Meter(spec, programs, world, described)
         meter.start()
         steps = round(spec.evaluation.seconds / world.step_dt)
+        # About 50 frames a second, every control step at mjlab's usual 50 Hz: sampling
+        # any slower would hide a policy that vibrates at half the control rate.
+        every = max(1, round(0.02 / world.step_dt))
         frames = []
         # Evaluate from rest. Failed episodes stay failed even though mjlab
         # automatically resets them.
@@ -56,7 +59,7 @@ def evaluate(job, checkpoint, *, seed, capture=False):
                 if not torch.isfinite(state).all():
                     raise RuntimeError("Non-finite evaluation state.")
                 meter.step(step, world.termination_manager.terminated)
-                if capture and step % 2 == 0:
+                if capture and step % every == 0:
                     frames.append(
                         {
                             "time": (step + 1) * world.step_dt,

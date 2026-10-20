@@ -33,6 +33,8 @@ class TrainingView(QDialog):
         )
         self.view.set_selection(self.job.entity_id if self.job.training_scene else "go2_1")
         self.view.frame_selection()
+        # A followed robot needs ground marks to be seen moving.
+        self.view.set_grid(True)
         layout.addWidget(self.view, 1)
         controls = QHBoxLayout()
         self.freeze = QPushButton("Freeze view")

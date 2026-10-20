@@ -189,13 +189,14 @@ def test_real_training_job_checkpoint_evaluation_and_cancellation(tmp_path):
             != hashlib.sha256(Path(job.checkpoint).read_bytes()).digest()
         )
         rollout = json.loads((directory / "rollout.json").read_text())
-        assert len(rollout["frames"]) == 500
-        # The learned policy's evaluation is filmed at 25 fps, frame for recorded frame.
+        assert len(rollout["frames"]) == 1000
+        # The learned policy's evaluation is filmed at 50 fps, one frame per control
+        # step, so a policy vibrating at half the control rate cannot hide.
         import imageio_ffmpeg
 
         assert job.video == str(directory / "evaluation.mp4")
         frames, seconds = imageio_ffmpeg.count_frames_and_secs(job.video)
-        assert frames == 500 and seconds == pytest.approx(20, abs=0.1)
+        assert frames == 1000 and seconds == pytest.approx(20, abs=0.1)
         assert not (directory / "evaluation.partial.mp4").exists()
         assert len(rollout["frames"][-1]["joints"]) == 12
         assert len(rollout["frames"][-1]["bodies"]) == 13
@@ -365,6 +366,25 @@ def test_video_captions_keep_the_frame():
     captioned = caption(frame, "Jump in place · 3.0 s")
     assert captioned.shape == frame.shape and captioned.dtype == np.uint8
     assert captioned[:80, :400].any() and not captioned[200:].any()
+
+
+def test_video_floor_lines_stay_fixed_to_the_world():
+    import mujoco
+    from workshop.training.video import grid
+
+    model = mujoco.MjModel.from_xml_string("<mujoco/>")
+    view = mujoco.MjvScene(model, maxgeom=200)
+    grid(view, np.array([0.3, 0.2, 0.3]))
+    # A line connector's position is where it starts.
+    starts = [view.geoms[i].pos.copy() for i in range(view.ngeom)]
+    assert len(starts) == 50 and all(abs(s[2] - 0.003) < 1e-6 for s in starts)
+    # Lines across the walking direction sit every half meter whatever the camera
+    # follows, so a walking robot is seen passing them. The rest start 6 m behind.
+    across = sorted({round(float(s[0]), 4) for s in starts} - {-5.7})
+    assert across == pytest.approx([x / 2 for x in range(-12, 13)])
+    small = mujoco.MjvScene(model, maxgeom=10)
+    grid(small, np.zeros(3))
+    assert small.ngeom == 10
 
 
 def test_training_starts_robots_facing_plus_x_with_their_own_roll_and_pitch():

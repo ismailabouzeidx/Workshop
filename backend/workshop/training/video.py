@@ -36,6 +36,32 @@ def project_assets(directory):
     return AssetStore(folder) if folder.is_dir() else None
 
 
+def grid(view, center, spacing=0.5, reach=6.0):
+    """Floor lines fixed to the world around `center`. The camera follows the robot,
+    so without marks on a plain floor a walking robot looks as if it stood still."""
+    import mujoco
+    import numpy as np
+
+    color = np.array((0.62, 0.65, 0.7, 1.0), dtype=np.float32)
+    for axis in (0, 1):
+        across = 1 - axis
+        first = np.floor((center[axis] - reach) / spacing) * spacing
+        for value in np.arange(first, center[axis] + reach, spacing):
+            if view.ngeom >= view.maxgeom:
+                return
+            start, end = np.zeros(3), np.zeros(3)
+            start[axis] = end[axis] = value
+            start[across], end[across] = center[across] - reach, center[across] + reach
+            start[2] = end[2] = 0.003
+            geom = view.geoms[view.ngeom]
+            mujoco.mjv_initGeom(
+                geom, mujoco.mjtGeom.mjGEOM_LINE, np.zeros(3), np.zeros(3), np.eye(3).ravel(), color
+            )
+            mujoco.mjv_connector(geom, mujoco.mjtGeom.mjGEOM_LINE, 1.5, start, end)
+            geom.category = mujoco.mjtCatBit.mjCAT_DECOR
+            view.ngeom += 1
+
+
 def pose(built, data, snapshot):
     """Place every moving entity of a snapshot in the render model, as the viewport does."""
     import mujoco
@@ -66,6 +92,8 @@ def render(job, frames, title, fps):
 
     directory = Path(job.directory)
     scene = policy_scene(job, evaluation=True)
+    # Rough patches, stairs and generated worlds mark the ground themselves.
+    flat = scene.terrain.kind == "flat" and scene.source_environment is None
     built = compile_render_model(scene, project_assets(directory))
     model = built.model
     model.vis.global_.offwidth, model.vis.global_.offheight = WIDTH, HEIGHT
@@ -92,6 +120,8 @@ def render(job, frames, title, fps):
                 mujoco.mjv_updateScene(
                     model, data, options, None, camera, mujoco.mjtCatBit.mjCAT_ALL, view
                 )
+                if flat:
+                    grid(view, focus)
                 scene_flags(view)
                 focus_shadows(view, context, camera.lookat, camera.distance, built.baked)
                 mujoco.mjr_setBuffer(mujoco.mjtFramebuffer.mjFB_OFFSCREEN, context)

@@ -74,7 +74,8 @@ class EvaluationReplay(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         data = json.loads((Path(job.directory) / "rollout.json").read_text())
         self.frames = data["frames"]
-        if not self.frames or len(self.frames) > 5000:
+        # Two minutes of evaluation at 50 frames a second.
+        if not self.frames or len(self.frames) > 6000:
             raise ValueError("Invalid evaluation rollout.")
         self.scene = policy_scene(job, evaluation=True)
         self.index = 0
@@ -91,6 +92,8 @@ class EvaluationReplay(QDialog):
         self.view = SceneView(self._snapshot(self.frames[0]), assets)
         self.view.set_selection(job.entity_id if job.training_scene else "go2_1")
         self.view.frame_selection()
+        # A followed robot needs ground marks to be seen moving.
+        self.view.set_grid(True)
         layout.addWidget(self.view, 1)
         controls = QHBoxLayout()
         self.play = QPushButton("Pause replay")
@@ -106,7 +109,9 @@ class EvaluationReplay(QDialog):
         controls.addWidget(self.time, 1)
         layout.addLayout(controls)
         self.timer = QTimer(self)
-        self.timer.setInterval(40)
+        # Real time: one recorded frame per tick, at the rate they were recorded.
+        spacing = self.frames[1]["time"] - self.frames[0]["time"] if len(self.frames) > 1 else 0.04
+        self.timer.setInterval(max(1, round(1000 * spacing)))
         self.timer.timeout.connect(self._tick)
         self.timer.start()
 

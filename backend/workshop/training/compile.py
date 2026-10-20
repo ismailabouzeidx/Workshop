@@ -18,7 +18,13 @@ READS = {
     "distance": ("terrain_height", "ray_scan"),
     "ground": ("terrain_height", "ray_scan"),
 }
-RECORDS = {"found": "found", "force": "force", "air_time": None, "contact_time": None}
+RECORDS = {
+    "found": "found",
+    "force": "force",
+    "air_time": None,
+    "contact_time": None,
+    "last_air_time": None,
+}
 # What world.<field> needs from the training world.
 PLACES = {
     "goal": ("goal", "stairs terrain"),

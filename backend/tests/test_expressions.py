@@ -68,6 +68,7 @@ def environment():
         force=torch.zeros(2, 2, 3),
         current_air_time=t([[0.0, 0.3], [0.0, 0.0]]),
         current_contact_time=t([[0.5, 0.0], [1.0, 2.0]]),
+        last_air_time=t([[0.25, 0.0], [0.3, 0.2]]),
     )
     # The second ray misses; ground is read from the nearest ray that hits.
     scan = SimpleNamespace(
@@ -121,6 +122,7 @@ def value(source, kind="reward", world=None):
         ('site.height["imu"]', [0.32, 0.42]),
         ("count(contact.feet.air_time > 0.2)", [1.0, 0.0]),
         ("max(contact.feet.contact_time)", [0.5, 2.0]),
+        ("mean(contact.feet.last_air_time)", [0.125, 0.25]),
         ("command.twist.x - base.lin_vel.x", [0.5, 0.2]),
         ("min(height.scan)", [0.3, 0.38]),
         ("sum(distance.scan > 0)", [1.0, 1.0]),
@@ -228,6 +230,7 @@ def spec_with(**changes):
         ("height.feet_ground_contact", "reads height sensor 'feet_ground_contact'"),
         ("command.target.x", "reads command 'target'; the task has twist"),
         ("sum(contact.nonfoot_ground_contact.air_time)", "to track air time"),
+        ("mean(contact.nonfoot_ground_contact.last_air_time)", "to track air time"),
         ("ground.feet_ground_contact", "reads ground sensor 'feet_ground_contact'"),
         ("world.goal.x", "reads world.goal, which needs stairs terrain"),
         ("world.inside", "reads world.inside, which needs terrain or a generated world"),

@@ -15,7 +15,7 @@ Quantities: base.{pos, height, quat, lin_vel, ang_vel, world_lin_vel, world_ang_
 gravity, heading}; joint.{pos, vel, acc, torque, default, offset} and body.{pos,
 height, lin_vel, ang_vel} and site.{pos, height}, each selectable by a name pattern
 such as joint.pos["FL_.*"]; contact.<sensor>.{found, force, air_time, contact_time,
-last_air_time} (last_air_time: how long the last completed swing lasted);
+last_air_time, last_contact_time} (how long the last completed swing or stance lasted);
 height.<sensor> (terrain clearance) and distance.<sensor> (ray lengths, -1 for a miss);
 ground.<sensor> (ground height under a ray sensor's frame, from its nearest hit);
 world.{goal, step_height, inside} (the stairs' top platform and step height, and
@@ -86,6 +86,7 @@ CONTACT = {
     "air_time": "current_air_time",
     "contact_time": "current_contact_time",
     "last_air_time": "last_air_time",
+    "last_contact_time": "last_contact_time",
 }
 CONSTANTS = {"pi": math.pi, "e": math.e}
 COMPONENTS = {"x": 0, "y": 1, "z": 2}

@@ -24,6 +24,7 @@ RECORDS = {
     "air_time": None,
     "contact_time": None,
     "last_air_time": None,
+    "last_contact_time": None,
 }
 # What world.<field> needs from the training world.
 PLACES = {

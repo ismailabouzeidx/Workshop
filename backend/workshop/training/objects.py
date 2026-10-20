@@ -62,10 +62,12 @@ def geometry(model, scale=1.0, colliding=False):
     path = folder(model) / f"{scale:.4f}-{'parts' if colliding else 'look'}.json"
     if path.is_file():
         return MeshGeometry.model_validate_json(path.read_text())
+    # Downloaded first: Poly Haven's fetch moves the model into a folder of its own.
+    loaded = parts(model)
     blobs = folder(model) / "blobs"
     blobs.mkdir(parents=True, exist_ok=True)
     surfaces, points, faces, offset = [], [], [], 0
-    for vertices, normals, triangles, uv, image in parts(model):
+    for vertices, normals, triangles, uv, image in loaded:
         vertices = vertices * scale
         texture = None
         if image is not None:

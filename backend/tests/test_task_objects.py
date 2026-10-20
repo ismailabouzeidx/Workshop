@@ -1,5 +1,7 @@
 """Task objects with real looks: primitives that wear a model, and movable meshes."""
 
+import os
+
 import mujoco
 import numpy as np
 import pytest
@@ -40,6 +42,25 @@ def test_models_convert_once_to_z_up_geometry_with_textured_surfaces(model_cache
     fitted = objects.fitted("test_crate", "box", (0.2, 0.2, 0.2))
     vertices = np.array(fitted.visual.vertices)
     assert (vertices.max(0) - vertices.min(0)).max() == pytest.approx(0.2, abs=1e-3)
+
+
+def test_a_model_is_downloaded_before_its_converted_files_go_beside_it(
+    model_cache, monkeypatch
+):
+    folder = model_cache / "models" / "test_crate"
+    download = model_cache / "download"
+    folder.rename(download)
+    (download / "manifest.json").write_text("{}")
+
+    def fetch(model, http=None):
+        # As Poly Haven's fetch does: the finished download replaces the folder,
+        # which fails once anything else is inside it.
+        if not (folder / "manifest.json").is_file():
+            os.replace(download, folder)
+
+    monkeypatch.setattr(polyhaven, "fetch", fetch)
+    assert objects.geometry("test_crate").surfaces
+    assert (folder / "manifest.json").is_file() and (objects.folder("test_crate") / "blobs").is_dir()
 
 
 def test_a_primitive_wears_its_model_only_when_drawn(model_cache, tmp_path):

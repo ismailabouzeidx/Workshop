@@ -291,6 +291,22 @@ def measures(spec, scene):
     return programs, described
 
 
+def stepping(spec, plan):
+    """The physics timestep and substeps per policy step. MuJoCo silently softens a
+    contact whose time constant is under two timesteps, so a robot whose contacts
+    need finer steps (Spot's are 4 ms) gets them; the policy keeps its control rate."""
+    from ..robots import robot_spec
+
+    physics = spec.physics
+    times = robot_spec(plan.asset_id).compile().geom_solref[:, 0]
+    finest = float(times[times > 0].min()) / 2 if (times > 0).any() else physics.timestep
+    if finest >= physics.timestep:
+        return physics.timestep, physics.decimation
+    control = physics.timestep * physics.decimation
+    decimation = max(1, round(control / finest + 0.4999))
+    return control / decimation, decimation
+
+
 def standing(plan):
     """Root height to start from, just above the ground at the home pose."""
     return 0.3 if plan.height is None else round(plan.height + 0.02, 3)
@@ -393,6 +409,7 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
         func, params = term(metric, "metric", roles, spec, described)
         metrics[name] = MetricsTermCfg(func=func, params=params, reduce=metric.reduce)
     physics = spec.physics
+    timestep, decimation = stepping(spec, plan)
     scene_cfg = SceneCfg(
         num_envs=num_envs,
         extent=2.0,
@@ -405,7 +422,7 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
 
         scene_cfg.spec_fn = partial(add_world_geometry, scene=scene)
     return ManagerBasedRlEnvCfg(
-        decimation=physics.decimation,
+        decimation=decimation,
         scene=scene_cfg,
         observations=observations(spec, roles, described),
         actions={
@@ -423,7 +440,7 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
             njmax=physics.constraints,
             contact_sensor_maxmatch=physics.contact_matches,
             mujoco=MujocoCfg(
-                timestep=physics.timestep,
+                timestep=timestep,
                 iterations=physics.iterations,
                 ls_iterations=physics.line_search_iterations,
                 cone=physics.cone,

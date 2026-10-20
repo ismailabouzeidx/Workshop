@@ -268,6 +268,12 @@ class Measure(Spec):
         "minus first; rise: highest minus first; ever: share of environments in which it "
         "held at some step before any failure.",
     )
+    across: Literal["min", "max"] | None = Field(
+        default=None,
+        description="For an expression with a value per part, such as each foot: aggregate "
+        "each part over the steps, then keep the lowest ('min') or highest ('max'). An "
+        "average over the feet would let a robot limp on one foot.",
+    )
     unit: str = Field(default="", max_length=16)
 
 

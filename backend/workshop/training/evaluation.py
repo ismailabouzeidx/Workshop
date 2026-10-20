@@ -2,9 +2,11 @@
 
 Each measure is an expression read in every environment after reset and after each
 policy step. Its aggregate per environment (mean after the warm-up, final value,
-change, rise or whether it ever held) is averaged over the environments. Survival is
-the share of environments with no failure termination; mjlab resets failed ones at
-once, so "ever" stops counting an environment when it fails.
+change, rise or whether it ever held) is averaged over the environments. A measure
+"across" parts, such as each foot, is aggregated part by part and then reduced to its
+lowest or highest part. Survival is the share of environments with no failure
+termination; mjlab resets failed ones at once, so "ever" stops counting an
+environment when it fails.
 """
 
 import math
@@ -32,11 +34,15 @@ class Meter:
             value = as_float(program.evaluate(quantities))
             if value.ndim == 0:
                 value = value.expand(self.env.num_envs)
-            if value.shape != (self.env.num_envs,):
-                raise ExpressionError(
-                    f"Measure {name!r} gives {tuple(value.shape[1:])} values per environment; "
-                    "reduce it to one with sum(), mean(), norm(), any() or all()."
-                )
+            if self.evaluation.measures[name].across is None:
+                if value.shape != (self.env.num_envs,):
+                    raise ExpressionError(
+                        f"Measure {name!r} gives {tuple(value.shape[1:])} values per "
+                        "environment; reduce it to one with sum(), mean(), norm(), any() or "
+                        "all(), or set across to keep its lowest or highest part."
+                    )
+            else:
+                value = value.reshape(self.env.num_envs, -1)
             values[name] = value
         return values
 
@@ -48,7 +54,9 @@ class Meter:
         self.last = dict(self.first)
         self.peak = dict(self.first)
         self.total = {name: torch.zeros_like(value) for name, value in values.items()}
-        self.ever = {name: torch.zeros_like(self.alive) for name in values}
+        self.ever = {
+            name: torch.zeros_like(value, dtype=torch.bool) for name, value in values.items()
+        }
 
     def step(self, index, failed):
         import torch
@@ -60,7 +68,8 @@ class Meter:
             # A quantity can be a view of mjlab's state, which the next step overwrites.
             self.last[name] = value.clone()
             self.peak[name] = torch.maximum(self.peak[name], value)
-            self.ever[name] |= self.alive & value.bool()
+            alive = self.alive if value.ndim == 1 else self.alive[:, None]
+            self.ever[name] |= alive & value.bool()
             if counted:
                 self.total[name] += value
 
@@ -78,6 +87,10 @@ class Meter:
                 per_environment = self.peak[name] - self.first[name]
             else:
                 per_environment = self.ever[name].float()
+            if measure.across == "min":
+                per_environment = per_environment.min(dim=1).values
+            elif measure.across == "max":
+                per_environment = per_environment.max(dim=1).values
             value = float(per_environment.mean())
             values[name] = value if math.isfinite(value) else None
         values["survival"] = float(self.alive.float().mean())

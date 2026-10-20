@@ -6,6 +6,7 @@ from test_expressions import environment
 from workshop.training import templates
 from workshop.training.compile import measures
 from workshop.training.evaluation import Meter
+from workshop.training.expressions import ExpressionError, compile_expression
 from workshop.training.spec import Requirement, TaskSpec
 
 
@@ -49,6 +50,50 @@ def test_measures_aggregate_over_steps_then_environments():
     # "ever" counts the first step's 0.45 m, not the 0.5 m reached as it failed.
     assert values["tall"] == 0.5 and values["taller"] == 0.0
     assert values["broken"] is None and values["survival"] == 0.5
+
+
+def test_measures_across_feet_judge_each_foot_not_their_average():
+    spec = spec_measuring(
+        {
+            "most": {"title": "Most", "expression": "not contact.feet.found", "across": "max"},
+            "least": {"title": "Least", "expression": "not contact.feet.found", "across": "min"},
+            "average": {"title": "Average", "expression": "mean(not contact.feet.found)"},
+            "lifted": {
+                "title": "Lifted",
+                "expression": "not contact.feet.found",
+                "over": "ever",
+                "across": "min",
+            },
+        }
+    )
+    env = environment()
+    programs = {n: compile_expression(m.expression) for n, m in spec.evaluation.measures.items()}
+    meter = Meter(spec, programs, env, {})
+    found = env.scene["feet"].data.found
+    meter.start()
+    # The first environment limps: its second foot is up for three of the four counted
+    # steps while its first never lifts. The second environment steps with both.
+    steps = [
+        [[1, 1], [1, 1]],
+        [[1, 1], [1, 1]],
+        [[1, 0], [0, 0]],
+        [[1, 0], [1, 0]],
+        [[1, 0], [1, 1]],
+        [[1, 1], [1, 1]],
+    ]
+    for index, contacts in enumerate(steps):
+        found[:] = torch.tensor(contacts)
+        meter.step(index, torch.tensor([False, False]))
+    values = meter.results()
+    assert values["most"] == pytest.approx((0.75 + 0.5) / 2)
+    assert values["least"] == pytest.approx((0.0 + 0.25) / 2)
+    # Averaged over the feet, the limp looked like a gait.
+    assert values["average"] == pytest.approx(0.375)
+    assert values["lifted"] == pytest.approx(0.5)
+    flat = spec_measuring({"feet": {"title": "Feet", "expression": "not contact.feet.found"}})
+    meter = Meter(flat, {"feet": compile_expression("not contact.feet.found")}, env, {})
+    with pytest.raises(ExpressionError, match="or set across to keep its lowest or highest"):
+        meter.start()
 
 
 def test_requirements_hold_within_their_bounds():

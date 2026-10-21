@@ -343,11 +343,26 @@ with getting upright and returning to the home pose. mjlab's `upright` term read
 only the sideways part of gravity, which is zero upside down as well, so
 `stand-up` writes its own: `square(0.5 - 0.5 * base.gravity.z)`. `jump` rewards
 height gained with all four feet off the ground, upward speed and staying in place.
-`hurdles` extends `walk-terrain` and trains with mjlab's terrain curriculum. Its
-terrain is square rings of bars around the start, 1.2 m apart, so a robot walking
-off in any direction meets a bar. The bars are 0.1 m deep, as fine as the height
-scan, so the scan always sees them. Touching a bar with anything but a foot ends an
-episode like any other non-foot contact.
+`hurdles` extends `walk-terrain` and trains with mjlab's terrain curriculum:
+
+- **The course.** Square rings of bars around the start, 1.2 m apart, so a robot
+  walking off in any direction meets a bar. The bars are 0.1 m deep, as fine as the
+  height scan, so the scan always sees them.
+- **The ground.** The bars stand on the scene's ground plane, which training widens to
+  cover the whole row and 12 m around it. MuJoCo's rays see a plane only as far as
+  its drawn size, though it collides everywhere. A floor of the course's own would
+  lie in the same plane and give every foot two contacts.
+- **Falls.** As in mjlab's rough-terrain recipe, only the body or an upper leg (hip or
+  thigh, the `{upper_leg_bodies}` role) touching down ends an episode. A shin
+  brushing a bar is no fall. Under the walking tasks' stricter rule, the first run
+  had climbed to a mean level of only 0.26 after 825 of 3,000 iterations.
+- **Unstable physics.** The Go2's calves are cylinders, and against the bars' boxes
+  mujoco_warp uses general convex collision. With the collision margin the Go2
+  model sets, mujoco_warp offers only its fallback for that pair. That returned NaN
+  for one robot about once in a few million steps. mjlab's `nan_detection`
+  termination resets that robot, and Workshop's progress monitor skips that step's
+  non-finite diagnostics.
+
 `push-ball` adds a ball object with a rolling resistance of 0.05, so it stops
 within a second unless pushed again. The ball's position, from the Go2's IMU site,
 becomes an observation; rewards keep it rolling at walking speed just ahead of the

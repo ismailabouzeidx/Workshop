@@ -208,6 +208,9 @@ def observations(spec, roles, described):
             concatenate_terms=True,
             enable_corruption=group.noise,
             history_length=group.history,
+            # A rare non-finite reading, such as a ray against a hurdle bar, is logged
+            # with its term and replaced by zero; RSL-RL would end the whole run.
+            nan_policy="warn",
         )
     return groups
 

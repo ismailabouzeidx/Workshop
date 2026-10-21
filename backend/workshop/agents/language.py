@@ -121,7 +121,9 @@ touched shows it misjudges a fall, never just so episodes end less, and say so a
 Add a curriculum when the start policy almost never meets the main requirement. When curves were
 still rising, or after changing only rewards, terminations, events or curricula, continue the
 last job's policy with continue_from instead of starting over. Check an idea early by waiting
-some minutes and reading the curves before committing the whole attempt.
+some minutes and reading the curves before committing the whole attempt. Eight test episodes
+judge in steps of 1/8, so 6/8 against 7/8 can be chance: before trusting a small difference,
+test with more (evaluation.environments, up to 64).
 5. Stop when it passes, when the request's training budget is spent, or when attempts stop
 improving; then report each attempt, what it showed and the best result.
 The budget limits the GPU time of all attempts; each training result shows what remains, and the

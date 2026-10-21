@@ -3,11 +3,38 @@
 from .scene import SceneDefinition, TerrainDefinition
 
 
+def hurdle_course(definition: TerrainDefinition):
+    """The hurdle patch for a terrain: bars from 3 cm up to its hurdle height."""
+    from .hurdles import HurdlesTerrainCfg
+
+    return HurdlesTerrainCfg(
+        height_range=(min(0.03, definition.hurdle_height), definition.hurdle_height),
+        size=(definition.size, definition.size),
+    )
+
+
+def last_hurdle(definition: TerrainDefinition):
+    """How far the outermost bar's far face lies from the patch center."""
+    from .hurdles import rings
+
+    course = hurdle_course(definition)
+    return (
+        rings(course.size, course.platform_width, course.spacing, course.bar_width)[-1]
+        + course.bar_width
+    )
+
+
 def terrain_generator_cfg(definition: TerrainDefinition):
+    """mjlab's generator for a terrain. With levels, a row of patches whose difficulty
+    rises to the terrain's own settings, for mjlab's terrain-level curriculum."""
     from mjlab.terrains import BoxOpenStairsTerrainCfg, HfRandomUniformTerrainCfg
     from mjlab.terrains.terrain_generator import TerrainGeneratorCfg
 
-    if definition.kind == "stairs":
+    if definition.levels > 1 and definition.kind != "hurdles":
+        raise ValueError("Only hurdles terrain has difficulty levels so far.")
+    if definition.kind == "hurdles":
+        terrain = hurdle_course(definition)
+    elif definition.kind == "stairs":
         terrain = BoxOpenStairsTerrainCfg(
             step_height_range=(definition.step_height, definition.step_height),
             step_width_range=(definition.step_width, definition.step_width),
@@ -27,19 +54,21 @@ def terrain_generator_cfg(definition: TerrainDefinition):
         seed=definition.seed,
         size=(definition.size, definition.size),
         sub_terrains={definition.kind: terrain},
-        difficulty_range=(1, 1),
-        num_rows=1,
+        curriculum=definition.levels > 1,
+        difficulty_range=(0, 1) if definition.levels > 1 else (1, 1),
+        num_rows=definition.levels,
         num_cols=1,
     )
 
 
 def add_world_geometry(
-    spec, scene: SceneDefinition, assets=None, renderer="classic"
+    spec, scene: SceneDefinition, assets=None, renderer="classic", terrain=True
 ) -> tuple[str, ...]:
     """Add world geometry; returns IDs of entities shown without their appearance.
 
     `renderer` is the one that will draw this model: the editor's classic OpenGL or
-    the robot cameras' mujoco_warp, which light baked surfaces differently.
+    the robot cameras' mujoco_warp, which light baked surfaces differently. Without
+    `terrain`, mjlab's terrain entity has already added the generated terrain.
     """
     import mujoco
 
@@ -66,10 +95,12 @@ def add_world_geometry(
         # scenes already hold their shadows, so robot cameras see them as baked.
         castshadow=not (baked and renderer == "warp"),
     )
-    if scene.terrain.kind != "flat":
+    if scene.terrain.kind != "flat" and terrain:
         from mjlab.terrains.terrain_generator import TerrainGenerator
 
         TerrainGenerator(terrain_generator_cfg(scene.terrain)).compile(spec)
+        terrain_body = spec.body("terrain")
+    elif scene.terrain.kind != "flat":
         terrain_body = spec.body("terrain")
     else:
         terrain_body = spec.worldbody.add_body(name="terrain")

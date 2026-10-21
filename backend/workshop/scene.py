@@ -14,12 +14,22 @@ Status = Literal["paused", "initializing", "running", "error"]
 
 class TerrainDefinition(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
-    kind: Literal["flat", "stairs", "rough"] = "flat"
+    kind: Literal["flat", "stairs", "rough", "hurdles"] = "flat"
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
     size: float = Field(default=8, ge=4, le=20)
     step_height: float = Field(default=0.08, ge=0.01, le=0.25)
     step_width: float = Field(default=0.35, ge=0.2, le=1)
     roughness: float = Field(default=0.03, ge=0, le=0.15)
+    hurdle_height: float = Field(
+        default=0.12, ge=0.02, le=0.4, description="Height of the hurdle bars, in meters."
+    )
+    levels: int = Field(
+        default=1,
+        ge=1,
+        le=20,
+        description="Patches in a row of rising difficulty, up to this terrain's own "
+        "settings, for training curricula; 1 is just this terrain.",
+    )
 
 
 class CameraDefinition(BaseModel):

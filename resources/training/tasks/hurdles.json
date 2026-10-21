@@ -1,0 +1,57 @@
+{
+ "extends": "walk-terrain",
+ "id": "hurdles",
+ "title": "Clear hurdles",
+ "description": "Walk forward at 0.5 m/s over rings of hurdle bars, reading them with a height scan. Training starts on low bars and mjlab's terrain curriculum moves robots that get through to taller ones; evaluation uses the terrain's own hurdle height.",
+ "worlds": [
+  "hurdles"
+ ],
+ "curriculum": {
+  "terrain_levels": {
+   "term": "velocity.terrain_levels_vel",
+   "params": {
+    "command_name": "twist"
+   }
+  }
+ },
+ "evaluation": {
+  "measures": {
+   "on_terrain": null,
+   "cleared": {
+    "title": "Cleared every hurdle",
+    "expression": "base.pos.x > world.last_hurdle + 0.6",
+    "over": "ever"
+   }
+  },
+  "requirements": [
+   {
+    "measure": "survival",
+    "at_least": 0.875
+   },
+   {
+    "measure": "cleared",
+    "at_least": 0.875
+   },
+   {
+    "measure": "distance",
+    "above": 6.0
+   },
+   {
+    "measure": "foot_most_in_air",
+    "below": 0.8
+   },
+   {
+    "measure": "foot_least_in_air",
+    "above": 0.1
+   },
+   {
+    "measure": "swing_time",
+    "at_least": 0.1
+   },
+   {
+    "measure": "body_clearance",
+    "at_least": "{crouch_height}"
+   }
+  ]
+ }
+}

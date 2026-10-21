@@ -18,8 +18,9 @@ such as joint.pos["FL_.*"]; contact.<sensor>.{found, force, air_time, contact_ti
 last_air_time, last_contact_time} (how long the last completed swing or stance lasted);
 height.<sensor> (terrain clearance) and distance.<sensor> (ray lengths, -1 for a miss);
 ground.<sensor> (ground height under a ray sensor's frame, from its nearest hit);
-world.{goal, step_height, inside} (the stairs' top platform and step height, and
-whether the base is within the terrain patch or generated world);
+world.{goal, step_height, inside, hurdle_height, last_hurdle} (the stairs' top
+platform and step height, whether the base is within the terrain or generated world,
+and the hurdle bars' height and how far the outermost bar reaches from the start);
 object.<name>.{pos, height, quat, lin_vel, ang_vel} (the task's movable objects,
 velocities in the world frame); command.<name>;
 action; last_action; time. Vectors take .x, .y and
@@ -46,7 +47,7 @@ NAMESPACES = (
     "object",
     "command",
 )
-WORLD = ("goal", "step_height", "inside")
+WORLD = ("goal", "step_height", "inside", "hurdle_height", "last_hurdle")
 OBJECT = ("pos", "height", "quat", "lin_vel", "ang_vel")
 SCALARS = ("action", "last_action", "time")
 BASE = {

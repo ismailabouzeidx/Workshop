@@ -10,7 +10,7 @@ Availability also depends on the selected entity, backend, and device.
 |---|---|---|
 | Assets | `list_external_tools`, `list_materials`, `search_assets`, `fetch_asset`, `generate_environment`, `preview_environment`, `environment_status`, `list_environments`, `cancel_environment`, `validate_environment`, `load_environment` | Isolated Blender authorship of whole scenes (any number of objects, materials, lights) with a pinned CC0 texture library, Poly Haven models, textures and skies downloaded on demand, baked lighting, managed seed variants, Trimesh/CoACD collision shapes, automatic spawns, physical spawn validation and same-owner loading. |
 | Core | `observe`, `move_joints`, `cancel_action`, `simulate`, `discover_tools` | Read physical state, execute bounded named joint goals, stop an owned movement, advance a bounded physics interval, discover schemas. |
-| World | `create_environment`, `add_object`, `update_object`, `remove_object` | Configure flat/stairs/rough terrain; add static or dynamic boxes/spheres; change saved transforms; remove objects or robots. |
+| World | `create_environment`, `add_object`, `update_object`, `remove_object` | Configure flat, stairs, rough or hurdles terrain; add static or dynamic boxes/spheres; change saved transforms; remove objects or robots. |
 | Robots | `list_robots`, `search_robots`, `download_robot`, `spawn_robot`, `select_robot` | Inspect installed models; search Menagerie metadata; wait for a person's selection and install the chosen compatible model; spawn through the existing owner; select an instance or `world`. |
 | Cameras | `add_camera`, `list_cameras`, `capture_camera`, `remove_camera` | Define world/body cameras and save calibrated RGB-D captures from mjlab. A camera placed inside its robot's own body is refused, with that body's extents; image-capable models are shown each capture; the editor draws every scene camera where it looks. |
 | Training | `list_training_tasks`, `describe_training_task`, `list_training_terms`, `validate_training`, `preflight_training`, `start_training`, `training_status`, `list_training_runs`, `cancel_training` | Discover tasks and mjlab terms; write, validate and preflight custom task specs; run and inspect independent learning jobs. |
@@ -112,8 +112,10 @@ Removing a robot also removes its attached cameras. Limits are four robots,
 four cameras and 64 entities. Save the project to persist definitions.
 
 Terrain uses mjlab's `BoxOpenStairsTerrainCfg` and `HfRandomUniformTerrainCfg` with
-a saved seed and bounded parameters. Physics, viewport and learning workers use
-the same geometry adapter. Stairs place robots beside the approach; explicit
+a saved seed and bounded parameters. Hurdles are Workshop's `HurdlesTerrainCfg`, a
+patch for mjlab's terrain generator: square rings of bars, `hurdle_height` tall,
+around the patch center. Physics, viewport and learning workers use the same
+geometry adapter. Stairs place robots beside the approach; explicit
 spawn positions remain the caller's placement choice. Primitive box sizes are
 full dimensions in meters; a sphere uses `size[0]` as its radius. Mass zero creates
 a static obstacle; positive mass creates a dynamic prop.
@@ -147,7 +149,8 @@ Both original Menagerie Go2 and Go1 train the built-in task specs in
 
 - `walk` on flat or rough terrain and in generated worlds;
 - `stairs` on stairs;
-- `turn`, `stand-up` and `jump` on flat ground.
+- `turn`, `stand-up`, `jump` and `push-ball` on flat ground;
+- `hurdles` on hurdles terrain, with mjlab's terrain curriculum.
 
 Each spec declares the worlds it suits, and others are refused.
 `list_training_tasks` lists each task's title, worlds, rewards and pass
@@ -165,9 +168,9 @@ extends the closest built-in task, for example:
 The model has three tools for writing one:
 
 - `describe_training_task` shows a built-in spec with its exact names.
-- `list_training_terms` searches mjlab's reward, observation, termination, event and
-  metric functions, and returns the expression language for anything they don't
-  cover.
+- `list_training_terms` searches mjlab's reward, observation, termination, event,
+  metric and curriculum functions, and returns the expression language for anything
+  they don't cover.
 - `validate_training` checks term names, parameters and expressions without the
   GPU. It also returns the task, derived batch sizes, terrain, normalized start
   and excluded entities, without starting a job.
@@ -205,7 +208,9 @@ clearance from actual terrain rays and requires at least half of the measured
 samples inside the rough patch. Stair evaluation requires at least 7/8 episodes
 to survive and reach the generated top platform with foot support and 0.23–0.5 m
 body clearance, mean ascent of at least two steps, and more than two meters of
-forward travel. The terrain is a single finite patch, without a curriculum.
+forward travel. Stairs and rough terrain are single finite patches. Hurdle training
+uses ten patches of rising bars with mjlab's terrain curriculum, and its evaluation
+uses one patch at the terrain's full height.
 
 The existing Go2 flat policy passed its documented walking gate. New Go1 and
 terrain combinations have real CUDA smoke-training/checkpoint/evaluation checks;

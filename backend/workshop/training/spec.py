@@ -91,6 +91,18 @@ class Metric(Term):
     reduce: Literal["mean", "last"] = "mean"
 
 
+class Curriculum(Term):
+    """An mjlab curriculum term, which changes training as it runs: moving robots to
+    harder or easier terrain patches, widening commands, or rescheduling a reward's
+    weight or a termination's parameters. Evaluation runs without them."""
+
+    @model_validator(mode="after")
+    def catalog_only(self):
+        if self.expression is not None:
+            raise ValueError("Curricula change training as it runs; use catalog curriculum terms.")
+        return self
+
+
 class Match(Spec):
     """Robot parts a contact sensor watches; patterns are regular expressions."""
 
@@ -363,7 +375,7 @@ class TaskSpec(Spec):
     robots: tuple[str, ...] = Field(
         default=(), description="Body plans this task fits, e.g. 'quadruped'; empty for any."
     )
-    worlds: tuple[Literal["flat", "rough", "stairs", "generated"], ...] = Field(
+    worlds: tuple[Literal["flat", "rough", "stairs", "hurdles", "generated"], ...] = Field(
         default=("flat",), min_length=1, description="Training worlds this task suits."
     )
     control: Control = Field(default_factory=Control)
@@ -375,6 +387,7 @@ class TaskSpec(Spec):
     terminations: dict[Name, Termination] = Field(min_length=1)
     events: dict[Name, Event] = Field(default_factory=dict)
     metrics: dict[Name, Metric] = Field(default_factory=dict)
+    curriculum: dict[Name, Curriculum] = Field(default_factory=dict)
     episode_seconds: float = Field(gt=0, le=600)
     physics: Physics = Field(default_factory=Physics)
     evaluation: Evaluation

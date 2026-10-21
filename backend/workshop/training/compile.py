@@ -31,7 +31,13 @@ PLACES = {
     "goal": ("goal", "stairs terrain"),
     "step_height": ("step_height", "stairs terrain"),
     "inside": ("bounds", "terrain or a generated world"),
+    "hurdle_height": ("hurdle_height", "hurdles terrain"),
+    "last_hurdle": ("last_hurdle", "hurdles terrain"),
 }
+# mjlab's curriculum that moves robots between terrain difficulty levels, and how
+# many patches of rising difficulty it trains on.
+TERRAIN_LEVELS = "velocity.terrain_levels_vel"
+LEVELS = 10
 
 
 def world(scene):
@@ -44,7 +50,16 @@ def world(scene):
         described["bounds"] = [list(low[:2]), list(high[:2])]
     elif scene.terrain.kind != "flat":
         half = scene.terrain.size / 2
-        described["bounds"] = [[-half, -half], [half, half]]
+        # Difficulty levels lie in a row along x.
+        described["bounds"] = [
+            [-half * scene.terrain.levels, -half],
+            [half * scene.terrain.levels, half],
+        ]
+    if scene.terrain.kind == "hurdles" and scene.source_environment is None:
+        from ..terrain import last_hurdle
+
+        described["hurdle_height"] = scene.terrain.hurdle_height
+        described["last_hurdle"] = last_hurdle(scene.terrain)
     if scene.terrain.kind == "stairs" and scene.source_environment is None:
         from ..terrain import terrain_goal
 
@@ -150,6 +165,8 @@ def term(spec_term, kind, roles, spec, described=None):
     if spec_term.expression is not None:
         if kind == "event":
             raise ValueError("Events change the simulation; use catalog event terms.")
+        if kind == "curriculum":
+            raise ValueError("Curricula change training as it runs; use catalog curriculum terms.")
         # Refuse a bad expression before any simulation is built.
         program = compile_expression(spec_term.expression)
         provided(spec_term.expression, program.uses, spec, described or {})
@@ -348,6 +365,11 @@ def robot_entity(spec, plan, scene):
     )
 
 
+def terrain_levels(spec):
+    """Whether a spec's curriculum moves robots between terrain difficulty levels."""
+    return any(item.term == TERRAIN_LEVELS for item in spec.curriculum.values())
+
+
 def measures(spec, scene):
     """The task's evaluation measures as checked expression programs."""
     described = world(scene)
@@ -447,6 +469,7 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
     """mjlab's ManagerBasedRlEnvCfg for `spec` on robot `asset_id` in `scene`."""
     from mjlab.envs import ManagerBasedRlEnvCfg
     from mjlab.envs.mdp.actions import JointPositionActionCfg
+    from mjlab.managers.curriculum_manager import CurriculumTermCfg
     from mjlab.managers.event_manager import EventTermCfg
     from mjlab.managers.metrics_manager import MetricsTermCfg
     from mjlab.managers.reward_manager import RewardTermCfg
@@ -491,19 +514,43 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
     for name, metric in spec.metrics.items():
         func, params = term(metric, "metric", roles, spec, described)
         metrics[name] = MetricsTermCfg(func=func, params=params, reduce=metric.reduce)
+    # Evaluation holds the task at its own difficulty, so curricula only train.
+    curriculum = {}
+    leveled = scene is not None and scene.source_environment is None and scene.terrain.levels > 1
+    if not evaluation:
+        if terrain_levels(spec) and not leveled:
+            raise ValueError(
+                f"{spec.title} moves robots between terrain difficulty levels; it needs "
+                "terrain with levels, which hurdles terrain gets for training."
+            )
+        for name, item in spec.curriculum.items():
+            func, params = term(item, "curriculum", roles, spec)
+            curriculum[name] = CurriculumTermCfg(func=func, params=params)
     physics = spec.physics
     timestep, decimation = stepping(spec, plan)
+    if leveled:
+        from ..terrain import terrain_generator_cfg
+
+        # mjlab's terrain entity owns leveled terrain: its curriculum moves each robot
+        # to the start of a harder or easier patch. Every robot begins on the easiest.
+        terrain = TerrainEntityCfg(
+            terrain_type="generator",
+            terrain_generator=terrain_generator_cfg(scene.terrain),
+            max_init_terrain_level=0,
+        )
+    else:
+        terrain = None if scene is not None else TerrainEntityCfg()
     scene_cfg = SceneCfg(
         num_envs=num_envs,
         extent=2.0,
-        terrain=None if scene is not None else TerrainEntityCfg(),
+        terrain=terrain,
         entities={"robot": robot_entity(spec, plan, scene), **objects(spec, scene)},
         sensors=sensors(spec, roles, scene),
     )
     if scene is not None:
         from ..terrain import add_world_geometry
 
-        scene_cfg.spec_fn = partial(add_world_geometry, scene=scene)
+        scene_cfg.spec_fn = partial(add_world_geometry, scene=scene, terrain=not leveled)
     return ManagerBasedRlEnvCfg(
         decimation=decimation,
         scene=scene_cfg,
@@ -550,4 +597,5 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
             }.items()
         },
         metrics=metrics,
+        curriculum=curriculum,
     )

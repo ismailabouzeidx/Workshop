@@ -366,9 +366,9 @@ TRAINING_SETUP_CONTRACTS = (
     ToolContract(
         "list_training_terms",
         "Find mjlab task terms",
-        "Search mjlab's reward, observation, termination, event and metric functions by kind "
-        "and words; returns their parameters and descriptions, and the expression language "
-        "for anything no term covers.",
+        "Search mjlab's reward, observation, termination, event, metric and curriculum "
+        "functions by kind and words; returns their parameters and descriptions, and the "
+        "expression language for anything no term covers.",
         TermQuery,
         ("Read-only. Use only returned term names and parameters.",),
         None,

@@ -14,7 +14,7 @@ from ..assets import AssetStore
 from ..projects import PROJECT_FILENAME
 from ..scene import SceneDefinition, Snapshot
 from . import bodies, objects, templates
-from .compile import compile_task, object_definitions, standing
+from .compile import LEVELS, compile_task, object_definitions, standing, terrain_levels
 from .files import write_json
 from .models import Preflight, PreflightRequest, TrainingJob, TrainingPreview, TrainingRequest
 from .video import NAME
@@ -247,11 +247,14 @@ class TrainingService:
         if request.task == "walk" and terrain.kind == "stairs":
             raise ValueError("Use task='stairs' for the stair-climbing evaluation.")
         entities = tuple(e for e in snapshot.scene.entities if e.id == entity_id or e.mass == 0)
-        start_xy = (
-            (-terrain.size / 2 - 0.6, 0)
-            if request.task == "stairs"
-            else ((-terrain.size / 2 + 0.6, 0) if terrain.kind == "rough" else entity.position[:2])
-        )
+        if request.task == "stairs":
+            start_xy = (-terrain.size / 2 - 0.6, 0)
+        elif terrain.kind == "rough":
+            start_xy = (-terrain.size / 2 + 0.6, 0)
+        elif terrain.kind == "hurdles":
+            start_xy = (0, 0)  # The rings of bars surround the patch center.
+        else:
+            start_xy = entity.position[:2]
         height = standing(bodies.plan(entity.asset_id))
         # Tasks measure progress along +x, where stairs and rough patches lie; a robot
         # starts facing it, whatever yaw its own model gives it.
@@ -282,9 +285,19 @@ class TrainingService:
             raise ValueError(
                 f"{spec.title} trains in {' or '.join(spec.worlds)} worlds; this one is {world}."
             )
+        if terrain_levels(spec) and terrain.levels == 1:
+            # A terrain curriculum trains on patches rising to this terrain's settings.
+            scene = scene.model_copy(
+                update={"terrain": terrain.model_copy(update={"levels": LEVELS})}
+            )
         return scene, excluded
 
     def _evaluation_scene(self, scene):
+        if scene.terrain.levels > 1:
+            # Evaluation holds the task at the terrain's own, hardest, settings.
+            return scene.model_copy(
+                update={"terrain": scene.terrain.model_copy(update={"levels": 1})}
+            )
         source = scene.source_environment
         if not source or self.environments is None:
             return None

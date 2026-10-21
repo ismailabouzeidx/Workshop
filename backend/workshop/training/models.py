@@ -85,7 +85,9 @@ class TaskQuery(BaseModel):
 
 class TermQuery(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
-    kind: Literal["reward", "observation", "termination", "event", "metric"] | None = None
+    kind: (
+        Literal["reward", "observation", "termination", "event", "metric", "curriculum"] | None
+    ) = None
     query: str = Field(
         default="", max_length=64, description="Words in the term's name or description."
     )

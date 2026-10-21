@@ -284,6 +284,57 @@ def test_sensors_on_parts_a_robot_lacks_are_left_out_with_their_readers():
     assert fitted(plain, bodies.plan("unitree_go2")) is plain
 
 
+def test_curricula_train_hurdles_up_levels_and_evaluate_at_full_height():
+    request = TrainingRequest(task="hurdles", environment=TerrainDefinition(kind="hurdles"))
+    built = training_scene(request, scene())
+    # Training gets ten patches rising to the terrain's own hurdle height; the robot
+    # starts in the middle of the rings of bars.
+    assert built.terrain.levels == 10
+    assert next(e for e in built.entities if e.shape == "robot").position[:2] == (0, 0)
+    spec = templates.load("hurdles")
+    cfg = compile_task(spec, asset_id="unitree_go2", scene=built, num_envs=16, seed=0)
+    assert list(cfg.curriculum) == ["terrain_levels"]
+    terrain = cfg.scene.terrain
+    assert terrain.terrain_generator.num_rows == 10 and terrain.max_init_terrain_level == 0
+    # mjlab's terrain entity owns the terrain; the world hook adds only the rest.
+    assert cfg.scene.spec_fn.keywords["terrain"] is False
+    # Evaluation holds the task at the terrain's own height, without curricula.
+    single = built.model_copy(update={"terrain": built.terrain.model_copy(update={"levels": 1})})
+    cfg = compile_task(
+        spec, asset_id="unitree_go2", scene=single, num_envs=8, seed=1, evaluation=True
+    )
+    assert cfg.curriculum == {} and cfg.scene.terrain is None
+    # Without levels the terrain curriculum has nowhere to move robots.
+    with pytest.raises(ValueError, match="it needs terrain with levels"):
+        compile_task(spec, asset_id="unitree_go2", scene=single, num_envs=8, seed=1)
+    data = spec.model_dump(mode="json")
+    data["curriculum"]["push"] = {"expression": "base.height"}
+    with pytest.raises(ValueError, match="use catalog curriculum terms"):
+        TaskSpec.model_validate(data)
+
+
+def test_curricula_reschedule_rewards_as_training_runs():
+    walk = templates.resolve(
+        {
+            "extends": "walk",
+            "id": "walk-later-air",
+            "title": "Walk, lifting feet more later",
+            "curriculum": {
+                "more_air": {
+                    "term": "mdp.reward_curriculum",
+                    "params": {
+                        "reward_name": "air_time",
+                        "stages": [{"step": 0, "weight": 0.5}, {"step": 24000, "weight": 1.0}],
+                    },
+                }
+            },
+        }
+    )
+    cfg = compile_task(walk, asset_id="unitree_go2", scene=None, num_envs=16, seed=0)
+    stages = cfg.curriculum["more_air"].params["stages"]
+    assert stages[1] == {"step": 24000, "weight": 1.0}
+
+
 def test_spec_digests_cover_what_a_spec_states_not_later_defaults():
     walk = templates.load("walk")
     assert TaskSpec.model_validate(walk.model_dump()).sha256 == walk.sha256

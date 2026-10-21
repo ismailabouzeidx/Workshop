@@ -75,6 +75,7 @@ It declares:
 - what the policy controls;
 - its sensors and commands;
 - its observation groups, rewards, terminations, events and metrics;
+- curricula that change training as it runs;
 - episode length and physics settings;
 - how evaluation episodes differ from training ones.
 
@@ -169,6 +170,28 @@ model. The objects are mjlab entities like the robot:
 Training previews and evaluation replays show them where they were. Movable props
 in the saved scene are still excluded from training and listed in the receipt;
 a task declares the objects it needs.
+
+### Curricula
+
+A spec's `curriculum` names mjlab curriculum terms, which change training as it runs.
+mjlab's curriculum manager applies them whenever environments reset:
+
+- `velocity.terrain_levels_vel` moves each robot between patches of rising
+  difficulty. A robot that got more than half a patch from its start goes to a
+  harder one; one that covered less than half the distance its command asked for
+  goes to an easier one.
+- `velocity.commands_vel` widens the commanded velocities in stages.
+- `mdp.reward_curriculum` and `mdp.termination_curriculum` change a reward's weight
+  or parameters, or a termination's parameters, at given training steps.
+
+Curricula are catalog terms only, since an expression cannot change training.
+Evaluation runs without them, at the task's own difficulty.
+
+A terrain curriculum needs terrain with levels. A hurdles terrain gets ten for
+training: a row of patches along x, rising from 3 cm bars to its own
+`hurdle_height`. mjlab's terrain entity then owns the terrain and starts every robot
+on the easiest patch. Evaluation and its replay use one patch at the full height.
+Training previews draw the whole row, so each robot shows where it trains.
 
 ### Preflight
 
@@ -313,12 +336,18 @@ second. The gates judge timing, not style.
 | `stand-up` | flat | From lying between the side and the back: at least 7/8 stand after 5 s (base above 0.22 m, upright), with a final height of at least 0.22 m. |
 | `jump` | flat | 7/8 survive 20 s; at least 7/8 jump with all four feet off the ground and the base above 0.35 m; highest rise at least 0.1 m; drift below 0.3 m/s. |
 | `push-ball` | flat | 7/8 survive; the ball, which resists rolling, goes more than 4 m forward, stays within 1 m of the body, and sits at least 0.35 m ahead of it on average; swings of at least 0.1 s. |
+| `hurdles` | hurdles | 7/8 survive; 7/8 get past every bar with the whole body (`world.last_hurdle` + 0.6 m); more than 6 m forward; each foot in swing for 10–80% of samples; swings of at least 0.1 s; body above the robot's crouch height over the scanned ground. |
 
 `turn` extends `walk` with a turn command. `stand-up` replaces `walk`'s rewards
 with getting upright and returning to the home pose. mjlab's `upright` term reads
 only the sideways part of gravity, which is zero upside down as well, so
 `stand-up` writes its own: `square(0.5 - 0.5 * base.gravity.z)`. `jump` rewards
 height gained with all four feet off the ground, upward speed and staying in place.
+`hurdles` extends `walk-terrain` and trains with mjlab's terrain curriculum. Its
+terrain is square rings of bars around the start, 1.2 m apart, so a robot walking
+off in any direction meets a bar. The bars are 0.1 m deep, as fine as the height
+scan, so the scan always sees them. Touching a bar with anything but a foot ends an
+episode like any other non-foot contact.
 `push-ball` adds a ball object with a rolling resistance of 0.05, so it stops
 within a second unless pushed again. The ball's position, from the Go2's IMU site,
 becomes an observation; rewards keep it rolling at walking speed just ahead of the

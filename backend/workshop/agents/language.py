@@ -80,6 +80,10 @@ describe_training_task and list_training_terms for exact names, then call valida
 preflight_training, and fix every reported problem before start_training.
 Only PPO is supported. task='stairs' needs stairs terrain and task='hurdles' hurdles terrain,
 for example environment={'kind': 'hurdles', 'hurdle_height': 0.12}; no silent flat substitute.
+For getting over obstacles use task='hurdles': it raises the bars during training by itself.
+Pick hurdle_height for what the user asked: low bars are stepped over, only tall ones jumped.
+A custom spec can add 'curriculum' terms (list_training_terms kind='curriculum') that make
+training harder as it runs, such as wider commands or rescheduled reward weights.
 To inspect previous training, call list_training_runs({}) first to obtain actual job UUIDs.
 training_status and cancel_training require a UUID returned by start_training or
 list_training_runs. Never invent job IDs. observe reads the editor, not saved training evidence.

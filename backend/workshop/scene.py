@@ -21,7 +21,11 @@ class TerrainDefinition(BaseModel):
     step_width: float = Field(default=0.35, ge=0.2, le=1)
     roughness: float = Field(default=0.03, ge=0, le=0.15)
     hurdle_height: float = Field(
-        default=0.12, ge=0.02, le=0.4, description="Height of the hurdle bars, in meters."
+        default=0.12,
+        ge=0.02,
+        le=0.4,
+        description="Height of the hurdle bars, in meters. A Go2 steps over 0.12 m bars; "
+        "to make a robot jump, set them taller than it can step over.",
     )
     levels: int = Field(
         default=1,

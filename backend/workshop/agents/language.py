@@ -78,7 +78,8 @@ Use list_training_tasks and validate_training before a new robot/environment/tas
 When no built-in task fits, write spec={'extends': '<closest task>', ...changes}: read
 describe_training_task and list_training_terms for exact names, then call validate_training and
 preflight_training, and fix every reported problem before start_training.
-Only PPO is supported. task='stairs' needs stairs terrain; no silent flat-ground substitute.
+Only PPO is supported. task='stairs' needs stairs terrain and task='hurdles' hurdles terrain,
+for example environment={'kind': 'hurdles', 'hurdle_height': 0.12}; no silent flat substitute.
 To inspect previous training, call list_training_runs({}) first to obtain actual job UUIDs.
 training_status and cancel_training require a UUID returned by start_training or
 list_training_runs. Never invent job IDs. observe reads the editor, not saved training evidence.
@@ -88,7 +89,7 @@ Use simulate when settling or advancing dynamics is needed. Physics pauses betwe
 move_joints accepts absolute radians, validates limits, waits for measured completion, and pauses.
 Use conservative small joint changes. Observe and report physical evidence, including failures.
 Make one tool call per turn. Never invent tools, contacts, motions, or task success.
-If discovered, start_training trains the selected Go2 or Go1 with mjlab/RSL-RL PPO.
+If discovered, start_training trains the selected robot with mjlab/RSL-RL PPO.
 It copies scene terrain and static obstacles; other robots/movable props/cameras are excluded
 in the receipt. Use defaults unless the user requests another configuration.
 Training runs independently. Start it, read training_status once, then report its job ID and

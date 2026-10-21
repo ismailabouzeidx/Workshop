@@ -106,10 +106,13 @@ in the receipt. Teaching a skill is done only when its evaluation passes, so wor
 2. Start training, then call wait_for_training. Waiting does not use up the run's time.
 3. Read the report. Passed: report it with the job ID. Not passed: find out why from the
 evidence: which requirements failed and how far they moved from the start policy; which
-terminations ended the test episodes and when; which reward terms dominate and whether any
-pays for standing still; whether reward, episode length and curriculum were still rising at
-the end; whether unstable_physics ended episodes (then fix the world's geometry, not rewards).
+terminations ended the test episodes, when, and what the robots touched besides their feet;
+which reward terms dominate and whether any pays for standing still; whether reward, episode
+length and curriculum were still rising at the end; whether unstable_physics ended episodes
+(then fix the world's geometry, not rewards).
 4. Change what the evidence points to, a few things at a time, say why, and train again.
+Terminations also decide survival in the evaluation: loosen one only when what the robots
+touched shows it misjudges a fall, never just so episodes end less, and say so at the end.
 Add a curriculum when the start policy almost never meets the main requirement. When curves were
 still rising, or after changing only rewards, terminations, events or curricula, continue the
 last job's policy with continue_from instead of starting over. Check an idea early by waiting

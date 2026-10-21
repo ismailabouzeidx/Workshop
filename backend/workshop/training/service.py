@@ -305,8 +305,9 @@ class TrainingService:
             raise ValueError(
                 f"{spec.title} trains in {' or '.join(spec.worlds)} worlds; this one is {world}."
             )
-        if terrain_levels(spec) and terrain.levels == 1:
-            # A terrain curriculum trains on patches rising to this terrain's settings.
+        if terrain_levels(spec) and terrain.levels < LEVELS:
+            # A terrain curriculum trains on patches rising to this terrain's settings,
+            # in steps small enough to learn; fewer levels would make each one a leap.
             scene = scene.model_copy(
                 update={"terrain": terrain.model_copy(update={"levels": LEVELS})}
             )

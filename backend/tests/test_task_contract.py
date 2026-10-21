@@ -291,6 +291,12 @@ def test_curricula_train_hurdles_up_levels_and_evaluate_at_full_height():
     # starts in the middle of the rings of bars.
     assert built.terrain.levels == 10
     assert next(e for e in built.entities if e.shape == "robot").position[:2] == (0, 0)
+    # An agent asking for fewer, coarser levels still gets ten.
+    coarse = TerrainDefinition(kind="hurdles", hurdle_height=0.25, levels=4)
+    assert (
+        training_scene(request.model_copy(update={"environment": coarse}), scene()).terrain.levels
+        == 10
+    )
     spec = templates.load("hurdles")
     cfg = compile_task(spec, asset_id="unitree_go2", scene=built, num_envs=16, seed=0)
     assert list(cfg.curriculum) == ["terrain_levels"]

@@ -32,7 +32,8 @@ class TerrainDefinition(BaseModel):
         ge=1,
         le=20,
         description="Patches in a row of rising difficulty, up to this terrain's own "
-        "settings, for training curricula; 1 is just this terrain.",
+        "settings. Set by training: a task with a terrain curriculum trains on at least "
+        "10. Leave it at 1.",
     )
 
 

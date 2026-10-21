@@ -229,8 +229,28 @@ mjlab's curriculum manager applies them whenever environments reset:
 - `mdp.reward_curriculum` and `mdp.termination_curriculum` change a reward's weight
   or parameters, or a termination's parameters, at given training steps.
 
-Curricula are catalog terms only, since an expression cannot change training.
-Evaluation runs without them, at the task's own difficulty.
+Those change settings at training steps chosen before training. A success
+curriculum ([stages.py](../backend/workshop/training/stages.py)) moves on when the
+policy has earned it instead:
+
+```json
+"curriculum": {"farther": {
+  "success": "object.ball.pos.x > 4 and abs(object.ball.pos.y) < 0.6",
+  "stages": [
+    {"events": {"reset_ball": {"params": {"pose_range": {"x": [3.0, 3.0]}}}}},
+    {"events": {"reset_ball": {"params": {"pose_range": {"x": [1.5, 1.5]}}}}}
+  ]}}
+```
+
+Stages run from easiest to hardest. Each sets rewards (weight or parameters),
+terminations and events (parameters) by name, here starting the ball nearer the
+goal. An episode's success is an expression read on its final state: mjlab runs
+curricula as episodes end, before resetting them. Once 80% (`advance`) of the last
+episodes, about one per robot, succeeded, the next stage trains. After the last
+stage the task's own settings hold. Stage and success rate are logged as curriculum
+curves, which training reports show.
+
+Evaluation runs without curricula, at the task's own difficulty.
 
 A terrain curriculum needs terrain with levels. A hurdles terrain gets ten for
 training: a row of patches along x, rising from 3 cm bars to its own

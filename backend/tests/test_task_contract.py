@@ -331,7 +331,7 @@ def test_curricula_train_hurdles_up_levels_and_evaluate_at_full_height():
         compile_task(spec, asset_id="unitree_go2", scene=single, num_envs=8, seed=1)
     data = spec.model_dump(mode="json")
     data["curriculum"]["push"] = {"expression": "base.height"}
-    with pytest.raises(ValueError, match="use catalog curriculum terms"):
+    with pytest.raises(ValueError, match="use a catalog term, or success with stages"):
         TaskSpec.model_validate(data)
 
 
@@ -355,6 +355,59 @@ def test_curricula_reschedule_rewards_as_training_runs():
     cfg = compile_task(walk, asset_id="unitree_go2", scene=None, num_envs=16, seed=0)
     stages = cfg.curriculum["more_air"].params["stages"]
     assert stages[1] == {"step": 24000, "weight": 1.0}
+
+
+def test_success_curricula_compile_their_stages_from_easy_to_hard():
+    from workshop.training.stages import SuccessStages
+
+    def pushing(stages, success="object.ball.pos.x > 2"):
+        return templates.resolve(
+            {
+                "extends": "push-ball",
+                "id": "push-nearer",
+                "title": "Push, from nearer first",
+                "curriculum": {"nearer": {"success": success, "stages": stages}},
+            }
+        )
+
+    # The ball starts farther ahead, and pushing pays more, while training is easy.
+    spec = pushing(
+        [
+            {
+                "events": {"reset_ball": {"params": {"pose_range": {"x": [1.0, 1.0]}}}},
+                "rewards": {"ball_forward": {"weight": 2.0}},
+            },
+            {"events": {"reset_ball": {"params": {"pose_range": {"x": [0.5, 0.5]}}}}},
+        ]
+    )
+    cfg = compile_task(spec, asset_id="unitree_go2", scene=None, num_envs=16, seed=0)
+    term = cfg.curriculum["nearer"]
+    assert term.func is SuccessStages
+    assert term.params["advance"] == 0.8 and term.params["window"] == 64
+    first, second = term.params["stages"]
+    assert first["events"]["reset_ball"] == {"params": {"pose_range": {"x": (1.0, 1.0)}}}
+    assert first["rewards"]["ball_forward"] == {"params": {}, "weight": 2.0}
+    assert set(second) == {"events"}
+    # Evaluation tests the task itself.
+    evaluated = compile_task(
+        spec, asset_id="unitree_go2", scene=None, num_envs=8, seed=0, evaluation=True
+    )
+    assert not evaluated.curriculum
+    for stages, message in (
+        ([{"rewards": {"nope": {"weight": 1}}}], "changes reward 'nope'; the task's rewards"),
+        ([{"rewards": {"ball_ahead": {"params": {"x": 1}}}}], "an expression's settings"),
+        ([{"events": {"reset_ball": {"params": {"speed": 1}}}}], "has no parameter speed"),
+    ):
+        with pytest.raises(ValueError, match=message):
+            compile_task(pushing(stages), asset_id="unitree_go2", scene=None, num_envs=16, seed=0)
+    with pytest.raises(ValueError, match="reads object 'goal'"):
+        compile_task(
+            pushing([{"rewards": {"ball_forward": {"weight": 2.0}}}], "object.goal.pos.x > 1"),
+            asset_id="unitree_go2",
+            scene=None,
+            num_envs=16,
+            seed=0,
+        )
 
 
 def test_spec_digests_cover_what_a_spec_states_not_later_defaults():

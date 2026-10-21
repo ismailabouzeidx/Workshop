@@ -181,6 +181,50 @@ def term(spec_term, kind, roles, spec, described=None):
     return found.target, catalog.parameters(found, spec_term.params, roles)
 
 
+def staged(curriculum, spec, roles, described, num_envs):
+    """A success curriculum's params: its test, checked like any expression, and its
+    stages, each change converted as the term's own params are."""
+    program = compile_expression(curriculum.success)
+    provided(curriculum.success, program.uses, spec, described or {})
+    kinds = {"rewards": "reward", "terminations": "termination", "events": "event"}
+    stages = []
+    for number, stage in enumerate(curriculum.stages, 1):
+        built = {}
+        for kinds_name, kind in kinds.items():
+            owned = getattr(spec, kinds_name)
+            for name, change in getattr(stage, kinds_name).items():
+                if name not in owned:
+                    raise ValueError(
+                        f"Stage {number} changes {kind} {name!r}; the task's {kinds_name} "
+                        f"are {', '.join(owned) or 'none'}."
+                    )
+                item, params = owned[name], {}
+                if change.params:
+                    if item.expression is not None:
+                        raise ValueError(
+                            f"Stage {number} sets params of {name!r}, an expression; an "
+                            "expression's settings are its text. Change its weight, or "
+                            "make it a catalog term."
+                        )
+                    found = catalog.entry(item.term, kind)
+                    converted = catalog.parameters(found, {**item.params, **change.params}, roles)
+                    params = {key: converted[key] for key in change.params}
+                built.setdefault(kinds_name, {})[name] = {"params": params} | (
+                    {"weight": change.weight} if change.weight is not None else {}
+                )
+        stages.append(built)
+    found = {
+        "success": curriculum.success,
+        "stages": stages,
+        "advance": curriculum.advance,
+        # Judged on about one episode per robot.
+        "window": max(64, num_envs),
+    }
+    if any(use[0] == "world" for use in program.uses):
+        found["world"] = described
+    return found
+
+
 def noise(value):
     from mjlab.utils.noise import UniformNoiseCfg
 
@@ -540,6 +584,12 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
                 "terrain with levels, which hurdles terrain gets for training."
             )
         for name, item in spec.curriculum.items():
+            if item.success is not None:
+                from .stages import SuccessStages
+
+                params = staged(item, spec, roles, described, num_envs)
+                curriculum[name] = CurriculumTermCfg(func=SuccessStages, params=params)
+                continue
             func, params = term(item, "curriculum", roles, spec)
             curriculum[name] = CurriculumTermCfg(func=func, params=params)
     physics = spec.physics

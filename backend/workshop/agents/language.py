@@ -88,8 +88,13 @@ Only PPO is supported. task='stairs' needs stairs terrain and task='hurdles' hur
 for example environment={'kind': 'hurdles', 'hurdle_height': 0.12}; no silent flat substitute.
 For getting over obstacles use task='hurdles': it raises the bars during training by itself.
 Pick hurdle_height for what the user asked: low bars are stepped over, only tall ones jumped.
-A custom spec can add 'curriculum' terms (list_training_terms kind='curriculum') that make
-training harder as it runs, such as wider commands or rescheduled reward weights.
+A custom spec's 'curriculum' makes training easier at first: mjlab terms (list_training_terms
+kind='curriculum') change settings at fixed training steps, and {'success': ..., 'stages': [...]}
+moves on as the policy earns it. 'success' is an expression true for an episode that
+succeeded, read on its final state; 'stages' go from easiest to hardest, each setting rewards
+(weight or params), terminations and events (params) by name, such as an event's pose_range
+that starts a ball nearer its goal; once 'advance' (0.8) of recent episodes succeed, the next
+stage trains. After the last stage the task's own settings train, and evaluation tests those.
 To inspect previous training, call list_training_runs({}) first to obtain actual job UUIDs.
 training_status and cancel_training require a UUID returned by start_training or
 list_training_runs. Never invent job IDs. observe reads the editor, not saved training evidence.

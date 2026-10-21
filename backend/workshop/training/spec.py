@@ -91,15 +91,71 @@ class Metric(Term):
     reduce: Literal["mean", "last"] = "mean"
 
 
-class Curriculum(Term):
-    """An mjlab curriculum term, which changes training as it runs: moving robots to
-    harder or easier terrain patches, widening commands, or rescheduling a reward's
-    weight or a termination's parameters. Evaluation runs without them."""
+class Change(Spec):
+    """A term's settings while a curriculum stage holds."""
+
+    weight: float | None = Field(default=None, ge=-1e4, le=1e4, description="A reward's weight.")
+    params: dict[str, Any] = Field(
+        default_factory=dict, description="A catalog term's parameters to set, by name."
+    )
+
+
+class Stage(Spec):
+    """One step of a curriculum from easy to hard: what it sets differently from the task."""
+
+    rewards: dict[Name, Change] = Field(default_factory=dict)
+    terminations: dict[Name, Change] = Field(default_factory=dict)
+    events: dict[Name, Change] = Field(default_factory=dict)
 
     @model_validator(mode="after")
-    def catalog_only(self):
+    def changes(self):
+        if not (self.rewards or self.terminations or self.events):
+            raise ValueError("A stage changes at least one reward, termination or event.")
+        if any(c.weight is not None for c in (*self.terminations.values(), *self.events.values())):
+            raise ValueError("Only rewards have a weight to change.")
+        return self
+
+
+class Curriculum(Term):
+    """How training changes as it runs; evaluation tests the task itself. Either an mjlab
+    curriculum term, which moves robots to harder or easier terrain patches, widens
+    commands or reschedules a reward or termination by training step; or `stages` from
+    easy to hard with a `success` test: training starts on the first stage, moves on
+    once most episodes succeed, and after the last trains the task itself."""
+
+    success: str | None = Field(
+        default=None,
+        max_length=2000,
+        description="Whether an episode succeeded, read on its final state, e.g. "
+        "'object.ball.pos.x > 4'.",
+    )
+    stages: tuple[Stage, ...] = Field(
+        default=(),
+        max_length=20,
+        description="Settings from easiest to hardest; the task's own settings follow the last.",
+    )
+    advance: float = Field(
+        default=0.8,
+        gt=0,
+        le=1,
+        description="The share of recent episodes that must succeed to move to the next stage.",
+    )
+
+    @model_validator(mode="after")
+    def one_source(self):
         if self.expression is not None:
-            raise ValueError("Curricula change training as it runs; use catalog curriculum terms.")
+            raise ValueError(
+                "Curricula change training as it runs; use a catalog term, or success with stages."
+            )
+        if (self.term is None) == (self.success is None):
+            raise ValueError("Give a catalog curriculum term, or a success test with stages.")
+        if (self.success is None) != (not self.stages):
+            raise ValueError(
+                "success and stages go together: stages from easiest to hardest, and the "
+                "test of an episode that moves training to the next."
+            )
+        if self.success is not None and self.params:
+            raise ValueError("A success curriculum takes no params; its stages hold the settings.")
         return self
 
 

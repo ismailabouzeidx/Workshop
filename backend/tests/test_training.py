@@ -341,7 +341,7 @@ def test_training_refuses_a_slab_too_thin_to_stand_apart_from_the_ground():
         version = session.snapshot().scene.version
         pitch = dict(id="pitch", shape="box", size=(16, 10, 0.004), position=(0.5, 1.5, 0.002))
         control(session, AddObject(scene_version=version, mass=0, **pitch))
-        with pytest.raises(ValueError, match="'pitch' lies on the ground with its top 4 mm up"):
+        with pytest.raises(ValueError, match="'pitch' lies on the ground and is only 4 mm thick"):
             TrainingService.validate(TrainingRequest(), session.snapshot(), "go2_1")
         scene = session.snapshot().scene
     finally:
@@ -358,11 +358,19 @@ def test_training_refuses_a_slab_too_thin_to_stand_apart_from_the_ground():
         box.model_copy(update={"id": "crate", "mass": 0.5}),
     ]
     assert thin_slabs(scene.model_copy(update={"entities": tuple(kept)})) == []
-    # The same board laid flat on the ground is a slab.
+    # The same board laid flat on the ground is a slab, and so is a line painted as a
+    # 4 mm box on a 4 cm pitch: feet would stand on both.
     flat = on_edge.model_copy(
         update={"id": "tile", "position": (0, 0, 0.01), "quaternion": (1, 0, 0, 0)}
     )
-    assert thin_slabs(scene.model_copy(update={"entities": (flat,)})) == [("tile", 0.02)]
+    pitch = flat.model_copy(
+        update={"id": "pitch", "size": (18, 10, 0.04), "position": (0, 0, 0.02)}
+    )
+    line = flat.model_copy(
+        update={"id": "line", "size": (0.1, 10, 0.004), "position": (2, 0, 0.042)}
+    )
+    slabs = thin_slabs(scene.model_copy(update={"entities": (flat, pitch, line)}))
+    assert slabs == [("tile", "the ground", 0.02), ("line", "'pitch'", pytest.approx(0.004))]
 
 
 @pytest.mark.skipif(

@@ -25,8 +25,8 @@ def rows(quaternion):
     )
 
 
-def lying(scene):
-    """Static boxes resting on the ground, with the height of their top and rotation."""
+def boxes(scene):
+    """Static boxes with the heights of their bottom and top, and their rotation."""
     for e in scene.entities:
         if e.shape != "box" or e.mass:
             continue
@@ -34,25 +34,39 @@ def lying(scene):
         # How far the box reaches up and down from its center: world z in box axes,
         # weighing each half size.
         reach = sum(abs(axis) * size / 2 for axis, size in zip(matrix[2], e.size, strict=True))
-        if e.position[2] - reach <= 0.005:
-            yield e, e.position[2] + reach, matrix
+        yield e, e.position[2] - reach, e.position[2] + reach, matrix
 
 
-def thin_slabs(scene):
-    """Static boxes lying on the ground whose top a standing foot would sink past."""
-    return [(e.id, top) for e, top, _ in lying(scene) if 0 < top < SLAB]
-
-
-def floor_under(scene, x, y):
-    """The floor's height at (x, y): the top of a flat box lying on the ground there, up
-    to FLOOR high, or the ground's 0."""
-    tops = [0.0]
-    for e, top, matrix in lying(scene):
-        if top > FLOOR or abs(matrix[2][2]) < 0.99:
+def floors_at(scene, x, y):
+    """The flat boxes lying on the ground at (x, y), up to FLOOR high, with their tops."""
+    for e, bottom, top, matrix in boxes(scene):
+        if bottom > 0.005 or top > FLOOR or abs(matrix[2][2]) < 0.99:
             continue
         dx, dy = x - e.position[0], y - e.position[1]
         # The point in the box's own horizontal axes: inside when within its half sizes.
         across = matrix[0][0] * dx + matrix[1][0] * dy, matrix[0][1] * dx + matrix[1][1] * dy
         if all(abs(d) <= size / 2 for d, size in zip(across, e.size[:2], strict=True)):
-            tops.append(top)
-    return max(tops)
+            yield e, top
+
+
+def floor_under(scene, x, y):
+    """The floor's height at (x, y): the top of a flat box lying on the ground there, or
+    the ground's 0."""
+    return max((top for _, top in floors_at(scene, x, y)), default=0.0)
+
+
+def thin_slabs(scene):
+    """Static boxes too thin to stand apart from what they lie on, the ground or a floor:
+    each with what it lies on and how thick it is."""
+    found = []
+    for e, bottom, top, matrix in boxes(scene):
+        if bottom <= 0.005:
+            if 0 < top < SLAB:
+                found.append((e.id, "the ground", top))
+        elif top - bottom < SLAB and abs(matrix[2][2]) >= 0.99:
+            under = [
+                f for f, f_top in floors_at(scene, *e.position[:2]) if abs(bottom - f_top) <= 0.005
+            ]
+            if under:
+                found.append((e.id, f"'{under[0].id}'", top - bottom))
+    return found

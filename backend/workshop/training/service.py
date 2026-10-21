@@ -338,12 +338,12 @@ class TrainingService:
             cameras=(),
             source_environment=source,
         )
-        for name, top in [] if source else thin_slabs(scene):
+        for name, base, thickness in [] if source else thin_slabs(scene):
             raise ValueError(
-                f"'{name}' lies on the ground with its top {1000 * top:.0f} mm up. Feet sink "
-                "up to about 2 cm into the ground, so they would stand on both at once, and "
-                f"the physics then returns NaN. Make it at least {100 * SLAB:.0f} cm tall, "
-                "or remove it."
+                f"'{name}' lies on {base} and is only {1000 * thickness:.0f} mm thick. Feet "
+                "sink up to about 2 cm into what they stand on, so they would stand on both "
+                f"at once, and the physics then returns NaN. Make it at least "
+                f"{100 * SLAB:.0f} cm thick, or remove it."
             )
         world = "generated" if source else terrain.kind
         spec = templates.for_request(request, scene)

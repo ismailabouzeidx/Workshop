@@ -88,6 +88,9 @@ class AgentRuntime:
         self._answered = None
         self._answer = None
         self._waited = 0.0
+        # Training jobs this run started: when each started and, once seen, ended.
+        self._trained: dict = {}
+        self._training_budget = 0.0
         self._previews_shown: set = set()
         # None probes the connected model; tests and setup may force it.
         self.vision: bool | None = None
@@ -147,6 +150,8 @@ class AgentRuntime:
         self._answered = None
         self._answer = None
         self._waited = 0.0
+        self._trained = {}
+        self._training_budget = request.training_hours * 3600 if language else 0.0
         self._previews_shown = set()
         self._vision = False
         self._identity = TaskIdentity.model_validate(
@@ -211,6 +216,71 @@ class AgentRuntime:
                 raise ValueError("The agent is not waiting for an answer.")
             self._answer = text[:1000]
             self._answered.set()
+
+    def adopt_training(self, job_id) -> None:
+        """Count a job this run started against its training budget; Stop cancels it."""
+        self._owned_training = job_id
+        self._trained.setdefault(job_id, [time.monotonic(), None])
+
+    def training_spent(self) -> float:
+        """Seconds this run's training jobs have taken, noting the end of any that
+        have finished since last asked."""
+        now = time.monotonic()
+        for job_id, times in self._trained.items():
+            if times[1] is None and not self.training.get(job_id).active:
+                times[1] = now
+        return sum((end or now) - start for start, end in self._trained.values())
+
+    def training_left(self) -> float:
+        """Seconds of the request's training budget not yet spent."""
+        return max(0.0, self._training_budget - self.training_spent())
+
+    def training_budget(self) -> dict:
+        left = self.training_left()
+        return {
+            "hours": float(f"{self._training_budget / 3600:.3g}"),
+            "used_minutes": round((self._training_budget - left) / 60, 1),
+            "remaining_minutes": round(left / 60, 1),
+            "attempts": len(self._trained),
+        }
+
+    def active_training(self):
+        """The job this run started that is still training, if any."""
+        job_id = self._owned_training
+        if job_id is not None and self.training.get(job_id).active:
+            return job_id
+        return None
+
+    def wait_training(self, job_id, minutes=None, progress=None):
+        """Wait while a job trains: until it finishes, `minutes` pass, the request's
+        training budget runs out (the job is then cancelled) or the person stops the run.
+        Waiting does not count against the run's wall-clock limit. Returns the job and,
+        when the budget ended the wait, why."""
+        started = time.monotonic()
+        until = None if minutes is None else started + minutes * 60
+        try:
+            while True:
+                job = self.training.get(job_id)
+                if not job.active:
+                    self.training_spent()
+                    return job, None
+                if self._cancel.is_set():
+                    raise RunCancelled("Cancelled while waiting for training.")
+                if job_id in self._trained and self.training_left() <= 0:
+                    self.training.cancel(job_id)
+                    self.training_spent()
+                    return self.training.get(job_id), (
+                        "The request's training budget ran out, so the job was cancelled "
+                        "before it finished."
+                    )
+                if until is not None and time.monotonic() >= until:
+                    return job, None
+                if progress is not None:
+                    progress(job)
+                self._cancel.wait(1.0)
+        finally:
+            with self._lock:
+                self._waited += time.monotonic() - started
 
     def cancel(self) -> None:
         self._user_cancel.set()

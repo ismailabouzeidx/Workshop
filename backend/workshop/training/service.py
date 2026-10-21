@@ -189,8 +189,11 @@ class TrainingService:
         with self._lock:
             if self._closed:
                 raise ValueError("Training service is closed.")
+            # Starting again while the run's job trains returns that job; once it has
+            # finished, the run may train another attempt.
             repeated = next(
-                (j for j in self._jobs.values() if j.agent_run_id == agent_run_id), None
+                (j for j in self._jobs.values() if j.agent_run_id == agent_run_id and j.active),
+                None,
             )
             if repeated:
                 return repeated

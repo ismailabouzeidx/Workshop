@@ -48,11 +48,27 @@ class RunRequest(TaskIdentity):
 
 class LanguageRequest(TaskIdentity):
     prompt: str = Field(min_length=1, max_length=4000)
+    # Set in Model setup; the agent trains and retries until a task passes or this
+    # much GPU time has gone into its attempts.
+    training_hours: float = Field(default=3.0, gt=0, le=48, allow_inf_nan=False)
 
     @field_validator("prompt", mode="before")
     @classmethod
     def trim_prompt(cls, value):
         return value.strip() if isinstance(value, str) else value
+
+
+class TrainingWait(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    job_id: UUID
+    minutes: float | None = Field(
+        default=None,
+        gt=0,
+        le=600,
+        allow_inf_nan=False,
+        description="Return after this long with a progress report, to judge early whether "
+        "it is learning; omit to wait until the job finishes.",
+    )
 
 
 class SimulateRequest(BaseModel):

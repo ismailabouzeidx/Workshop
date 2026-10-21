@@ -22,7 +22,8 @@ from ..actions import CancelAction, MoveJoints
 from ..contracts import Command
 from ..training import bodies
 from ..training.models import JobRequest, TrainingRequest
-from .models import AskUser, DiscoverRequest, SimulateRequest, Stage, ToolDiscovery
+from ..training.report import report
+from .models import AskUser, DiscoverRequest, SimulateRequest, Stage, ToolDiscovery, TrainingWait
 from .runtime import EnvironmentChanged, RunCancelled, describe_error
 from .tools import (
     ALL_TOOL_CONTRACTS,
@@ -100,11 +101,22 @@ Use conservative small joint changes. Observe and report physical evidence, incl
 Make one tool call per turn. Never invent tools, contacts, motions, or task success.
 If discovered, start_training trains the selected robot with mjlab/RSL-RL PPO.
 It copies scene terrain and static obstacles; other robots/movable props/cameras are excluded
-in the receipt. Use defaults unless the user requests another configuration.
-Training runs independently. Start it, read training_status once, then report its job ID and
-actual state. Do not poll repeatedly or simulate waiting. The native Training tab monitors it.
-After starting training, observe and simulate cannot show its progress: they inspect the editor.
-Read training_status at most once and finish this model turn. Do not wait for learning to finish.
+in the receipt. Teaching a skill is done only when its evaluation passes, so work in attempts:
+1. Before training, make the requirements test exactly what the user asked.
+2. Start training, then call wait_for_training. Waiting does not use up the run's time.
+3. Read the report. Passed: report it with the job ID. Not passed: find out why from the
+evidence: which requirements failed and how far they moved from the start policy; which
+terminations ended the test episodes and when; which reward terms dominate and whether any
+pays for standing still; whether reward, episode length and curriculum were still rising at
+the end; whether unstable_physics ended episodes (then fix the world's geometry, not rewards).
+4. Change what the evidence points to, a few things at a time, say why, and train again.
+Add a curriculum when the start policy almost never meets the main requirement. Ask for more
+iterations when curves were still rising, fewer with an early check (wait minutes) to test an idea.
+5. Stop when it passes, when the request's training budget is spent, or when attempts stop
+improving; then report each attempt, what it showed and the best result.
+The budget limits the GPU time of all attempts; each training result shows what remains, and the
+last report's seconds_per_iteration sizes the next attempt. Use other defaults unless asked.
+observe and simulate inspect the editor, not training; the Training tab also shows each job.
 Never claim a task learned until evaluation.passed is true. Finished jobs can still fail that gate.
 The assets group supports genuine Blender authoring. Write authoring_code using bpy,
 seed and seeded random to build a complete scene: floor, walls with open doorways, furniture,
@@ -159,6 +171,14 @@ def job_record(job):
     return record
 
 
+def progress(job):
+    """A job's state in a line, with its verdict once evaluated."""
+    line = f"{job.status} · iteration {job.iteration}/{job.request.iterations}"
+    if job.evaluation is not None:
+        line += " · passed" if job.evaluation.passed else " · did not pass"
+    return line
+
+
 class EmptyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -169,9 +189,13 @@ class EmptyRequest(BaseModel):
 # task can recover from mistakes; rediscovering or observing gets nowhere by itself.
 MAX_REJECTIONS = 5
 NO_PROGRESS = ("discover_tools", "observe")
-# Per run. Setting up a world and then a custom training task takes about 30 calls.
+# Per run. Setting up a world and then a custom training task takes about 30 calls,
+# and each training attempt allows more, to read its report and prepare the next.
 MODEL_CALLS = 48
 TOOL_CALLS = 64
+CALLS_PER_ATTEMPT = 24
+# The framework's own limits only back these up, above anything attempts can earn.
+CALL_CEILING = 600
 RUN_SECONDS = 3600
 
 
@@ -188,22 +212,21 @@ class LanguageTools:
     def __init__(self, runtime):
         self.runtime = runtime
         self.discovered = False
-        self.started_training = False
-        self.read_training_status = False
         self.group = "core"
         self.rejections = 0
         # Pictures for an image-capable model's next call, and the job they preview.
         self.pending_message = None
+        # Seconds per iteration of this run's last measured attempt, and its environments.
+        self.pace = None
 
     def available_names(self):
         if not self.discovered:
             # Asking about missing details needs no world knowledge.
             return {"discover_tools", "ask_user"}
-        if self.started_training:
-            # Starting a background job hands off ownership. This model turn
-            # can inspect the receipt once, then finish; later prompts can
-            # inspect/cancel existing jobs. Never poll the editor to wait for RL.
-            return set() if self.read_training_status else {"training_status"}
+        if self.runtime.active_training() is not None:
+            # While this run's job trains, the model can wait on it, read it or stop
+            # it; once it has finished, the next attempt can be prepared.
+            return {"wait_for_training", "training_report", "training_status", "cancel_training"}
         if self.group != "core":
             return {
                 "discover_tools",
@@ -221,6 +244,11 @@ class LanguageTools:
         }
 
     def unavailable(self, name):
+        if self.discovered and (job := self.runtime.active_training()) is not None:
+            return (
+                f"Training job {job} is running. Until it finishes, only wait_for_training, "
+                "training_report, training_status and cancel_training are available."
+            )
         groups = [g for g, tools in TOOL_GROUPS.items() if name in {t.name for t in tools}]
         if name in {t.name for t in (*TOOL_CONTRACTS, *LANGUAGE_CONTRACTS, *TRAINING_CONTRACTS)}:
             groups.insert(0, "core")
@@ -323,6 +351,38 @@ class LanguageTools:
             if rejected:
                 raise ToolRejected(message) from error
             raise
+
+    def affordable(self, request):
+        """Refuse a training attempt the request's remaining budget cannot cover, judged
+        by the pace of this run's last attempt."""
+        left = self.runtime.training_left()
+        if left <= 0:
+            budget = self.runtime.training_budget()
+            raise ValueError(
+                f"This request's training budget of {budget['hours']:g} h is used up by "
+                f"{budget['attempts']} attempts. Report what they showed."
+            )
+        if self.pace is not None:
+            seconds, environments = self.pace
+            each = seconds * request.num_envs / environments
+            if request.iterations * each > left:
+                raise ValueError(
+                    f"{request.iterations} iterations would take about "
+                    f"{request.iterations * each / 60:.0f} min at the last attempt's pace, and "
+                    f"{left / 60:.0f} min of the training budget remain. Ask for at most "
+                    f"{int(left / each)} iterations, or fewer environments."
+                )
+
+    def job_report(self, job, key, note=None):
+        """A job's report for the model, with the request's training budget."""
+        found = report(job)
+        if found["progress"]["seconds_per_iteration"] and job.id in self.runtime._trained:
+            self.pace = (found["progress"]["seconds_per_iteration"], job.request.num_envs)
+        found["budget"] = self.runtime.training_budget()
+        if note:
+            found["note"] = note
+        self.runtime._stage(key, message=progress(job))
+        return found
 
     def queue_previews(self, name, result):
         """Show ready variants to an image-capable model on its next call."""
@@ -448,11 +508,11 @@ class LanguageTools:
             record = self.runtime.snapshot()
             if name == "start_training":
                 request = TrainingRequest.model_validate(arguments)
+                self.affordable(request)
                 job = self.runtime.training.start(
                     request, snapshot, self.runtime.selected_id, record.id
                 )
-                self.runtime._owned_training = job.id
-                self.started_training = True
+                self.runtime.adopt_training(job.id)
             elif name == "list_training_runs":
                 EmptyRequest.model_validate(arguments)
                 jobs = [
@@ -462,18 +522,26 @@ class LanguageTools:
                 ]
                 return {"jobs": jobs}
             else:
-                request = JobRequest.model_validate(arguments)
+                model = TrainingWait if name == "wait_for_training" else JobRequest
+                request = model.model_validate(arguments)
                 job = self.runtime.training.get(request.job_id)
                 if job.scene_id != snapshot.scene.id or job.entity_id != self.runtime.selected_id:
                     raise ValueError("Training job belongs to another selected robot or world.")
                 if name == "cancel_training":
                     job = self.runtime.training.cancel(job.id)
-                if name == "training_status" and self.started_training:
-                    self.read_training_status = True
-            self.runtime._stage(
-                key, message=f"{job.status} · iteration {job.iteration}/{job.request.iterations}"
-            )
-            return job_record(job)
+                if name == "wait_for_training":
+                    job, note = self.runtime.wait_training(
+                        job.id,
+                        request.minutes,
+                        lambda j: self.runtime._stage(key, message=f"Waiting · {progress(j)}"),
+                    )
+                    return self.job_report(job, key, note)
+                if name == "training_report":
+                    return self.job_report(job, key)
+            self.runtime._stage(key, message=progress(job))
+            result = job_record(job)
+            result["budget"] = self.runtime.training_budget()
+            return result
         if name == "observe":
             EmptyRequest.model_validate(arguments)
         elif name == "simulate":
@@ -623,8 +691,20 @@ class CapabilityGate(AgentMiddleware):
     def __init__(self, toolkit):
         self.toolkit = toolkit
         self.parallel = False
+        self.model_calls = 0
+        self.tool_calls = 0
+
+    def allowance(self, base):
+        return base + CALLS_PER_ATTEMPT * len(self.toolkit.runtime._trained)
 
     async def awrap_model_call(self, request, handler):
+        for kind, used, base in (
+            ("Model", self.model_calls, MODEL_CALLS),
+            ("Tool", self.tool_calls, TOOL_CALLS),
+        ):
+            if used >= (limit := self.allowance(base)):
+                raise RuntimeError(f"{kind} call limits exceeded: run limit ({limit}/{limit}).")
+        self.model_calls += 1
         self.toolkit.runtime._observe()
         failed = next(
             (
@@ -683,6 +763,7 @@ class CapabilityGate(AgentMiddleware):
 
     async def awrap_tool_call(self, request, handler):
         call = request.tool_call
+        self.tool_calls += 1
         if self.parallel:
             reason = "Model returned parallel tools; none of them ran. Make one tool call per turn."
         elif call["name"] not in self.toolkit.available_names():
@@ -719,8 +800,8 @@ async def execute_language(runtime):
         system_prompt=SYSTEM_PROMPT,
         middleware=[
             CapabilityGate(toolkit),
-            ModelCallLimitMiddleware(run_limit=MODEL_CALLS, exit_behavior="error"),
-            ToolCallLimitMiddleware(run_limit=TOOL_CALLS, exit_behavior="error"),
+            ModelCallLimitMiddleware(run_limit=CALL_CEILING, exit_behavior="error"),
+            ToolCallLimitMiddleware(run_limit=CALL_CEILING, exit_behavior="error"),
         ],
         # No checkpoints or retries: accepted physical operations must not replay.
     )
@@ -738,8 +819,8 @@ async def execute_language(runtime):
                 ]
             },
             # Graph steps, about six per model call: only a backstop, so the call
-            # limits above are what end a run, with their own message.
-            config={"recursion_limit": 8 * MODEL_CALLS},
+            # limits are what end a run, with their own message.
+            config={"recursion_limit": 8 * CALL_CEILING},
         )
     )
     # Three generation jobs (baked lighting takes minutes each) and the model time to
@@ -773,9 +854,17 @@ async def execute_language(runtime):
             if stages
             else "Replied without tools"
         )
-        if runtime._owned_training is not None:
-            job = runtime.training.get(runtime._owned_training)
-            return f"{summary} · Submitted training {str(job.id)[:8]}. Follow the Training tab."
+        if runtime._trained:
+            jobs = [runtime.training.get(job_id) for job_id in runtime._trained]
+            passed = next((j for j in jobs if j.evaluation and j.evaluation.passed), None)
+            if passed is not None:
+                verdict = f"{str(passed.id)[:8]} passed its evaluation"
+            elif jobs[-1].active:
+                verdict = f"{str(jobs[-1].id)[:8]} is still training"
+            else:
+                verdict = "none passed its evaluation"
+            attempts = f"{len(jobs)} training attempt{'s' if len(jobs) != 1 else ''}"
+            return f"{summary} · {attempts}: {verdict}. Follow the Training tab."
         if not movements:
             return summary + "."
         return f"{summary} · {count} physical movement{'s' if count != 1 else ''} verified." + (

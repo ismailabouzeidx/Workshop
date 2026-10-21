@@ -42,6 +42,7 @@ from .models import (
     SelectRobotRequest,
     SimulateRequest,
     ToolDiscovery,
+    TrainingWait,
 )
 
 
@@ -176,9 +177,35 @@ TRAINING_CONTRACTS = (
             "Each task trains only in the worlds it declares; task='stairs' requires stairs "
             "terrain. Unsupported algorithms and bad batch sizes fail validation.",
             "Run preflight_training on a custom spec and fix its problems first.",
-            "One job at a time. Repeated starts in the same agent run return the same job.",
+            "One job at a time: starting again while it trains returns it. Once it has "
+            "finished, the next attempt may start, within the request's training budget.",
             "Started or finished is not success. Read evaluation.passed, checks and baseline.",
         ),
+    ),
+    ToolContract(
+        name="wait_for_training",
+        title="Wait for training and read its report",
+        request_model=TrainingWait,
+        result_model=None,
+        description="Wait until a job finishes, or for `minutes`, then return its report: each "
+        "requirement as measured and as the policy measured at the start, how failed test "
+        "episodes ended and which terminations ended them, and learning curves (total and "
+        "per-term reward, episode length, the share of episodes each termination ended, "
+        "curriculum levels, metrics) at five points. Waiting does not count against the "
+        "run's time; it ends early if the training budget runs out or the person stops.",
+        rules=(
+            "Only jobs for the selected robot and project world can be waited on.",
+            "When the budget runs out mid-job, the job is cancelled; report what was learned.",
+        ),
+    ),
+    ToolContract(
+        name="training_report",
+        title="Read a training job's report",
+        request_model=JobRequest,
+        result_model=None,
+        description="A job's report now, as wait_for_training returns it: progress and learning "
+        "curves while it trains, and its evaluation once finished. Use it for earlier attempts.",
+        rules=("Only jobs for the selected robot and project world can be read.",),
     ),
     ToolContract(
         name="training_status",

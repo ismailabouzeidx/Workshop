@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import numpy as np
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from test_agent import wait_for
 from test_language_agent import ToolModel, call, language_request
 from test_session import TestEngine, control
@@ -109,9 +109,8 @@ def test_language_training_discovery_start_and_cancel_own_process(tmp_path):
         record = runtime.snapshot()
         assert record.status == "completed", record.message
         assert model.bindings[0] == ("discover_tools", "ask_user")
-        assert model.bindings[-1] == ("training_status",)
         assert "start_training" in model.bindings[1]
-        assert len(record.stages[0].result["tools"]) == 10
+        assert len(record.stages[0].result["tools"]) == 12
         # The model reads which spec trained, not the whole spec.
         reply = next(s.result for s in record.stages if s.result and "spec_sha256" in s.result)
         assert "spec" not in reply and reply["spec_id"] == "walk"
@@ -121,10 +120,129 @@ def test_language_training_discovery_start_and_cancel_own_process(tmp_path):
         assert service.preview(job.id) is None
         assert job.agent_run_id == record.id and job.scene_id == before.scene.id
         assert session.snapshot().scene == before.scene and session.snapshot().steps == before.steps
-        assert service.start(job.request, session.snapshot(), "go2_1", record.id).id == job.id
+        # Its job finished, so the same run may train another attempt.
+        again = service.start(job.request, session.snapshot(), "go2_1", record.id)
+        assert again.id != job.id and again.agent_run_id == record.id
+        wait_for(lambda: not service.get(again.id).active, timeout=20)
         restored = TrainingService(service.root)
         assert restored.get(job.id).status == "failed"
         restored.close()
+    finally:
+        runtime.close()
+        service.close()
+        session.close()
+
+
+class JobModel(ToolModel):
+    """Scripted calls whose job_id "JOB" becomes the job the run started last."""
+
+    async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+        result = await super()._agenerate(messages, stop, run_manager, **kwargs)
+        started = [
+            json.loads(m.content)["id"]
+            for m in messages
+            if isinstance(m, ToolMessage) and m.name == "start_training" and m.status != "error"
+        ]
+        for generation in result.generations:
+            calls = [
+                {
+                    **c,
+                    "args": {
+                        k: started[-1] if v == "JOB" and started else v
+                        for k, v in c["args"].items()
+                    },
+                }
+                for c in generation.message.tool_calls
+            ]
+            generation.message = generation.message.model_copy(update={"tool_calls": calls})
+        return result
+
+
+def slow_worker(folder, seconds):
+    """A stand-in for the training worker that runs `seconds`, then fails."""
+    script = folder / "slow-worker"
+    script.write_text(f"#!/bin/sh\nsleep {seconds}\nexit 1\n")
+    script.chmod(0o755)
+    return str(script)
+
+
+def test_the_agent_waits_for_training_reads_the_report_and_tries_again(tmp_path):
+    session = world()
+    service = TrainingService(tmp_path / "runs", python=slow_worker(tmp_path, 2))
+    attempt = {"iterations": 10, "num_envs": 32}
+    model = JobModel(
+        responses=[
+            call("discover_tools"),
+            call("start_training", attempt),
+            call("observe"),
+            call("wait_for_training", {"job_id": "JOB"}),
+            call("start_training", {**attempt, "seed": 7}),
+            call("wait_for_training", {"job_id": "JOB"}),
+            AIMessage(content="Neither attempt trained: the worker exited each time."),
+        ]
+    )
+    runtime = AgentRuntime(
+        SessionEnvironment(session), model_factory=lambda: model, training=service
+    )
+    try:
+        runtime.start(language_request(session, "teach the go2 to walk"))
+        wait_for(lambda: not runtime.working, timeout=60)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        assert "2 training attempts: none passed its evaluation" in record.message
+        # While a job trains, the model can only wait on it, read it or stop it.
+        assert set(model.bindings[2]) == {
+            "wait_for_training",
+            "training_report",
+            "training_status",
+            "cancel_training",
+        }
+        stages = record.stages
+        assert stages[2].status == "rejected" and "is running" in stages[2].message
+        first = stages[3].result
+        assert first["status"] == "failed" and first["progress"]["iterations"] == 10
+        assert first["budget"]["hours"] == 3.0 and first["budget"]["attempts"] == 1
+        assert first["budget"]["remaining_minutes"] > 179
+        # Once it had finished, the next attempt could start.
+        assert stages[5].result["budget"]["attempts"] == 2
+        jobs = service.jobs()
+        assert len(jobs) == 2 and {j.agent_run_id for j in jobs} == {record.id}
+        assert {j.request.seed for j in jobs} == {42, 7}
+    finally:
+        runtime.close()
+        service.close()
+        session.close()
+
+
+def test_training_stops_when_the_requests_budget_runs_out(tmp_path):
+    session = world()
+    service = TrainingService(tmp_path / "runs", python=slow_worker(tmp_path, 30))
+    attempt = {"iterations": 10, "num_envs": 32}
+    model = JobModel(
+        responses=[
+            call("discover_tools"),
+            call("start_training", attempt),
+            call("wait_for_training", {"job_id": "JOB"}),
+            call("start_training", attempt),
+            AIMessage(content="The budget ran out before training finished."),
+        ]
+    )
+    runtime = AgentRuntime(
+        SessionEnvironment(session), model_factory=lambda: model, training=service
+    )
+    try:
+        # 1.8 seconds of training for the whole request.
+        request = language_request(session, "teach the go2 to walk")
+        runtime.start(request.model_copy(update={"training_hours": 0.0005}))
+        wait_for(lambda: not runtime.working, timeout=60)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        waited = record.stages[2].result
+        assert waited["status"] == "cancelled" and "budget ran out" in waited["note"]
+        assert waited["budget"]["remaining_minutes"] == 0
+        assert record.stages[3].status == "rejected"
+        assert "training budget of 0.0005 h is used up" in record.stages[3].message
+        assert len(service.jobs()) == 1
     finally:
         runtime.close()
         service.close()

@@ -64,7 +64,7 @@ def language_request(session, prompt="Move the front-right hip to 0.08 rad then 
 def movement(session, target, **changes):
     request = language_request(session)
     return {
-        **request.model_dump(mode="json", exclude={"prompt"}),
+        **request.model_dump(mode="json", exclude={"prompt", "training_hours"}),
         "targets": [{"name": "FR_hip_joint", "position": target}],
         **changes,
     }

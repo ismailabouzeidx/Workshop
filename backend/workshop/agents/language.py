@@ -78,6 +78,10 @@ Use list_training_tasks and validate_training before a new robot/environment/tas
 When no built-in task fits, write spec={'extends': '<closest task>', ...changes}: read
 describe_training_task and list_training_terms for exact names, then call validate_training and
 preflight_training, and fix every reported problem before start_training.
+A built-in task fits only if its passes_when matches what the user asked. Otherwise extend it so
+the evaluation measures and requires the request itself, for example a goal as a measure over
+object.ball.pos. Expression positions are measured from where the robot starts, as task objects
+are placed: x = 4 is 4 m straight ahead of the robot's start.
 Only PPO is supported. task='stairs' needs stairs terrain and task='hurdles' hurdles terrain,
 for example environment={'kind': 'hurdles', 'hurdle_height': 0.12}; no silent flat substitute.
 For getting over obstacles use task='hurdles': it raises the bars during training by itself.

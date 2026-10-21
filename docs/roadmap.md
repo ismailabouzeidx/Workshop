@@ -167,19 +167,23 @@ confirmed a stepping gait with the torso clear of the ground. See
 [the measured run](training-verification.json).
 
 Training tasks are JSON specs over mjlab's own terms and checked math expressions.
-The built-in walking specs reproduce the earlier hand-written recipe exactly.
+The built-in walking specs reproduced the earlier hand-written recipe exactly, then
+gained two gait rewards once the gates judged each foot on its own.
 
 Each task now defines its own evaluation, and preflight checks a spec on real
 environments before training. Agents can write custom specs.
 
-- **Tasks.** Go2 turning in place, standing up after a fall, jumping and pushing a
-  ball each trained from scratch and passed their gates.
+- **Tasks.** Go2 walking, turning in place, standing up after a fall, jumping and
+  pushing a ball each trained from scratch and passed their gates. The ball resists
+  rolling: a first policy kicked a frictionless ball once and followed it.
 - **Objects.** Tasks can add movable objects with real Poly Haven looks; the ball is
   a real football.
-- **Videos.** Every finished job films its evaluation for export.
+- **Videos.** Every finished job films its evaluation at 50 fps over a floor grid,
+  for export.
 - **Robots.** Body plans are read from each robot's own model, so any quadruped
-  trains every quadruped task. Menagerie's ANYmal C and Spot learned `walk` on their
-  first runs under the robot-relative crouch rule.
+  trains every quadruped task. Menagerie's ANYmal C and Spot learned `walk`. Spot
+  needed 2 ms physics steps for its soft feet, a rule for the shins its pads bottom
+  out on, and gait rewards: its earlier runs crouched, slid on its shins and limped.
 
 See [the task record](task-verification.json).
 

@@ -92,7 +92,10 @@ reads mjlab's MDP modules and names each function after its family, for example
 are checked against the function's real signature, and entity selections become
 mjlab `SceneEntityCfg`s. Strings such as `{base}` and `{feet}` stand for the robot's
 own parts ([bodies.py](../backend/workshop/training/bodies.py)). That lets one spec
-fit both the Go2, whose base body is `base`, and the Go1, whose is `trunk`.
+fit both the Go2, whose base body is `base`, and the Go1, whose is `trunk`. A role
+can be empty on a robot that lacks the part, such as `{foot_cores}` on a robot whose
+feet have none. A contact sensor watching an empty role is then left out, together
+with every term, measure and requirement that reads it, so one spec still fits both.
 
 Where no library term fits, a reward, observation, termination or metric can be a
 math expression over named quantities
@@ -112,9 +115,10 @@ terms. No library covers this: sympy's parser evaluates its input, and numexpr
 computes on NumPy arrays rather than the simulator's GPU tensors.
 
 [compile.py](../backend/workshop/training/compile.py) turns a spec into mjlab's
-`ManagerBasedRlEnvCfg` for one robot and scene. The built-in specs reproduce the
-hand-written walking recipe they replaced exactly. `backend/tests/golden/training/`
-holds that recipe's complete configuration for:
+`ManagerBasedRlEnvCfg` for one robot and scene. The built-in specs reproduced the
+hand-written walking recipe they replaced exactly, and have since added two rewards,
+`gait_balance` and `planted_foot` (see [robots](#robots)).
+`backend/tests/golden/training/` holds that recipe's complete configuration for:
 
 - Go2 and Go1 on flat ground and stairs;
 - Go2 on rough terrain and in generated worlds;
@@ -144,6 +148,11 @@ real look:
   and training never loads it.
 - **Mesh.** Shape `mesh` collides as the model's convex parts, split the way
   imported scenes are, with CoACD, and its mass is spread over them by volume.
+- **Rolling.** `rolling` is the object's rolling resistance: the share of its
+  weight that holds back rolling, about 0.01 on a hard floor and 0.1 or more on
+  grass. MuJoCo's rolling friction is a torque per unit of normal force, so it is set
+  to the resistance times the rolling radius, and the object's contacts become
+  six-dimensional to apply it. Without it a pushed ball rolls on for ever.
 
 trimesh reads a model's glTF once. The converted geometry and textured surfaces
 are kept beside the download, and a job copies the surface files into the
@@ -154,7 +163,8 @@ model. The objects are mjlab entities like the robot:
 - mjlab terms take objects by entity name, for example
   `manipulation.ee_to_object_distance`, which observes the ball from the Go2's IMU
   site in `push-ball`;
-- reset events place them each episode.
+- reset events place them each episode;
+- a contact sensor counts touches with an object when its `against` names it.
 
 Training previews and evaluation replays show them where they were. Movable props
 in the saved scene are still excluded from training and listed in the receipt;
@@ -207,12 +217,19 @@ catalog, has its plan read from its own model at its home pose:
   the Go2 and Go1. The walking tasks end episodes below it and require the body to
   stay above it. Requirement bounds may name a role like this, so each robot is
   judged by its own size.
+- **Foot cores.** A compliant foot pad can sink until a harder shape of the same
+  body touches down. A foot's core is that body's lowest other collision shape lying
+  above the pad by less than the pad's give, its MuJoCo `solimp` width. The walking
+  tasks let a core touch the ground only while its own pad does: a pad bottoming out
+  is no fall, but resting on the shins with the feet lifted is.
+- **Physics steps.** MuJoCo softens any contact whose time constant is under two
+  timesteps. A robot whose contacts need finer steps gets them, with more substeps
+  per policy step, so it still acts at 50 Hz.
 
 The training model then names those parts the way the Go2's are:
 
 - feet `FL`, `FR`, `RL` and `RR`, each with a site;
-- the rest of a foot body's collision shapes as part of the foot (compliant foot
-  pads let a shin brush the ground while standing);
+- foot cores `FL_core`, `FR_core`, `RL_core` and `RR_core`, the `{foot_cores}` role;
 - every other collision shape `collision_*`;
 - an `imu` site with gyro and velocimeter sensors.
 
@@ -220,27 +237,70 @@ So every quadruped task fits every quadruped. The robot's joints keep their own
 names, so previews, replays and videos draw it as the editor does.
 
 Menagerie's ANYmal C and Spot download as compatible robots, and get quadruped plans.
-`walk`, `turn`, `stand-up` and `jump` pass preflight on both. Preflight caught Spot's
-soft foot pads first: they let its shins touch down, which the walking task's
-illegal-contact termination ended every episode for. That is why a foot body's other
-shapes count as part of the foot. G1 and Booster T1 are recognized as bipeds, but no
-built-in task fits bipeds yet. Fixed bases (arms, cartpole) and robots driven by
-torque motors without position actuators (such as H1) cannot be trained yet. A first
-Spot run "passed" the walking gate in a deep sprawled crouch, its body at 0.24 m
-against a 0.46 m standing height. The gate still used the Go2's absolute 0.23 m, and
-its video showed the problem. That led to the crouch-height role. The `jump` and
-`stand-up` thresholds are still absolute heights set for Go-sized robots.
+`walk`, `turn`, `stand-up`, `jump` and `push-ball` pass preflight on both. G1 and
+Booster T1 are recognized as bipeds, but no built-in task fits bipeds yet. Fixed
+bases (arms, cartpole) and robots driven by torque motors without position actuators
+(such as H1) cannot be trained yet. The `jump` and `stand-up` thresholds are still
+absolute heights set for Go-sized robots.
 
-Both then trained the unchanged `walk` spec from scratch on 2026-10-19. Each was
-spawned from the catalog like any robot and went through `TrainingService`, for
-1,500 PPO iterations with seed 42. Both passed, and their evaluation videos show
-upright gaits:
+Spot's first three runs "passed" the walking gate without walking properly:
+
+1. **A crouch.** The first moved in a deep sprawled crouch, its body at 0.24 m
+   against a 0.46 m standing height. The gate still used the Go2's absolute 0.23 m.
+   Its video showed the problem, which led to the crouch-height role.
+2. **Sliding on its shins.** Spot's feet are soft pads that give 3.6 cm, and its
+   shin meshes reach to 1.7 cm above their lowest point. Standing still, the pads sink
+   1.5 cm. Preflight caught the shins touching down, and for a while every shape of
+   a foot body counted as the foot. The second run then slid forward on its shins
+   while its feet tapped at 25 Hz. Its video, sampled at 25 fps, caught the vibration
+   at the same point in every frame, so Spot seemed not to move. Workshop also
+   stepped Spot at 5 ms, which made MuJoCo soften its 4 ms contacts: the pads sank
+   2–3 cm.
+3. **A limp.** With 2 ms steps and its shins as foot cores, Spot walked 9.4 m on its
+   feet, knees at least 17 cm up, but mostly on one diagonal: FR and RL were in the
+   air 88% and 85% of the time, FL and RR 10% and 8%. The gate averaged the feet to
+   49% and passed it. mjlab's air-time reward pays for each foot that has been up
+   between 0.05 and 0.5 s, and holding one diagonal up for 0.47 s collects as much as
+   a trot does.
+
+The fixes:
+
+- Spot steps at 2 ms, and its shins are foot cores.
+- The walking gates require swings of at least 0.1 s. Tapping at 25 Hz leaves a foot
+  up for under 0.04 s, while real gaits measured 0.19–0.44 s.
+- They judge each foot's share of time in the air, not the average.
+- The recipe's `gait_balance` reward, weight −2, is the squared spread of the feet's
+  duty factors. A foot's duty factor is its stance over its stance and swing, each
+  the longer of the last completed phase and the current one. An even gait, whether
+  trot, walk or bound, costs nothing; the limp about 1.1 a step. A first version
+  penalized the spread of swing lengths, which cost the limp only 0.23 a step, so
+  Spot took the penalty and limped on the other diagonal. Counting only completed
+  phases missed a foot that stopped stepping: its last values stay frozen.
+- `planted_foot`, weight −1, grows once a foot has been down for over a second while
+  the robot is told to move. Judged per foot, a Go2 trained on the original recipe
+  failed the gate: one foot never left the ground for 20 s, and another was in the
+  air 86% of the time. The averaged gate had passed that gait at 45%.
+- Evaluation videos are filmed at 50 fps over a floor grid.
+
+ANYmal C's shank shapes sit 3.5 cm above pads that give 3 cm, so it has no cores.
+
+The Go2, ANYmal C and Spot then trained the final `walk` spec from scratch on
+2026-10-21. ANYmal C and Spot were spawned from the catalog like any robot. Each went
+through `TrainingService` for 1,500 PPO iterations with seed 42, and each passed,
+judged foot by foot. A separate check of the recorded poses at 50 fps found every
+foot stepping in each:
 
 <!-- robot results -->
 | Robot (`walk`) | Environments | Minutes | Learned policy | Untrained policy |
 |---|---:|---:|---|---|
-| ANYmal C | 512 | 15.6 | 0.490 m/s (error 0.029 m/s), 9.60 m forward, body 0.64 m, 8/8 survived | 0.000 m/s, 0.00 m |
-| Spot | 512 | 15.8 | 0.484 m/s (error 0.016 m/s), 9.55 m forward, body 0.38 m, 8/8 survived | -0.013 m/s, -0.30 m |
+| Go2 | 256 | 14.3 | 0.488 m/s (error 0.036 m/s), 9.73 m forward, body 0.24 m, each foot in the air 42–55% of the time, 8/8 survived | 0.000 m/s, −0.03 m |
+| ANYmal C | 512 | 18.3 | 0.484 m/s (error 0.040 m/s), 9.57 m forward, body 0.57 m, each foot in the air 41–45% of the time, 8/8 survived | 0.000 m/s, 0.00 m |
+| Spot | 512 | 27.5 | 0.518 m/s (error 0.052 m/s), 9.99 m forward, body 0.38 m, each foot in the air 64–73% of the time, 8/8 survived | 0.000 m/s, −0.01 m |
+
+Spot steps at 2 ms, so its run took 27.5 minutes against ANYmal C's 18.3. Its final
+gait is a quick trot, 4.5 steps a second per foot, with its right hind knee carried
+low, around 9 cm up. Its run before the planted-foot term trotted at 1.5 steps a
+second. The gates judge timing, not style.
 
 ## Built-in tasks
 
@@ -249,30 +309,35 @@ upright gaits:
 | `walk` | flat | See [task evaluation](#task-evaluation). |
 | `walk-terrain` | rough, generated | Walking, with clearance above the scanned ground and time on the terrain. |
 | `stairs` | stairs | Reaching the top platform; see [task evaluation](#task-evaluation). |
-| `turn` | flat | At a 1 rad/s turn command: 7/8 survive, turn-rate error below 0.25 rad/s, drift below 0.2 m/s, feet in swing for 10–80% of samples, body above the robot's crouch height. |
+| `turn` | flat | At a 1 rad/s turn command: 7/8 survive, turn-rate error below 0.25 rad/s, drift below 0.2 m/s, each foot in swing for 10–80% of samples, swings of at least 0.1 s, body above the robot's crouch height. |
 | `stand-up` | flat | From lying between the side and the back: at least 7/8 stand after 5 s (base above 0.22 m, upright), with a final height of at least 0.22 m. |
 | `jump` | flat | 7/8 survive 20 s; at least 7/8 jump with all four feet off the ground and the base above 0.35 m; highest rise at least 0.1 m; drift below 0.3 m/s. |
-| `push-ball` | flat | 7/8 survive; the ball goes more than 4 m forward, stays within 1 m of the body, and sits at least 0.35 m ahead of it on average. |
+| `push-ball` | flat | 7/8 survive; the ball, which resists rolling, goes more than 4 m forward, stays within 1 m of the body, and sits at least 0.35 m ahead of it on average; swings of at least 0.1 s. |
 
 `turn` extends `walk` with a turn command. `stand-up` replaces `walk`'s rewards
 with getting upright and returning to the home pose. mjlab's `upright` term reads
 only the sideways part of gravity, which is zero upside down as well, so
 `stand-up` writes its own: `square(0.5 - 0.5 * base.gravity.z)`. `jump` rewards
 height gained with all four feet off the ground, upward speed and staying in place.
-`push-ball` adds a ball object. The ball's position, from the Go2's IMU site,
+`push-ball` adds a ball object with a rolling resistance of 0.05, so it stops
+within a second unless pushed again. The ball's position, from the Go2's IMU site,
 becomes an observation; rewards keep it rolling at walking speed just ahead of the
-chest; an episode fails if the ball gets more than 1.5 m away.
+chest; an episode fails if the ball gets more than 1.5 m away. A contact sensor
+measures how often the robot touches the ball.
 
-Each task was trained from scratch on 2026-10-18 or 19 through `TrainingService`, as
-the app does: Go2, 1,500 PPO iterations, seed 42. Each evaluated the learned and
-untrained policies on held-out episodes:
+Each task was trained from scratch through `TrainingService`, as the app does: Go2,
+1,500 PPO iterations, seed 42. `stand-up` and `jump` trained on 2026-10-18 or 19;
+they leave out the walking gait terms, and their current specs compile to the same
+training and evaluation configuration and the same requirements. `turn` and
+`push-ball` trained again on 2026-10-21, on the current walking recipe and gates.
+Each evaluated the learned and untrained policies on held-out episodes:
 
 | Task | Environments | Minutes | Learned policy | Untrained policy |
 |---|---:|---:|---|---|
-| `turn` | 256 | 12.2 | turn rate 0.986 rad/s (error 0.039 rad/s), drift 0.030 m/s, feet in swing 46%, 8/8 survived | turn rate 0.000 rad/s |
+| `turn` | 256 | 14.3 | turn rate 0.987 rad/s (error 0.017 rad/s), drift 0.027 m/s, each foot in the air 40–52% of the time, 8/8 survived | turn rate 0.000 rad/s |
 | `stand-up` | 512 | 14.1 | 8/8 standing, final height 0.282 m | 0/8 standing, 0.119 m |
 | `jump` | 512 | 13.9 | 8/8 jumped, highest rise 0.372 m, drift 0.216 m/s, 8/8 survived | 0/8 jumped, rise 0.000 m |
-| `push-ball` | 512 | 18.9 | ball pushed 10.08 m, 0.48 m ahead of the body, 8/8 survived | ball pushed 0.00 m |
+| `push-ball` | 512 | 22.8 | ball pushed 9.46 m against rolling resistance, 0.43 m ahead of the body, touched in 10% of samples, 8/8 survived | ball pushed 0.00 m |
 
 Renders of every recorded rollout confirmed the behaviour:
 
@@ -280,7 +345,8 @@ Renders of every recorded rollout confirmed the behaviour:
 - `stand-up`: a roll from the back onto the feet within 0.6 s, then standing still.
 - `jump`: repeated jumps with the base cycling between 0.24 and 0.65 m, pitch
   within 12°.
-- `push-ball`: walking for 20 s with Poly Haven's football just ahead of the chest.
+- `push-ball`: dribbling Poly Haven's football for 20 s, pushing it 2.4 times a
+  second with the head and front legs. Between pushes it slows at 0.35 m/s².
 
 The requirements also caught policies that were not doing the task:
 
@@ -292,13 +358,20 @@ The requirements also caught policies that were not doing the task:
   trapping the ball under its chest. The spec now measures the ball's offset in the
   robot's own frame and requires it ahead.
 
+A person watching the recorded `push-ball` video caught what the requirements missed:
+the ball rolled on by itself. Without rolling resistance a kicked ball kept a steady
+0.506 m/s, and the policy followed 0.49 m behind it without touching it again. The
+ball now resists rolling, and `ball_touch` reports how often the robot touches it.
+
 [The record](task-verification.json) has job IDs, spec and checkpoint SHA-256s,
 library versions, and both evaluations in full.
 
 ## Walking task
 
 The walking specs derive from mjlab 1.3.0's Go1 velocity configuration, adapted
-to Workshop's bundled Go2 model. mjlab owns:
+to Workshop's bundled Go2 model, plus two gait rewards written as expressions:
+judged foot by foot, that configuration let a Go2 drag a foot and Spot limp. mjlab
+owns:
 
 - the physics and the action/observation managers;
 - the PD actuator and contact sensors;
@@ -417,11 +490,13 @@ in one of these ways:
 - `rise`: highest minus first;
 - `ever`: whether it held before any failure.
 
-The result is then averaged over the environments. Workshop measures `survival`
-itself: the share of environments with no failure termination. Falls stay failures
-even when mjlab automatically resets an environment. A requirement bounds one
-measure (`above`, `at_least`, `below` or `at_most`), and every requirement must
-hold. Each spec needs at least one.
+An expression with a value per part, such as `not contact.feet_ground_contact.found`
+for each foot, needs `across`: each part is aggregated on its own, and `min` or
+`max` keeps the lowest or highest part. The result is then averaged over the
+environments. Workshop measures `survival` itself: the share of environments with no
+failure termination. Falls stay failures even when mjlab automatically resets an
+environment. A requirement bounds one measure (`above`, `at_least`, `below` or
+`at_most`), and every requirement must hold. Each spec needs at least one.
 
 The built-in walking tasks use eight independently perturbed starting poses and no
 pushes or observation noise. They command a constant 0.5 m/s forward for
@@ -432,13 +507,19 @@ pushes or observation noise. They command a constant 0.5 m/s forward for
 | At least 7/8 episodes survive | `survival` |
 | Velocity error below 0.2 m/s | `abs(base.lin_vel.x - command.twist.x)`, mean |
 | Forward distance above 6 m | `base.pos.x`, change |
-| Feet in swing for 10–80% of samples | `mean(not contact.feet_ground_contact.found)`, mean |
-| Body height at least 0.23 m | `base.height`, mean |
+| Each foot in swing for 10–80% of samples | `not contact.feet_ground_contact.found`, mean, across feet: the highest below 0.8, the lowest above 0.1 |
+| Swings of at least 0.1 s | `mean(contact.feet_ground_contact.last_air_time)`, mean |
+| Body height at least the robot's crouch height | `base.height`, mean, against `{crouch_height}` |
 
-Means exclude the first two seconds. Non-foot ground support terminates an episode.
-This is a reproducible flat-ground simulation benchmark; it does not establish
-rough-terrain capability or hardware deployment readiness. The UI shows each
-measure beside the untrained policy's, separately from the model's final response.
+Means exclude the first two seconds. Ground contact by any part but the feet
+terminates an episode, except a foot's core while its pad is down. `last_air_time`
+is how long each foot's last completed swing lasted, so feet tapping fast enough to
+look still fail the swing requirement. Each foot is judged on its own, because an
+average over the feet would pass a limp: one foot in the air 88% of the time and
+another 8% average to a gait-like 48%. This is a reproducible flat-ground simulation
+benchmark; it does not establish rough-terrain capability or hardware deployment
+readiness. The UI shows each measure beside the untrained policy's, separately from
+the model's final response.
 
 `walk-terrain` covers rough patches and generated worlds. World height is not
 clearance there, so it replaces body height with clearance above the scanned
@@ -466,19 +547,23 @@ Untrained policies measured identically to four decimals, including the scanned
 clearance. Learned policies differed only within the earlier code's own run-to-run
 variation, because GPU contact simulation does not repeat bit for bit.
 
-When training finishes, the worker also films the recorded evaluation of the
-learned policy as `evaluation.mp4`: 20 s at 720p and 25 fps, drawn like the editor.
-It uses the same render model, lighting, shadows and project textures, follows the
-robot, and shows the task's objects. **Training → Export video…** saves a copy
-anywhere. MuJoCo renders the frames offscreen, and mediapy streams them into the
-MP4 with the ffmpeg that imageio-ffmpeg bundles (both are mjlab dependencies). A
-job whose training and evaluation succeeded still succeeds if the video cannot be
-rendered.
+When training finishes, the worker also films the recorded evaluation of the learned
+policy as `evaluation.mp4`: 20 s at 720p and 50 fps, drawn like the editor. It uses
+the same render model, lighting, shadows and project textures, follows the robot,
+and shows the task's objects. Each control step is a frame, so a policy that
+vibrates at half the control rate cannot hide between frames. The camera follows the
+robot, so on flat ground the video draws floor lines every half meter, fixed to the
+world; on a plain floor a walking robot would look as if it stood still. **Training
+→ Export video…** saves a copy anywhere. MuJoCo renders the frames offscreen, and
+mediapy streams them into the MP4 with the ffmpeg that imageio-ffmpeg bundles (both
+are mjlab dependencies). A job whose training and evaluation succeeded still
+succeeds if the video cannot be rendered.
 
-The native evaluation viewer replays measured link and joint poses sampled at
-25 Hz. It is explicitly labeled a recorded evaluation, uses the existing MuJoCo
-renderer, and advances no live physics clock. It is not a control-rate demonstration
-dataset or a new interactive policy controller.
+The native evaluation viewer replays measured link and joint poses sampled at 50 Hz,
+in real time over the editor's floor grid. It is explicitly labeled a recorded
+evaluation, uses the existing MuJoCo renderer, and advances no live physics clock.
+It is not a control-rate demonstration dataset or a new interactive policy
+controller.
 
 Run files live under `<project>/.workshop/training/<job UUID>/`:
 
@@ -490,7 +575,7 @@ Run files live under `<project>/.workshop/training/<job UUID>/`:
 - `result.json`: baseline and learned evaluation, library versions, and the policy
   and spec SHA-256s.
 - `rollout.json`: measured evaluation poses for native inspection.
-- `evaluation.mp4`: the learned policy's evaluation, 720p at 25 fps.
+- `evaluation.mp4`: the learned policy's evaluation, 720p at 50 fps.
 - `preview.json`: latest sampled physical training pose, replaced atomically.
 
 Project scene files remain independent of these artifacts. Checkpoint loading is
@@ -528,6 +613,9 @@ GPU regression tests passed against the official packages, followed by 25 target
 language/training/native checks after motor normalization. Requirement resolution
 also succeeded. Model/HTTP fixtures cover failure paths; the recorded prompt used
 the actual local Ollama model. This establishes the documented forward-walking task.
+Its gate averaged the feet, though. On 2026-10-21 the same recipe, budget and seed,
+judged foot by foot, produced a Go2 that never lifted one foot, so this run's gait
+may not have used all four either. Its checkpoint was not re-evaluated.
 
 A later live Ollama prompt inspected the saved run through `discover_tools`,
 `list_training_runs` and `training_status`, using its returned UUID. It read the

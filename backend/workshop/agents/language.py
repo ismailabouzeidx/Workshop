@@ -164,7 +164,13 @@ class EmptyRequest(BaseModel):
 
 # Rejected calls are returned to the model so it can correct them. A model that
 # keeps sending invalid calls ends the run instead of spending its whole budget.
+# Any other call that succeeds is progress and starts the count again, so a long
+# task can recover from mistakes; rediscovering or observing gets nowhere by itself.
 MAX_REJECTIONS = 5
+NO_PROGRESS = ("discover_tools", "observe")
+# Per run. Setting up a world and then a custom training task takes about 30 calls.
+MODEL_CALLS = 48
+TOOL_CALLS = 64
 RUN_SECONDS = 3600
 
 
@@ -358,7 +364,9 @@ class LanguageTools:
     def count_rejection(self, reason):
         self.rejections += 1
         if self.rejections >= MAX_REJECTIONS:
-            raise RuntimeError(f"Stopped after {self.rejections} rejected tool calls. {reason}")
+            raise RuntimeError(
+                f"Stopped after {self.rejections} rejected tool calls without progress. {reason}"
+            )
         return f"Rejected: {reason} Nothing changed."
 
     def _invoke(self, name, arguments, key):
@@ -680,9 +688,12 @@ class CapabilityGate(AgentMiddleware):
             reason = self.toolkit.unavailable(call["name"])
         else:
             try:
-                return await handler(request)
+                result = await handler(request)
             except ToolRejected as error:
                 return self._rejection(call, self.toolkit.count_rejection(str(error)))
+            if call["name"] not in NO_PROGRESS:
+                self.toolkit.rejections = 0
+            return result
         return self._rejection(call, self.toolkit.reject(call["name"], call["args"], reason))
 
     @staticmethod
@@ -707,8 +718,8 @@ async def execute_language(runtime):
         system_prompt=SYSTEM_PROMPT,
         middleware=[
             CapabilityGate(toolkit),
-            ModelCallLimitMiddleware(run_limit=24, exit_behavior="error"),
-            ToolCallLimitMiddleware(run_limit=32, exit_behavior="error"),
+            ModelCallLimitMiddleware(run_limit=MODEL_CALLS, exit_behavior="error"),
+            ToolCallLimitMiddleware(run_limit=TOOL_CALLS, exit_behavior="error"),
         ],
         # No checkpoints or retries: accepted physical operations must not replay.
     )
@@ -725,7 +736,9 @@ async def execute_language(runtime):
                     },
                 ]
             },
-            config={"recursion_limit": 160},
+            # Graph steps, about six per model call: only a backstop, so the call
+            # limits above are what end a run, with their own message.
+            config={"recursion_limit": 8 * MODEL_CALLS},
         )
     )
     # Three generation jobs (baked lighting takes minutes each) and the model time to

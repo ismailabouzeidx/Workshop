@@ -490,7 +490,7 @@ and checked math expressions, which preflight tries before training. Camera
 capture is available; the text-only model receives metadata, not image pixels.
 Grasping, IK, vision-model input and demo recording remain future adapters.
 
-Runs permit one tool call per model turn, at most 24 model calls and 32 tool calls,
+Runs permit one tool call per model turn, at most 48 model calls and 64 tool calls,
 and an hour of wall time, not counting time spent waiting for your answers. Goals keep existing source joint limits, scene/episode
 validation, action deadlines, and motor limits. Invalid requests and changed episodes
 stop the run. A run adopts its own successful scene edits while retaining its

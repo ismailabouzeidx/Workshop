@@ -12,6 +12,7 @@ from pydantic import Field
 from test_agent import wait_for
 from test_session import TestEngine, control
 from workshop.agents.environment import SessionEnvironment
+from workshop.agents.language import MODEL_CALLS
 from workshop.agents.models import LanguageRequest
 from workshop.agents.provider import ModelConnection
 from workshop.agents.runtime import AgentRuntime
@@ -225,6 +226,7 @@ def test_invalid_model_tool_arguments_are_returned_and_preserve_world(world, arg
 
 def test_repeated_rejections_end_the_run(world):
     bad = movement(world, 0.08, entity_id="another_robot")
+    # The model rediscovers its tools between attempts, which is no progress.
     model = ToolModel(responses=[call("discover_tools"), call("move_joints", bad)])
     runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
     before = world.snapshot()
@@ -233,9 +235,40 @@ def test_repeated_rejections_end_the_run(world):
         wait_for(lambda: not runtime.working)
         record = runtime.snapshot()
         assert record.status == "failed"
-        assert "Stopped after 5 rejected tool calls" in record.message
+        assert "Stopped after 5 rejected tool calls without progress" in record.message
         assert sum(s.status == "rejected" for s in record.stages) == 5
         assert world.snapshot() == before
+    finally:
+        runtime.close()
+
+
+def test_rejections_the_model_recovers_from_do_not_end_a_long_run(world):
+    bad = movement(world, 0.08, entity_id="another_robot")
+
+    def recovering():
+        return [
+            call("move_joints", bad),
+            call("move_joints", bad),
+            call("simulate", {"seconds": 0.1}),
+        ]
+
+    # Six rejected calls in all, but a successful step after every two.
+    model = ToolModel(
+        responses=[
+            call("discover_tools"),
+            *recovering(),
+            *recovering(),
+            *recovering(),
+            AIMessage(content="Simulated instead; that robot is not mine to move."),
+        ]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        assert sum(s.status == "rejected" for s in record.stages) == 6
     finally:
         runtime.close()
 
@@ -364,8 +397,8 @@ def test_framework_call_limit_ends_run_without_marking_task_success(world):
         runtime.start(language_request(world))
         wait_for(lambda: not runtime.working)
         record = runtime.snapshot()
-        assert record.status == "failed" and "limit" in record.message.lower()
-        assert len(model.inputs) == 24 and len(record.stages) == 24
+        assert record.status == "failed" and "model call limits" in record.message.lower()
+        assert len(model.inputs) == MODEL_CALLS and len(record.stages) == MODEL_CALLS
         assert world.snapshot().steps == 0
     finally:
         runtime.close()

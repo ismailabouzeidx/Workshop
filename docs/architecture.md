@@ -292,7 +292,9 @@ are rejected before execution. Model/tool-call limits belong to LangChain middle
 
 A call refused before any effect (invalid arguments, a stale scene version, a
 duplicate ID or an undiscovered tool) is recorded as `rejected` and returned to the
-model as an error result, so it can correct the call. Five rejections end the run.
+model as an error result, so it can correct the call. Five rejections without
+progress end the run: any other successful call, apart from rediscovering tools or
+observing, starts the count again, so a long task can recover from its mistakes.
 A changed world, cancellation and execution failures still end it immediately.
 
 The language movement adapter captures acceptance and its action ID, coordinates
@@ -307,7 +309,7 @@ robot movements. The run adopts a successful owned transaction's version/episode
 and selection in `current_identity`, retaining its original request. During its
 rebuild it retains the previous observation; external changes still invalidate it.
 
-One policy run has at most 24 model calls, 32 tool calls, and an hour of wall
+One policy run has at most 48 model calls, 64 tool calls, and an hour of wall
 time. Individual model requests have a 10 minute timeout and a 16,000 output-token
 limit (8,192 for Ollama). Stop interrupts asynchronous inference and terminates the owned action,
 then pauses through shared cleanup. Graph results are always retrieved, including

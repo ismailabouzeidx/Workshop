@@ -58,7 +58,8 @@ GPU time across all attempts unless changed. Each attempt goes:
    the run's hour, and Stop cancels the job.
 3. It reads the report ([report.py](../backend/workshop/training/report.py)):
    - each requirement as measured, and as the policy it started from measured it;
-   - how failed test episodes ended: when, and which terminations ended them;
+   - how failed test episodes ended: when, which terminations ended them, and what
+     the robots touched besides their feet, such as "FL_calf touched pitch";
    - learning curves at five points: total and per-term reward, episode length,
      the share of ended episodes each termination ended, curriculum levels and
      metrics.
@@ -67,23 +68,58 @@ GPU time across all attempts unless changed. Each attempt goes:
    `continue_from` starts the next attempt from the last job's policy instead of
    from scratch. The networks, optimizer and normalization carry over, so the
    observations and actions must be the same. The job records the checkpoint it
-   began from, and its baseline is that policy.
+   began from, and its baseline is that policy. When the start policy almost never
+   succeeds, a [success curriculum](#curricula) makes the task easier at first.
+
+Terminations end training episodes and also decide survival in the evaluation, so
+the agent loosens one only when what the robots touched shows it misjudges a fall,
+and says so in its answer. Eight test episodes judge in steps of 1/8, so 6/8
+against 7/8 can be chance; a spec may test with up to 64.
 
 A job that would not fit in the remaining budget, judged by the last attempt's
 pace, is refused with the number of iterations that would fit. If the budget runs
 out while a job trains, the job is cancelled. Each attempt allows 24 more model and
 tool calls, for reading its report and preparing the next.
 
-Two physics problems are caught before they waste an attempt:
+Physics problems are caught before they waste an attempt
+([floors.py](../backend/workshop/training/floors.py)):
 
-- **A slab too thin to stand on.** Feet sink up to about 2 cm into the ground; a Go2's
-  sink 13 mm. A floor box lying on the ground lower than 3 cm gives every foot two
-  floors at once, and mujoco_warp then returns NaN. The agent's 4 mm football pitch
-  made 0.3% of training steps blow up, and the policy learned nothing. Training
-  refuses such a slab and says how to fix it.
+- **A slab too thin to stand on.** Feet sink up to about 2 cm into what they stand
+  on; a Go2's sink 13 mm. A box less than 3 cm thick lying on the ground, or on a
+  floor, gives every foot two floors at once, and mujoco_warp then returns NaN. The
+  agent's 4 mm football pitch made 0.3% of training steps blow up, and the policy
+  learned nothing. Training refuses such a slab, painted lines on a pitch included,
+  and says how to fix it.
+- **Starting inside a floor.** Robots and task objects start on the flat box lying
+  under them, up to 30 cm high, not at ground height inside it.
 - **NaN physics.** Every task resets a robot whose physics returns NaN, by mjlab's
   `nan_detection` termination (`unstable_physics`), so it is counted in the report
   instead of feeding training zeroed observations.
+
+### A verified agent run
+
+Asked "Make the Go2 push a ball and score on a football field", DeepSeek V4.1 Flash
+built an 18 × 10 m pitch with lines and a goal 4 m ahead, refused at first for a
+2 cm pitch, which it rebuilt 4 cm thick. It then trained eight attempts in 2 h 34 min
+of its three-hour budget, with no help:
+
+| Attempt | Started from | Iterations | Survived | Scored |
+|---|---|---|---|---|
+| 1 | scratch | 1,500 | 8/8 | 0/8 |
+| 2 | 1 | 1,500 | 7/8 | 6/8 |
+| 3 | 2 | 1,500 | 1/8 | 1/8 |
+| 4 | 2 | 1,200 | 3/8 | 5/8 |
+| 5 | 2 | 1,000 | 2/8 | 1/8 |
+| 6 | 2 | 1,000 | 8/8 | 3/8 |
+| 7 | 6 | 1,000 | 8/8 | 4/8 |
+| 8 | 7 | 1,000 | 8/8 | 8/8 |
+
+It rolled back to its best policy after each regression, then added rewards for a
+straight ball path and heading, and passed: eight goals in eight test episodes, the ball
+pushed 8.7 m at 0.46 m/s with the body 0.35 m up in an even trot. It disclosed two
+relaxations: it removed the non-foot contact termination, judging shin scrapes while
+dribbling no fall, and widened its own goal from 1.2 m to 2 m. The rule above, that a
+termination is loosened only on contact evidence, came from this run.
 
 ## Contracts and data
 

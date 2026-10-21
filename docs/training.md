@@ -29,7 +29,9 @@ the application disappears unexpectedly.
 |---|---|---|
 | `list_training_tasks` | None | Supported robot/task/terrain/algorithm matrix and configuration schema. |
 | `validate_training` | Training configuration | Actual terrain/start, exclusions, rollout batch and mini-batch count; no job or GPU allocation. |
-| `start_training` | Optional task, environment, algorithm, rollout steps, mini-batch size, learning rate, iterations, environments, seed | Accepted job with a UUID and saved training scene; learning runs asynchronously. |
+| `start_training` | Optional task, environment, algorithm, rollout steps, mini-batch size, learning rate, iterations, environments, seed, `continue_from` | Accepted job with a UUID and saved training scene; learning runs asynchronously. |
+| `wait_for_training` | `job_id` UUID, optional minutes | The job's report once it finishes, or after the minutes. |
+| `training_report` | `job_id` UUID | The job's report now. |
 | `training_status` | `job_id` UUID | Actual phase, iteration, local TensorBoard metrics, checkpoint and evaluation. |
 | `list_training_runs` | None | This selected robot/world's saved jobs. |
 | `cancel_training` | `job_id` UUID | Cancelled job; existing files retained. |
@@ -41,8 +43,47 @@ training service. Starting requires a prepared, paused world without an active
 joint movement. Defaults are 1,500 PPO iterations, 256 environments and seed 42.
 The bounded interface allows 10–3,000 iterations and 32–512 environments. An
 explicit small budget is useful for a smoke check; it does not establish walking.
-Repeated starts within one agent run return the same job ID. A project has one
-training slot; the language client cannot supply executable code or file paths.
+While a run's job trains, starting again returns it; once it has finished, the
+run may train another attempt. A project has one training slot; the language client
+cannot supply executable code or file paths.
+
+## Training in attempts
+
+Asked to teach a skill, the agent works until the skill's evaluation passes or the
+request's training budget is spent. The budget is set in Model setup: three hours of
+GPU time across all attempts unless changed. Each attempt goes:
+
+1. The agent makes the requirements test exactly what was asked.
+2. It starts training and calls `wait_for_training`. Waiting is not counted against
+   the run's hour, and Stop cancels the job.
+3. It reads the report ([report.py](../backend/workshop/training/report.py)):
+   - each requirement as measured, and as the policy it started from measured it;
+   - how failed test episodes ended: when, and which terminations ended them;
+   - learning curves at five points: total and per-term reward, episode length,
+     the share of ended episodes each termination ended, curriculum levels and
+     metrics.
+4. It changes what the evidence points to and trains again. After changing only
+   rewards, terminations, events or curricula, or when curves were still rising,
+   `continue_from` starts the next attempt from the last job's policy instead of
+   from scratch. The networks, optimizer and normalization carry over, so the
+   observations and actions must be the same. The job records the checkpoint it
+   began from, and its baseline is that policy.
+
+A job that would not fit in the remaining budget, judged by the last attempt's
+pace, is refused with the number of iterations that would fit. If the budget runs
+out while a job trains, the job is cancelled. Each attempt allows 24 more model and
+tool calls, for reading its report and preparing the next.
+
+Two physics problems are caught before they waste an attempt:
+
+- **A slab too thin to stand on.** Feet sink up to about 2 cm into the ground; a Go2's
+  sink 13 mm. A floor box lying on the ground lower than 3 cm gives every foot two
+  floors at once, and mujoco_warp then returns NaN. The agent's 4 mm football pitch
+  made 0.3% of training steps blow up, and the policy learned nothing. Training
+  refuses such a slab and says how to fix it.
+- **NaN physics.** Every task resets a robot whose physics returns NaN, by mjlab's
+  `nan_detection` termination (`unstable_physics`), so it is counted in the report
+  instead of feeding training zeroed observations.
 
 ## Contracts and data
 
@@ -364,10 +405,11 @@ height gained with all four feet off the ground, upward speed and staying in pla
   mujoco_warp uses general convex collision. With the collision margin the Go2
   model sets, mujoco_warp offers only its fallback for that pair. That returned NaN
   for one robot about once in a few million steps. mjlab's `nan_detection`
-  termination resets that robot, and Workshop's progress monitor skips that step's
-  non-finite diagnostics. Observations use mjlab's `nan_policy="warn"`: a non-finite
-  value is logged with its term and robot, then read as 0. Before that, one NaN
-  reached the critic and ended a run at iteration 1,966.
+  termination, which every task now has, resets that robot, and Workshop's
+  progress monitor skips that step's non-finite diagnostics. Observations use
+  mjlab's `nan_policy="warn"`: a non-finite value is logged with its term and
+  robot, then read as 0. Before that, one NaN reached the critic and ended a run
+  at iteration 1,966.
 
 `push-ball` adds a ball object with a rolling resistance of 0.05, so it stops
 within a second unless pushed again. The ball's position, from the Go2's IMU site,
@@ -529,6 +571,10 @@ same held-out seed. Each task spec defines its own evaluation:
 - the events and commands that differ from training;
 - the **measures** it reads;
 - the **requirements** a pass needs.
+
+Each failed test episode is kept with the time it ended and the termination terms
+that ended it, so a failed evaluation says how it failed, for example "all eight
+ended at 1.4 s: body_too_low".
 
 A measure is an expression in the same language as rewards. It is read in every
 environment after reset and after each policy step, and aggregated per environment

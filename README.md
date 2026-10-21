@@ -491,7 +491,11 @@ capture is available; the text-only model receives metadata, not image pixels.
 Grasping, IK, vision-model input and demo recording remain future adapters.
 
 Runs permit one tool call per model turn, at most 48 model calls and 64 tool calls,
-and an hour of wall time, not counting time spent waiting for your answers. Goals keep existing source joint limits, scene/episode
+plus 24 of each for every training attempt, and an hour of wall time, not counting
+time spent waiting for your answers or for training. Asked to teach a skill, the
+agent trains, reads each attempt's report and tries again until the skill's
+evaluation passes or the request's training budget (Model setup, three hours unless
+changed) is spent. Goals keep existing source joint limits, scene/episode
 validation, action deadlines, and motor limits. Invalid requests and changed episodes
 stop the run. A run adopts its own successful scene edits while retaining its
 original request in the report. **Stop** interrupts inference, cancels only the run's active movement,

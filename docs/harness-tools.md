@@ -153,6 +153,9 @@ Both original Menagerie Go2 and Go1 train the built-in task specs in
 - `hurdles` on hurdles terrain, with mjlab's terrain curriculum.
 
 Each spec declares the worlds it suits, and others are refused.
+`wait_for_training` waits for a job and returns its report, and `training_report`
+reads one; the agent uses them to diagnose each attempt and train the next, within
+the request's training budget (see [training in attempts](training.md#training-in-attempts)).
 `list_training_tasks` lists each task's title, worlds, rewards and pass
 requirements, each in its measure's unit ("Ascent ≥ 2 steps"), the trainable
 robots and the configuration schema. `algorithm` currently accepts only `ppo`;

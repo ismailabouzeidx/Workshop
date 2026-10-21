@@ -249,6 +249,42 @@ def test_training_stops_when_the_requests_budget_runs_out(tmp_path):
         session.close()
 
 
+def test_robots_and_task_objects_start_on_the_floor_beneath_them():
+    from workshop.contracts import AddObject
+    from workshop.training import bodies
+    from workshop.training.compile import object_definitions, standing
+    from workshop.training.floors import floor_under
+
+    session = world()
+    try:
+        robot = next(e for e in session.snapshot().scene.entities if e.id == "go2_1")
+        x, y = robot.position[:2]
+        # A 5 cm stage, turned 30° about the vertical, under the robot and its ball.
+        stage = dict(
+            id="stage",
+            shape="box",
+            size=(3, 2, 0.05),
+            position=(x + 0.5, y, 0.025),
+            quaternion=(0.9659, 0, 0, 0.2588),
+        )
+        control(session, AddObject(scene_version=session.snapshot().scene.version, **stage))
+        request = TrainingRequest(task="push-ball")
+        scene, _ = TrainingService.validate(request, session.snapshot(), "go2_1")
+    finally:
+        session.close()
+    start = next(e for e in scene.entities if e.id == "go2_1").position
+    assert start[2] == pytest.approx(0.05 + standing(bodies.plan("unitree_go2")))
+    ball = object_definitions(templates.for_request(request, scene), scene)["ball"]
+    assert ball.position[2] == pytest.approx(0.05 + 0.1)
+    # Off the stage, and under a post or a tabletop, the floor is the ground.
+    stage_entity = next(e for e in scene.entities if e.id == "stage")
+    assert floor_under(scene, x + 3, y + 3) == 0
+    post = stage_entity.model_copy(update={"size": (0.1, 0.1, 1.2), "position": (x, y, 0.6)})
+    table = stage_entity.model_copy(update={"size": (1, 1, 0.05), "position": (x, y, 0.7)})
+    for other in (post, table):
+        assert floor_under(scene.model_copy(update={"entities": (other,)}), x, y) == 0
+
+
 def test_an_attempt_continues_an_earlier_policy_only_where_it_fits(tmp_path):
     session = world()
     service = TrainingService(tmp_path / "runs", python="/bin/false")
@@ -297,7 +333,7 @@ def test_training_rejects_incompatible_world_before_launch(tmp_path):
 
 def test_training_refuses_a_slab_too_thin_to_stand_apart_from_the_ground():
     from workshop.contracts import AddObject
-    from workshop.training.service import thin_slabs
+    from workshop.training.floors import thin_slabs
 
     session = world()
     try:

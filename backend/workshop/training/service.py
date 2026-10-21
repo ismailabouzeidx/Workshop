@@ -18,6 +18,7 @@ from ..scene import SceneDefinition, Snapshot
 from . import bodies, objects, templates
 from .compile import LEVELS, compile_task, object_definitions, standing, terrain_levels
 from .files import write_json
+from .floors import SLAB, floor_under, thin_slabs
 from .models import Preflight, PreflightRequest, TrainingJob, TrainingPreview, TrainingRequest
 from .video import NAME
 
@@ -72,31 +73,6 @@ def hurdle_ground(scene):
         else e
         for e in scene.entities
     )
-
-
-# Feet sink up to about 2 cm into the ground under a robot's weight (a Go2's sink 13 mm).
-# A slab on the ground whose top is lower than this gives each foot two floors at once,
-# and mujoco_warp's solver then returns NaN: a 4 mm "pitch" made 0.3% of training steps
-# blow up, and the policy learned nothing.
-SLAB = 0.03
-
-
-def thin_slabs(scene):
-    """Static boxes lying on the ground whose top a standing foot would sink past."""
-    found = []
-    for e in scene.entities:
-        if e.shape != "box" or e.mass:
-            continue
-        # How far the box reaches up and down from its center: the rotation matrix's
-        # bottom row (world z in box axes) weighs each half size.
-        w, x, y, z = e.quaternion
-        n = w * w + x * x + y * y + z * z
-        upright = (2 * (x * z - w * y) / n, 2 * (y * z + w * x) / n, 1 - 2 * (x * x + y * y) / n)
-        reach = sum(abs(axis) * size / 2 for axis, size in zip(upright, e.size, strict=True))
-        bottom, top = e.position[2] - reach, e.position[2] + reach
-        if bottom <= 0.005 and 0 < top < SLAB:
-            found.append((e.id, top))
-    return found
 
 
 class TrainingService:
@@ -337,7 +313,8 @@ class TrainingService:
             start_xy = (0, 0)  # The rings of bars surround the patch center.
         else:
             start_xy = entity.position[:2]
-        height = standing(bodies.plan(entity.asset_id))
+        # Standing on whatever floor lies under the start, not inside it.
+        height = floor_under(snapshot.scene, *start_xy) + standing(bodies.plan(entity.asset_id))
         # Tasks measure progress along +x, where stairs and rough patches lie; a robot
         # starts facing it, whatever yaw its own model gives it.
         start = (

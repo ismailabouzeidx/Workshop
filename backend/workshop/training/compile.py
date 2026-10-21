@@ -415,9 +415,11 @@ def start(scene):
 
 
 def object_definitions(spec, scene):
-    """The task's movable objects as scene entities, placed from the robot's start."""
+    """The task's movable objects as scene entities, placed from the robot's start and
+    resting on whatever floor lies under them."""
     from ..scene import EntityDefinition
     from . import objects as models
+    from .floors import floor_under
 
     x, y, _ = start(scene)
     placed = {}
@@ -428,12 +430,14 @@ def object_definitions(spec, scene):
             size = tuple(float(value) for value in models.extent(item.model) * item.scale)
         elif item.model is not None:
             mesh = models.fitted(item.model, item.shape, item.size)
+        at = x + item.position[0], y + item.position[1]
+        floor = floor_under(scene, *at) if scene is not None else 0.0
         placed[name] = EntityDefinition(
             id=name,
             name=name,
             shape=item.shape,
             size=size,
-            position=(x + item.position[0], y + item.position[1], item.position[2]),
+            position=(*at, floor + item.position[2]),
             color=item.color,
             mass=item.mass,
             mesh=mesh,

@@ -44,9 +44,7 @@ def test_models_convert_once_to_z_up_geometry_with_textured_surfaces(model_cache
     assert (vertices.max(0) - vertices.min(0)).max() == pytest.approx(0.2, abs=1e-3)
 
 
-def test_a_model_is_downloaded_before_its_converted_files_go_beside_it(
-    model_cache, monkeypatch
-):
+def test_a_model_is_downloaded_before_its_converted_files_go_beside_it(model_cache, monkeypatch):
     folder = model_cache / "models" / "test_crate"
     download = model_cache / "download"
     folder.rename(download)
@@ -60,7 +58,9 @@ def test_a_model_is_downloaded_before_its_converted_files_go_beside_it(
 
     monkeypatch.setattr(polyhaven, "fetch", fetch)
     assert objects.geometry("test_crate").surfaces
-    assert (folder / "manifest.json").is_file() and (objects.folder("test_crate") / "blobs").is_dir()
+    assert (folder / "manifest.json").is_file() and (
+        objects.folder("test_crate") / "blobs"
+    ).is_dir()
 
 
 def test_a_primitive_wears_its_model_only_when_drawn(model_cache, tmp_path):

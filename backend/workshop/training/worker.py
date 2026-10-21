@@ -180,6 +180,11 @@ def run(job):
     env = RslRlVecEnvWrapper(ManagerBasedRlEnv(cfg, device=job.device))
     try:
         runner = MjlabOnPolicyRunner(env, agent, str(directory), job.device)
+        if job.start_checkpoint:
+            # The earlier job's networks, optimizer and normalization. This job counts its
+            # own iterations, and its baseline is the policy it starts from.
+            runner.load(job.start_checkpoint)
+            runner.current_learning_iteration = 0
         runner.save(str(directory / "initial.pt"))
         write_json(directory / "phase.json", {"status": "training"})
         runner.learn(job.request.iterations, init_at_random_ep_len=True)

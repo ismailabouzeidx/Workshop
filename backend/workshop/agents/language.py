@@ -110,8 +110,10 @@ terminations ended the test episodes and when; which reward terms dominate and w
 pays for standing still; whether reward, episode length and curriculum were still rising at
 the end; whether unstable_physics ended episodes (then fix the world's geometry, not rewards).
 4. Change what the evidence points to, a few things at a time, say why, and train again.
-Add a curriculum when the start policy almost never meets the main requirement. Ask for more
-iterations when curves were still rising, fewer with an early check (wait minutes) to test an idea.
+Add a curriculum when the start policy almost never meets the main requirement. When curves were
+still rising, or after changing only rewards, terminations, events or curricula, continue the
+last job's policy with continue_from instead of starting over. Check an idea early by waiting
+some minutes and reading the curves before committing the whole attempt.
 5. Stop when it passes, when the request's training budget is spent, or when attempts stop
 improving; then report each attempt, what it showed and the best result.
 The budget limits the GPU time of all attempts; each training result shows what remains, and the

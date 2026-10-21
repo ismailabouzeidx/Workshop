@@ -1,5 +1,6 @@
 """Own one headless learning process; expose typed status, not shell execution."""
 
+import hashlib
 import json
 import math
 import os
@@ -177,6 +178,7 @@ class TrainingService:
             seed=request.seed,
             scene=scene,
         )
+        start = self._continued(request, spec, entity.asset_id)
         self._publish_looks(spec, scene)
         if (
             not snapshot.ready
@@ -217,6 +219,8 @@ class TrainingService:
                 excluded_entities=excluded,
                 device=snapshot.device,
                 directory="pending",
+                start_checkpoint=str(start[0]) if start else None,
+                start_checkpoint_sha256=start[1] if start else None,
             )
             directory = self.root / str(job.id)
             directory.mkdir(parents=True)
@@ -231,6 +235,36 @@ class TrainingService:
             )
             self._thread.start()
             return job
+
+    def _continued(self, request, spec, asset_id):
+        """The checkpoint an attempt continues from, and its digest, when it continues an
+        earlier job: one that has finished, trained this robot, and senses and acts as
+        this task does, so its policy fits this task's networks."""
+        if request.continue_from is None:
+            return None
+        earlier = self.get(request.continue_from)
+        if earlier.active:
+            raise ValueError(f"Job {earlier.id} is still training; wait for it to finish first.")
+        if earlier.asset_id != asset_id or earlier.spec is None:
+            raise ValueError(f"Job {earlier.id} trained another robot; train this one afresh.")
+        changed = [
+            f"observation group '{group}'"
+            for group in sorted({*earlier.spec.observations, *spec.observations})
+            if earlier.spec.observations.get(group) != spec.observations.get(group)
+        ] + (["the actions"] if earlier.spec.control != spec.control else [])
+        if changed:
+            raise ValueError(
+                f"continue_from loads job {earlier.id}'s networks, which need what it sensed and "
+                f"did; this task changes {', '.join(changed)}. Keep them, or train afresh."
+            )
+        directory = Path(earlier.directory)
+        saved = sorted(directory.glob("model_*.pt"), key=lambda p: int(p.stem.split("_")[1]))
+        # A finished job's final policy, or a cancelled one's last checkpoint.
+        found = directory / "policy.pt" if (directory / "policy.pt").is_file() else None
+        found = found or (saved[-1] if saved else None)
+        if found is None:
+            raise ValueError(f"Job {earlier.id} saved no checkpoint to continue from.")
+        return found, hashlib.file_digest(found.open("rb"), "sha256").hexdigest()
 
     def _publish_looks(self, spec, scene):
         """Copy task objects' model files into the project, for the editor and videos."""

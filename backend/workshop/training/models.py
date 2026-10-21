@@ -42,6 +42,12 @@ class TrainingRequest(BaseModel):
     rollout_steps: int = Field(default=24, ge=8, le=64)
     minibatch_size: int | None = Field(default=None, ge=64, le=32768)
     learning_rate: float = Field(default=0.001, gt=0, le=0.01, allow_inf_nan=False)
+    continue_from: UUID | None = Field(
+        default=None,
+        description="A finished job of this robot whose policy this one starts from, instead "
+        "of from scratch: after changing rewards, terminations, events or curricula. Its "
+        "observations and actions must be the same.",
+    )
 
     @field_validator("task")
     @classmethod
@@ -277,6 +283,9 @@ class TrainingJob(BaseModel):
     baseline: TaskEvaluation | Evaluation | None = None
     versions: dict[str, str] = Field(default_factory=dict)
     checkpoint_sha256: str | None = None
+    # The earlier job's checkpoint this one started from, when it continued one.
+    start_checkpoint: str | None = None
+    start_checkpoint_sha256: str | None = None
     video: str | None = Field(default=None, description="The learned policy's evaluation video.")
     message: str = "Preparing mjlab training."
 

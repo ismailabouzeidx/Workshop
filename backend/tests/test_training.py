@@ -249,6 +249,37 @@ def test_training_stops_when_the_requests_budget_runs_out(tmp_path):
         session.close()
 
 
+def test_an_attempt_continues_an_earlier_policy_only_where_it_fits(tmp_path):
+    session = world()
+    service = TrainingService(tmp_path / "runs", python="/bin/false")
+    try:
+        first = service.start(
+            TrainingRequest(iterations=10, num_envs=32), session.snapshot(), "go2_1", uuid4()
+        )
+        wait_for(lambda: not service.get(first.id).active, timeout=20)
+        follow = TrainingRequest(iterations=10, num_envs=32, continue_from=first.id)
+        with pytest.raises(ValueError, match="saved no checkpoint to continue from"):
+            service.start(follow, session.snapshot(), "go2_1", uuid4())
+        # A cancelled job continues from its last checkpoint.
+        for iteration in (5, 10):
+            (Path(first.directory) / f"model_{iteration}.pt").write_bytes(b"%d" % iteration)
+        job = service.start(follow, session.snapshot(), "go2_1", uuid4())
+        assert job.start_checkpoint == str(Path(first.directory) / "model_10.pt")
+        assert job.start_checkpoint_sha256 == hashlib.sha256(b"10").hexdigest()
+        wait_for(lambda: not service.get(job.id).active, timeout=20)
+        # The ball's task senses the ball: the walking policy's networks cannot take it.
+        sensing = TrainingRequest(task="push-ball", continue_from=first.id)
+        with pytest.raises(ValueError, match="changes observation group 'actor'"):
+            service.start(sensing, session.snapshot(), "go2_1", uuid4())
+        with pytest.raises(ValueError, match="Unknown training job"):
+            service.start(
+                TrainingRequest(continue_from=uuid4()), session.snapshot(), "go2_1", uuid4()
+            )
+    finally:
+        service.close()
+        session.close()
+
+
 def test_training_rejects_incompatible_world_before_launch(tmp_path):
     service = TrainingService(tmp_path / "runs")
     session = world()
@@ -369,6 +400,41 @@ def test_real_training_job_checkpoint_evaluation_and_cancellation(tmp_path):
         wait_for(lambda: process.poll() is not None, timeout=10)
         assert service.get(next_job.id).status == "cancelled"
         assert service.get(job.id).evaluation == job.evaluation
+    finally:
+        service.close()
+        session.close()
+
+
+@pytest.mark.skipif(
+    os.getenv("WORKSHOP_TEST_PHYSICS") != "1" or os.getenv("WORKSHOP_DEVICE") == "cpu",
+    reason="Requires CUDA training",
+)
+def test_a_real_job_continues_from_an_earlier_jobs_policy(tmp_path):
+    import torch
+
+    session = world()
+    service = TrainingService(tmp_path / "runs", python=sys.executable)
+    budget = dict(iterations=10, num_envs=32)
+    try:
+        first = service.start(TrainingRequest(**budget), session.snapshot(), "go2_1", uuid4())
+        wait_for(lambda: not service.get(first.id).active, timeout=240)
+        assert service.get(first.id).status == "succeeded"
+        follow = TrainingRequest(**budget, continue_from=first.id)
+        second = service.start(follow, session.snapshot(), "go2_1", uuid4())
+        wait_for(lambda: not service.get(second.id).active, timeout=240)
+        second = service.get(second.id)
+        log = (Path(second.directory) / "worker.log").read_text()[-2000:]
+        assert second.status == "succeeded", second.message + "\n" + log
+        # It counted its own ten iterations, starting from the first job's networks.
+        assert second.iteration == 10
+        ended = torch.load(Path(first.directory) / "policy.pt", weights_only=False)
+        began = torch.load(Path(second.directory) / "initial.pt", weights_only=False)
+        for part in ("actor_state_dict", "critic_state_dict"):
+            for name, weights in ended[part].items():
+                assert torch.equal(began[part][name], weights), (part, name)
+        assert began["iter"] == 0
+        # Its baseline is the policy it started from.
+        assert second.baseline.measures.keys() == service.get(first.id).evaluation.measures.keys()
     finally:
         service.close()
         session.close()

@@ -73,6 +73,31 @@ def hurdle_ground(scene):
     )
 
 
+# Feet sink up to about 2 cm into the ground under a robot's weight (a Go2's sink 13 mm).
+# A slab on the ground whose top is lower than this gives each foot two floors at once,
+# and mujoco_warp's solver then returns NaN: a 4 mm "pitch" made 0.3% of training steps
+# blow up, and the policy learned nothing.
+SLAB = 0.03
+
+
+def thin_slabs(scene):
+    """Static boxes lying on the ground whose top a standing foot would sink past."""
+    found = []
+    for e in scene.entities:
+        if e.shape != "box" or e.mass:
+            continue
+        # How far the box reaches up and down from its center: the rotation matrix's
+        # bottom row (world z in box axes) weighs each half size.
+        w, x, y, z = e.quaternion
+        n = w * w + x * x + y * y + z * z
+        upright = (2 * (x * z - w * y) / n, 2 * (y * z + w * x) / n, 1 - 2 * (x * x + y * y) / n)
+        reach = sum(abs(axis) * size / 2 for axis, size in zip(upright, e.size, strict=True))
+        bottom, top = e.position[2] - reach, e.position[2] + reach
+        if bottom <= 0.005 and 0 < top < SLAB:
+            found.append((e.id, top))
+    return found
+
+
 class TrainingService:
     def __init__(self, root: Path, *, python=None, environments=None):
         self.root = root.resolve()
@@ -299,6 +324,13 @@ class TrainingService:
             cameras=(),
             source_environment=source,
         )
+        for name, top in [] if source else thin_slabs(scene):
+            raise ValueError(
+                f"'{name}' lies on the ground with its top {1000 * top:.0f} mm up. Feet sink "
+                "up to about 2 cm into the ground, so they would stand on both at once, and "
+                f"the physics then returns NaN. Make it at least {100 * SLAB:.0f} cm tall, "
+                "or remove it."
+            )
         world = "generated" if source else terrain.kind
         spec = templates.for_request(request, scene)
         if world not in spec.worlds:

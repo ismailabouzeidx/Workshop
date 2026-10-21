@@ -146,6 +146,40 @@ def test_training_rejects_incompatible_world_before_launch(tmp_path):
         session.close()
 
 
+def test_training_refuses_a_slab_too_thin_to_stand_apart_from_the_ground():
+    from workshop.contracts import AddObject
+    from workshop.training.service import thin_slabs
+
+    session = world()
+    try:
+        # The agent's football pitch: feet sink 13 mm, through it into the ground.
+        version = session.snapshot().scene.version
+        pitch = dict(id="pitch", shape="box", size=(16, 10, 0.004), position=(0.5, 1.5, 0.002))
+        control(session, AddObject(scene_version=version, mass=0, **pitch))
+        with pytest.raises(ValueError, match="'pitch' lies on the ground with its top 4 mm up"):
+            TrainingService.validate(TrainingRequest(), session.snapshot(), "go2_1")
+        scene = session.snapshot().scene
+    finally:
+        session.close()
+    box = next(e for e in scene.entities if e.id == "pitch")
+    on_edge = box.model_copy(
+        update={"size": (1, 1, 0.02), "position": (0, 0, 0.5), "quaternion": (0.7071, 0.7071, 0, 0)}
+    )
+    kept = [
+        box.model_copy(update={"id": "mat", "size": (2, 2, 0.03), "position": (0, 0, 0.015)}),
+        box.model_copy(update={"id": "post", "size": (0.1, 0.1, 1.2), "position": (3, 0, 0.6)}),
+        box.model_copy(update={"id": "tabletop", "size": (1, 1, 0.01), "position": (0, 0, 0.7)}),
+        on_edge.model_copy(update={"id": "board"}),
+        box.model_copy(update={"id": "crate", "mass": 0.5}),
+    ]
+    assert thin_slabs(scene.model_copy(update={"entities": tuple(kept)})) == []
+    # The same board laid flat on the ground is a slab.
+    flat = on_edge.model_copy(
+        update={"id": "tile", "position": (0, 0, 0.01), "quaternion": (1, 0, 0, 0)}
+    )
+    assert thin_slabs(scene.model_copy(update={"entities": (flat,)})) == [("tile", 0.02)]
+
+
 @pytest.mark.skipif(
     os.getenv("WORKSHOP_TEST_PHYSICS") != "1" or os.getenv("WORKSHOP_DEVICE") == "cpu",
     reason="Requires CUDA training",

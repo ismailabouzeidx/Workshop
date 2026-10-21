@@ -7,7 +7,9 @@ HurdlesTerrainCfg is a patch for that generator: square rings of bars around the
 spawn point, so a robot walking off in any direction meets a bar every `spacing`
 meters. The bars grow from the bottom to the top of `height_range` with difficulty,
 and are as deep as the walking tasks' 0.1 m height scan is fine, so it always sees
-them.
+them. The bars stand on Workshop's ground plane: a floor of their own would lie in
+the same plane, and two coincident floors give every foot two contacts, which made
+mujoco_warp's solver return NaN.
 """
 
 from dataclasses import dataclass
@@ -16,7 +18,6 @@ import mujoco
 import numpy as np
 from mjlab.terrains.terrain_generator import SubTerrainCfg, TerrainGeometry, TerrainOutput
 
-FLOOR = (0.42, 0.45, 0.48, 1.0)
 BAR = (0.92, 0.47, 0.16, 1.0)
 # Bars stop this far inside the patch edge, so neighbouring patches never meet in a bar.
 EDGE = 0.3
@@ -37,7 +38,6 @@ class HurdlesTerrainCfg(SubTerrainCfg):
     bar_width: float = 0.1
     spacing: float = 1.2
     platform_width: float = 1.6
-    floor_thickness: float = 0.2
 
     def height(self, difficulty):
         low, high = self.height_range
@@ -48,13 +48,7 @@ class HurdlesTerrainCfg(SubTerrainCfg):
         body = spec.body("terrain")
         box = mujoco.mjtGeom.mjGEOM_BOX
         width, length = self.size
-        floor = body.add_geom(
-            type=box,
-            size=(width / 2, length / 2, self.floor_thickness / 2),
-            pos=(width / 2, length / 2, -self.floor_thickness / 2),
-            rgba=FLOOR,
-        )
-        geometries = [TerrainGeometry(geom=floor, color=FLOOR)]
+        geometries = []
         height, bar = self.height(difficulty), self.bar_width
         cx, cy = width / 2, length / 2
         for near in rings(self.size, self.platform_width, self.spacing, bar):

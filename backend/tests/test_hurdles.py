@@ -105,6 +105,10 @@ def test_evaluation_holds_the_course_at_its_full_height(tmp_path):
     held = TrainingService(tmp_path)._evaluation_scene(built)
     assert held.terrain.levels == 1 and held.terrain.hurdle_height == built.terrain.hurdle_height
     assert held.entities == built.entities
+    # The bars stand on the ground plane, which rays see only as far as its drawn size:
+    # it spans the ten 8 m patches and 12 m beyond them on every side.
+    ground = next(e for e in built.entities if e.shape == "plane")
+    assert ground.size == (104, 32, 0)
 
 
 @PHYSICS

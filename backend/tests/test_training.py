@@ -38,10 +38,13 @@ def test_progress_uses_learning_iterations_not_elapsed_seconds(tmp_path):
     with SummaryWriter(str(tmp_path)) as writer:
         writer.add_scalar("Perf/total_fps", 2000, 7)
         writer.add_scalar("Train/mean_reward/time", 12.5, 800)
+        # A blown-up robot's diagnostics are NaN for one step; they are left out.
+        writer.add_scalar("Metrics/slip_velocity_mean", float("nan"), 7)
     events = EventAccumulator(str(tmp_path)).Reload()
     metrics, iteration = learning_progress(events)
     assert iteration == 8
     assert metrics["Train/mean_reward/time"] == 12.5
+    assert "Metrics/slip_velocity_mean" not in metrics
 
 
 def test_task_preserves_source_physics_and_names():

@@ -1,6 +1,7 @@
 """Own one headless learning process; expose typed status, not shell execution."""
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -42,15 +43,34 @@ def worker_environment():
 
 
 def learning_progress(events):
+    # A robot whose physics blew up logs NaN in that step's diagnostics before mjlab's
+    # nan_detection resets it; one NaN diagnostic is no reason to stop watching a job.
     metrics = {
         tag: events.Scalars(tag)[-1].value
         for tag in events.Tags()["scalars"]
-        if events.Scalars(tag)
+        if events.Scalars(tag) and math.isfinite(events.Scalars(tag)[-1].value)
     }
     # RSL-RL also writes /time plots whose event steps are elapsed seconds.
     # The performance series is always indexed by PPO iteration.
     iteration = events.Scalars("Perf/total_fps")[-1].step + 1 if "Perf/total_fps" in metrics else 0
     return metrics, iteration
+
+
+def hurdle_ground(scene):
+    """The scene's entities with a ground plane under the whole hurdle row. Hurdle bars
+    stand on the plane, and MuJoCo's rays see a plane only as far as its drawn size,
+    though it collides everywhere. Robots walk up to 10 m in an episode, and the scans
+    reach past them, so the plane extends 12 m beyond the row on every side."""
+    terrain = scene.terrain
+    needed = (terrain.levels * terrain.size + 24, terrain.size + 24)
+    if not any(e.shape == "plane" for e in scene.entities):
+        raise ValueError("Hurdle bars stand on the ground plane; add one to the scene.")
+    return tuple(
+        e.model_copy(update={"size": (max(e.size[0], needed[0]), max(e.size[1], needed[1]), 0)})
+        if e.shape == "plane"
+        else e
+        for e in scene.entities
+    )
 
 
 class TrainingService:
@@ -290,6 +310,8 @@ class TrainingService:
             scene = scene.model_copy(
                 update={"terrain": terrain.model_copy(update={"levels": LEVELS})}
             )
+        if terrain.kind == "hurdles":
+            scene = scene.model_copy(update={"entities": hurdle_ground(scene)})
         return scene, excluded
 
     def _evaluation_scene(self, scene):

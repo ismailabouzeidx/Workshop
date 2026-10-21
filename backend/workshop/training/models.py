@@ -126,12 +126,14 @@ class Check(Requirement):
 
 
 class EpisodeEnding(BaseModel):
-    """A held-out episode that failed: when, and the termination terms that ended it."""
+    """A held-out episode that failed: when, the termination terms that ended it, and
+    what the robot touched other than with its feet, such as "FL_calf touched pitch"."""
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     environment: int = Field(ge=0)
     time: float = Field(ge=0)
     terminations: tuple[str, ...]
+    touching: tuple[str, ...] = ()
 
 
 class TaskEvaluation(BaseModel):

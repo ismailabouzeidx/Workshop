@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .bodies import plan
 from .compile import compile_task, fitted, measures
-from .evaluation import Meter
+from .evaluation import Meter, Touching
 from .files import write_json
 from .models import Check, EpisodeEnding, Measurement, TaskEvaluation, TrainingJob
 from .task import runner_cfg
@@ -20,6 +20,7 @@ from .video import render
 def evaluate(job, checkpoint, *, seed, capture=False):
     import torch
     from mjlab.envs import ManagerBasedRlEnv
+    from mjlab.managers import RecorderTermCfg
     from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 
     directory, device = Path(job.directory), job.device
@@ -35,6 +36,10 @@ def evaluate(job, checkpoint, *, seed, capture=False):
         evaluation=True,
     )
     programs, described = measures(spec, scene)
+    # What each failing robot touched, read by the recorder as mjlab resets it.
+    cfg.recorders["touching"] = RecorderTermCfg(
+        func=Touching, params={"feet": plan(job.asset_id).feet}
+    )
     env = RslRlVecEnvWrapper(ManagerBasedRlEnv(cfg, device=device))
     try:
         runner = MjlabOnPolicyRunner(env, runner_cfg(seed=seed, request=job.request), device=device)
@@ -43,6 +48,7 @@ def evaluate(job, checkpoint, *, seed, capture=False):
         obs, _ = env.reset()
         world = env.unwrapped
         robot = world.scene["robot"]
+        touching = Touching.of[world].found
         meter = Meter(spec, programs, world, described)
         meter.start()
         manager = world.termination_manager
@@ -60,7 +66,8 @@ def evaluate(job, checkpoint, *, seed, capture=False):
                 state = torch.cat((robot.data.root_link_pos_w, robot.data.root_link_lin_vel_b))
                 if not torch.isfinite(state).all():
                     raise RuntimeError("Non-finite evaluation state.")
-                meter.step(step, manager.terminated, {n: manager.get_term(n) for n in failures})
+                failing = {n: manager.get_term(n) for n in failures}
+                meter.step(step, manager.terminated, failing, touching)
                 if capture and step % every == 0:
                     frames.append(
                         {

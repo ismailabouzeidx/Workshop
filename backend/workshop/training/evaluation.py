@@ -6,13 +6,66 @@ change, rise or whether it ever held) is averaged over the environments. A measu
 "across" parts, such as each foot, is aggregated part by part and then reduced to its
 lowest or highest part. Survival is the share of environments with no failure
 termination; mjlab resets failed ones at once, so "ever" stops counting an
-environment when it fails. Each failure is kept with its time and the termination
-terms that ended it, so a failed evaluation says how it failed.
+environment when it fails. Each failure is kept with its time, the termination terms
+that ended it and what the robot touched other than with its feet, so a failed
+evaluation says how it failed.
 """
 
 import math
+import weakref
+
+from mjlab.managers.recorder_manager import RecorderTerm
 
 from .expressions import ExpressionError, Quantities, as_float
+
+
+class Touching(RecorderTerm):
+    """What each robot about to be reset touches other than with its feet, such as
+    "FL_calf touched pitch": mjlab resets a failed robot inside its step, before
+    evaluation can look. `Touching.of[env].found` holds them by environment."""
+
+    # mjlab copies a term's parameters, so the recorder cannot fill a container it is
+    # handed; evaluation finds it by its environment instead.
+    of = weakref.WeakKeyDictionary()
+
+    def __init__(self, cfg, env):
+        import mujoco
+        import torch
+
+        super().__init__(cfg, env)
+        self.found = {}
+        Touching.of[env] = self
+        model = env.sim.mj_model
+        geoms = range(model.ngeom)
+        names = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_GEOM, g) or "" for g in geoms]
+        owners = [
+            mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, model.geom_bodyid[g]) or ""
+            for g in geoms
+        ]
+        feet = {f"robot/{foot}" for foot in cfg.params["feet"]}
+        self.robot = torch.tensor([n.startswith("robot/") for n in names])
+        self.part = torch.tensor([n.startswith("robot/") and n not in feet for n in names])
+        # A robot part by its body; anything else by its own name, or its body's.
+        self.label = [
+            owner.removeprefix("robot/") if name.startswith("robot/") else name or owner
+            for name, owner in zip(names, owners, strict=True)
+        ]
+
+    def record_pre_reset(self, env_ids):
+        import torch
+
+        contact = self._env.sim.data.contact
+        count = int(torch.as_tensor(self._env.sim.data.nacon).reshape(-1)[0])
+        geoms = torch.as_tensor(contact.geom)[:count].cpu()
+        worlds = torch.as_tensor(contact.worldid)[:count].cpu()
+        touching = torch.as_tensor(contact.dist)[:count].cpu() <= 0.001
+        for env in env_ids.tolist():
+            found = set()
+            for a, b in geoms[(worlds == env) & touching].tolist():
+                for part, other in ((a, b), (b, a)):
+                    if self.part[part] and not self.robot[other]:
+                        found.add(f"{self.label[part]} touched {self.label[other]}")
+            self.found[env] = tuple(sorted(found))
 
 
 class Meter:
@@ -60,9 +113,10 @@ class Meter:
             name: torch.zeros_like(value, dtype=torch.bool) for name, value in values.items()
         }
 
-    def step(self, index, failed, terms=None):
+    def step(self, index, failed, terms=None, touching=None):
         """Read the measures after a policy step. `terms` maps each failure
-        termination to whether it holds in each environment this step."""
+        termination to whether it holds in each environment this step; `touching`,
+        what each environment's robot touched as it was reset."""
         import torch
 
         for environment in (failed & self.alive).nonzero().flatten().tolist():
@@ -73,6 +127,7 @@ class Meter:
                     "terminations": tuple(
                         name for name, holds in (terms or {}).items() if bool(holds[environment])
                     ),
+                    "touching": (touching or {}).get(environment, ()),
                 }
             )
         self.alive &= ~failed

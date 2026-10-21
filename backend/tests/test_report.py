@@ -50,7 +50,18 @@ def test_a_report_says_what_failed_how_and_how_training_went(tmp_path):
     )
     spec = templates.load("walk")
     endings = (
-        EpisodeEnding(environment=1, time=1.4, terminations=("fell_over",)),
+        EpisodeEnding(
+            environment=1,
+            time=1.4,
+            terminations=("fell_over",),
+            touching=("base touched ground", "FL_calf touched ground"),
+        ),
+        EpisodeEnding(
+            environment=3,
+            time=1.6,
+            terminations=("fell_over",),
+            touching=("base touched ground",),
+        ),
         EpisodeEnding(environment=5, time=3.0, terminations=("fell_over", "body_too_low")),
     )
     job = TrainingJob(
@@ -66,13 +77,13 @@ def test_a_report_says_what_failed_how_and_how_training_went(tmp_path):
         directory=str(tmp_path),
         status="succeeded",
         iteration=100,
-        evaluation=evaluation(0.75, 2.5, endings),
+        evaluation=evaluation(0.625, 2.5, endings),
         baseline=evaluation(1.0, 0.0),
     )
     found = report(job)
     assert found["status"] == "succeeded" and found["passed"] is False
     assert found["requirements"] == [
-        {"requirement": "Survival ≥ 0.875", "measured": 0.75, "at_start": 1.0, "passed": False},
+        {"requirement": "Survival ≥ 0.875", "measured": 0.625, "at_start": 1.0, "passed": False},
         {
             "requirement": "Forward distance > 6 m",
             "measured": 2.5,
@@ -84,9 +95,15 @@ def test_a_report_says_what_failed_how_and_how_training_went(tmp_path):
     assert found["test_episodes"] == {
         "episodes": 8,
         "seconds": 20.0,
-        "failed": 2,
+        "failed": 3,
         "ended_by": [
-            {"terminations": "fell_over", "episodes": 1, "at_seconds": [1.4, 1.4]},
+            {
+                "terminations": "fell_over",
+                "episodes": 2,
+                "at_seconds": [1.4, 1.6],
+                # In how many of those episodes the robot touched each thing.
+                "touching": {"base touched ground": 2, "FL_calf touched ground": 1},
+            },
             {"terminations": "fell_over + body_too_low", "episodes": 1, "at_seconds": [3.0, 3.0]},
         ],
     }

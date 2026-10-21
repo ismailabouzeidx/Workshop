@@ -9,6 +9,7 @@ training paid for, what kept ending episodes and whether the policy was still le
 """
 
 import math
+from collections import Counter
 from pathlib import Path
 
 from .models import TaskEvaluation
@@ -94,12 +95,21 @@ def evaluation(job):
     }
     ended = {}
     for ending in measured.endings:
-        ended.setdefault(" + ".join(ending.terminations) or "unrecorded", []).append(ending.time)
+        ended.setdefault(" + ".join(ending.terminations) or "unrecorded", []).append(ending)
     failed = round((1 - measured.survival_fraction) * measured.environments)
-    by = [
-        {"terminations": name, "episodes": len(times), "at_seconds": [min(times), max(times)]}
-        for name, times in sorted(ended.items(), key=lambda item: -len(item[1]))
-    ]
+    by = []
+    for name, endings in sorted(ended.items(), key=lambda item: -len(item[1])):
+        times = [ending.time for ending in endings]
+        group = {
+            "terminations": name,
+            "episodes": len(endings),
+            "at_seconds": [min(times), max(times)],
+        }
+        contacts = Counter(contact for ending in endings for contact in ending.touching)
+        if contacts:
+            # What the robots touched other than with their feet, and in how many episodes.
+            group["touching"] = {contact: n for contact, n in contacts.most_common(6)}
+        by.append(group)
     if failed > len(measured.endings):
         # Evaluations recorded before endings were kept.
         by.append({"terminations": "not recorded", "episodes": failed - len(measured.endings)})

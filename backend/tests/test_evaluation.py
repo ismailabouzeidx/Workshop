@@ -1,5 +1,7 @@
 """Task evaluation: measures aggregate per environment; requirements judge them."""
 
+import os
+
 import pytest
 import torch
 from test_expressions import environment
@@ -60,13 +62,17 @@ def test_failures_keep_their_time_and_the_terminations_that_ended_them():
     meter.start()
     t, no = torch.tensor, torch.tensor([False, False])
     meter.step(0, no, {"fell_over": no, "body_too_low": no})
-    meter.step(
-        1, t([False, True]), {"fell_over": t([False, True]), "body_too_low": t([False, True])}
-    )
+    ended = {"fell_over": t([False, True]), "body_too_low": t([False, True])}
+    meter.step(1, t([False, True]), ended, {1: ("base touched ground",)})
     # mjlab resets the failed robot at once; failing again does not replace its ending.
     meter.step(2, t([False, True]), {"fell_over": no, "body_too_low": t([False, True])})
     assert meter.endings == [
-        {"environment": 1, "time": 0.04, "terminations": ("fell_over", "body_too_low")}
+        {
+            "environment": 1,
+            "time": 0.04,
+            "terminations": ("fell_over", "body_too_low"),
+            "touching": ("base touched ground",),
+        }
     ]
     assert meter.results()["survival"] == 0.5
 
@@ -162,3 +168,41 @@ def test_requirement_bounds_may_name_body_plan_roles():
     assert go2.at_least == 0.23 and go2.holds(0.27) and not go2.holds(0.2)
     with pytest.raises(ValueError):
         Requirement(measure="body_height", at_least="crouch")
+
+
+@pytest.mark.skipif(
+    os.getenv("WORKSHOP_TEST_PHYSICS") != "1" or os.getenv("WORKSHOP_DEVICE") == "cpu",
+    reason="Requires CUDA physics",
+)
+def test_a_failing_robot_says_what_it_touched_besides_its_feet():
+    from mjlab.envs import ManagerBasedRlEnv
+    from mjlab.managers import RecorderTermCfg
+    from workshop.training.compile import compile_task
+    from workshop.training.evaluation import Touching
+
+    cfg = compile_task(
+        templates.load("walk"), asset_id="unitree_go2", num_envs=2, seed=0, evaluation=True
+    )
+    cfg.recorders["touching"] = RecorderTermCfg(
+        func=Touching, params={"feet": ("FL", "FR", "RL", "RR")}
+    )
+    env = ManagerBasedRlEnv(cfg, device="cuda:0")
+    try:
+        env.reset()
+        touching = Touching.of[env].found
+        robot = env.scene["robot"]
+        pose = robot.data.root_link_pose_w.clone()
+        # The first robot lies on its back on the ground.
+        pose[0, 2] = 0.04
+        pose[0, 3:7] = torch.tensor([0.0, 1.0, 0.0, 0.0])
+        robot.write_root_link_pose_to_sim(pose)
+        actions = torch.zeros(2, env.action_manager.total_action_dim, device=env.device)
+        for _ in range(25):
+            env.step(actions)
+            if 0 in touching:
+                break
+        assert 1 not in touching
+        assert any(contact.startswith("base touched ") for contact in touching[0]), touching
+        assert not any(contact.split()[0] in ("FL", "FR", "RL", "RR") for contact in touching[0])
+    finally:
+        env.close()

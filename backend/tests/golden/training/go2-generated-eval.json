@@ -1006,10 +1006,19 @@
    "func": "workshop.training.expressions.ExpressionTerm",
    "params": {
     "kind": "reward",
-    "source": "square(max(contact.feet_ground_contact.last_contact_time / (contact.feet_ground_contact.last_contact_time + contact.feet_ground_contact.last_air_time + 0.001)) - min(contact.feet_ground_contact.last_contact_time / (contact.feet_ground_contact.last_contact_time + contact.feet_ground_contact.last_air_time + 0.001)))"
+    "source": "square(max(max(contact.feet_ground_contact.last_contact_time, contact.feet_ground_contact.contact_time) / (max(contact.feet_ground_contact.last_contact_time, contact.feet_ground_contact.contact_time) + max(contact.feet_ground_contact.last_air_time, contact.feet_ground_contact.air_time) + 0.001)) - min(max(contact.feet_ground_contact.last_contact_time, contact.feet_ground_contact.contact_time) / (max(contact.feet_ground_contact.last_contact_time, contact.feet_ground_contact.contact_time) + max(contact.feet_ground_contact.last_air_time, contact.feet_ground_contact.air_time) + 0.001)))"
    },
    "type": "RewardTermCfg",
    "weight": -2.0
+  },
+  "planted_foot": {
+   "func": "workshop.training.expressions.ExpressionTerm",
+   "params": {
+    "kind": "reward",
+    "source": "(norm(command.twist) > 0.1) * clamp(max(contact.feet_ground_contact.contact_time) - 1.0, 0, 2)"
+   },
+   "type": "RewardTermCfg",
+   "weight": -1.0
   },
   "pose": {
    "func": "mjlab.tasks.velocity.mdp.rewards.variable_posture",

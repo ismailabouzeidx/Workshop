@@ -125,6 +125,11 @@ def value(source, kind="reward", world=None):
         ("max(contact.feet.contact_time)", [0.5, 2.0]),
         ("mean(contact.feet.last_air_time)", [0.125, 0.25]),
         ("max(contact.feet.last_contact_time)", [0.5, 0.2]),
+        # A foot planted too long while moving is commanded; the second stands still.
+        (
+            "(norm(command.twist) > 0.1) * clamp(max(contact.feet.contact_time) - 0.4, 0, 2)",
+            [0.1, 0.0],
+        ),
         ("command.twist.x - base.lin_vel.x", [0.5, 0.2]),
         ("min(height.scan)", [0.3, 0.38]),
         ("sum(distance.scan > 0)", [1.0, 1.0]),

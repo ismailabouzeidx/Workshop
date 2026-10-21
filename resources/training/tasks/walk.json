@@ -315,8 +315,12 @@
    "weight": -0.25
   },
   "gait_balance": {
-   "expression": "square(max(contact.feet_ground_contact.last_contact_time / (contact.feet_ground_contact.last_contact_time + contact.feet_ground_contact.last_air_time + 0.001)) - min(contact.feet_ground_contact.last_contact_time / (contact.feet_ground_contact.last_contact_time + contact.feet_ground_contact.last_air_time + 0.001)))",
+   "expression": "square(max(max(contact.feet_ground_contact.last_contact_time, contact.feet_ground_contact.contact_time) / (max(contact.feet_ground_contact.last_contact_time, contact.feet_ground_contact.contact_time) + max(contact.feet_ground_contact.last_air_time, contact.feet_ground_contact.air_time) + 0.001)) - min(max(contact.feet_ground_contact.last_contact_time, contact.feet_ground_contact.contact_time) / (max(contact.feet_ground_contact.last_contact_time, contact.feet_ground_contact.contact_time) + max(contact.feet_ground_contact.last_air_time, contact.feet_ground_contact.air_time) + 0.001)))",
    "weight": -2.0
+  },
+  "planted_foot": {
+   "expression": "(norm(command.twist) > 0.1) * clamp(max(contact.feet_ground_contact.contact_time) - 1.0, 0, 2)",
+   "weight": -1.0
   },
   "pose": {
    "term": "velocity.variable_posture",

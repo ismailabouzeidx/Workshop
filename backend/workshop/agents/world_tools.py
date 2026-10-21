@@ -35,7 +35,7 @@ EDIT_TYPES = {
 
 def task_summary(spec):
     """A task as an agent chooses it: what it is, where it trains, and what passing needs."""
-    measures = spec.evaluation.measures
+    evaluation = spec.evaluation
     return {
         "task": spec.id,
         "title": spec.title,
@@ -43,16 +43,19 @@ def task_summary(spec):
         "robots": list(spec.robots),
         "worlds": list(spec.worlds),
         "rewards": list(spec.rewards),
-        "passes_when": [
-            " and ".join(
-                f"{measures[r.measure].title if r.measure in measures else 'survival'} {sign} "
-                + (v if isinstance(v, str) else f"{v:g}")
-                for sign, v in ((">", r.above), ("≥", r.at_least), ("<", r.below), ("≤", r.at_most))
-                if v is not None
-            )
-            for r in spec.evaluation.requirements
-        ],
+        "passes_when": [requirement(r, evaluation.measures) for r in evaluation.requirements],
     }
+
+
+def requirement(r, measures):
+    """A pass requirement in words, in its measure's unit, such as "Ascent ≥ 2 steps"."""
+    measure = measures.get(r.measure)
+    name, unit = (measure.title, measure.unit) if measure else ("survival", "")
+    return " and ".join(
+        f"{name} {sign} {v if isinstance(v, str) else f'{v:g}'}" + (f" {unit}" if unit else "")
+        for sign, v in ((">", r.above), ("≥", r.at_least), ("<", r.below), ("≤", r.at_most))
+        if v is not None
+    )
 
 
 def invoke_extension(runtime, name, arguments):

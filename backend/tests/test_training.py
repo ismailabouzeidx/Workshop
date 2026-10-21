@@ -336,7 +336,11 @@ def test_language_custom_task_is_looked_up_validated_and_started(tmp_path):
             model.bindings[1]
         )
         stages = record.stages
-        assert {"walk", "turn", "stairs"} <= {task["task"] for task in stages[1].result["tasks"]}
+        tasks = {task["task"]: task for task in stages[1].result["tasks"]}
+        assert {"walk", "turn", "stairs"} <= set(tasks)
+        # What passing needs reads in each measure's unit, so "2" is not taken for meters.
+        assert "Ascent ≥ 2 steps" in tasks["stairs"]["passes_when"]
+        assert "survival ≥ 0.875" in tasks["stairs"]["passes_when"]
         assert stages[2].result["terms"][0]["name"] == "velocity.upright"
         assert 'joint.pos["FL_.*"]' in stages[2].result["expressions"]
         assert stages[3].result["id"] == "walk" and "upright" in stages[3].result["rewards"]

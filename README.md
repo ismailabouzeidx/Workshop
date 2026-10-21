@@ -262,7 +262,9 @@ This increment accepts floating-base models with 1–64 limited hinge joints and
 direct XML position actuators, preserving source gains and physical properties.
 Fixed-base arms, tendon/motor/mixed controllers and other unsupported models are
 rejected before installation. Downloading supplies no balance or walking policy;
-a humanoid may fall under gravity. Training still supports bundled Go1/Go2 only.
+a humanoid may fall under gravity. Downloaded quadrupeds, such as Menagerie's ANYmal C
+and Spot, train every quadruped task from body plans read from their own models; see
+[training robots](docs/training.md#robots). Bipeds have no built-in task yet.
 See [robot tools and verification](docs/harness-tools.md#robot-discovery-and-downloads).
 
 ## Control a robot
@@ -479,8 +481,9 @@ first; it does not equate acceptance with success. Physics stays paused between 
 
 **Completed** means the model finished its tool-calling run. The harness separately
 counts physically verified and unsuccessful movements. The displayed **Model response**
-is the model's statement, not an independent task-success certification. Go2 and
-Go1 train PPO policies from [task specs](docs/training.md#task-specs). The built-in
+is the model's statement, not an independent task-success certification. Go2, Go1
+and downloaded quadrupeds train PPO policies from
+[task specs](docs/training.md#task-specs). The built-in
 tasks are walking, climbing stairs, turning in place, standing up after a fall,
 jumping and pushing a ball. A model can also write its own spec from mjlab's terms
 and checked math expressions, which preflight tries before training. Camera

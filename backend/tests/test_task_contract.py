@@ -1,6 +1,6 @@
 """The training task contract: specs, catalog, expressions and the walking recipe's
 complete configuration (tests/golden/training): the hand-written recipe the specs
-replaced, plus the gait-balance reward added since."""
+replaced, plus the gait rewards added since."""
 
 import json
 from pathlib import Path

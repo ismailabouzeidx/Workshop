@@ -2,16 +2,49 @@
  "extends": "walk-terrain",
  "id": "hurdles",
  "title": "Clear hurdles",
- "description": "Walk forward at 0.5 m/s over rings of hurdle bars, reading them with a height scan. Training starts on low bars and mjlab's terrain curriculum moves robots that get through to taller ones; evaluation uses the terrain's own hurdle height.",
+ "description": "Walk forward at 0.5 m/s over rings of hurdle bars, reading them with a height scan. Training starts on low bars and mjlab's terrain curriculum moves robots that get through to taller ones; evaluation uses the terrain's own hurdle height. As in mjlab's rough-terrain recipe, only the body and upper legs touching down end an episode: a shin brushing a bar is no fall.",
  "worlds": [
   "hurdles"
  ],
+ "sensors": {
+  "body_contact": {
+   "type": "contact",
+   "robot": {
+    "mode": "body",
+    "pattern": [
+     "{base}",
+     "{upper_leg_bodies}"
+    ]
+   },
+   "against": "terrain",
+   "fields": [
+    "found",
+    "force"
+   ],
+   "reduce": "netforce",
+   "history": 4
+  }
+ },
  "curriculum": {
   "terrain_levels": {
    "term": "velocity.terrain_levels_vel",
    "params": {
     "command_name": "twist"
    }
+  }
+ },
+ "terminations": {
+  "nonfoot_contact": null,
+  "core_without_pad": null,
+  "body_contact": {
+   "term": "velocity.illegal_contact",
+   "params": {
+    "force_threshold": 10.0,
+    "sensor_name": "body_contact"
+   }
+  },
+  "unstable_physics": {
+   "term": "mdp.nan_detection"
   }
  },
  "evaluation": {

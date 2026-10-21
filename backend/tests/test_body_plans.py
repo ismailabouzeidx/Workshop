@@ -58,6 +58,36 @@ def test_quadrupeds_are_read_from_their_own_models(library, asset, base, feet, h
     assert cfg.scene.entities["robot"].init_state.pos[2] == pytest.approx(height + 0.02, abs=0.02)
     posture = cfg.rewards["pose"].params["std_walking"]
     assert set(posture) == {plan.upper_leg_joints, plan.lower_leg_joints}
+    # Upper legs are the bodies between the base and each foot's own body.
+    assert upper_legs(asset, model) == 8
+
+
+def upper_legs(asset, model):
+    import re
+
+    plan = bodies.plan(asset)
+    found = [
+        model.body(i).name
+        for i in range(1, model.nbody)
+        if re.fullmatch(plan.upper_leg_bodies, model.body(i).name)
+    ]
+    feet = {model.geom(foot).bodyid[0] for foot in plan.feet}
+    for name in found:
+        body = model.body(name).id
+        assert body not in feet and body != 1
+        below = [b for b in range(model.nbody) if model.body_parentid[b] == body]
+        assert below, f"{name} holds no leg"
+    return len(found)
+
+
+def test_upper_legs_are_the_go2_hips_and_thighs():
+    model = learning_spec("unitree_go2").compile()
+    assert upper_legs("unitree_go2", model) == 8
+    plan = bodies.plan("unitree_go2")
+    assert catalog.substitute(["{base}", "{upper_leg_bodies}"], plan.roles) == [
+        "base",
+        "(FR|FL|RR|RL)_(hip|thigh)",
+    ]
 
 
 @LIBRARY

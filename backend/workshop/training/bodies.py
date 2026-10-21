@@ -47,9 +47,11 @@ class BodyPlan:
     damping: float | None
     # Which motor bound sets one unit of action; "none": a quarter radian.
     motor_limit: Literal["ctrlrange", "forcerange", "none"]
-    # Regular expressions for the joints nearer the body and the knees.
+    # Regular expressions for the joints nearer the body and the knees, and for the
+    # leg bodies between the base and the feet's own bodies (hips and thighs).
     upper_leg_joints: str = ""
     lower_leg_joints: str = ""
+    upper_leg_bodies: str = ""
     # Joints driven by the source actuators, as regular expressions.
     actuated: tuple[str, ...] = (".*_joint",)
     # Root height standing at the home pose; None keeps the walking recipe's 0.3 m.
@@ -69,6 +71,7 @@ class BodyPlan:
             "imu": self.imu,
             "upper_leg_joints": self.upper_leg_joints,
             "lower_leg_joints": self.lower_leg_joints,
+            "upper_leg_bodies": self.upper_leg_bodies,
             "crouch_height": self.crouch_height,
             "foot_cores": list(self.foot_cores),
         }
@@ -87,6 +90,7 @@ PLANS = {
         motor_limit="ctrlrange",
         upper_leg_joints=".*(FR|FL|RR|RL)_(hip|thigh)_joint.*",
         lower_leg_joints=".*(FR|FL|RR|RL)_calf_joint.*",
+        upper_leg_bodies="(FR|FL|RR|RL)_(hip|thigh)",
     ),
     "unitree_go1": BodyPlan(
         asset_id="unitree_go1",
@@ -100,6 +104,7 @@ PLANS = {
         motor_limit="forcerange",
         upper_leg_joints=".*(FR|FL|RR|RL)_(hip|thigh)_joint.*",
         lower_leg_joints=".*(FR|FL|RR|RL)_calf_joint.*",
+        upper_leg_bodies="(FR|FL|RR|RL)_(hip|thigh)",
     ),
 }
 
@@ -227,7 +232,7 @@ def derived(asset_id):
         names, kinds = BIPED_FEET, ("biped",)
     else:
         raise ValueError(f"it stands on {len(feet)} parts; quadrupeds and bipeds train so far.")
-    upper, lower = [], []
+    upper, lower, limbs = [], [], []
     for name in names:
         chain, body = [], named[name]
         while body > 1:
@@ -236,6 +241,8 @@ def derived(asset_id):
                 for j in reversed(range(model.njnt))
                 if model.jnt_bodyid[j] == body and model.jnt_type[j] == mujoco.mjtJoint.mjJNT_HINGE
             ]
+            if body != named[name]:
+                limbs.append(model.body(body).name)
             body = int(model.body_parentid[body])
         chain.reverse()  # From the body outward.
         upper += chain[:-1]
@@ -255,6 +262,7 @@ def derived(asset_id):
         motor_limit="forcerange" if bool(np.all(forces > 0)) else "none",
         upper_leg_joints="|".join(map(re.escape, upper)),
         lower_leg_joints="|".join(map(re.escape, lower)),
+        upper_leg_bodies="|".join(map(re.escape, limbs)),
         actuated=tuple(
             re.escape(model.joint(int(model.actuator_trnid[i, 0])).name) for i in range(model.nu)
         ),

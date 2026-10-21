@@ -130,6 +130,22 @@ def test_without_a_scene_the_walk_template_uses_mjlab_flat_ground():
     assert semantic(json.loads(json.dumps(describe(cfg)))) == semantic(golden)
 
 
+def test_every_task_resets_robots_whose_physics_returns_nan():
+    def detecting(cfg):
+        return [n for n, t in cfg.terminations.items() if t.func.__name__ == "nan_detection"]
+
+    walk = compile_task(templates.load("walk"), asset_id="unitree_go2", num_envs=8, seed=0)
+    assert detecting(walk) == ["unstable_physics"]
+    assert not walk.terminations["unstable_physics"].time_out
+    # A task with its own NaN termination keeps that one alone.
+    request = TrainingRequest(task="hurdles", environment=TerrainDefinition(kind="hurdles"))
+    built = training_scene(request, scene())
+    spec = templates.for_request(request, built)
+    assert "unstable_physics" in spec.terminations
+    hurdles = compile_task(spec, asset_id="unitree_go2", scene=built, num_envs=8, seed=0)
+    assert detecting(hurdles) == ["unstable_physics"]
+
+
 def test_the_catalog_reads_mjlab_terms_with_their_parameters():
     entries = catalog.catalog()
     assert len(entries) > 60

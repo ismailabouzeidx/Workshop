@@ -9,7 +9,7 @@ from functools import partial
 
 from . import bodies, catalog
 from .expressions import ExpressionTerm, compile_expression
-from .spec import Command, ContactSensor, HeightSensor, ScanSensor, TaskSpec
+from .spec import Command, ContactSensor, HeightSensor, ScanSensor, TaskSpec, Termination
 
 # Sensor types each expression namespace reads; contact fields a sensor must record.
 READS = {
@@ -505,6 +505,12 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
         terminations[name] = TerminationTermCfg(
             func=func, params=params, time_out=termination.time_out
         )
+    # A robot whose physics returned NaN is reset, and counted, in every task: left
+    # running, it fed zeroed observations to training (a thin floor did this to 0.3%
+    # of steps, and the policy learned nothing) and its failures went unseen.
+    unstable, _ = term(Termination(term="mdp.nan_detection"), "termination", roles, spec)
+    if not any(t.func is unstable for t in terminations.values()):
+        terminations.setdefault("unstable_physics", TerminationTermCfg(func=unstable))
     events = dict(spec.events)
     if evaluation:
         events.update(spec.evaluation.events)

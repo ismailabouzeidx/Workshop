@@ -330,6 +330,20 @@ class Requirement(Spec):
             and (self.at_most is None or value <= self.at_most)
         )
 
+    def words(self, title, unit=""):
+        """This requirement in words, in its measure's unit, such as "Ascent ≥ 2 steps"."""
+        return " and ".join(
+            f"{title} {sign} {bound if isinstance(bound, str) else f'{bound:g}'}"
+            + (f" {unit}" if unit else "")
+            for sign, bound in (
+                (">", self.above),
+                ("≥", self.at_least),
+                ("<", self.below),
+                ("≤", self.at_most),
+            )
+            if bound is not None
+        )
+
 
 class Evaluation(Spec):
     """Held-out episodes from rest: how they differ from training ones, what is

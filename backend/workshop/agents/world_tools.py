@@ -48,14 +48,9 @@ def task_summary(spec):
 
 
 def requirement(r, measures):
-    """A pass requirement in words, in its measure's unit, such as "Ascent ≥ 2 steps"."""
+    """A pass requirement in words, in its measure's unit."""
     measure = measures.get(r.measure)
-    name, unit = (measure.title, measure.unit) if measure else ("survival", "")
-    return " and ".join(
-        f"{name} {sign} {v if isinstance(v, str) else f'{v:g}'}" + (f" {unit}" if unit else "")
-        for sign, v in ((">", r.above), ("≥", r.at_least), ("<", r.below), ("≤", r.at_most))
-        if v is not None
-    )
+    return r.words(*((measure.title, measure.unit) if measure else ("survival",)))
 
 
 def invoke_extension(runtime, name, arguments):

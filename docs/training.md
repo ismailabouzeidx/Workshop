@@ -111,7 +111,11 @@ quantities and math functions compiles, into PyTorch operations on the simulator
 tensors. Nothing in a spec runs as code. Anything else is refused with the reason
 and column: other calls, other attribute access, comprehensions, lambdas, and
 strings outside part-name patterns. An expression may read only the sensors and
-commands its task declares. Events change the simulation, so they must be catalog
+commands its task declares. Positions are measured from where the robot starts,
+the point a task's objects are placed from, so `x = 4` is 4 m ahead of a robot that
+starts facing +x, as tasks start it; heights are above the ground there. The world
+descriptions, such as `world.goal` and the bounds `world.inside` tests, are given in
+the same frame. Events change the simulation, so they must be catalog
 terms. No library covers this: sympy's parser evaluates its input, and numexpr
 computes on NumPy arrays rather than the simulator's GPU tensors.
 
@@ -361,7 +365,9 @@ height gained with all four feet off the ground, upward speed and staying in pla
   model sets, mujoco_warp offers only its fallback for that pair. That returned NaN
   for one robot about once in a few million steps. mjlab's `nan_detection`
   termination resets that robot, and Workshop's progress monitor skips that step's
-  non-finite diagnostics.
+  non-finite diagnostics. Observations use mjlab's `nan_policy="warn"`: a non-finite
+  value is logged with its term and robot, then read as 0. Before that, one NaN
+  reached the critic and ended a run at iteration 1,966.
 
 `push-ball` adds a ball object with a rolling resistance of 0.05, so it stops
 within a second unless pushed again. The ball's position, from the Go2's IMU site,

@@ -154,8 +154,13 @@ Both original Menagerie Go2 and Go1 train the built-in task specs in
 
 Each spec declares the worlds it suits, and others are refused.
 `list_training_tasks` lists each task's title, worlds, rewards and pass
-requirements, the trainable robots and the configuration schema. `algorithm`
-currently accepts only `ppo`; other algorithms fail validation.
+requirements, each in its measure's unit ("Ascent ≥ 2 steps"), the trainable
+robots and the configuration schema. `algorithm` currently accepts only `ppo`;
+other algorithms fail validation. A built-in task fits only when its requirements
+test what was asked. Otherwise the agent extends it with a measure of the request
+itself: asked to score in a goal 4 m ahead, it requires
+`object.ball.pos.x > 4 and abs(object.ball.pos.y) < 0.6`, not `push-ball`'s
+distance alone.
 
 A task no built-in spec covers is passed as `spec`, a spec document that usually
 extends the closest built-in task, for example:

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFormLayout,
     QLabel,
     QLineEdit,
@@ -39,10 +40,19 @@ class ModelConnectionDialog(QDialog):
         self.api_key = QLineEdit(connection.api_key or os.getenv("OPENROUTER_API_KEY", ""))
         self.api_key.setEchoMode(QLineEdit.EchoMode.Password)
         self.api_key.setPlaceholderText("OpenRouter API key")
+        self.budget = QDoubleSpinBox()
+        self.budget.setRange(0.25, 48)
+        self.budget.setSingleStep(0.5)
+        self.budget.setSuffix(" h")
+        self.budget.setValue(self.preferences.training_hours())
+        self.budget.setToolTip(
+            "GPU time one request may spend training and retrying until its task passes."
+        )
         self.form.addRow("Provider", self.provider)
         self.form.addRow("Model", self.model)
         self.form.addRow("Ollama server", self.endpoint)
         self.form.addRow("API key", self.api_key)
+        self.form.addRow("Training budget", self.budget)
         layout.addLayout(self.form)
         note = QLabel(
             "Your model choice is remembered on this computer. API keys are kept in "
@@ -101,5 +111,6 @@ class ModelConnectionDialog(QDialog):
             self.error.setText(str(error))
             return
         self.persistence_error = self.preferences.save(connection)
+        self.preferences.save_training_hours(self.budget.value())
         self.connection = connection
         self.accept()

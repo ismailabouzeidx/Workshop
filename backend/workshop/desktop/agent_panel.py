@@ -604,7 +604,11 @@ class AgentPanel(QFrame):
                 entity_id=self.robot.currentData() or "world",
             )
             request = (
-                LanguageRequest(**identity, prompt=self.prompt.toPlainText())
+                LanguageRequest(
+                    **identity,
+                    prompt=self.prompt.toPlainText(),
+                    training_hours=self.preferences.training_hours(),
+                )
                 if self.mode.currentIndex() == 0
                 else RunRequest(**identity, target=self.target.value())
             )

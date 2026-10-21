@@ -46,10 +46,13 @@ def test_native_provider_switch_and_key_validation(qt_app, monkeypatch):
         assert dialog.model.text() == "local-test" and dialog.endpoint.isVisible()
         dialog.provider.setCurrentIndex(1)
         assert dialog.model.text() == "test/model"
+        assert dialog.budget.value() == 3
+        dialog.budget.setValue(6)
         dialog._accept()
         assert dialog.result()
         assert dialog.connection.provider == "openrouter"
         assert dialog.connection.api_key == "test-secret"
+        assert dialog.preferences.training_hours() == 6
     finally:
         dialog.close()
 
@@ -67,6 +70,21 @@ def test_remembers_provider_and_secret_separately_across_launches(tmp_path):
     assert restored == connection
     settings.sync()
     assert "test-secret" not in (tmp_path / "settings.ini").read_text()
+
+
+def test_remembers_the_training_budget_for_each_request(tmp_path):
+    from PySide6.QtCore import QSettings
+    from workshop.desktop.model_preferences import ModelPreferences
+
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    preferences = ModelPreferences(settings)
+    assert preferences.training_hours() == 3
+    preferences.save_training_hours(5.5)
+    assert ModelPreferences(settings).training_hours() == 5.5
+    # A value the request would refuse falls back to the default.
+    for broken in ("lots", 0, 100):
+        settings.setValue("agent/training_hours", broken)
+        assert preferences.training_hours() == 3
 
 
 def test_locked_credential_store_keeps_connection_session_only(monkeypatch, tmp_path):

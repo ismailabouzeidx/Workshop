@@ -8,6 +8,7 @@ from ..agents.provider import ModelConnection
 
 SERVICE = "Workshop"
 ACCOUNT = "openrouter-api-key"
+TRAINING_HOURS = 3.0
 
 
 class ModelPreferences:
@@ -49,3 +50,14 @@ class ModelPreferences:
         self.settings.setValue(f"model/{connection.provider}/name", connection.model)
         self.settings.setValue("model/ollama/endpoint", connection.base_url)
         return self.error
+
+    def training_hours(self):
+        """GPU time one request may spend training and retrying until its task passes."""
+        try:
+            hours = float(self.settings.value("agent/training_hours", TRAINING_HOURS))
+        except (TypeError, ValueError):
+            return TRAINING_HOURS
+        return hours if 0 < hours <= 48 else TRAINING_HOURS
+
+    def save_training_hours(self, hours):
+        self.settings.setValue("agent/training_hours", float(hours))

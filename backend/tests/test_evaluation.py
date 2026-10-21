@@ -52,6 +52,25 @@ def test_measures_aggregate_over_steps_then_environments():
     assert values["broken"] is None and values["survival"] == 0.5
 
 
+def test_failures_keep_their_time_and_the_terminations_that_ended_them():
+    spec = spec_measuring({"height": {"title": "Height", "expression": "base.height"}})
+    env = environment()
+    programs, described = measures(spec, None)
+    meter = Meter(spec, programs, env, described)
+    meter.start()
+    t, no = torch.tensor, torch.tensor([False, False])
+    meter.step(0, no, {"fell_over": no, "body_too_low": no})
+    meter.step(
+        1, t([False, True]), {"fell_over": t([False, True]), "body_too_low": t([False, True])}
+    )
+    # mjlab resets the failed robot at once; failing again does not replace its ending.
+    meter.step(2, t([False, True]), {"fell_over": no, "body_too_low": t([False, True])})
+    assert meter.endings == [
+        {"environment": 1, "time": 0.04, "terminations": ("fell_over", "body_too_low")}
+    ]
+    assert meter.results()["survival"] == 0.5
+
+
 def test_measures_across_feet_judge_each_foot_not_their_average():
     spec = spec_measuring(
         {

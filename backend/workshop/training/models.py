@@ -119,6 +119,15 @@ class Check(Requirement):
     passed: bool
 
 
+class EpisodeEnding(BaseModel):
+    """A held-out episode that failed: when, and the termination terms that ended it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    environment: int = Field(ge=0)
+    time: float = Field(ge=0)
+    terminations: tuple[str, ...]
+
+
 class TaskEvaluation(BaseModel):
     """Held-out evaluation by the trained task spec's measures and requirements."""
 
@@ -134,6 +143,8 @@ class TaskEvaluation(BaseModel):
     terrain: str = "flat"
     environment_seed: int | None = None
     environment_sha256: str | None = None
+    # Empty for evaluations recorded before endings were kept.
+    endings: tuple[EpisodeEnding, ...] = ()
 
 
 class Evaluation(BaseModel):

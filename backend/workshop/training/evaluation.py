@@ -6,7 +6,8 @@ change, rise or whether it ever held) is averaged over the environments. A measu
 "across" parts, such as each foot, is aggregated part by part and then reduced to its
 lowest or highest part. Survival is the share of environments with no failure
 termination; mjlab resets failed ones at once, so "ever" stops counting an
-environment when it fails.
+environment when it fails. Each failure is kept with its time and the termination
+terms that ended it, so a failed evaluation says how it failed.
 """
 
 import math
@@ -26,6 +27,7 @@ class Meter:
         self.warmup = round(self.evaluation.warmup_seconds / env.step_dt)
         self.alive = torch.ones(env.num_envs, dtype=torch.bool, device=env.device)
         self.counted = 0
+        self.endings = []
 
     def read(self):
         quantities = Quantities(self.env, self.memo, self.world)
@@ -58,9 +60,21 @@ class Meter:
             name: torch.zeros_like(value, dtype=torch.bool) for name, value in values.items()
         }
 
-    def step(self, index, failed):
+    def step(self, index, failed, terms=None):
+        """Read the measures after a policy step. `terms` maps each failure
+        termination to whether it holds in each environment this step."""
         import torch
 
+        for environment in (failed & self.alive).nonzero().flatten().tolist():
+            self.endings.append(
+                {
+                    "environment": environment,
+                    "time": round((index + 1) * self.env.step_dt, 4),
+                    "terminations": tuple(
+                        name for name, holds in (terms or {}).items() if bool(holds[environment])
+                    ),
+                }
+            )
         self.alive &= ~failed
         counted = index >= self.warmup
         self.counted += counted

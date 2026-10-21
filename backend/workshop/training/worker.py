@@ -12,7 +12,7 @@ from .bodies import plan
 from .compile import compile_task, fitted, measures
 from .evaluation import Meter
 from .files import write_json
-from .models import Check, Measurement, TaskEvaluation, TrainingJob
+from .models import Check, EpisodeEnding, Measurement, TaskEvaluation, TrainingJob
 from .task import runner_cfg
 from .video import render
 
@@ -45,6 +45,8 @@ def evaluate(job, checkpoint, *, seed, capture=False):
         robot = world.scene["robot"]
         meter = Meter(spec, programs, world, described)
         meter.start()
+        manager = world.termination_manager
+        failures = [n for n in manager.active_terms if not manager.get_term_cfg(n).time_out]
         steps = round(spec.evaluation.seconds / world.step_dt)
         # About 50 frames a second, every control step at mjlab's usual 50 Hz: sampling
         # any slower would hide a policy that vibrates at half the control rate.
@@ -58,7 +60,7 @@ def evaluate(job, checkpoint, *, seed, capture=False):
                 state = torch.cat((robot.data.root_link_pos_w, robot.data.root_link_lin_vel_b))
                 if not torch.isfinite(state).all():
                     raise RuntimeError("Non-finite evaluation state.")
-                meter.step(step, world.termination_manager.terminated)
+                meter.step(step, manager.terminated, {n: manager.get_term(n) for n in failures})
                 if capture and step % every == 0:
                     frames.append(
                         {
@@ -121,6 +123,7 @@ def evaluate(job, checkpoint, *, seed, capture=False):
             terrain="generated" if source else scene.terrain.kind if scene else "flat",
             environment_seed=source.seed if source else None,
             environment_sha256=source.content_sha256 if source else None,
+            endings=tuple(EpisodeEnding(**ending) for ending in meter.endings),
         )
         if capture:
             write_json(

@@ -50,6 +50,8 @@ def environment():
         heading_w=t([0.0, 1.0]),
         joint_pos=t([[0.1, -1.0, 0.2, -1.2], [0.0, -0.8, 0.0, -0.9]]),
         default_joint_pos=t([[0.0, -1.0, 0.0, -1.0]] * 2),
+        # Both robots start at their environment's origin.
+        default_root_state=torch.zeros(2, 13),
         joint_vel=t([[1.0, 0.0, -1.0, 0.0], [0.0, 0.0, 0.0, 2.0]]),
         joint_acc=torch.zeros(2, 4),
         joint_torques=t([[3.0, -4.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]),
@@ -151,6 +153,22 @@ def test_expressions_compute_per_environment_values(source, expected):
     result = value(source)
     assert result.shape == (2,) and result.dtype == torch.float32
     assert result.tolist() == pytest.approx(expected, abs=1e-6)
+
+
+def test_positions_are_measured_from_where_the_robot_starts():
+    env = environment()
+    # The first robot starts 1 m ahead of and 2 m left of its environment's origin.
+    env.scene["robot"].data.default_root_state[0, :2] = torch.tensor([1.0, 2.0])
+
+    def read(source):
+        term = ExpressionTerm(SimpleNamespace(params={"source": source, "kind": "reward"}), env)
+        return term(env, source, "reward").tolist()
+
+    assert read("base.pos.x") == pytest.approx([0.1 - 1.0, 0.0])
+    assert read("object.ball.pos.y") == pytest.approx([0.2 - 2.0, 0.4])
+    assert read('body.pos["FL_foot"].x') == pytest.approx([0.3 - 1.0, 0.2])
+    # Heights stay above the ground.
+    assert read("base.height") == pytest.approx([0.3, 0.4])
 
 
 def test_terminations_are_true_or_false_and_observations_keep_their_width():

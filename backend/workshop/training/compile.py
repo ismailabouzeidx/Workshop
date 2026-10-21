@@ -41,19 +41,21 @@ LEVELS = 10
 
 
 def world(scene):
-    """What expressions may read about a training world as world.<field>."""
+    """What expressions may read about a training world as world.<field>, measured
+    like every expression position from where the robot starts."""
     if scene is None:
         return {}
+    x, y, _ = start(scene)
     described = {}
     if scene.source_environment is not None:
         low, high = scene.source_environment.bounds
-        described["bounds"] = [list(low[:2]), list(high[:2])]
+        described["bounds"] = [[low[0] - x, low[1] - y], [high[0] - x, high[1] - y]]
     elif scene.terrain.kind != "flat":
         half = scene.terrain.size / 2
         # Difficulty levels lie in a row along x.
         described["bounds"] = [
-            [-half * scene.terrain.levels, -half],
-            [half * scene.terrain.levels, half],
+            [-half * scene.terrain.levels - x, -half - y],
+            [half * scene.terrain.levels - x, half - y],
         ]
     if scene.terrain.kind == "hurdles" and scene.source_environment is None:
         from ..terrain import last_hurdle
@@ -63,7 +65,8 @@ def world(scene):
     if scene.terrain.kind == "stairs" and scene.source_environment is None:
         from ..terrain import terrain_goal
 
-        described["goal"] = list(terrain_goal(scene.terrain))
+        goal = terrain_goal(scene.terrain)
+        described["goal"] = [goal[0] - x, goal[1] - y, goal[2]]
         described["step_height"] = scene.terrain.step_height
     return described
 

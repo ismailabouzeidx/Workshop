@@ -24,7 +24,8 @@ and the hurdle bars' height and how far the outermost bar reaches from the start
 object.<name>.{pos, height, quat, lin_vel, ang_vel} (the task's movable objects,
 velocities in the world frame); command.<name>;
 action; last_action; time. Vectors take .x, .y and
-.z or an index. Positions and heights are relative to each environment's origin.
+.z or an index. Positions are measured from where the robot starts, so x = 4 is 4 m
+ahead of a robot a task starts facing +x; heights are above the ground there.
 """
 
 import ast
@@ -51,7 +52,7 @@ WORLD = ("goal", "step_height", "inside", "hurdle_height", "last_hurdle")
 OBJECT = ("pos", "height", "quat", "lin_vel", "ang_vel")
 SCALARS = ("action", "last_action", "time")
 BASE = {
-    "pos": lambda e: robot(e).data.root_link_pos_w - e.scene.env_origins,
+    "pos": lambda e: robot(e).data.root_link_pos_w - start(e),
     "height": lambda e: robot(e).data.root_link_pos_w[:, 2] - e.scene.env_origins[:, 2],
     "quat": lambda e: robot(e).data.root_link_quat_w,
     "lin_vel": lambda e: robot(e).data.root_link_lin_vel_b,
@@ -106,9 +107,18 @@ def guide():
         f"object.<name>.{{{', '.join(OBJECT)}}}; command.<name>; "
         f"{', '.join(SCALARS)}; {', '.join(CONSTANTS)}. Vectors take .x .y .z or [index]. "
         "Rewards, terminations and measures reduce to one value per environment with sum, "
-        "mean, norm, any, all, count, min or max. Positions and heights are relative to each "
-        "environment's origin."
+        "mean, norm, any, all, count, min or max. Positions are measured from where the robot "
+        "starts, so x = 4 is 4 m ahead of a robot a task starts facing +x; heights are above "
+        "the ground there."
     )
+
+
+def start(env):
+    """Where each environment's robot starts, on the ground: positions are measured
+    from there, as a task's objects are placed."""
+    origin = env.scene.env_origins.clone()
+    origin[:, :2] += robot(env).data.default_root_state[:, :2]
+    return origin
 
 
 def torch():
@@ -232,7 +242,7 @@ class Quantities:
         else:
             values = getattr(entity.data, PARTS[kind][field])
             if field == "pos" and kind != "joint":
-                values = values - self.env.scene.env_origins.unsqueeze(1)
+                values = values - start(self.env).unsqueeze(1)
         if pattern is None:
             return values
         key = ("select", kind, pattern)
@@ -264,7 +274,7 @@ class Quantities:
     def item(self, name, field):
         data = self.env.scene[name].data
         if field in ("pos", "height"):
-            position = data.root_link_pos_w - self.env.scene.env_origins
+            position = data.root_link_pos_w - start(self.env)
             return position if field == "pos" else position[:, 2]
         return {
             "quat": data.root_link_quat_w,

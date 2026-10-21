@@ -398,6 +398,17 @@ class TaskSpec(Spec):
         are left out, so a field added to the schema later keeps old digests valid."""
         return hashlib.sha256(self.model_dump_json(exclude_defaults=True).encode()).hexdigest()
 
+    @model_validator(mode="before")
+    @classmethod
+    def misplaced(cls, data):
+        # What passing needs is easily written at the top level; say where it goes.
+        if isinstance(data, dict):
+            stray = [k for k in data if k in Evaluation.model_fields and k not in cls.model_fields]
+            if stray:
+                where = " and ".join(f"evaluation.{k}" for k in stray)
+                raise ValueError(f"Write {' and '.join(stray)} inside evaluation, as {where}.")
+        return data
+
     @model_validator(mode="after")
     def complete(self):
         if "actor" not in self.observations:

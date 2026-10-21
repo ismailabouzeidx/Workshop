@@ -14,7 +14,7 @@ from test_agent import wait_for
 from test_language_agent import ToolModel, call, language_request
 from test_session import TestEngine, control
 from workshop.agents.environment import SessionEnvironment
-from workshop.agents.runtime import AgentRuntime
+from workshop.agents.runtime import AgentRuntime, describe_error
 from workshop.contracts import SpawnRobot
 from workshop.robots import robot_spec
 from workshop.session import SimulationSession
@@ -364,6 +364,17 @@ def test_custom_specs_are_checked_when_requested():
         TrainingRequest(spec={"extends": "walk", "description": "x" * 70000})
     request = TrainingRequest(spec={"extends": "turn", "id": "turn-left", "title": "Turn left"})
     assert templates.for_request(request, None).id == "turn-left"
+    # A model's usual slip: what passing needs, written next to evaluation, not in it.
+    stray = {"extends": "push-ball", "requirements": [{"measure": "survival", "at_least": 0.9}]}
+    with pytest.raises(ValueError) as error:
+        TrainingRequest(spec=stray)
+    assert "Write requirements inside evaluation, as evaluation.requirements" in str(error.value)
+    # The agent reads each problem where it is, without Pydantic's documentation links.
+    with pytest.raises(ValueError) as error:
+        TrainingRequest(spec={"extends": "walk", "evaluation": {"measures": {"far": {}}}})
+    message = describe_error(error.value)
+    assert "evaluation.measures.far.title: Field required" in message
+    assert "errors.pydantic.dev" not in message
 
 
 def test_video_captions_keep_the_frame():

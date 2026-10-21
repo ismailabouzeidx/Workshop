@@ -5,11 +5,22 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from ..scene import BodyPose, JointPose, Quaternion, SceneDefinition, TerrainDefinition, Vector3
 from .spec import Requirement, TaskSpec
 from .task import TASK_ID
+
+
+def problems(error):
+    """A spec's validation errors, each where it is, without Pydantic's links."""
+    if not isinstance(error, ValidationError):
+        return str(error)
+    return "; ".join(
+        (".".join(str(p) for p in e["loc"]) + ": " if e["loc"] else "")
+        + e["msg"].removeprefix("Value error, ")
+        for e in error.errors(include_url=False)
+    )
 
 
 class TrainingRequest(BaseModel):
@@ -51,7 +62,7 @@ class TrainingRequest(BaseModel):
             try:
                 templates.resolve(self.spec)
             except ValueError as error:
-                raise ValueError(f"The custom task spec is invalid: {error}") from None
+                raise ValueError(f"The custom task spec is invalid: {problems(error)}") from None
         return self
 
     @model_validator(mode="after")

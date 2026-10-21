@@ -121,6 +121,18 @@ relaxations: it removed the non-foot contact termination, judging shin scrapes w
 dribbling no fall, and widened its own goal from 1.2 m to 2 m. The rule above, that a
 termination is loosened only on contact evidence, came from this run.
 
+Asked "Train the Go2 to jump over obstacles", with the diagnostics above, it chose
+the hurdles task at 25 cm. Every test robot's base hit the first bar at about 1.1 s,
+and the curriculum stalled near 14 cm. The agent found the walking rewards penalize
+feet lifted above 5 cm. It added a flight reward (all four feet off the ground with
+the body high) and a push-off reward, raised the foot-clearance targets to 15 cm,
+lowered its bars to 20 cm, and continued from the first policy for 2,000 iterations.
+That passed: 7 of 8 test robots cleared every bar and walked 8.5 m. The agent then
+tested the policy on 32 episodes, by continuing it ten iterations at a near-zero
+learning rate, and all 32 cleared. It reported that tests of the same policy ranged
+from 78% to 100%. The robot bounds over each bar with the body 0.45 m up and brief
+moments with all four feet in the air. The whole run took 48 min, in four jobs.
+
 ## Contracts and data
 
 The tool catalog derives JSON schemas from shared Pydantic request/result models.

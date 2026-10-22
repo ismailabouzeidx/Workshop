@@ -12,6 +12,7 @@ evaluation says how it failed.
 """
 
 import math
+import re
 import weakref
 
 from mjlab.managers.recorder_manager import RecorderTerm
@@ -42,9 +43,10 @@ class Touching(RecorderTerm):
             mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, model.geom_bodyid[g]) or ""
             for g in geoms
         ]
-        feet = {f"robot/{foot}" for foot in cfg.params["feet"]}
+        # A foot is its own shape and the rest of its sole, such as a humanoid's corners.
+        feet = re.compile(rf"robot/({'|'.join(map(re.escape, cfg.params['feet']))})(_sole\d+)?")
         self.robot = torch.tensor([n.startswith("robot/") for n in names])
-        self.part = torch.tensor([n.startswith("robot/") and n not in feet for n in names])
+        self.part = torch.tensor([n.startswith("robot/") and not feet.fullmatch(n) for n in names])
         # A robot part by its body; anything else by its own name, or its body's.
         self.label = [
             owner.removeprefix("robot/") if name.startswith("robot/") else name or owner

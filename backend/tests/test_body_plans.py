@@ -161,6 +161,35 @@ def test_the_walking_task_runs_on_a_humanoid(library):
 
 
 @LIBRARY
+@pytest.mark.skipif(os.getenv("WORKSHOP_TEST_PHYSICS") != "1", reason="Requires CUDA physics")
+def test_a_standing_humanoid_touches_nothing_but_its_soles(library):
+    import torch
+    from mjlab.envs import ManagerBasedRlEnv
+    from mjlab.managers import RecorderTermCfg
+    from workshop.training.evaluation import Touching
+
+    walking = templates.resolve(
+        {"extends": "walk", "id": "walk-on-two", "title": "Walk", "robots": ["biped"]}
+    )
+    cfg = compile_task(walking, asset_id=G1, num_envs=2, seed=0, evaluation=True)
+    cfg.recorders["touching"] = RecorderTermCfg(
+        func=Touching, params={"feet": bodies.plan(G1).feet}
+    )
+    env = ManagerBasedRlEnv(cfg, device="cuda:0")
+    try:
+        env.reset()
+        hold = torch.zeros(2, env.action_manager.total_action_dim, device=env.device)
+        for _ in range(10):
+            env.step(hold)
+        recorder = Touching.of[env]
+        recorder.record_pre_reset(torch.tensor([0], device=env.device))
+        # Standing on all four corners of each sole is no body touching the ground.
+        assert recorder.found[0] == ()
+    finally:
+        env.close()
+
+
+@LIBRARY
 def test_soft_feet_bottom_out_on_cores_that_touch_down_only_with_their_pads(library):
     spot, anymal = bodies.plan(SPOT), bodies.plan(ANYMAL)
     # Spot's shin meshes reach to 1.7 cm above pads that give 3.6 cm. ANYmal's shank

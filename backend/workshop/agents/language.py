@@ -183,6 +183,23 @@ def job_record(job):
     return record
 
 
+def run_line(job):
+    """A training job in brief, for a list of many: a full record of each filled a
+    model's context with scenes and metrics it had not asked for."""
+    return {
+        "job_id": str(job.id),
+        "task": job.spec.id if job.spec else job.task,
+        "status": job.status,
+        "iteration": job.iteration,
+        "iterations": job.request.iterations,
+        "passed": None if job.evaluation is None else job.evaluation.passed,
+        "continued_from": None
+        if job.request.continue_from is None
+        else str(job.request.continue_from),
+        "created_at": job.created_at.isoformat(timespec="seconds"),
+    }
+
+
 def progress(job):
     """A job's state in a line, with its verdict once evaluated."""
     line = f"{job.status} · iteration {job.iteration}/{job.request.iterations}"
@@ -201,6 +218,15 @@ class EmptyRequest(BaseModel):
 # task can recover from mistakes; rediscovering or observing gets nowhere by itself.
 MAX_REJECTIONS = 5
 NO_PROGRESS = ("discover_tools", "observe")
+# Reads whose answer cannot change until something else happens: asking again at once
+# is refused, since a model once listed its training runs fourteen times in a row.
+REREADS = (
+    "observe",
+    "list_training_runs",
+    "list_training_tasks",
+    "describe_training_task",
+    "list_training_terms",
+)
 # Per run. Setting up a world and then a custom training task takes about 30 calls,
 # and each training attempt allows more, to read its report and prepare the next.
 MODEL_CALLS = 48
@@ -528,11 +554,11 @@ class LanguageTools:
             elif name == "list_training_runs":
                 EmptyRequest.model_validate(arguments)
                 jobs = [
-                    job_record(j)
+                    run_line(j)
                     for j in self.runtime.training.jobs()
                     if j.scene_id == snapshot.scene.id and j.entity_id == self.runtime.selected_id
                 ]
-                return {"jobs": jobs}
+                return {"jobs": jobs, "details": "training_report reads one job in full."}
             else:
                 model = TrainingWait if name == "wait_for_training" else JobRequest
                 request = model.model_validate(arguments)
@@ -705,6 +731,7 @@ class CapabilityGate(AgentMiddleware):
         self.parallel = False
         self.model_calls = 0
         self.tool_calls = 0
+        self.last = None
 
     def allowance(self, base):
         return base + CALLS_PER_ATTEMPT * len(self.toolkit.runtime._trained)
@@ -780,11 +807,17 @@ class CapabilityGate(AgentMiddleware):
             reason = "Model returned parallel tools; none of them ran. Make one tool call per turn."
         elif call["name"] not in self.toolkit.available_names():
             reason = self.toolkit.unavailable(call["name"])
+        elif call["name"] in REREADS and self.last == (call["name"], call["args"]):
+            reason = (
+                f"{call['name']} just gave this answer, and nothing has happened since to "
+                "change it. Act on it, or do something else."
+            )
         else:
             try:
                 result = await handler(request)
             except ToolRejected as error:
                 return self._rejection(call, self.toolkit.count_rejection(str(error)))
+            self.last = (call["name"], call["args"])
             if call["name"] not in NO_PROGRESS:
                 self.toolkit.rejections = 0
             return result

@@ -133,6 +133,49 @@ def test_language_training_discovery_start_and_cancel_own_process(tmp_path):
         session.close()
 
 
+def test_training_runs_are_listed_briefly_and_not_reread_at_once(tmp_path):
+    session = world()
+    service = TrainingService(tmp_path / "runs", python="/bin/false")
+    earlier = service.start(
+        TrainingRequest(iterations=10, num_envs=32), session.snapshot(), "go2_1", uuid4()
+    )
+    wait_for(lambda: not service.get(earlier.id).active, timeout=20)
+    model = ToolModel(
+        responses=[
+            call("discover_tools", {"group": "training"}),
+            call("list_training_runs"),
+            call("list_training_runs"),
+            AIMessage(content="One earlier run failed."),
+        ]
+    )
+    runtime = AgentRuntime(
+        SessionEnvironment(session), model_factory=lambda: model, training=service
+    )
+    try:
+        runtime.start(language_request(session, "what training has this robot had?"))
+        wait_for(lambda: not runtime.working, timeout=20)
+        stages = runtime.snapshot().stages
+        listed = stages[1].result
+        assert listed["jobs"] == [
+            {
+                "job_id": str(earlier.id),
+                "task": "walk",
+                "status": "failed",
+                "iteration": 0,
+                "iterations": 10,
+                "passed": None,
+                "continued_from": None,
+                "created_at": earlier.created_at.isoformat(timespec="seconds"),
+            }
+        ]
+        # Asking again at once cannot tell it anything new.
+        assert stages[2].status == "rejected" and "just gave this answer" in stages[2].message
+    finally:
+        runtime.close()
+        service.close()
+        session.close()
+
+
 class JobModel(ToolModel):
     """Scripted calls whose job_id "JOB" becomes the job the run started last."""
 

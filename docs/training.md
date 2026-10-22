@@ -133,6 +133,16 @@ learning rate, and all 32 cleared. It reported that tests of the same policy ran
 from 78% to 100%. The robot bounds over each bar with the body 0.45 m up and brief
 moments with all four feet in the air. The whole run took 48 min, in four jobs.
 
+Asked "Teach the G1 to walk forward", the agent learned from the refusals that
+`walk` is for quadrupeds and extended it with `"robots": ["biped"]`. Its first
+attempt dove forward for the velocity reward and toppled within a second; the
+untrained pose had stood the whole 20 s. It added a reward for keeping the body
+up and weighted staying upright over speed, then lengthened steps and tightened
+speed tracking. The third attempt passed in 2 h 38 min of training: all eight test
+robots walked 20 s, 9.6 m at 0.52 m/s for a 0.5 m/s command, the body 0.81 m up,
+steps of 0.17 s shared evenly between the feet. No termination was loosened. The
+G1 holds its arms up in front of it: the walking task judges no arm posture.
+
 ## Contracts and data
 
 The tool catalog derives JSON schemas from shared Pydantic request/result models.
@@ -343,6 +353,13 @@ catalog, has its plan read from its own model at its home pose:
   a quadruped. Two, one on each side, make a biped.
 - **Leg joints.** Each leg's joints from the body outward: the knee is the lower
   leg and the joints before it are the upper leg.
+- **Other joints.** Actuated joints in no leg, such as a humanoid's waist and arms,
+  are `{other_joints}`. The walking tasks hold them near their pose; a setting keyed
+  by a role a robot lacks, such as a quadruped's arms, is left out.
+- **Soles.** A foot can stand on several shapes at once: a G1's sole has a small
+  sphere at each corner. Shapes level with the foot's lowest one are its sole. A
+  foot that is a body of its own and stands only on its sole is sensed as that
+  body, so touching down on any corner is the foot, not the body falling.
 - **Motors.** The robot's own position actuators. One unit of action asks for a
   quarter of each motor's force limit over its gain, or a quarter radian when the
   model sets no force limit.
@@ -364,17 +381,21 @@ catalog, has its plan read from its own model at its home pose:
 
 The training model then names those parts the way the Go2's are:
 
-- feet `FL`, `FR`, `RL` and `RR`, each with a site;
+- feet `FL`, `FR`, `RL` and `RR`, each with a site, or a biped's `left_foot` and
+  `right_foot`, the `{feet}` role, with the rest of each sole `left_foot_sole2` on;
 - foot cores `FL_core`, `FR_core`, `RL_core` and `RR_core`, the `{foot_cores}` role;
 - every other collision shape `collision_*`;
 - an `imu` site with gyro and velocimeter sensors.
 
-So every quadruped task fits every quadruped. The robot's joints keep their own
-names, so previews, replays and videos draw it as the editor does.
+So every quadruped task fits every quadruped, and the walking tasks name feet by
+role, so they fit bipeds too. The robot's joints keep their own names, so previews,
+replays and videos draw it as the editor does.
 
 Menagerie's ANYmal C and Spot download as compatible robots, and get quadruped plans.
 `walk`, `turn`, `stand-up`, `jump` and `push-ball` pass preflight on both. G1 and
-Booster T1 are recognized as bipeds, but no built-in task fits bipeds yet. Fixed
+Booster T1 are recognized as bipeds. No built-in task lists bipeds, but a spec that
+extends `walk` with `"robots": ["biped"]` trains them; the agent writes one itself
+when asked to teach the G1 to walk. Fixed
 bases (arms, cartpole) and robots driven by torque motors without position actuators
 (such as H1) cannot be trained yet. The `jump` and `stand-up` thresholds are still
 absolute heights set for Go-sized robots.

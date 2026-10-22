@@ -189,10 +189,11 @@ See [the task record](task-verification.json).
 
 Next:
 
-- **Humanoids.** G1 and Booster T1 get biped plans, but no biped task exists yet.
-  mjlab's G1 velocity recipe trains for 30,000 iterations, roughly 80 times the
-  current budget of 3,000 iterations and 512 environments. That needs a bigger
-  budget or GPU, or a simpler first task such as standing balance.
+- **Humanoids.** G1 and Booster T1 get biped plans, and the walking task extended
+  for bipeds trains them: the agent taught the G1 to walk 0.5 m/s in three attempts
+  (6,000 iterations, 2.6 h on a laptop GPU), well short of mjlab's own 30,000. Its
+  arms stay raised, since nothing yet asks for a natural arm swing; the Booster T1
+  is untested.
 - **Fixed bases and torque motors.** Arms, cartpole, and robots such as H1 without
   position actuators, together with the robot catalog. Then reach tasks with target
   commands.

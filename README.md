@@ -264,7 +264,8 @@ Fixed-base arms, tendon/motor/mixed controllers and other unsupported models are
 rejected before installation. Downloading supplies no balance or walking policy;
 a humanoid may fall under gravity. Downloaded quadrupeds, such as Menagerie's ANYmal C
 and Spot, train every quadruped task from body plans read from their own models; see
-[training robots](docs/training.md#robots). Bipeds have no built-in task yet.
+[training robots](docs/training.md#robots). Bipeds such as the G1 have no built-in
+task, but the walking task extended for bipeds trains them; the agent does this itself.
 See [robot tools and verification](docs/harness-tools.md#robot-discovery-and-downloads).
 
 ## Control a robot

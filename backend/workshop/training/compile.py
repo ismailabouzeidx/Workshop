@@ -262,7 +262,7 @@ def observations(spec, roles, described):
     return groups
 
 
-def sensors(spec, roles, scene):
+def sensors(spec, plan, scene):
     from mjlab.sensor import (
         ContactMatch,
         ContactSensorCfg,
@@ -273,6 +273,7 @@ def sensors(spec, roles, scene):
         TerrainHeightSensorCfg,
     )
 
+    roles = plan.roles
     # Rays see the terrain; in a generated world also its collision shapes (group 5).
     groups = (0, 5) if scene is not None and scene.source_environment else (0,)
 
@@ -287,15 +288,28 @@ def sensors(spec, roles, scene):
     def frame(value):
         return ObjRef(type=value.kind, name=catalog.substitute(value.name, roles), entity="robot")
 
+    def frames(values):
+        """Each frame; a role such as "{feet}" gives one for each of the robot's parts."""
+        found = []
+        for value in values:
+            names = catalog.substitute(value.name, roles)
+            for name in names if isinstance(names, list) else [names]:
+                found.append(ObjRef(type=value.kind, name=name, entity="robot"))
+        return tuple(found)
+
     built = []
     for name, sensor in spec.sensors.items():
         if isinstance(sensor, ContactSensor):
             parts = catalog.substitute(sensor.robot.pattern, roles)
+            mode = sensor.robot.mode
+            if sensor.robot.pattern == "{feet}" and plan.foot_contact == "body":
+                # Each foot as one part: its body, whichever of its sole shapes touch.
+                mode, parts = "body", list(plan.foot_bodies)
             built.append(
                 ContactSensorCfg(
                     name=name,
                     primary=ContactMatch(
-                        mode=sensor.robot.mode,
+                        mode=mode,
                         pattern=tuple(parts) if isinstance(parts, list) else parts,
                         entity="robot",
                         exclude=sensor.robot.exclude,
@@ -316,7 +330,7 @@ def sensors(spec, roles, scene):
             built.append(
                 TerrainHeightSensorCfg(
                     name=name,
-                    frame=tuple(frame(f) for f in sensor.frames),
+                    frame=frames(sensor.frames),
                     pattern=pattern(sensor.pattern),
                     ray_alignment=sensor.alignment,
                     max_distance=sensor.max_distance,
@@ -611,7 +625,7 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
         extent=2.0,
         terrain=terrain,
         entities={"robot": robot_entity(spec, plan, scene), **objects(spec, scene)},
-        sensors=sensors(spec, roles, scene),
+        sensors=sensors(spec, plan, scene),
     )
     if scene is not None:
         from ..terrain import add_world_geometry

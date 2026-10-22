@@ -33,6 +33,13 @@ def test_roles_name_joint_patterns_in_keys_too():
     }
 
 
+def test_settings_for_parts_a_robot_lacks_are_left_out():
+    go2 = bodies.plan("unitree_go2")
+    assert go2.other_joints == "" and go2.foot_contact == "shape"
+    std = {"{upper_leg_joints}": 0.3, "{other_joints}": 0.15}
+    assert catalog.substitute(std, go2.roles) == {".*(FR|FL|RR|RL)_(hip|thigh)_joint.*": 0.3}
+
+
 @LIBRARY
 @pytest.mark.parametrize(
     ("asset", "base", "feet", "height"),
@@ -111,6 +118,46 @@ def test_quadruped_tasks_run_on_other_quadrupeds(library, asset):
             PreflightRequest(spec=templates.load(task), asset_id=asset, device="cuda:0")
         )
         assert report.passed, report.problems
+
+
+@LIBRARY
+def test_a_humanoid_stands_on_its_whole_sole_and_holds_its_waist_and_arms(library):
+    plan = bodies.plan(G1)
+    # Four corner spheres under each sole: the foot is its ankle body, all four of them.
+    assert plan.foot_contact == "body"
+    names = {geom.name for geom in learning_spec(G1).geoms}
+    assert {"left_foot", "left_foot_sole2", "left_foot_sole3", "left_foot_sole4"} <= names
+    assert not any(name.startswith("collision_") and "foot" in name for name in names)
+    # Its other joints are the waist and arms, in no leg.
+    others = plan.other_joints.split("|")
+    assert {"waist_yaw_joint", "left_elbow_joint", "right_wrist_yaw_joint"} <= set(others)
+    assert not any(part in joint for joint in others for part in ("hip", "knee", "ankle"))
+    walking = templates.resolve(
+        {"extends": "walk", "id": "walk-on-two", "title": "Walk", "robots": ["biped"]}
+    )
+    cfg = compile_task(walking, asset_id=G1, num_envs=4, seed=0)
+    sensed = {sensor.name: sensor for sensor in cfg.scene.sensors}
+    feet = sensed["feet_ground_contact"].primary
+    assert feet.mode == "body" and feet.pattern == plan.foot_bodies
+    assert [frame.name for frame in sensed["foot_height_scan"].frame] == list(plan.feet)
+    assert cfg.rewards["pose"].params["std_walking"][plan.other_joints] == 0.15
+    assert bodies.plan(SPOT).foot_contact == "shape"
+
+
+@LIBRARY
+@pytest.mark.skipif(os.getenv("WORKSHOP_TEST_PHYSICS") != "1", reason="Requires CUDA physics")
+def test_the_walking_task_runs_on_a_humanoid(library):
+    from workshop.training.models import PreflightRequest
+    from workshop.training.preflight import preflight
+
+    walking = templates.resolve(
+        {"extends": "walk", "id": "walk-on-two", "title": "Walk", "robots": ["biped"]}
+    )
+    report = preflight(PreflightRequest(spec=walking, asset_id=G1, device="cuda:0"))
+    assert report.passed, report.problems
+    # Standing at its home pose, on its feet, nothing ends the episode.
+    ended = {t.name: t.high for t in report.terms if t.kind == "termination"}
+    assert not any(ended.values()), ended
 
 
 @LIBRARY

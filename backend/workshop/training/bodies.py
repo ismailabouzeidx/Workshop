@@ -52,6 +52,8 @@ class BodyPlan:
     upper_leg_joints: str = ""
     lower_leg_joints: str = ""
     upper_leg_bodies: str = ""
+    # Actuated joints in no leg, such as a humanoid's waist and arms; none on the Go2.
+    other_joints: str = ""
     # Joints driven by the source actuators, as regular expressions.
     actuated: tuple[str, ...] = (".*_joint",)
     # Root height standing at the home pose; None keeps the walking recipe's 0.3 m.
@@ -62,6 +64,10 @@ class BodyPlan:
     foot_bodies: tuple[str, ...] = ()
     # Each foot's core, or its pad for a foot without one; empty when no foot has one.
     foot_cores: tuple[str, ...] = ()
+    # "body": every foot is a body of its own that stands on several shapes, such as
+    # the four corner spheres under a humanoid's sole, and senses contact as that
+    # body; "shape": each foot senses contact through its one lowest shape.
+    foot_contact: Literal["shape", "body"] = "shape"
 
     @property
     def roles(self):
@@ -72,6 +78,7 @@ class BodyPlan:
             "upper_leg_joints": self.upper_leg_joints,
             "lower_leg_joints": self.lower_leg_joints,
             "upper_leg_bodies": self.upper_leg_bodies,
+            "other_joints": self.other_joints,
             "crouch_height": self.crouch_height,
             "foot_cores": list(self.foot_cores),
         }
@@ -181,6 +188,23 @@ def footing(model, data):
     return feet, floor
 
 
+def soles(model, data, feet):
+    """Each foot's sole: the collision shapes of its body level with its lowest one,
+    which it stands on together, the lowest first. Keyed by foot body, like `feet`."""
+    found = {}
+    for body, pad in feet.items():
+        low = lowest(model, data, pad)
+        found[body] = [pad] + [
+            geom
+            for geom in range(model.ngeom)
+            if model.geom_bodyid[geom] == body
+            and geom != pad
+            and (model.geom_contype[geom] or model.geom_conaffinity[geom])
+            and lowest(model, data, geom) - low <= LEVEL
+        ]
+    return found
+
+
 def cores(model, data, feet):
     """Each foot's core: the lowest other collision shape of its body that sits above
     the pad by less than the pad's compliance (its solimp width), so the pad
@@ -248,8 +272,18 @@ def derived(asset_id):
         upper += chain[:-1]
         lower += chain[-1:]
     forces = model.actuator_forcerange[:, 1]
+    driven = [model.joint(int(model.actuator_trnid[i, 0])).name for i in range(model.nu)]
     sites = [model.site(i).name for i in range(model.nsite)]
     core = cores(model, data, feet)
+    sole = soles(model, data, feet)
+    shapes = {
+        body: {
+            g
+            for g in range(model.ngeom)
+            if model.geom_bodyid[g] == body and (model.geom_contype[g] or model.geom_conaffinity[g])
+        }
+        for body in feet
+    }
     return BodyPlan(
         asset_id=asset_id,
         kinds=kinds,
@@ -263,9 +297,8 @@ def derived(asset_id):
         upper_leg_joints="|".join(map(re.escape, upper)),
         lower_leg_joints="|".join(map(re.escape, lower)),
         upper_leg_bodies="|".join(map(re.escape, limbs)),
-        actuated=tuple(
-            re.escape(model.joint(int(model.actuator_trnid[i, 0])).name) for i in range(model.nu)
-        ),
+        other_joints="|".join(re.escape(name) for name in driven if name not in {*upper, *lower}),
+        actuated=tuple(map(re.escape, driven)),
         height=float(data.xpos[1][2] - floor),
         # The Go2 walks at about 0.27 m and crouches below 0.23 m.
         crouch_height=round(0.8 * float(data.xpos[1][2] - floor), 3),
@@ -273,6 +306,9 @@ def derived(asset_id):
         foot_cores=tuple(f"{name}_core" if named[name] in core else name for name in names)
         if core
         else (),
+        foot_contact="body"
+        if all(len(sole[body]) > 1 and set(sole[body]) == shapes[body] for body in feet)
+        else "shape",
     )
 
 
@@ -283,13 +319,18 @@ def name_parts(spec, plan):
     data = home(model)
     feet, _ = footing(model, data)
     core = cores(model, data, feet)
+    sole = soles(model, data, feet)
+    named = {*plan.feet, *plan.foot_cores}
     for name, body in zip(plan.feet, plan.foot_bodies, strict=True):
         number = model.body(body).id
         own = [g for g in range(model.ngeom) if model.geom_bodyid[g] == number]
         spec.body(body).geoms[own.index(feet[number])].name = name
         if number in core:
             spec.body(body).geoms[own.index(core[number])].name = f"{name}_core"
-    named = {*plan.feet, *plan.foot_cores}
+        # The rest of the sole is foot too, not a body part that may not touch down.
+        for count, geom in enumerate(sole[number][1:], 2):
+            spec.body(body).geoms[own.index(geom)].name = f"{name}_sole{count}"
+            named.add(f"{name}_sole{count}")
     for number, geom in enumerate(spec.geoms):
         if (geom.contype or geom.conaffinity) and geom.name not in named:
             geom.name = f"collision_{number}"

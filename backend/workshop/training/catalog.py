@@ -166,11 +166,16 @@ def substitute(value, roles):
             expanded.extend(item if isinstance(item, list) else [item])
         return expanded
     if isinstance(value, dict):
-        # A key that is a role, such as a joint pattern, is substituted too.
-        return {
-            (substitute(key, roles) if ROLE.fullmatch(key) else key): substitute(item, roles)
-            for key, item in value.items()
-        }
+        # A key that is a role, such as a joint pattern, is substituted too; a setting
+        # for parts the robot lacks, such as a quadruped's arms, is left out.
+        found = {}
+        for key, item in value.items():
+            if ROLE.fullmatch(key):
+                key = substitute(key, roles)
+                if not key:
+                    continue
+            found[key] = substitute(item, roles)
+        return found
     return value
 
 

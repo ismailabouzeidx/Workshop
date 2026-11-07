@@ -111,12 +111,19 @@ their lightmap instead, which already holds their textures' colors.
 ## Models, textures and skies from Poly Haven
 
 The pinned library covers ground and wall surfaces; for furniture, props, vehicles,
-plants and skies the agent searches the rest of Poly Haven's CC0 catalog (about 500
-models, 870 textures and 1,000 skies) with `search_assets`, which returns IDs, names,
-tags, real sizes in meters and polygon counts. A query may list alternatives ("tyre barrel
-bucket"): assets matching the most words come first, plurals match ("shelves" finds
-shelf models) and a word inside a name counts ("shelf" finds a bookshelf). `fetch_asset`
-downloads up to 12 assets per call, so a whole scene's props cost one tool call:
+plants and skies the agent shops the rest of Poly Haven's CC0 catalog (about 520
+models, 870 textures and 1,000 skies). `browse_assets` with no category lists the
+catalog's sections and their counts (Furniture/Seating, Furniture/Tables,
+Lighting/Ceiling, Nature/Trees, Tools & Equipment/Hand Tools; textures' Wood or Stone;
+skies' Interiors or Pure Skies), and with one lists every asset filed there with its id,
+real size and polycount, so a shopping list is written from what exists rather than
+guessed. `search_assets` returns IDs, names, sections, tags, real sizes in meters and
+polygon counts; `queries` searches a whole list at once, one result set per query. A query
+may list alternatives ("tyre barrel bucket"): assets matching the most words come first,
+plurals match ("shelves" finds shelf models) and a word inside a name counts ("shelf"
+finds a bookshelf). `fetch_asset` downloads up to 24 assets per call, 48 per run, so a
+whole scene's props cost one or two tool calls; a model Poly Haven publishes without a
+glTF file is listed under `failed` with the reason instead of ending the run:
 
 - models as Poly Haven's 1K glTF with its textures (at most 96 MiB);
 - textures as their 1K color and roughness maps (32 MiB);
@@ -126,7 +133,7 @@ Only `api.polyhaven.com` and `dl.polyhaven.org` are contacted, from the host pro
 with Workshop's User-Agent, and never with redirects. File paths are checked and every
 file must match the size and MD5 Poly Haven lists before it is kept. The cache
 (`artifacts/polyhaven`, or `WORKSHOP_ASSET_CACHE`) records each file's SHA-256, and a
-file that changes afterwards is refused. A run may fetch at most 24 assets. Catalogs are
+file that changes afterwards is refused. A run may fetch at most 48 assets. Catalogs are
 cached for a week, and an asset is downloaded once.
 
 Generation jobs mount the cache read-only at `/assets`; Blender itself still has no
@@ -143,7 +150,11 @@ use_sky("kloofendal_48d_partly_cloudy")                 # lights bakes and photo
 ```
 
 Models arrive at their real size with their base at z = 0, parented to an Empty that
-`location`, `rotation` (about Z) and `scale` move. Later copies of a model share the
+`location`, `rotation` (about Z) and `scale` move; `on=<object>` stands a model on top of
+another object or placed model (a toolbox on a bench), and `bounds_of(obj)` measures
+anything. A model denser than 120,000 triangles is decimated at import to about that
+(`triangles=` sets the budget), so a park of Poly Haven trees stays under the scene's
+3 million. Later copies of a model share the
 first one's meshes, materials and textures, so repeated chairs cost no extra texture
 budget. They collide like any other object unless `collision=False`. A downloaded
 texture becomes a library material: the host takes its color map from the verified
@@ -165,37 +176,90 @@ model unwraps into many lightmap islands, so the atlas grows until their margins
 here the whole scene took one 1024² atlas. Scene bounds and the far-atlas split weigh
 every object equally, so one finely modelled prop does not shrink them onto itself.
 
-## Previews
+## Rooms, slabs and stacking
+
+Architecture is the one thing the agent still models itself, and the one thing that
+went wrong most often: walls with holes cut by Booleans, floors below or above zero,
+props placed through each other. `room(size, height, thickness, center, openings,
+ceiling, floor_material, wall_material, ceiling_material)` builds a rectangular room
+from solid boxes: a floor slab whose top is z = 0, four walls outside the inner
+footprint, an optional ceiling, and every opening `(wall, offset, width, height, sill)`
+cut as separate wall pieces (a lintel above, a sill below a window), so each piece stays
+a convex solid that collides. `box(name, size, center)` makes any other slab or block.
+
+## Previews and photos
 
 After a job's variants are imported, the worker renders two JPEG previews of each
 one with Workshop's own MuJoCo renderer (headless EGL), through the same compile path,
 textures and look as the editor: a 768 × 432 overview framed on the variant's bounds,
 with a Go2 at the first spawn point for scale, and a 480 × 360 robot-eye view from that
 spawn looking along +X, the direction a spawned robot faces and walks. They show what
-Workshop will actually draw, not Blender's rendering. Files go into the job's
-`previews/` folder, created by the host after Blender exits, with their SHA-256 on the
-variant; the service refuses an altered file. The **Environments** tab shows both
-thumbnails for the selected variant. A host without offscreen OpenGL still gets a
-ready job, with the reason on the variant.
+Workshop will actually draw, not Blender's rendering.
 
-## Looking and revising
+The first training seed of a generated job is also photographed by Cycles, in the same
+sandbox as photos of the editor, from the variant's own packed scene with its lights,
+materials and sky, at 960 × 540 with 48 samples and denoising: the robot's eye at the
+spawn looking along +X, a person's eye from the corner across from the spawn, and a
+cutaway from above with every mesh that hangs wholly above 2.2 m (ceilings, roofs,
+joists) left out, so the whole layout shows. Photos use the GPU only when
+`WORKSHOP_BLENDER_GPU=1`, as photos of the editor do, and take about half a minute per
+view on the CPU. They are what the scene can look like; the editor shows a baked
+approximation. Files go into the job's `previews/` and `photos/` folders, created by the
+host after Blender exits, with their SHA-256 on the variant; the service refuses an
+altered file. The **Environments** tab shows all five thumbnails for the selected
+variant. A host without offscreen OpenGL or a working Cycles still gets a ready job,
+with the reason on the variant.
+
+## Layout report
+
+Every variant carries a `layout` report, measured from each top-level object's world
+bounds (a placed model with all its parts, or one scripted mesh): props floating above
+whatever lies under them, sunk into the floor, overlapping another prop by more than
+30 % of the smaller one's box, or standing outside the floor, plus counts of distinct
+models, placements and scripted meshes and the six heaviest assets by triangles. Floors,
+walls, ceilings and trees count as architecture and are not judged. Boxes are a rough
+measure, so a chair tucked under a table may show as overlapping it. The first findings
+are repeated in the variant's notes for the Environments tab, and a scene that passes
+the 3 million triangle limit now fails naming its heaviest objects.
+
+## Building in rounds
+
+A scene is built the way a set designer works, not in one shot. The system prompt lays
+out the rounds and the tools make each one cheap:
+
+1. **Brief.** The agent decides the footprint, style, time of day, zones and a shopping
+   list of 25-60 objects in layers (architecture, large pieces, what sits on every
+   surface, floor clutter, wall items, light fixtures, plants). The brief is the job's
+   `description`.
+2. **Shop.** `browse_assets` and `search_assets(queries=[...])` find a real model for
+   every object that is not architecture; `fetch_asset` downloads them all.
+3. **Draft.** `generate_environment(draft=true)`: no lighting bake and only 15 seconds of
+   convex decomposition, so a draft takes about a minute plus its photos. Drafts return
+   their layout report and photos but cannot be validated or loaded.
+4. **Look.** For an image-capable model the photos follow the ready result as one user
+   message; `preview_environment(look='photo' | 'editor')` shows them again. Then
+   `critique_environment` asks the connected model, in a fresh context without tools or
+   the author's own code in front of it, to judge the photos against the user's request
+   as a demanding art director: a score from 1 to 10, what the request asked for that is
+   missing, what looks wrong, and up to eight concrete fixes. Scores of 8 or more
+   accept; one verdict per job.
+5. **Revise.** Fix what the report, the critic and the agent's own look found and
+   generate again. A run may make 8 jobs, 6 of them revisions of ready jobs; a model that
+   can see must look before revising, and a text-only model revises from the layout
+   report.
+6. **Finish.** The accepted scene is generated once more with `draft=false` and
+   `look='baked'`, validated and loaded.
 
 At the start of a language run Workshop asks whether the connected model accepts
 images: OpenRouter's public model metadata (`input_modalities`, no key or task content
 sent) or Ollama's `/api/show` capabilities. `WORKSHOP_AGENT_VISION=1` or `0` overrides
-the answer; an unreachable probe means text only. For an image-capable model, a ready
-`generate_environment` result is followed by one user message carrying the first
-training seed's two previews, and `preview_environment(job_id, seed)` shows any other
-variant. The images ride only on the next model call, so they are not resent. Earlier
-attempts' `authoring_code` is shortened in the history; the newest stays in full for
-the model to revise.
-
-Such a model may then revise a ready job, generating a corrected one, up to 2 times
-and only after it has been shown that job's previews; together with retries after
-failed jobs, a run makes at most three jobs. Text-only models validate and load the
-ready job instead. Every attempt is a separate recorded job. A language run may take up
-to an hour, each model request up to ten minutes and 16,000 output tokens (8,192 on
-Ollama), so three generations of long scene scripts with baked lighting fit.
+the answer; an unreachable probe means text only. Images ride only on the next model
+call, so they are not resent. Earlier attempts' `authoring_code` is shortened in the
+history; the newest stays in full for the model to revise. Lookups that change nothing
+(`browse_assets`, `search_assets`, `list_*`) may run side by side; world-changing tools
+run one at a time. Time spent inside a generation job does not count against the run's
+hour of model time, since the job's own deadlines bound it, and each generation allows
+six more model and tool calls. Every attempt is a separate recorded job.
 
 ## Importing scenes
 
@@ -309,10 +373,12 @@ on four CPU threads.
 |---|---|
 | `list_external_tools` | Registered provider IDs, setup availability and adapter descriptions. |
 | `list_materials` | Pinned CC0 texture IDs, names, real tile sizes, mean colors and tags, with Poly Haven attribution. |
-| `search_assets` | Poly Haven models, textures or skies matching a query: IDs, names, tags, real sizes and polygon counts. |
-| `fetch_asset` | Downloads and verifies up to 12 assets into the cache; returns how authoring code uses each, and lists any that failed. |
-| `preview_environment` | For image-capable models: the overview and robot-eye previews of a ready variant, sent as images on the next call. |
-| `generate_environment` | Managed job UUID, variants, hashes and library versions. Waits off the GUI thread; Stop cancels its owned job. |
+| `browse_assets` | Poly Haven's catalog sections with their counts, or one section's assets with ids, real sizes and polycounts. |
+| `search_assets` | Poly Haven models, textures or skies matching a query, or each of several queries: IDs, names, sections, tags, real sizes and polygon counts. |
+| `fetch_asset` | Downloads and verifies up to 24 assets into the cache; returns how authoring code uses each, and lists any that failed. |
+| `preview_environment` | For image-capable models: a ready variant's Cycles photos (robot, corner, cutaway) or editor previews, sent as images on the next call. |
+| `critique_environment` | For image-capable models: a blind critic's score, missing items, problems and fixes for a ready variant, judged from its photos against the request. |
+| `generate_environment` | Managed job UUID, variants with their layout reports, hashes and library versions. Drafts skip the bake. Waits off the GUI thread; Stop cancels its owned job. |
 | `environment_status`, `list_environments` | Actual job status, variant inventory and validation evidence. |
 | `cancel_environment` | Terminates and reaps the generation process, retaining partial artifacts. |
 | `validate_environment` | Headless MuJoCo spawn-volume, drop/contact and settling probes. |

@@ -150,7 +150,9 @@ use_material(floor, "concrete_floor_worn_001")          # a downloaded texture
 use_sky("kloofendal_48d_partly_cloudy")                 # lights bakes and photos
 ```
 
-Models arrive at their real size with their base at z = 0, parented to an Empty that
+Models arrive at their real size with their base at z = 0 (a file whose origin sits
+elsewhere, as a hanging lamp's does at its mount, is moved so, and the variant's output
+says by how much and how tall the model is), parented to an Empty that
 `location`, `rotation` (about Z) and `scale` move; `on=<object>` stands a model on top of
 another object or placed model (a toolbox on a bench), and `bounds_of(obj)` measures
 anything. A model denser than 120,000 triangles is lightened at import to about that

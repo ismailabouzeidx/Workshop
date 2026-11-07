@@ -150,6 +150,7 @@ def use_model(
             if obj not in before and obj is not root and obj.parent is None:
                 obj.parent = root
         fit_catalog_size(root, manifest)  # Judged on the file as it came.
+        ground_base(root, asset_id)
         lighten(root, asset_id, triangles or MODEL_TRIANGLES)
     if on is not None:
         location = (location[0], location[1], top_of(on))
@@ -189,6 +190,24 @@ def fit_catalog_size(root, manifest):
     print(
         f"{manifest.get('id')}: the file is {max(actual[-1], 1e-6):.2f} m across but the "
         f"catalog lists {max(wanted):.2f} m; scaled by {ratio:.2f} to the catalog size."
+    )
+
+
+def ground_base(root, asset_id):
+    """Put a model's lowest point at z=0, as placements assume: a hanging lamp's file has
+    its origin at the mount, 1.3 m above its bottom. Says so, with the height, if moved."""
+    try:
+        low, high = bounds_of(root)
+    except ValueError:
+        return
+    if abs(low[2]) <= 0.01:
+        return
+    for obj in root.children:
+        obj.location.z -= low[2]
+    print(
+        f"{asset_id}: the file's origin is {abs(low[2]):.2f} m "
+        f"{'above' if low[2] < 0 else 'below'} its base; moved so the base is at z=0 "
+        f"({high[2] - low[2]:.2f} m tall)."
     )
 
 

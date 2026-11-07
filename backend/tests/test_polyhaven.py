@@ -30,7 +30,7 @@ def hdr(width=8, height=4):
     return header + bytes([128, 160, 200, 129]) * (width * height)
 
 
-def crate(name):
+def crate(name, offset=(0.0, 0.0, 0.0)):
     """A textured 0.5 m box standing on z=0, as a Poly Haven glTF with its files."""
     positions, normals, uvs, indices = [], [], [], []
     for axis in range(3):
@@ -42,7 +42,7 @@ def crate(name):
             for du, dv in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
                 point = np.zeros(3)
                 point[axis], point[u], point[v] = sign, du, dv
-                positions.append(point * 0.25 + (0, 0, 0.25))
+                positions.append(point * 0.25 + (0, 0, 0.25) + offset)
                 normals.append(normal)
                 uvs.append(((du + 1) / 2, (dv + 1) / 2))
             a, b, c = positions[start : start + 3]
@@ -192,6 +192,13 @@ def haven(tmp_path, monkeypatch):
         "fake_giant",
         {"name": "Giant Bin", "category": "Containers", "dimensions": [5000, 5000, 5000]},
         crate("fake_giant"),
+    )
+    # Hangs below its origin, as a pendant lamp's file does.
+    fake.add(
+        "models",
+        "fake_pendant",
+        {"name": "Pendant", "category": "Lighting", "dimensions": [500, 500, 500]},
+        crate("fake_pendant", offset=(0.0, 0.0, -1.0)),
     )
     # Listed 5 m long: a tree's catalog box spans the LOD copies laid out in its .blend.
     fake.add(
@@ -468,6 +475,8 @@ giant = use_model("fake_giant", location=(2.0, -1.5, 0.0))
 assert abs(bounds_of(giant)[1][2] - 5.0) < 0.05, bounds_of(giant)  # Scaled to the catalog.
 lods = use_model("fake_lods", location=(-2.0, 1.5, 0.0))
 assert abs(bounds_of(lods)[1][2] - 0.5) < 0.05, bounds_of(lods)  # One long axis: left alone.
+pendant = use_model("fake_pendant", location=(0.0, 2.0, 0.0))
+assert abs(bounds_of(pendant)[0][2]) < 1e-3, bounds_of(pendant)  # Its base lands at z=0.
 """
 
 
@@ -483,6 +492,7 @@ def test_room_stacking_and_decimation_helpers_build_a_judged_draft(haven, tmp_pa
         "fake_cart",
         "fake_giant",
         "fake_lods",
+        "fake_pendant",
         "fake_sky",
     ):
         polyhaven.fetch(asset_id)
@@ -494,9 +504,10 @@ def test_room_stacking_and_decimation_helpers_build_a_judged_draft(haven, tmp_pa
         (variant,) = job.variants
         assert variant.notes[0].startswith("Draft:")
         layout = variant.layout
-        assert layout.models == 4 and layout.placements == 5 and layout.primitives == 10
+        assert layout.models == 5 and layout.placements == 6 and layout.primitives == 10
         assert layout.floating == () and layout.sunk == () and layout.outside == ()
-        assert variant.triangles < 5 * 12 + 10 * 12  # The lightened cart lost triangles.
+        assert variant.triangles < 6 * 12 + 10 * 12  # The lightened cart lost triangles.
+        assert "fake_pendant: the file's origin is 1.00 m above its base" in variant.output
         assert "fake_cart: lightened from 12 to about 6 triangles." in variant.output
         assert [p.view for p in variant.photos] == ["robot", "corner", "wide"], variant.photo_note
         assert "measured crate [1.25, 1.25, 0.5]" in variant.output

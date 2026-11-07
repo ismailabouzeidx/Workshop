@@ -300,8 +300,11 @@ is checked again outside the sandbox.
   become their convex hull and clearly concave ones are decomposed by CoACD, the biggest
   objects first so the five minutes of decomposition go to what a robot can bump into;
   parts under 0.4 m across keep their hull, since a can's concavity is nothing to a
-  robot. Parts that bevels or booleans left slightly open count as solids when their
-  faces point outward. Open surfaces — single-sided floors and walls, rooms modelled
+  robot. An object in more than 32 small pieces (a plant's leaves, pebbles, a shelf of
+  books) collides as clumps, one hull per meter-sized cell, rather than as a shape per
+  piece: two potted plants once made 27,000 hulls and 7 million merge candidates, and a
+  draft that took 20 minutes to build now takes 50 s. Parts that bevels or booleans left
+  slightly open count as solids when their faces point outward. Open surfaces — single-sided floors and walls, rooms modelled
   from the inside — become 5 cm slabs behind their visible side, unless a shell is
   faceted into more than 48 pieces, which keeps its hull. Neighbouring shapes then merge
   while the merge fills less than a liter: pieces of one object with each other, and

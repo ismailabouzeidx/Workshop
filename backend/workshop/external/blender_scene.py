@@ -17,6 +17,7 @@ from blender_common import BAKE_SIZE, bake_swatch, srgb
 
 MESHLIKE = {"MESH", "CURVE", "SURFACE", "META", "FONT"}
 MAX_TRIANGLES = 3_000_000
+MAX_REACH = 64.0  # Meters from the origin a scene may reach; workshop.meshes checks it too.
 MAX_MATERIALS = 256
 MAX_IMAGES = 128
 MAX_IMAGE_BYTES = 64 * 1024 * 1024
@@ -310,6 +311,13 @@ class SceneReader:
             if original.is_holdout:
                 continue
             matrix = np.array(instance.matrix_world, dtype=np.float64)
+            corners = np.array([list(c) for c in obj.bound_box]) @ matrix[:3, :3].T + matrix[:3, 3]
+            reach = float(np.max(np.abs(corners))) * self.scale
+            if reach > MAX_REACH:
+                raise ValueError(
+                    f"{original.name} reaches {reach:.0f} m from the origin; a scene must stay "
+                    f"within {MAX_REACH:.0f} m of it, so shrink far-reaching grounds and backdrops."
+                )
             try:
                 mesh = obj.to_mesh()
             except RuntimeError:

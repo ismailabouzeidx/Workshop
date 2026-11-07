@@ -108,6 +108,7 @@ def test_sandbox_mounts_the_library_only_when_verified(tmp_path, monkeypatch):
     monkeypatch.setattr(materials, "library_status", lambda *args: (False, "absent"))
     command = provider.command(tmp_path)
     assert "/opt/workshop/workshop_blender.py" in command and "/materials" not in command
+    assert "/opt/workshop/mesh_pieces.py" in command
     monkeypatch.setattr(materials, "library_status", lambda *args: (True, "verified"))
     command = provider.command(tmp_path)
     mount = command.index("/materials")

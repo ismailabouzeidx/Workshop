@@ -124,6 +124,7 @@ class BlenderProvider:
         runner, cpu, data = RUNNERS[kind]
         exporter = Path(__file__).with_name(runner).resolve()
         helper = Path(__file__).with_name("workshop_blender.py").resolve()
+        pieces = Path(__file__).with_name("mesh_pieces.py").resolve()
         common = Path(__file__).with_name("blender_common.py").resolve()
         baking = Path(__file__).with_name("blender_bake.py").resolve()
         reading = Path(__file__).with_name("blender_scene.py").resolve()
@@ -189,6 +190,9 @@ class BlenderProvider:
             "--ro-bind",
             str(helper),
             "/opt/workshop/workshop_blender.py",
+            "--ro-bind",
+            str(pieces),
+            "/opt/workshop/mesh_pieces.py",
             "--ro-bind",
             str(common),
             "/opt/workshop/blender_common.py",

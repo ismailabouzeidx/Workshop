@@ -453,8 +453,8 @@ assert abs(high[2]) < 1e-6 and abs(high[0] - 3.2) < 1e-6, (low, high)
 base = use_model("fake_crate", location=(1.0, 1.0, 0.0))
 top = use_model("fake_crate", location=(1.0, 1.0, 0.0), on=base)
 assert abs(top.location.z - 0.5) < 1e-6, top.location
-dense = use_model("fake_cart", location=(-2.0, -1.0, 0.0), triangles=450)  # 900 listed.
-assert dense.children[0].modifiers[0].ratio == 0.5, list(dense.children[0].modifiers)
+dense = use_model("fake_cart", location=(-2.0, -1.0, 0.0), triangles=6)  # 12 in the file.
+assert len(dense.children[0].data.polygons) < 12 and not dense.children[0].modifiers
 use_sky("fake_sky")
 print("measured crate", [round(v, 2) for v in bounds_of(base)[1]])
 giant = use_model("fake_giant", location=(2.0, -1.5, 0.0))
@@ -480,9 +480,10 @@ def test_room_stacking_and_decimation_helpers_build_a_judged_draft(haven, tmp_pa
         layout = variant.layout
         assert layout.models == 3 and layout.placements == 4 and layout.primitives == 10
         assert layout.floating == () and layout.sunk == () and layout.outside == ()
-        assert variant.triangles < 4 * 12 + 10 * 12  # The decimated cart lost triangles.
+        assert variant.triangles < 4 * 12 + 10 * 12  # The lightened cart lost triangles.
+        assert "fake_cart: lightened from 12 to about 6 triangles." in variant.output
         assert [p.view for p in variant.photos] == ["robot", "corner", "wide"], variant.photo_note
-        assert variant.output.startswith("measured crate [1.25, 1.25, 0.5]")
+        assert "measured crate [1.25, 1.25, 0.5]" in variant.output
         assert (
             "fake_giant: the file is 0.50 m across but the catalog lists 5.00 m" in variant.output
         )

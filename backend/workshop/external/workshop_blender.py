@@ -18,9 +18,12 @@ Cycles sees the same texture when it bakes lighting or renders photos.
 """
 
 import json
+import zlib
 from pathlib import Path
 
 import bpy
+import mesh_pieces
+import numpy as np
 
 LIBRARY = Path("/materials")
 # Poly Haven assets an agent downloaded with fetch_asset, mounted read-only.
@@ -103,8 +106,10 @@ def use_material(obj, material_id, scale=None, tint=(1.0, 1.0, 1.0)):
     return material
 
 
-# A placed model keeps at most this many triangles; denser ones are decimated at
-# import, so a park of trees stays under the scene's 3 million.
+# A placed model keeps at most this many triangles; denser ones are lightened once at
+# import so a park of trees stays under the scene's 3 million: scattered pieces (leaf
+# sprigs, twigs, pebbles) are thinned with the survivors enlarged to keep their cover,
+# and solid surfaces are collapsed. Collapsing scattered pieces makes confetti.
 MODEL_TRIANGLES = 120_000
 
 
@@ -123,7 +128,8 @@ def use_model(
     model about Z in radians. collision=False makes it visual only, for small decoration.
     `on` is an object (or a placed model's root) to stand this one on: the location's z
     is replaced by the top of that object. Models denser than `triangles` (default
-    MODEL_TRIANGLES) are decimated to fit.
+    MODEL_TRIANGLES) are lightened to fit: solid surfaces collapse, scattered leaves
+    and twigs are thinned.
     """
     placed = next(
         (o for o in bpy.context.scene.objects if o.get("workshop_asset") == str(asset_id)), None
@@ -143,8 +149,8 @@ def use_model(
         for obj in bpy.data.objects:
             if obj not in before and obj is not root and obj.parent is None:
                 obj.parent = root
-        decimate(root, int(manifest.get("polycount") or 0), triangles or MODEL_TRIANGLES)
-        fit_catalog_size(root, manifest)
+        fit_catalog_size(root, manifest)  # Judged on the file as it came.
+        lighten(root, asset_id, triangles or MODEL_TRIANGLES)
     if on is not None:
         location = (location[0], location[1], top_of(on))
     root.location = location
@@ -183,17 +189,136 @@ def fit_catalog_size(root, manifest):
     )
 
 
-def decimate(root, polycount, budget):
-    """Collapse a model's meshes so the whole model keeps about `budget` triangles."""
-    if polycount <= budget or budget <= 0:
+def lighten(root, asset_id, budget):
+    """Bring a model's meshes to about `budget` triangles, once, so later copies share
+    them: scattered pieces are thinned (mesh_pieces) into an object of their own and
+    the solid surfaces are collapsed in place. Prints what happened."""
+    meshes = [o for o in descendants(root) if o.type == "MESH" and o.data is not None]
+    total = sum(triangle_count(o.data) for o in meshes)
+    if budget <= 0 or total <= budget:
         return
-    ratio = max(0.05, budget / polycount)
-    for obj in descendants(root):
-        if obj.type == "MESH":
-            modifier = obj.modifiers.new("workshop_decimate", "DECIMATE")
-            modifier.decimate_type = "COLLAPSE"
-            modifier.ratio = ratio
-            modifier.use_collapse_triangulate = True
+    ratio = max(0.02, budget / total)
+    factor = min(3.0, ratio**-0.5)
+    seed = zlib.crc32(str(asset_id).encode())
+    scattered = kept = 0
+    for obj in meshes:
+        positions, loop_vertices, starts, totals = mesh_arrays(obj.data)
+        labels = mesh_pieces.pieces(positions, loop_vertices, starts, totals)
+        keep, scatter = mesh_pieces.thin(labels, totals - 2, ratio, seed)
+        if scatter.any():
+            positions = mesh_pieces.enlarge(
+                positions, loop_vertices, starts, totals, labels, keep, scatter, factor
+            )
+            loose = (labels >= 0) & scatter[np.maximum(labels, 0)]
+            sprigs = subset_mesh(obj.data, keep & loose, positions)
+            twin = bpy.data.objects.new(obj.name + ".scatter", sprigs)
+            for collection in obj.users_collection:
+                collection.objects.link(twin)
+            twin.parent = obj.parent
+            twin.matrix_parent_inverse = obj.matrix_parent_inverse.copy()
+            twin.matrix_basis = obj.matrix_basis.copy()
+            for key in obj.keys():
+                twin[key] = obj[key]
+            replace_mesh(obj, subset_mesh(obj.data, ~loose, positions))
+            scattered += int(scatter.sum())
+            kept += int(len(np.unique(labels[keep & loose])))
+        if triangle_count(obj.data):
+            collapse(obj, ratio)
+    pieces = f", {kept:,} of {scattered:,} scattered pieces kept" if scattered else ""
+    print(f"{asset_id}: lightened from {total:,} to about {budget:,} triangles{pieces}.")
+
+
+def triangle_count(mesh):
+    totals = np.empty(len(mesh.polygons), np.int32)
+    mesh.polygons.foreach_get("loop_total", totals)
+    return int(np.maximum(totals - 2, 0).sum())
+
+
+def mesh_arrays(mesh):
+    """Vertex positions, each loop's vertex, and each polygon's first loop and loop count."""
+    positions = np.empty(len(mesh.vertices) * 3, np.float32)
+    mesh.vertices.foreach_get("co", positions)
+    loop_vertices = np.empty(len(mesh.loops), np.int32)
+    mesh.loops.foreach_get("vertex_index", loop_vertices)
+    starts = np.empty(len(mesh.polygons), np.int32)
+    mesh.polygons.foreach_get("loop_start", starts)
+    totals = np.empty(len(mesh.polygons), np.int32)
+    mesh.polygons.foreach_get("loop_total", totals)
+    return (
+        positions.reshape(-1, 3).astype(np.float64),
+        loop_vertices.astype(np.int64),
+        starts.astype(np.int64),
+        totals.astype(np.int64),
+    )
+
+
+def subset_mesh(mesh, keep, positions):
+    """A new mesh of the kept polygons at `positions`, with their UV layers, custom
+    normals, materials and smoothing."""
+    _, loop_vertices, starts, totals = mesh_arrays(mesh)
+    polygon_of_loop = np.repeat(np.arange(len(starts)), totals)
+    kept_loops = keep[polygon_of_loop]
+    used = np.zeros(len(mesh.vertices), dtype=bool)
+    used[loop_vertices[kept_loops]] = True
+    remap = np.cumsum(used) - 1
+    kept_totals = totals[keep]
+    kept_starts = np.concatenate([[0], np.cumsum(kept_totals)[:-1]]).astype(np.int32)
+    made = bpy.data.meshes.new(mesh.name)
+    made.vertices.add(int(used.sum()))
+    made.vertices.foreach_set("co", np.asarray(positions)[used].astype(np.float32).ravel())
+    made.loops.add(int(kept_loops.sum()))
+    made.loops.foreach_set("vertex_index", remap[loop_vertices[kept_loops]].astype(np.int32))
+    made.polygons.add(len(kept_totals))
+    made.polygons.foreach_set("loop_start", kept_starts)
+    try:
+        made.polygons.foreach_set("loop_total", kept_totals.astype(np.int32))
+    except Exception:  # Derived from the offsets in current Blender.
+        pass
+    for name, kind in (("material_index", np.int32), ("use_smooth", bool)):
+        values = np.empty(len(mesh.polygons), kind)
+        mesh.polygons.foreach_get(name, values)
+        made.polygons.foreach_set(name, values[keep])
+    for layer in mesh.uv_layers:
+        values = np.empty(len(mesh.loops) * 2, np.float32)
+        layer.uv.foreach_get("vector", values)
+        made.uv_layers.new(name=layer.name).uv.foreach_set(
+            "vector", values.reshape(-1, 2)[kept_loops].ravel()
+        )
+    for material in mesh.materials:
+        made.materials.append(material)
+    made.update(calc_edges=True)
+    made.validate()
+    if mesh.has_custom_normals:
+        normals = np.empty(len(mesh.loops) * 3, np.float32)
+        mesh.corner_normals.foreach_get("vector", normals)
+        try:
+            made.normals_split_custom_set(normals.reshape(-1, 3)[kept_loops].tolist())
+        except Exception:  # Shading falls back to the faces' own normals.
+            pass
+    return made
+
+
+def replace_mesh(obj, mesh):
+    old = obj.data
+    obj.data = mesh
+    if old.users == 0:
+        bpy.data.meshes.remove(old)
+
+
+def collapse(obj, ratio):
+    """Edge-collapse an object's mesh to `ratio` of its faces and bake that in, so copies
+    of the object share one evaluated mesh instead of each evaluating a modifier."""
+    modifier = obj.modifiers.new("workshop_decimate", "DECIMATE")
+    modifier.decimate_type = "COLLAPSE"
+    modifier.ratio = ratio
+    modifier.use_collapse_triangulate = True
+    bpy.context.view_layer.update()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    collapsed = bpy.data.meshes.new_from_object(
+        obj.evaluated_get(depsgraph), preserve_all_data_layers=True, depsgraph=depsgraph
+    )
+    obj.modifiers.remove(modifier)
+    replace_mesh(obj, collapsed)
 
 
 def descendants(obj):

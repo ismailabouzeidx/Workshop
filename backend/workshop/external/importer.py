@@ -735,7 +735,7 @@ def build_entities(request, geometry, looks, hull_points, blobs, atlases=()):
 SANDBOX_CODE = ("blender_scene.py", "blender_common.py", "blender_bake.py")
 RUNNER_FILES = {
     "import": ("blender_import.py", *SANDBOX_CODE),
-    "generate": ("blender_export.py", "workshop_blender.py", *SANDBOX_CODE),
+    "generate": ("blender_export.py", "workshop_blender.py", "mesh_pieces.py", *SANDBOX_CODE),
 }
 
 

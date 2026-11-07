@@ -144,6 +144,7 @@ def use_model(
             if obj not in before and obj is not root and obj.parent is None:
                 obj.parent = root
         decimate(root, int(manifest.get("polycount") or 0), triangles or MODEL_TRIANGLES)
+        fit_catalog_size(root, manifest)
     if on is not None:
         location = (location[0], location[1], top_of(on))
     root.location = location
@@ -155,6 +156,31 @@ def use_model(
     else:
         root["workshop_collision"] = False
     return root
+
+
+def fit_catalog_size(root, manifest):
+    """Scale a model whose file is grossly larger or smaller than the size Poly Haven
+    lists for it (one shelf's file is ten times its catalog size), and say so."""
+    listed = manifest.get("dimensions_m") or []
+    if len(listed) != 3 or min(listed) <= 0:
+        return
+    bpy.context.view_layer.update()
+    try:
+        low, high = bounds_of(root)
+    except ValueError:
+        return
+    actual = sorted(top - bottom for bottom, top in zip(low, high))
+    wanted = sorted(float(v) for v in listed)
+    ratio = max(wanted) / max(actual[-1], 1e-6)
+    if 0.4 <= ratio <= 2.5:
+        return
+    for obj in root.children:
+        obj.scale = tuple(float(v) * ratio for v in obj.scale)
+        obj.location = tuple(float(v) * ratio for v in obj.location)
+    print(
+        f"{manifest.get('id')}: the file is {max(actual[-1], 1e-6):.2f} m across but the "
+        f"catalog lists {max(wanted):.2f} m; scaled by {ratio:.2f} to the catalog size."
+    )
 
 
 def decimate(root, polycount, budget):
@@ -180,6 +206,7 @@ def bounds_of(obj):
     """World-space bounds ((x0, y0, z0), (x1, y1, z1)) of an object and its children."""
     import mathutils
 
+    bpy.context.view_layer.update()  # Transforms set a moment ago count.
     low = mathutils.Vector((float("inf"),) * 3)
     high = -low
     for each in descendants(obj):

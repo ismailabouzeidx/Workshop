@@ -186,6 +186,13 @@ def haven(tmp_path, monkeypatch):
         },
         crate("fake_cart"),
     )
+    # A file ten times smaller than the size the catalog lists, as a real shelf is.
+    fake.add(
+        "models",
+        "fake_giant",
+        {"name": "Giant Bin", "category": "Containers", "dimensions": [5000, 5000, 5000]},
+        crate("fake_giant"),
+    )
     fake.add(
         "models",
         "fake_sofa",
@@ -450,6 +457,8 @@ dense = use_model("fake_cart", location=(-2.0, -1.0, 0.0), triangles=450)  # 900
 assert dense.children[0].modifiers[0].ratio == 0.5, list(dense.children[0].modifiers)
 use_sky("fake_sky")
 print("measured crate", [round(v, 2) for v in bounds_of(base)[1]])
+giant = use_model("fake_giant", location=(2.0, -1.5, 0.0))
+assert abs(bounds_of(giant)[1][2] - 5.0) < 0.05, bounds_of(giant)  # Scaled to the catalog.
 """
 
 
@@ -459,7 +468,7 @@ def test_room_stacking_and_decimation_helpers_build_a_judged_draft(haven, tmp_pa
     from workshop.external.models import GenerateEnvironment
     from workshop.external.service import EnvironmentService
 
-    for asset_id in ("fake_concrete", "fake_crate", "fake_cart", "fake_sky"):
+    for asset_id in ("fake_concrete", "fake_crate", "fake_cart", "fake_giant", "fake_sky"):
         polyhaven.fetch(asset_id)
     service = EnvironmentService(tmp_path / "external")
     try:
@@ -469,11 +478,14 @@ def test_room_stacking_and_decimation_helpers_build_a_judged_draft(haven, tmp_pa
         (variant,) = job.variants
         assert variant.notes[0].startswith("Draft:")
         layout = variant.layout
-        assert layout.models == 2 and layout.placements == 3 and layout.primitives == 10
+        assert layout.models == 3 and layout.placements == 4 and layout.primitives == 10
         assert layout.floating == () and layout.sunk == () and layout.outside == ()
-        assert variant.triangles < 3 * 12 + 10 * 12  # The decimated crate lost triangles.
+        assert variant.triangles < 4 * 12 + 10 * 12  # The decimated cart lost triangles.
         assert [p.view for p in variant.photos] == ["robot", "corner", "wide"], variant.photo_note
-        assert variant.output.strip() == "measured crate [1.25, 1.25, 0.5]"
+        assert variant.output.startswith("measured crate [1.25, 1.25, 0.5]")
+        assert (
+            "fake_giant: the file is 0.50 m across but the catalog lists 5.00 m" in variant.output
+        )
         with pytest.raises(ValueError, match="draft"):
             service.validate(job.id, 42)
     finally:

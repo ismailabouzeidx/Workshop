@@ -354,7 +354,7 @@ def test_parallel_model_calls_never_execute(world):
         content="",
         tool_calls=[
             {"name": "discover_tools", "args": {}, "id": "one"},
-            {"name": "observe", "args": {}, "id": "two"},
+            {"name": "simulate", "args": {"seconds": 0.1}, "id": "two"},
         ],
     )
     runtime = AgentRuntime(

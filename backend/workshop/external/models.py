@@ -129,24 +129,50 @@ EnvironmentRequestModel = Annotated[
 class SearchAssets(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     query: str = Field(
-        min_length=1,
+        default="",
         max_length=120,
         description="What to find, e.g. 'tool cart', 'wooden chair', 'overcast sky'.",
+    )
+    queries: tuple[Annotated[str, Field(min_length=1, max_length=120)], ...] = Field(
+        default=(),
+        max_length=24,
+        description="Several searches in one call, e.g. a whole room's shopping list "
+        "['sofa', 'coffee table', 'floor lamp']; each gets its own results.",
     )
     kind: Literal["models", "textures", "hdris"] | None = Field(
         default=None,
         description="models: 3D objects; textures: surface materials; hdris: skies that "
         "light the scene. Omit to search all three.",
     )
-    limit: int = Field(default=12, ge=1, le=25)
+    limit: int = Field(default=12, ge=1, le=25, description="Results per query.")
+
+    @model_validator(mode="after")
+    def one_form(self):
+        if bool(self.query.strip()) == bool(self.queries):
+            raise ValueError("Give either query or queries.")
+        return self
+
+
+class BrowseAssets(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    category: str = Field(
+        default="",
+        max_length=120,
+        description="A catalog section or part of its path, e.g. 'Furniture', "
+        "'Furniture/Seating', 'Trees', 'Hand Tools'. Empty lists the sections and their "
+        "asset counts.",
+    )
+    kind: Literal["models", "textures", "hdris"] = "models"
+    offset: int = Field(default=0, ge=0, le=5000)
+    limit: int = Field(default=40, ge=1, le=100)
 
 
 class FetchAsset(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     asset_ids: tuple[Annotated[str, Field(pattern=r"^[A-Za-z0-9_]{1,80}$")], ...] = Field(
         min_length=1,
-        max_length=12,
-        description="Ids returned by search_assets, e.g. ['tool_cart', "
+        max_length=24,
+        description="Ids returned by search_assets or browse_assets, e.g. ['tool_cart', "
         "'concrete_floor_worn_001']; fetch everything a scene needs in one call.",
     )
 

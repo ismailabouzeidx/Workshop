@@ -1,6 +1,7 @@
 """Language adapters for managed external authoring; all imports use the owner port."""
 
 from ..external.models import (
+    BrowseAssets,
     EnvironmentRequest,
     FetchAsset,
     GenerateEnvironment,
@@ -15,8 +16,9 @@ from .runtime import RunCancelled
 MAX_GENERATIONS = 3
 # A model that can see previews may revise a ready job this many times.
 MAX_REVISIONS = 2
-# Poly Haven downloads per run; already cached assets count too.
-MAX_FETCHES = 24
+# Poly Haven downloads per run; already cached assets count too. A furnished room
+# places forty-odd distinct models.
+MAX_FETCHES = 48
 
 
 def compact_snapshot(snapshot):
@@ -51,7 +53,7 @@ def invoke_assets(runtime, name, arguments):
             "attribution": load_manifest().attribution,
             "materials": catalogue() if available else [],
         }
-    if name in ("search_assets", "fetch_asset"):
+    if name in ("search_assets", "browse_assets", "fetch_asset"):
         import httpx
 
         from ..external import polyhaven
@@ -59,7 +61,21 @@ def invoke_assets(runtime, name, arguments):
         try:
             if name == "search_assets":
                 request = SearchAssets.model_validate(arguments)
+                if request.queries:
+                    return {
+                        "results": [
+                            {"query": q, "assets": polyhaven.search(q, request.kind, request.limit)}
+                            for q in request.queries
+                        ]
+                    }
                 return {"assets": polyhaven.search(request.query, request.kind, request.limit)}
+            if name == "browse_assets":
+                request = BrowseAssets.model_validate(arguments)
+                if not request.category.strip():
+                    return {"kind": request.kind, "sections": polyhaven.categories(request.kind)}
+                return polyhaven.browse(
+                    request.category, request.kind, request.offset, request.limit
+                )
             request = FetchAsset.model_validate(arguments)
             ids = list(dict.fromkeys(request.asset_ids))
             if runtime._fetches + len(ids) > MAX_FETCHES:
@@ -74,8 +90,9 @@ def invoke_assets(runtime, name, arguments):
                     fetched.append(polyhaven.fetch(asset_id))
                 except httpx.HTTPError as error:
                     failed.append({"id": asset_id, "error": f"Poly Haven unreachable ({error})."})
-                except ValueError as error:
-                    failed.append({"id": asset_id, "error": str(error)})
+                except (ValueError, KeyError, TypeError) as error:
+                    # One asset Poly Haven lists oddly must not end the whole run.
+                    failed.append({"id": asset_id, "error": str(error) or type(error).__name__})
             if not fetched:
                 raise ValueError(" ".join(f"{f['id']}: {f['error']}" for f in failed))
             return {"assets": fetched, **({"failed": failed} if failed else {})}

@@ -177,9 +177,23 @@ def haven(tmp_path, monkeypatch):
     fake.add(
         "models",
         "fake_cart",
-        {"name": "Tool Cart", "tags": ["workshop"], "categories": ["props"], "polycount": 900},
+        {
+            "name": "Tool Cart",
+            "tags": ["workshop"],
+            "categories": ["props"],
+            "category": "Furniture/Storage Furniture/Carts & Trolleys",
+            "polycount": 900,
+        },
         crate("fake_cart"),
     )
+    fake.add(
+        "models",
+        "fake_sofa",
+        {"name": "Sofa", "category": "Furniture/Seating/Sofas & Couches", "polycount": 2000},
+        crate("fake_sofa"),
+    )
+    # Published only as a .blend file: Poly Haven lists no glTF for it.
+    fake.listings["fake_sofa"] = {"blend": {"1k": {"blend": {"url": "x", "md5": "0", "size": 1}}}}
     fake.add(
         "textures",
         "fake_concrete",
@@ -285,20 +299,39 @@ def test_agent_tools_search_fetch_cap_downloads_and_explain_outages(haven):
     # A query may list alternatives: any matching word finds an asset.
     found = asset_tools.invoke_assets(runtime, "search_assets", {"query": "crates or concretes"})
     assert {a["id"] for a in found["assets"]} == {"fake_crate", "fake_concrete"}
-    # One call fetches everything a scene needs; one bad id does not stop the rest.
+    # A whole shopping list searches in one call, each query with its own results.
+    found = asset_tools.invoke_assets(
+        runtime, "search_assets", {"queries": ["sofa", "cart", "nothing_here"], "kind": "models"}
+    )
+    assert [(r["query"], [a["id"] for a in r["assets"]]) for r in found["results"]] == [
+        ("sofa", ["fake_sofa"]),
+        ("cart", ["fake_cart"]),
+        ("nothing_here", []),
+    ]
+    assert found["results"][1]["assets"][0]["category"].startswith("Furniture/")
+    with pytest.raises(ValueError, match="query or queries"):
+        asset_tools.invoke_assets(runtime, "search_assets", {"query": "sofa", "queries": ["x"]})
+    # One call fetches everything a scene needs; one bad id does not stop the rest, and
+    # neither does a model Poly Haven publishes without a glTF file.
     fetched = asset_tools.invoke_assets(
-        runtime, "fetch_asset", {"asset_ids": ["fake_crate", "fake_sky", "missing", "fake_crate"]}
+        runtime,
+        "fetch_asset",
+        {"asset_ids": ["fake_crate", "fake_sky", "missing", "fake_crate", "fake_sofa"]},
     )
     assert [a["id"] for a in fetched["assets"]] == ["fake_crate", "fake_sky"]
     assert fetched["failed"] == [
-        {"id": "missing", "error": "Poly Haven has no asset 'missing'; call search_assets first."}
+        {"id": "missing", "error": "Poly Haven has no asset 'missing'; call search_assets first."},
+        {
+            "id": "fake_sofa",
+            "error": "This model has no glTF file at 1K on Poly Haven; choose another.",
+        },
     ]
-    assert runtime._fetches == 3
+    assert runtime._fetches == 4
     runtime._fetches = asset_tools.MAX_FETCHES - 1
     with pytest.raises(ValueError, match="1 remain"):
         asset_tools.invoke_assets(runtime, "fetch_asset", {"asset_ids": ["fake_crate", "fake_sky"]})
     with pytest.raises(ValueError):
-        asset_tools.invoke_assets(runtime, "fetch_asset", {"asset_ids": ["x"] * 13})
+        asset_tools.invoke_assets(runtime, "fetch_asset", {"asset_ids": ["x"] * 25})
     with pytest.raises(ValueError):
         asset_tools.invoke_assets(runtime, "search_assets", {"query": "x", "kind": "meshes"})
     haven.listings.clear()
@@ -360,3 +393,28 @@ def test_generated_scenes_place_fetched_models_textures_and_skies(haven, tmp_pat
         assert service.validate(job.id, variant.seed).passed
     finally:
         service.close()
+
+
+def test_browse_lists_catalog_sections_and_pages_through_one(haven):
+    runtime = SimpleNamespace(environments=object(), _fetches=0)
+    sections = asset_tools.invoke_assets(runtime, "browse_assets", {})
+    assert sections["kind"] == "models"
+    assert {"category": "Furniture", "assets": 2} in sections["sections"]
+    assert {"category": "Furniture/Seating", "assets": 1} in sections["sections"]
+    assert {"category": "Other", "assets": 1} in sections["sections"]  # No section path.
+    page = asset_tools.invoke_assets(runtime, "browse_assets", {"category": "furniture"})
+    assert page["total"] == 2 and [a["id"] for a in page["assets"]] == ["fake_sofa", "fake_cart"]
+    assert page["assets"][0] == {
+        "id": "fake_sofa",
+        "kind": "models",
+        "name": "Sofa",
+        "category": "Furniture/Seating/Sofas & Couches",
+        "polycount": 2000,
+    }
+    page = asset_tools.invoke_assets(
+        runtime, "browse_assets", {"category": "Furniture", "offset": 1, "limit": 1}
+    )
+    assert page["offset"] == 1 and [a["id"] for a in page["assets"]] == ["fake_cart"]
+    assert asset_tools.invoke_assets(runtime, "browse_assets", {"category": "Beds"})["assets"] == []
+    with pytest.raises(ValueError):
+        asset_tools.invoke_assets(runtime, "browse_assets", {"category": "x", "kind": "meshes"})

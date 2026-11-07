@@ -110,6 +110,21 @@ def stems(text):
     return words
 
 
+def entry(kind, asset_id, info, *, brief=False):
+    """An asset as the agent sees it: id, name, where it sits in Poly Haven's
+    catalog, its real size and polycount; `brief` leaves out tags and description."""
+    return {
+        "id": asset_id,
+        "kind": kind,
+        "name": info.get("name", asset_id),
+        "category": str(info.get("category", ""))[:120],
+        **({} if brief else {"tags": list(info.get("tags", ()))[:6]}),
+        **({"dimensions_m": meters(info)} if kind != "hdris" and meters(info) else {}),
+        **({"polycount": info["polycount"]} if "polycount" in info else {}),
+        **({} if brief else {"description": str(info.get("description", ""))[:200]}),
+    }
+
+
 def search(query, kind=None, limit=12, http=None):
     """Assets matching any query word in their name, tags, categories or description,
     those matching the most words first: a query may list alternatives."""
@@ -123,7 +138,18 @@ def search(query, kind=None, limit=12, http=None):
             name = f"{asset_id} {info.get('name', '')}".lower().replace("_", " ")
             tokens = set(stems(name))
             labels = set(
-                stems(" ".join(map(str, (*info.get("tags", ()), *info.get("categories", ())))))
+                stems(
+                    " ".join(
+                        map(
+                            str,
+                            (
+                                *info.get("tags", ()),
+                                *info.get("categories", ()),
+                                *str(info.get("category", "")).split("/"),
+                            ),
+                        )
+                    )
+                )
             )
             description = set(stems(str(info.get("description", ""))))
             score, matched = 0, 0
@@ -139,45 +165,78 @@ def search(query, kind=None, limit=12, http=None):
             if matched:
                 found.append((-matched, -score, info.get("name", asset_id), each, asset_id, info))
     found.sort()
-    return [
-        {
-            "id": asset_id,
-            "kind": each,
-            "name": info.get("name", asset_id),
-            "categories": list(info.get("categories", ()))[:4],
-            "tags": list(info.get("tags", ()))[:6],
-            **({"dimensions_m": meters(info)} if each != "hdris" and meters(info) else {}),
-            **({"polycount": info["polycount"]} if "polycount" in info else {}),
-            "description": str(info.get("description", ""))[:200],
-        }
-        for _, _, _, each, asset_id, info in found[:limit]
-    ]
+    return [entry(each, asset_id, info) for _, _, _, each, asset_id, info in found[:limit]]
+
+
+def categories(kind="models", http=None):
+    """Poly Haven's catalog sections for `kind`, two levels deep, with asset counts."""
+    counts: dict[str, int] = {}
+    for info in catalog(kind, http).values():
+        parts = (str(info.get("category", "")) or "Other").split("/")
+        for depth in (1, 2):
+            if depth <= len(parts):
+                key = "/".join(parts[:depth])
+                counts[key] = counts.get(key, 0) + 1
+    return [{"category": key, "assets": count} for key, count in sorted(counts.items())]
+
+
+def browse(category, kind="models", offset=0, limit=40, http=None):
+    """One page of the assets filed under a catalog section, by name: `category` is a
+    section path or any part of one, matched without regard to case."""
+    wanted = " ".join(str(category).lower().split())
+    found = sorted(
+        (str(info.get("name", asset_id)).lower(), asset_id, info)
+        for asset_id, info in catalog(kind, http).items()
+        if wanted in " ".join(str(info.get("category", "")).lower().split())
+    )
+    return {
+        "category": category,
+        "kind": kind,
+        "total": len(found),
+        "offset": offset,
+        "assets": [
+            entry(kind, asset_id, info, brief=True)
+            for _, asset_id, info in found[offset : offset + limit]
+        ],
+    }
 
 
 def _plan(kind, asset_id, files):
     """(relative path, url, md5, size) of each file Workshop keeps for an asset."""
     plan = []
+    if not isinstance(files, dict):
+        raise ValueError("Poly Haven listed this asset's files in an unexpected form.")
     if kind == "models":
-        entry = files["gltf"]["1k"]["gltf"]
-        plan.append((Path(urlparse(entry["url"]).path).name, entry))
-        plan += list(entry.get("include", {}).items())
+        listed = files.get("gltf", {}).get("1k", {}).get("gltf")
+        if not isinstance(listed, dict):
+            # Some models are published only as .blend or FBX; Blender imports glTF.
+            raise ValueError("This model has no glTF file at 1K on Poly Haven; choose another.")
+        plan.append((Path(urlparse(str(listed["url"])).path).name, listed))
+        plan += list(listed.get("include", {}).items())
     elif kind == "textures":
         for key, short in TEXTURE_MAPS.items():
-            entry = files.get(key, {}).get("1k", {}).get("jpg")
-            if entry:
-                plan.append((f"{asset_id}_{short}_1k.jpg", entry))
+            listed = files.get(key, {}).get("1k", {}).get("jpg")
+            if listed:
+                plan.append((f"{asset_id}_{short}_1k.jpg", listed))
         if not plan or not plan[0][0].endswith("_diff_1k.jpg"):
             raise ValueError("This texture has no color map at 1K.")
     else:
-        plan.append((f"{asset_id}_1k.hdr", files["hdri"]["1k"]["hdr"]))
+        listed = files.get("hdri", {}).get("1k", {}).get("hdr")
+        if not isinstance(listed, dict):
+            raise ValueError("This sky has no 1K HDR file on Poly Haven; choose another.")
+        plan.append((f"{asset_id}_1k.hdr", listed))
     checked = []
-    for relative, entry in plan:
-        url = urlparse(str(entry["url"]))
+    for relative, listed in plan:
+        try:
+            url = urlparse(str(listed["url"]))
+            md5, size = str(listed["md5"]), int(listed["size"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("Poly Haven listed a file without its checksum or size.") from None
         if url.scheme != "https" or url.hostname != DOWNLOAD_HOST:
             raise ValueError("Poly Haven listed a file outside its download host.")
         if not SAFE_PATH.fullmatch(relative) or ".." in relative.split("/"):
             raise ValueError("Poly Haven listed an unexpected file path.")
-        checked.append((relative, entry["url"], str(entry["md5"]), int(entry["size"])))
+        checked.append((relative, listed["url"], md5, size))
     if sum(size for *_, size in checked) > MAX_BYTES[kind]:
         raise ValueError(
             f"This asset is larger than {MAX_BYTES[kind] // 2**20} MiB at 1K; choose another."

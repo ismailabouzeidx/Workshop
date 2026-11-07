@@ -16,6 +16,7 @@ from ..contracts import (
     UpdateObject,
 )
 from ..external.models import (
+    BrowseAssets,
     EnvironmentJob,
     EnvironmentRequest,
     EnvironmentValidation,
@@ -505,12 +506,27 @@ ASSET_CONTRACTS = (
         None,
     ),
     ToolContract(
+        "browse_assets",
+        "Browse the asset catalog by section",
+        "Page through Poly Haven's free CC0 catalog by section: with an empty category, "
+        "the sections of models, textures or skies with their asset counts (Furniture/"
+        "Seating, Furniture/Tables, Lighting/Ceiling, Nature/Trees, Tools & Equipment/Hand "
+        "Tools, textures' Wood or Stone, skies' Interiors or Pure Skies); with one, every "
+        "asset filed there with its id, real size in meters and polycount. Browse the "
+        "sections a scene needs before writing its shopping list, so nothing the catalog "
+        "offers is missed.",
+        BrowseAssets,
+        ("Read-only; contacts only Poly Haven's API. Results are cached for a week.",),
+        None,
+    ),
+    ToolContract(
         "search_assets",
         "Search real 3D assets",
         "Search Poly Haven's free CC0 library: 500+ real 3D models (furniture, shelves, "
         "tools, appliances, plants, rocks, props, vehicles), 800+ textures and 900+ HDRI "
-        "skies. Returns ids, names, tags, real sizes in meters (width, depth, height) and "
-        "polycounts. Prefer real models over boxes for every object that is not architecture.",
+        "skies. Returns ids, names, catalog sections, tags, real sizes in meters (width, "
+        "depth, height) and polycounts. `queries` searches a whole shopping list in one call. "
+        "Prefer real models over boxes for every object that is not architecture.",
         SearchAssets,
         (
             "Read-only; contacts only Poly Haven's API. Results are cached for a week.",
@@ -521,17 +537,17 @@ ASSET_CONTRACTS = (
     ToolContract(
         "fetch_asset",
         "Download a 3D asset",
-        "Download assets found with search_assets (up to 12 per call) into Workshop's "
-        "local cache, checked against Poly Haven's checksums, and return for each the line "
-        "authoring_code uses: "
+        "Download assets found with search_assets or browse_assets (up to 24 per call) into "
+        "Workshop's local cache, checked against Poly Haven's checksums, and return for each "
+        "the line authoring_code uses: "
         "use_model(id, location=(x, y, z), rotation=radians about Z, scale=1.0, "
         "collision=True) places a model and returns its root object; use_material(obj, id) "
         "applies a texture; use_sky(id, strength=1.0) lights the scene with a sky. Fetch every "
         "asset before generate_environment.",
         FetchAsset,
         (
-            "At most 24 assets per run; cached assets return immediately. Assets that "
-            "cannot be fetched are listed under failed.",
+            "At most 48 assets per run; cached assets return immediately. Assets that "
+            "cannot be fetched are listed under failed, with the reason; choose another.",
             "CC0 license; Workshop credits each asset a scene uses.",
         ),
         None,

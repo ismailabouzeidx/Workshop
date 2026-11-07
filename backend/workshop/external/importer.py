@@ -622,7 +622,11 @@ def build_entities(request, geometry, looks, hull_points, blobs, atlases=()):
         points = [hull_points[i] for i in hulls]
         extent = np.vstack([*points, geometry["positions"][rows].reshape(-1, 3)])
         center = (extent.min(axis=0) + extent.max(axis=0)) / 2
-        meshes = [hull_mesh(p - center) for p in points]
+        # A decomposition can leave a sliver whose hull is no closed solid; such a
+        # shape is dropped rather than failing the whole scene.
+        meshes = [m for m in (hull_mesh(p - center) for p in points) if m.is_volume]
+        if not meshes:
+            continue
         surfaces = []
         counts = {}
         if atlases:

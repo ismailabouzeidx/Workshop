@@ -29,6 +29,7 @@ MAX_HULL_VERTICES = 256
 STORED_HULL_VERTICES = 64
 MAX_SHELL_FACES = 512
 MAX_SLABS = 48
+MIN_HULL_VOLUME = 1e-6
 # Larger parts (sky domes, backdrops) are scenery, never collision.
 MAX_PART_SIZE = 200.0
 # Parts smaller than this across keep their hull: a can's concavity is nothing to a robot.
@@ -234,7 +235,13 @@ def merge_hulls(hulls, tolerance=MERGE_VOLUME, owners=None, deadline=None):
         index.insert(following, box(union[0]))
         consider(following)
         following += 1
-    return [thin(points, volume) for points, volume in items.values()]
+    # Slivers (a hull thinner than a millimeter, or smaller than a cubic centimeter) cannot
+    # become closed collision solids; before, they vanished into their neighbours.
+    return [
+        thin(points, volume)
+        for points, volume in items.values()
+        if volume >= MIN_HULL_VOLUME and (points.max(axis=0) - points.min(axis=0)).min() >= 1e-3
+    ]
 
 
 def thin(points, volume, limit=STORED_HULL_VERTICES):

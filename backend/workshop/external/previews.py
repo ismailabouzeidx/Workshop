@@ -83,3 +83,50 @@ def render_previews(asset, store) -> dict[str, bytes]:
         Image.fromarray(pixels).save(buffer, format="JPEG", quality=88)
         images[view] = buffer.getvalue()
     return images
+
+
+PHOTO_SIZE = (960, 540)
+PHOTO_VIEWS = ("robot", "corner", "wide")
+# Meshes whose lowest point is above this height over the floor are left out of the
+# cutaway: ceilings, roofs and joists, not walls or trees.
+CUTAWAY_HEIGHT = 2.2
+
+
+def photo_views(asset):
+    """Cameras for a variant's Cycles photos: the robot's eye at the first spawn, a
+    person's eye in the corner across from it, and a cutaway from above with the roof
+    removed, so the whole layout shows. Returns (view, camera, cutaway height)."""
+    (x0, y0, z0), (x1, y1, z1) = asset.source.bounds
+    floor = 0.0 if z0 <= 0 <= z1 else z0
+    sx, sy, _ = asset.source.spawn_points[0]
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    span = max(x1 - x0, y1 - y0, 2.0)
+    # The corner of the bounds farthest from the spawn, so the robot is in the picture.
+    corner = (x1 if sx < cx else x0, y1 if sy < cy else y0)
+    eyes = {
+        "robot": ((sx + 0.3, sy, floor + 0.45), (sx + 4.0, sy, floor + 0.2), 70.0, None),
+        "corner": (
+            (corner[0] + 0.15 * (cx - corner[0]), corner[1] + 0.15 * (cy - corner[1]), floor + 1.6),
+            (cx, cy, floor + 0.7),
+            80.0,
+            None,
+        ),
+        "wide": (
+            (cx - 0.7 * span, cy - 0.7 * span, floor + 0.8 * span),
+            (cx, cy, floor + 0.3),
+            50.0,
+            floor + CUTAWAY_HEIGHT,
+        ),
+    }
+    views = []
+    for view in PHOTO_VIEWS:
+        eye, target, fovy, cutaway = eyes[view]
+        forward = [t - e for t, e in zip(target, eye)]
+        length = math.sqrt(sum(v * v for v in forward))
+        camera = {
+            "position": [float(v) for v in eye],
+            "forward": [float(v / length) for v in forward],
+            "fovy": fovy,
+        }
+        views.append((view, camera, cutaway))
+    return views

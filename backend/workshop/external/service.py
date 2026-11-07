@@ -364,12 +364,28 @@ class EnvironmentService:
         preview = next((p for p in variant.previews if p.view == view), None) if variant else None
         if preview is None:
             raise ValueError(variant.preview_note if variant else "Unknown variant.")
-        path = self.root / str(job.id) / "previews" / preview.file
+        return self._image(self.root / str(job.id) / "previews" / preview.file, preview.sha256)
+
+    def photo(self, job_id, seed, view) -> bytes:
+        """A variant's Cycles photo, checked against its recorded hash."""
+        job = self.get(job_id)
+        variant = next((v for v in job.variants if v.seed == seed), None)
+        photo = next((p for p in variant.photos if p.view == view), None) if variant else None
+        if photo is None:
+            raise ValueError(
+                (variant.photo_note if variant else "")
+                or "This variant has no photos; a generated job photographs its first "
+                "training seed."
+            )
+        return self._image(self.root / str(job.id) / "photos" / photo.file, photo.sha256)
+
+    @staticmethod
+    def _image(path, sha256):
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 4 * 1024 * 1024:
-            raise ValueError("Invalid preview file.")
+            raise ValueError("Invalid image file.")
         data = path.read_bytes()
-        if hashlib.sha256(data).hexdigest() != preview.sha256:
-            raise ValueError("Preview does not match its recorded hash.")
+        if hashlib.sha256(data).hexdigest() != sha256:
+            raise ValueError("Image does not match its recorded hash.")
         return data
 
     def render_source(self, source):

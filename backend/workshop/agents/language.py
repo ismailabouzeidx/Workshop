@@ -423,26 +423,33 @@ class LanguageTools:
         return found
 
     def queue_previews(self, name, result):
-        """Show ready variants to an image-capable model on its next call."""
+        """Show ready variants to an image-capable model on its next call: Cycles photos
+        when the job has them, else the editor's previews."""
         if name == "generate_environment" and result.get("status") == "ready":
-            job_id, seed = result["id"], result["request"]["train_seeds"][0]
+            job_id, seed, look = result["id"], result["request"]["train_seeds"][0], "photo"
         elif name == "preview_environment":
-            job_id, seed = result["job_id"], result["seed"]
+            job_id, seed, look = result["job_id"], result["seed"], result["look"]
         else:
             return
         service = self.runtime.environments
         variant = next(v for v in service.get(UUID(job_id)).variants if v.seed == seed)
+        if look == "photo" and not variant.photos:
+            look = "editor"
+        shots = variant.photos if look == "photo" else variant.previews
+        read = service.photo if look == "photo" else service.preview
         try:
-            images = [
-                (p.view, service.preview(UUID(job_id), seed, p.view)) for p in variant.previews
-            ]
+            images = [(p.view, read(UUID(job_id), seed, p.view)) for p in shots]
         except (ValueError, OSError) as error:
             # The job itself succeeded; only its pictures cannot be shown.
-            result["previews"] = f"Previews unavailable: {error}"
+            result["previews"] = f"Images unavailable: {error}"
             return
         if images:
-            self.pending_message = (preview_message(job_id, seed, images), UUID(job_id))
-            result["previews"] = "Rendered previews follow as the next message."
+            self.pending_message = (preview_message(job_id, seed, look, images), UUID(job_id))
+            result["previews"] = (
+                ("Cycles photos" if look == "photo" else "Editor previews")
+                + " follow as the next message."
+                + (f" {variant.photo_note}" if look == "editor" and variant.photo_note else "")
+            )
 
     def queue_capture(self, result):
         """Show an image-capable model what the camera it captured actually sees."""
@@ -654,14 +661,22 @@ class LanguageTools:
         )
 
 
-def preview_message(job_id, seed, images):
+def preview_message(job_id, seed, look, images):
     import base64
 
     blocks = [
         {
             "type": "text",
-            "text": f"Rendered previews of job {job_id}, seed {seed}, drawn exactly as Workshop "
-            "shows them: " + " and ".join(PREVIEW_CAPTIONS[view] for view, _ in images) + ".",
+            "text": (
+                f"Cycles photos of job {job_id}, seed {seed}, rendered with the scene's own "
+                "lights and materials (what it can look like; the editor shows a baked "
+                "approximation): "
+                if look == "photo"
+                else f"Rendered previews of job {job_id}, seed {seed}, drawn exactly as "
+                "Workshop shows them: "
+            )
+            + ", then ".join(PREVIEW_CAPTIONS[view] for view, _ in images)
+            + ".",
         }
     ]
     for _, data in images:
@@ -692,7 +707,9 @@ def capture_message(metadata, data):
 
 PREVIEW_CAPTIONS = {
     "overview": "an overview with a Go2 at the first spawn point for scale",
-    "robot": "the view from that spawn point along +X, where the robot faces",
+    "robot": "the view from the first spawn point along +X, where the robot faces",
+    "corner": "a person's eye from the corner across the room, with the Go2 at its spawn",
+    "wide": "a cutaway from above with ceilings and roofs removed, showing the whole layout",
 }
 
 

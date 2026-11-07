@@ -24,6 +24,15 @@ if request.get("environment") and environment.is_file():
 else:
     bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
+cutaway = request.get("cutaway")
+if cutaway is not None:
+    # A dollhouse view: ceilings, roofs and anything else hanging wholly above the cut
+    # are left out of the render, so the layout shows from above.
+    for obj in scene.objects:
+        if obj.type in ("MESH", "CURVE", "SURFACE", "META", "FONT") and not obj.hide_render:
+            lowest = min((obj.matrix_world @ Vector(corner)).z for corner in obj.bound_box)
+            if lowest > float(cutaway):
+                obj.hide_render = True
 if (workspace / "entities.glb").is_file():
     bpy.ops.import_scene.gltf(filepath=str(workspace / "entities.glb"))
 

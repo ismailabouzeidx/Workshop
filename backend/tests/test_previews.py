@@ -2,6 +2,7 @@
 
 import hashlib
 import io
+import json
 import os
 
 import numpy as np
@@ -153,3 +154,91 @@ def test_environment_tab_shows_preview_thumbnails(qt_app, tmp_path):
     finally:
         panel.close_service()
         session.close()
+
+
+def test_photo_cameras_look_from_the_robot_a_far_corner_and_a_cutaway_above(tmp_path):
+    from workshop.external.models import EnvironmentAsset
+    from workshop.external.previews import CUTAWAY_HEIGHT, photo_views
+
+    asset = red_ahead_blue_behind(tmp_path)
+    asset = EnvironmentAsset(
+        source=asset.source.model_copy(
+            update={
+                "bounds": ((-4.0, -3.0, 0.0), (4.0, 3.0, 2.7)),
+                "spawn_points": ((-2, -1, 0.55),),
+            }
+        ),
+        entities=asset.entities,
+    )
+    views = dict((view, (camera, cutaway)) for view, camera, cutaway in photo_views(asset))
+    robot, corner, wide = views["robot"], views["corner"], views["wide"]
+    assert robot[0]["position"] == [-1.7, -1.0, 0.45] and robot[1] is None
+    assert robot[0]["forward"][0] > 0.99 and robot[0]["fovy"] == 70  # Along +X, where it walks.
+    # The corner across from the spawn, at a person's height, looking at the middle.
+    assert corner[0]["position"] == pytest.approx([3.4, 2.55, 1.6])
+    assert corner[0]["forward"][0] < 0 and corner[0]["forward"][1] < 0 and corner[1] is None
+    assert wide[0]["position"][2] > 2.7 and wide[0]["forward"][2] < -0.5
+    assert wide[1] == CUTAWAY_HEIGHT  # The roof comes off for the layout view.
+
+
+def test_photos_of_the_first_training_seed_are_rendered_recorded_and_served(tmp_path, monkeypatch):
+    from test_external import managed_asset as fixture_asset
+
+    directory, variants = asset_job(tmp_path)
+    (directory / "variants" / "42" / "import").mkdir()
+    (directory / "variants" / "42" / "import" / "environment.blend").write_bytes(b"BLENDER")
+    requests = []
+
+    class FakeProvider:
+        def __init__(self, executable):
+            self.executable = executable
+
+        def command(self, workspace, kind="generate"):
+            assert kind == "render" and (workspace / "source" / "environment.blend").is_file()
+            return ["blender", str(workspace)]
+
+    def fake_run(workspace, command, **kwargs):
+        assert kwargs["activity"] == "photo" and (workspace / "entities.glb").stat().st_size > 0
+        request = json.loads((workspace / "request.json").read_text())
+        requests.append(request)
+        Image.new("RGB", (request["width"], request["height"]), (90, 60, 30)).save(
+            workspace / "photo.png"
+        )
+        (workspace / "render.json").write_text('{"device": "CPU"}')
+
+    monkeypatch.setattr(worker, "BlenderProvider", FakeProvider)
+    monkeypatch.setattr(worker, "run_blender", fake_run)
+    (rendered,) = worker.render_variant_photos(
+        directory, list(variants), directory / "blobs", "/opt/blender/blender"
+    )
+    assert [p.view for p in rendered.photos] == ["robot", "corner", "wide"]
+    assert [r["cutaway"] for r in requests] == [None, None, 2.2]
+    assert all(r["environment"] and r["samples"] == worker.PHOTO_SAMPLES for r in requests)
+    assert not (directory / "photos" / "42-wide").exists()  # Workspaces are cleaned up.
+    data = (directory / "photos" / "42-corner.jpg").read_bytes()
+    assert rendered.photos[1].sha256 == hashlib.sha256(data).hexdigest()
+    service, job, _ = fixture_asset(tmp_path / "served")
+    try:
+        import shutil
+
+        shutil.copytree(directory / "photos", service.root / str(job.id) / "photos")
+        service._update(job.model_copy(update={"variants": (rendered,)}))
+        assert service.photo(job.id, 42, "corner") == data
+        (service.root / str(job.id) / "photos" / "42-corner.jpg").write_bytes(b"altered")
+        with pytest.raises(ValueError, match="recorded hash"):
+            service.photo(job.id, 42, "corner")
+        with pytest.raises(ValueError, match="no photos"):
+            service.photo(job.id, 42, "overview")
+    finally:
+        service.close()
+
+    # A host that cannot render still gets its job, with the reason on the variant.
+    def failing(workspace, command, **kwargs):
+        raise RuntimeError("Blender exceeded its photo budget")
+
+    monkeypatch.setattr(worker, "run_blender", failing)
+    shutil.rmtree(directory / "photos")
+    (plain,) = worker.render_variant_photos(
+        directory, list(variants), directory / "blobs", "/opt/blender/blender"
+    )
+    assert plain.photos == () and "photo budget" in plain.photo_note

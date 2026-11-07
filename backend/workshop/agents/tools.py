@@ -23,6 +23,7 @@ from ..external.models import (
     FetchAsset,
     GenerateEnvironment,
     LoadEnvironmentRequest,
+    PreviewRequest,
     SearchAssets,
     VariantRequest,
 )
@@ -555,13 +556,17 @@ ASSET_CONTRACTS = (
     ToolContract(
         "preview_environment",
         "Look at a generated variant",
-        "Show rendered previews of a ready variant: an overview with a Go2 for scale and "
-        "the view from the first spawn point along +X. Images follow as the next message.",
-        VariantRequest,
+        "Show images of a ready variant. look='photo': Cycles renders with the scene's own "
+        "lights and materials, from the robot's eye at the first spawn, a person's eye in "
+        "the corner across the room, and a cutaway from above with the roof removed that "
+        "shows the whole layout. look='editor': what Workshop's own renderer draws, an "
+        "overview with a Go2 for scale and the robot's eye along +X. Images follow as the "
+        "next message.",
+        PreviewRequest,
         (
-            "Only for models that accept images. Ready jobs show their first training "
-            "seed automatically.",
-            "Rendered with Workshop's own renderer: exactly what the editor shows.",
+            "Only for models that accept images. A ready job shows its first training "
+            "seed's photos automatically; photos exist for that seed only.",
+            "Judge content from the photos; the editor's baked look is an approximation.",
         ),
         None,
     ),

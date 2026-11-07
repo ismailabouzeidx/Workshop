@@ -46,16 +46,27 @@ class EnvironmentPanel(QWidget):
         self.details.setWordWrap(True)
         self.details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.details)
-        previews = QHBoxLayout()
         self.previews = {}
-        for view, name in (("overview", "Overview preview"), ("robot", "Robot-eye preview")):
-            label = QLabel()
-            label.setAccessibleName(name)
-            label.setToolTip(name)
-            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            previews.addWidget(label, 1)
-            self.previews[view] = label
-        layout.addLayout(previews)
+        for look, views in (
+            ("editor", (("overview", "Overview preview"), ("robot", "Robot-eye preview"))),
+            (
+                "photo",
+                (
+                    ("robot", "Robot-eye photo (Cycles)"),
+                    ("corner", "Corner photo (Cycles)"),
+                    ("wide", "Cutaway photo (Cycles)"),
+                ),
+            ),
+        ):
+            row = QHBoxLayout()
+            for view, name in views:
+                label = QLabel()
+                label.setAccessibleName(name)
+                label.setToolTip(name)
+                label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                row.addWidget(label, 1)
+                self.previews[look, view] = label
+            layout.addLayout(row)
         self._pixmaps = {}
         actions = QHBoxLayout()
         self.import_button = QPushButton("Import scene…")
@@ -204,10 +215,9 @@ class EnvironmentPanel(QWidget):
         self._show_previews(job, variant)
 
     def _show_previews(self, job, variant):
-        for view, label in self.previews.items():
-            preview = (
-                next((p for p in variant.previews if p.view == view), None) if variant else None
-            )
+        for (look, view), label in self.previews.items():
+            shots = (variant.photos if look == "photo" else variant.previews) if variant else ()
+            preview = next((p for p in shots if p.view == view), None)
             if preview is None:
                 label.clear()
                 label.setVisible(False)
@@ -217,8 +227,9 @@ class EnvironmentPanel(QWidget):
                 continue  # Refresh runs every 250 ms; keep the shown thumbnail.
             if preview.sha256 not in self._pixmaps:
                 pixmap = QPixmap()
+                read = self.service.photo if look == "photo" else self.service.preview
                 try:
-                    pixmap.loadFromData(self.service.preview(job.id, variant.seed, view))
+                    pixmap.loadFromData(read(job.id, variant.seed, view))
                 except (ValueError, OSError):
                     pass
                 self._pixmaps[preview.sha256] = (

@@ -6,6 +6,7 @@ from ..external.models import (
     FetchAsset,
     GenerateEnvironment,
     LoadEnvironmentRequest,
+    PreviewRequest,
     SearchAssets,
     VariantRequest,
 )
@@ -144,18 +145,27 @@ def invoke_assets(runtime, name, arguments):
             job = service.get(job.id)
         return job_receipt(job)
     if name == "preview_environment":
-        request = VariantRequest.model_validate(arguments)
+        request = PreviewRequest.model_validate(arguments)
         job = service.get(request.job_id)
         variant = next((v for v in job.variants if v.seed == request.seed), None)
-        if variant is None or not variant.previews:
-            raise ValueError(
-                (variant.preview_note if variant else "") or "This variant has no previews."
+        if variant is None:
+            raise ValueError("Choose a variant of a ready job.")
+        look, note = request.look, ""
+        if look == "photo" and not variant.photos:
+            # Photos exist for a generated job's first training seed; show what there is.
+            look = "editor"
+            note = variant.photo_note or (
+                "This variant has no photos; a generated job photographs its first training seed. "
             )
+        shots = variant.photos if look == "photo" else variant.previews
+        if not shots:
+            raise ValueError(variant.preview_note or "This variant has no previews.")
         return {
             "job_id": str(job.id),
             "seed": variant.seed,
-            "views": [p.view for p in variant.previews],
-            "note": "The rendered images follow in the next message.",
+            "look": look,
+            "views": [p.view for p in shots],
+            "note": note + "The rendered images follow in the next message.",
         }
     if name in ("environment_status", "cancel_environment"):
         request = EnvironmentRequest.model_validate(arguments)

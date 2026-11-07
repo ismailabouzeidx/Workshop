@@ -233,7 +233,7 @@ def test_providers_receive_preview_images():
     from langchain_ollama import ChatOllama
     from langchain_openrouter import ChatOpenRouter
 
-    message = preview_message(str(uuid4()), 42, [("overview", jpeg((32, 18)))])
+    message = preview_message(str(uuid4()), 42, "editor", [("overview", jpeg((32, 18)))])
     bodies = []
 
     def ollama(request):

@@ -207,6 +207,120 @@ def render_variant_previews(directory, variants, blobs):
     return rendered
 
 
+PHOTO_SAMPLES = 48
+PHOTO_SECONDS = 900
+# Matches render_look.DEFAULT_SUN, the editor's sun when a scene brings none.
+DEFAULT_SUN = (0.3, -0.3, -1.0)
+
+
+def render_variant_photos(directory, variants, blobs, executable):
+    """Cycles photos of the first training variant, from the cameras photo_views lays
+    out: what the scene looks like with its own lights and materials, for its author
+    to judge. Photos use the GPU only when WORKSHOP_BLENDER_GPU opts in, as photos
+    of the editor do; a host without one renders on the CPU."""
+    import os
+    import shutil
+
+    import mujoco
+    from PIL import Image
+
+    from ..desktop.render_model import compile_render_model
+    from ..robots import robot_definition
+    from ..scene import SceneDefinition, drop_scene
+    from .photo_scene import entities_glb
+    from .photos import PhotoCamera, PhotoRequest, check_photo
+    from .previews import PHOTO_SIZE, photo_views
+    from .providers import gpu_devices
+
+    folder = directory / "photos"
+    if folder.exists():
+        raise ValueError("Unexpected photos folder in the Blender export.")
+    folder.mkdir()
+    first = next((i for i, v in enumerate(variants) if v.split == "train"), None)
+    if first is None:
+        return variants
+    variant = variants[first]
+    write_json(
+        directory / "phase.json",
+        {"status": "processing", "message": f"Photographing seed {variant.seed} with Cycles."},
+    )
+    try:
+        asset = EnvironmentAsset.model_validate_json(
+            (directory / "variants" / str(variant.seed) / "asset.json").read_bytes()
+        )
+        source = directory / "variants" / str(variant.seed) / "import" / "environment.blend"
+        if not source.is_file():
+            raise ValueError("the variant has no packed Blender scene")
+        # A Go2 at the first spawn gives scale; the scene itself comes from Blender.
+        robot = robot_definition("unitree_go2", "go2_1", asset.source.spawn_points[0])
+        built = compile_render_model(
+            SceneDefinition(entities=(drop_scene().entities[0], robot), next_robot=2)
+        )
+        data = mujoco.MjData(built.model)
+        address = built.roots[robot.id]
+        data.qpos[address : address + 7] = (*robot.position, *robot.quaternion)
+        for joint in robot.initial_joints:
+            data.qpos[built.joints[robot.id][joint.name]] = joint.position
+        mujoco.mj_kinematics(built.model, data)
+        others = {
+            body
+            for body in range(built.model.nbody)
+            if not built.model.body(body).name.startswith(f"{robot.id}/")
+        }
+        entities = entities_glb(built.model, data, others)
+        width, height = PHOTO_SIZE
+        refs = []
+        for view, camera, cutaway in photo_views(asset):
+            workspace = folder / f"{variant.seed}-{view}"
+            (workspace / "source").mkdir(parents=True)
+            try:
+                os.link(source, workspace / "source" / "environment.blend")
+            except OSError:
+                shutil.copyfile(source, workspace / "source" / "environment.blend")
+            (workspace / "entities.glb").write_bytes(entities)
+            request = PhotoRequest(
+                width=width,
+                height=height,
+                samples=PHOTO_SAMPLES,
+                camera=PhotoCamera(**camera),
+                sun=asset.source.sun_direction or DEFAULT_SUN,
+                gpu=bool(gpu_devices()),
+            )
+            payload = request.model_dump(mode="json")
+            payload.update(environment=True, cutaway=cutaway)
+            write_json(workspace / "request.json", payload)
+            run_blender(
+                workspace,
+                BlenderProvider(Path(executable)).command(workspace, kind="render"),
+                seconds=PHOTO_SECONDS,
+                files=32,
+                size=512 * 1024**2,
+                activity="photo",
+            )
+            check_photo(workspace, request)
+            buffer = io.BytesIO()
+            with Image.open(workspace / "photo.png") as image:
+                image.convert("RGB").save(buffer, format="JPEG", quality=88)
+            shutil.rmtree(workspace)
+            name = f"{variant.seed}-{view}.jpg"
+            (folder / name).write_bytes(buffer.getvalue())
+            refs.append(
+                Preview(
+                    view=view,
+                    file=name,
+                    sha256=hashlib.sha256(buffer.getvalue()).hexdigest(),
+                    width=width,
+                    height=height,
+                )
+            )
+        variants[first] = variant.model_copy(update={"photos": tuple(refs)})
+    except Exception as error:
+        # The job itself is fine; only its photos are missing.
+        note = f"Photos unavailable: {error}"[:300]
+        variants[first] = variant.model_copy(update={"photo_note": note})
+    return variants
+
+
 def run_blender(directory, command, *, seconds, files, size, activity="authoring", stop=None):
     """Run sandboxed Blender within wall-clock, file-count and byte budgets.
 
@@ -272,6 +386,7 @@ def run(directory, executable):
     if sum(p.stat().st_size for p in blobs.iterdir()) > MAX_BLOB_BYTES:
         raise ValueError("Render data exceeds 256 MiB; use fewer seeds or simpler meshes.")
     variants = render_variant_previews(directory, variants, blobs)
+    variants = render_variant_photos(directory, variants, blobs, executable)
     training_hashes = {v.content_sha256 for v in variants if v.split == "train"}
     if any(v.content_sha256 in training_hashes for v in variants if v.split == "evaluation"):
         raise ValueError(

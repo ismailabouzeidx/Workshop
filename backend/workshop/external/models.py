@@ -200,6 +200,27 @@ class SpawnProbe(BaseModel):
     message: str
 
 
+class LayoutReport(BaseModel):
+    """How a variant's objects sit, judged from their world-aligned bounds: what an
+    author fixes before baking or revising. Boxes are a rough measure, so an object
+    tucked under another may show as overlapping it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    floor_z: float | None = None
+    # Distinct Poly Haven models, the objects placed from them, and scripted meshes.
+    models: int = 0
+    placements: int = 0
+    primitives: int = 0
+    floating: tuple[str, ...] = ()
+    sunk: tuple[str, ...] = ()
+    overlapping: tuple[str, ...] = ()
+    outside: tuple[str, ...] = ()
+    heaviest: tuple[str, ...] = ()
+
+    def lines(self):
+        return (*self.floating, *self.sunk, *self.overlapping, *self.outside)
+
+
 class EnvironmentValidation(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     content_sha256: str
@@ -209,14 +230,24 @@ class EnvironmentValidation(BaseModel):
 
 
 class Preview(BaseModel):
-    """A host-rendered image of a variant, as the editor would draw it."""
+    """A host-rendered image of a variant: a preview drawn as the editor draws it, or a
+    photo rendered by Cycles with the scene's own lights and materials."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
-    view: Literal["overview", "robot"]
-    file: str = Field(pattern=r"^[0-9]{1,10}-(overview|robot)\.jpg$")
+    view: Literal["overview", "robot", "corner", "wide"]
+    file: str = Field(pattern=r"^[0-9]{1,10}-(overview|robot|corner|wide)\.jpg$")
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     width: int = Field(ge=1, le=2048)
     height: int = Field(ge=1, le=2048)
+
+
+class PreviewRequest(VariantRequest):
+    look: Literal["photo", "editor"] = Field(
+        default="photo",
+        description="photo: Cycles renders with the scene's own lights, from the robot's "
+        "eye, a corner at a person's height and a cutaway from above; editor: what Workshop's "
+        "own renderer draws, an overview and the robot's eye.",
+    )
 
 
 class EnvironmentVariant(BaseModel):
@@ -238,6 +269,10 @@ class EnvironmentVariant(BaseModel):
     previews: tuple[Preview, ...] = ()
     # Why previews are absent, e.g. no offscreen OpenGL on this host.
     preview_note: str = ""
+    # Cycles photos of a generated job's first training variant, and why they are absent.
+    photos: tuple[Preview, ...] = ()
+    photo_note: str = ""
+    layout: LayoutReport | None = None
     validation: EnvironmentValidation | None = None
 
 

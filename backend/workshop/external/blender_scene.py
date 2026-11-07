@@ -43,6 +43,22 @@ def collision_tag(*objects):
     return None
 
 
+def lineage(*objects):
+    """The top-level object a part belongs to, and the Poly Haven asset it came from.
+
+    A placed model is an Empty with the asset's parts under it; an instanced
+    collection belongs to its instancer. Workshop judges layouts per top-level object.
+    """
+    root, asset = None, None
+    for obj in objects:
+        while obj is not None:
+            if asset is None and "workshop_asset" in obj.keys():
+                asset = str(obj["workshop_asset"])[:80]
+            root = obj
+            obj = obj.parent
+    return (root.name[:120] if root is not None else ""), asset
+
+
 # Each material becomes a library texture, a constant color, an image shown through
 # UVs (with an optional multiply tint and 2D mapping), or a procedural swatch.
 def shader_of(material):
@@ -280,7 +296,7 @@ class SceneReader:
     def geometry(self):
         """Pass 1: evaluated triangles per instance; bpy.data stays unchanged meanwhile."""
         depsgraph = bpy.context.evaluated_depsgraph_get()
-        parts, instances, total = [], [], 0
+        parts, instances, total, weights = [], [], 0, {}
         for instance in depsgraph.object_instances:
             obj = instance.object
             if obj.type not in MESHLIKE or not instance.show_self:
@@ -304,11 +320,18 @@ class SceneReader:
                 count = len(mesh.loop_triangles)
                 if not count:
                     continue
+                root, asset = lineage(original, owner)
+                weights[asset or root] = weights.get(asset or root, 0) + count
                 total += count
                 if total > MAX_TRIANGLES:
+                    heavy = sorted(weights.items(), key=lambda item: -item[1])[:5]
                     raise ValueError(
                         f"The scene has more than {MAX_TRIANGLES:,} triangles after modifiers. "
-                        "Decimate dense meshes or hide detail from rendering."
+                        "Heaviest so far: "
+                        + ", ".join(f"{name} ({number:,})" for name, number in heavy)
+                        + ". Use fewer or lighter models (search_assets and browse_assets list "
+                        "polycounts; a model placed twice counts twice), or decimate dense "
+                        "meshes."
                     )
                 vertices = np.empty(len(mesh.vertices) * 3, np.float32)
                 mesh.vertices.foreach_get("co", vertices)
@@ -358,6 +381,8 @@ class SceneReader:
                     "parent": (
                         (owner or original.parent).name[:120] if owner or original.parent else ""
                     ),
+                    "root": root,
+                    "asset": asset,
                     "collision": collision_tag(original, owner),
                     "visible": not original.is_shadow_catcher,
                     "triangles": count,

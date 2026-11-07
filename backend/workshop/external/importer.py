@@ -29,7 +29,7 @@ from ..scene import (
 )
 from ..training.files import write_json
 from .colliders import hull_mesh, merge_hulls, part_hulls, pick_spawns, spawn_candidates
-from .models import EnvironmentAsset, EnvironmentVariant, ImportEnvironment
+from .models import EnvironmentAsset, EnvironmentVariant, ImportEnvironment, LayoutReport
 from .providers import BlenderProvider
 from .validation import clearance_check
 from .worker import (
@@ -397,6 +397,122 @@ def robust_bounds(centroids, objects):
     return low, np.maximum(high, low + 0.1)
 
 
+# Layout judgements from world-aligned bounds: a prop this far above what is under it
+# floats; this far below the floor it is sunk; two props sharing this much of the
+# smaller one's box overlap. Walls, floors, ceilings and trees are architecture.
+FLOAT_GAP = 0.05
+SINK_DEPTH = 0.05
+OVERLAP_SHARE = 0.3
+TOUCH = 0.03
+MAX_FINDINGS = 12
+
+
+def group_bounds(scene, geometry):
+    """World bounds, triangle counts and asset of each top-level object: a placed
+    model with all its parts, or one scripted mesh."""
+    owner = geometry["instances"]
+    order = np.argsort(owner, kind="stable")
+    starts = np.searchsorted(owner[order], np.arange(len(scene["instances"]) + 1))
+    low_of = geometry["positions"].min(axis=1)
+    high_of = geometry["positions"].max(axis=1)
+    groups = {}
+    for index, instance in enumerate(scene["instances"]):
+        rows = order[starts[index] : starts[index + 1]]
+        if not len(rows):
+            continue
+        key = str(instance.get("root") or instance.get("name") or index)[:120]
+        asset = instance.get("asset")
+        low, high = low_of[rows].min(axis=0), high_of[rows].max(axis=0)
+        group = groups.get(key)
+        if group is None:
+            groups[key] = {
+                "low": low,
+                "high": high,
+                "triangles": len(rows),
+                "asset": str(asset)[:80] if asset else None,
+            }
+        else:
+            group["low"] = np.minimum(group["low"], low)
+            group["high"] = np.maximum(group["high"], high)
+            group["triangles"] += len(rows)
+    return groups
+
+
+def layout_report(scene, geometry):
+    """Floating, sunk, overlapping and stray objects, counts and the heaviest assets."""
+    groups = group_bounds(scene, geometry)
+    names = list(groups)
+    low = np.array([groups[n]["low"] for n in names]).reshape(-1, 3)
+    high = np.array([groups[n]["high"] for n in names]).reshape(-1, 3)
+    size = high - low
+    area = size[:, 0] * size[:, 1]
+    flat = (area >= 1.0) & (size[:, 2] <= 0.6)
+    architecture = flat | (area >= 3.0) | (size[:, 2] >= 1.8) | (size.max(axis=1) >= 4.0)
+    floor = int(np.argmax(np.where(flat, area, -1))) if flat.any() else None
+    floor_z = float(high[floor, 2]) if floor is not None else None
+    ground = (low[flat].min(axis=0)[:2], high[flat].max(axis=0)[:2]) if flat.any() else None
+    floating, sunk, overlapping, outside = [], [], [], []
+    props = np.flatnonzero(~architecture)
+    for i in props:
+        # Whatever lies under at least half of the prop's footprint can support it.
+        span = np.maximum(
+            0, np.minimum(high[:, :2], high[i, :2]) - np.maximum(low[:, :2], low[i, :2])
+        )
+        under = (span[:, 0] * span[:, 1] >= 0.5 * max(area[i], 1e-4)) & (
+            high[:, 2] <= low[i, 2] + TOUCH
+        )
+        under[i] = False
+        if under.any():
+            support = int(np.argmax(np.where(under, high[:, 2], -np.inf)))
+            gap, name = float(low[i, 2] - high[support, 2]), names[support]
+        elif floor_z is not None:
+            gap, name = float(low[i, 2] - floor_z), "the floor"
+        else:
+            continue
+        if gap > FLOAT_GAP:
+            floating.append(f"{names[i]} floats {gap:.2f} m above {name}")
+        elif gap < -SINK_DEPTH and name == "the floor":
+            sunk.append(f"{names[i]} is sunk {-gap:.2f} m into the floor")
+        if ground is not None and not (
+            (ground[0] <= (low[i, :2] + high[i, :2]) / 2).all()
+            and ((low[i, :2] + high[i, :2]) / 2 <= ground[1]).all()
+        ):
+            outside.append(f"{names[i]} stands outside the floor")
+    # Pairs of props whose boxes share much of the smaller one; flat things such as
+    # rugs are left out, since anything standing on them would count.
+    solid = props[size[props, 2] > TOUCH]
+    if len(solid) > 1:
+        a, b = np.triu_indices(len(solid), 1)
+        a, b = solid[a], solid[b]
+        inner = np.maximum(0, np.minimum(high[a], high[b]) - np.maximum(low[a], low[b]))
+        shared = inner.prod(axis=1) / np.maximum(
+            np.minimum(size[a].prod(axis=1), size[b].prod(axis=1)), 1e-9
+        )
+        for pair in np.argsort(-shared):
+            if shared[pair] < OVERLAP_SHARE or len(overlapping) >= MAX_FINDINGS:
+                break
+            overlapping.append(
+                f"{names[a[pair]]} and {names[b[pair]]} overlap ({shared[pair]:.0%} of the smaller)"
+            )
+    weights = {}
+    for name in names:
+        key = groups[name]["asset"] or name
+        weights[key] = weights.get(key, 0) + groups[name]["triangles"]
+    heavy = sorted(weights.items(), key=lambda item: -item[1])[:6]
+    assets = [groups[n]["asset"] for n in names if groups[n]["asset"]]
+    return LayoutReport(
+        floor_z=None if floor_z is None else round(floor_z, 3),
+        models=len(set(assets)),
+        placements=len(assets),
+        primitives=len(names) - len(assets),
+        floating=tuple(floating[:MAX_FINDINGS]),
+        sunk=tuple(sunk[:MAX_FINDINGS]),
+        overlapping=tuple(overlapping),
+        outside=tuple(outside[:MAX_FINDINGS]),
+        heaviest=tuple(f"{name}: {number:,} triangles" for name, number in heavy),
+    )
+
+
 def partition(hull_points, centroids):
     """Split hulls (and the triangles in their cells) into at most MAX_PARTS groups."""
     hull_centers = np.array([points.mean(axis=0) for points in hull_points])
@@ -665,6 +781,7 @@ def build_variant(directory, request, seed, exported, blobs):
     hull_points = [points for points, _ in hulls]
     centroids = geometry["positions"].mean(axis=1)
     low, high = robust_bounds(centroids, geometry["instances"])
+    layout = layout_report(scene, geometry)
     entities, signatures, triangles = build_entities(
         request, geometry, looks, hull_points, blobs, atlases
     )
@@ -739,6 +856,12 @@ def build_variant(directory, request, seed, exported, blobs):
     assets = [str(a) for a in scene.get("assets", [])[:64] if ASSET_NAME.fullmatch(str(a))]
     if assets:
         notes.append(f"Assets by Poly Haven (polyhaven.com), CC0: {', '.join(assets)}."[:300])
+    if layout.lines():
+        notes.append(
+            f"Layout: {len(layout.lines())} objects float, overlap, are sunk or stray; "
+            + "; ".join(layout.lines()[:4])[:240]
+            + "."
+        )
     variant = EnvironmentVariant(
         seed=seed,
         split=split,
@@ -751,6 +874,7 @@ def build_variant(directory, request, seed, exported, blobs):
         spawn_points=spawns,
         triangles=triangles,
         notes=tuple(notes),
+        layout=layout,
     )
     return variant, str(scene.get("blender", ""))[:80]
 

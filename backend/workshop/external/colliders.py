@@ -34,6 +34,10 @@ MIN_HULL_VOLUME = 1e-6
 MAX_PART_SIZE = 200.0
 # Parts smaller than this across keep their hull: a can's concavity is nothing to a robot.
 MIN_DECOMPOSE = 0.4
+# An object in more small pieces than this (a plant's leaves, pebbles, beads) collides as
+# clumps, one hull per cell of CLUSTER meters, not as thousands of shapes to merge.
+MANY_PIECES = 32
+CLUSTER = 1.0
 # Thin, wide shapes (floor tiles, wall pieces) may merge across objects; solids merge only
 # within their own object, so clutter is never tried against neighbouring clutter.
 SLAB_THICKNESS = 0.08
@@ -140,14 +144,29 @@ def on_hull(piece, points):
     return float(piece.area_faces[np.abs(distance) <= tolerance].sum() / max(piece.area, 1e-12))
 
 
+def clump_hulls(pieces):
+    """One hull per meter-sized cell of small pieces: a plant's leaves or a bowl's fruit
+    collide as a clump, not as thousands of shapes."""
+    groups = {}
+    for piece in pieces:
+        cell = tuple(np.floor(piece.bounds.mean(axis=0) / CLUSTER).astype(int))
+        groups.setdefault(cell, []).append(piece.vertices)
+    return [h for h in (hull_of(np.vstack(group)) for group in groups.values()) if h]
+
+
 def part_hulls(vertices, faces, *, threshold=0.03, seed=0, deadline=None):
     """Convex point sets (with volumes) for one object's triangles."""
     mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=True)
     hulls = []
-    for piece in mesh.split(only_watertight=False):
-        size = float(np.linalg.norm(piece.extents))
-        if size < TINY or size > MAX_PART_SIZE:
-            continue  # Specks and sky domes never collide.
+    pieces = [
+        (float(np.linalg.norm(piece.extents)), piece) for piece in mesh.split(only_watertight=False)
+    ]
+    pieces = [(size, piece) for size, piece in pieces if TINY <= size <= MAX_PART_SIZE]
+    small = [piece for size, piece in pieces if size < MIN_DECOMPOSE]
+    if len(small) > MANY_PIECES:
+        hulls.extend(clump_hulls(small))
+        pieces = [(size, piece) for size, piece in pieces if size >= MIN_DECOMPOSE]
+    for size, piece in pieces:
         hull = hull_of(piece.vertices)
         if hull is None:
             hulls.extend(shell_slabs(piece))  # Flat: a floor, a wall or a pane.
@@ -211,10 +230,10 @@ def merge_hulls(hulls, tolerance=MERGE_VOLUME, owners=None, deadline=None):
         index.insert(i, box(points))
     heap, order = [], itertools.count()
 
-    def consider(i):
+    def consider(i, after=-1):
         points, volume = items[i]
         for j in index.intersection(box(points)):
-            if j == i or j not in items:
+            if j == i or j <= after or j not in items:
                 continue
             if owner[i] != owner[j] and not (slab[i] and slab[j]):
                 continue
@@ -227,7 +246,9 @@ def merge_hulls(hulls, tolerance=MERGE_VOLUME, owners=None, deadline=None):
                 heapq.heappush(heap, (added, next(order), i, j, union))
 
     for i in list(items):
-        consider(i)
+        if deadline is not None and time.monotonic() > deadline:
+            break  # Time is up before merging starts: what we have is what we keep.
+        consider(i, after=i)  # Each pair once.
     following = len(hulls)
     while heap:
         if deadline is not None and time.monotonic() > deadline:

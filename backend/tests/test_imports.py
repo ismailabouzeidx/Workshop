@@ -698,3 +698,19 @@ def test_on_hull_measures_convexity_in_blocks():
         [ball.copy().apply_translation((-1.5, 0, 0)), ball.copy().apply_translation((1.5, 0, 0))]
     )
     assert on_hull(pair, pair.vertices) < 0.9  # The halves facing each other are inside.
+
+
+def test_many_small_pieces_collide_as_clumps():
+    pebble = trimesh.creation.box((0.05, 0.05, 0.05))
+    heap = trimesh.util.concatenate(
+        [pebble.copy().apply_translation((0.07 * (i % 8), 0.07 * (i // 8), 0)) for i in range(60)]
+    )
+    assert len(hulls_of(heap)) <= 2  # Sixty pebbles in half a meter: a clump or two.
+    scattered = trimesh.util.concatenate(
+        [pebble.copy().apply_translation((1.5 * i, 0, 0)) for i in range(40)]
+    )
+    assert 20 <= len(hulls_of(scattered)) <= 40  # Spread out: one clump per cell.
+    few = trimesh.util.concatenate(
+        [pebble.copy().apply_translation((0.07 * i, 0, 0)) for i in range(10)]
+    )
+    assert len(hulls_of(few)) == 10  # Ten pebbles stay ten shapes.

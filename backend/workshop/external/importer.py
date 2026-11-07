@@ -455,7 +455,9 @@ def layout_report(scene, geometry):
     ground = (low[flat].min(axis=0)[:2], high[flat].max(axis=0)[:2]) if flat.any() else None
     floating, sunk, overlapping, outside = [], [], [], []
     props = np.flatnonzero(~architecture)
-    walls = np.flatnonzero(architecture & (size[:, 2] >= 1.8))
+    # Anything but floors can hold something fixed to its side: walls hold frames and
+    # lintels, pegboards hold tools, a bench's legs hold its rail.
+    holders = np.flatnonzero(~flat)
     for i in props:
         # Whatever lies under at least half of the prop's footprint can support it.
         span = np.maximum(
@@ -465,15 +467,18 @@ def layout_report(scene, geometry):
             high[:, 2] <= low[i, 2] + TOUCH
         )
         under[i] = False
-        # Things fixed to a wall (frames, sconces, a lintel between wall pieces) touch
-        # it from the side at their own height; they are held, not floating.
+        # Things fixed to something (frames and lintels on walls, tools on a pegboard)
+        # touch it from the side at their own height; they are held, not floating.
+        others = holders[holders != i]
         reach = np.maximum(
             0,
-            np.minimum(high[walls, :2], high[i, :2] + TOUCH)
-            - np.maximum(low[walls, :2], low[i, :2] - TOUCH),
+            np.minimum(high[others, :2], high[i, :2] + TOUCH)
+            - np.maximum(low[others, :2], low[i, :2] - TOUCH),
         )
         held = (
-            (reach > 0).all(axis=1) & (low[walls, 2] <= high[i, 2]) & (high[walls, 2] >= low[i, 2])
+            (reach > 0).all(axis=1)
+            & (low[others, 2] <= high[i, 2])
+            & (high[others, 2] >= low[i, 2])
         ).any()
         if held:
             continue

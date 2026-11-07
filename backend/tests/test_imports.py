@@ -27,7 +27,7 @@ def hulls_of(mesh, **options):
 
 
 def inside(hulls, point):
-    return any(trimesh.convex.convex_hull(points).contains([point])[0] for points, _ in hulls)
+    return any(trimesh.convex.convex_hull(points).contains([point])[0] for points, *_ in hulls)
 
 
 def test_collision_shapes_follow_how_objects_are_modelled():
@@ -651,3 +651,31 @@ def test_environments_tab_imports_a_chosen_scene(qt_app, tmp_path, monkeypatch):
     finally:
         panel.close_service()
         session.close()
+
+
+def test_parts_pack_hulls_and_the_budget_collapses_clutter():
+    from workshop.external.colliders import fit_budget
+    from workshop.external.importer import MAX_PART_HULLS, partition
+
+    cube = trimesh.creation.box((0.1, 0.1, 0.1)).vertices
+    row = [cube + (x * 0.2, 0, 0) for x in range(MAX_PART_HULLS * 2 + 50)]
+    assert len(partition(row, np.zeros((1, 3)))) == 3  # A median split would make 4.
+    many = [cube + (x * 0.2, x % 7 * 0.2, 0) for x in range(MAX_PART_HULLS * 32 + 1)]
+    assert len(partition(many, np.zeros((1, 3)))) == 33  # Not 64.
+    heavy = np.repeat([[-0.5, 0, 0], [1.5, 0, 0]], 131073, axis=0)  # Overfills one part.
+    leaves = partition([cube, cube + (1.0, 0, 0)], heavy)
+    assert len(leaves) == 2 and all(len(rows) == 131073 for _, rows in leaves)
+
+    def pair(owner, size, origin):
+        box = trimesh.creation.box((size, size, size)).vertices + origin
+        return [(box, size**3, owner), (box + (size, 0, 0), size**3, owner)]
+
+    hulls = pair(1, 0.5, (0, 0, 0)) + pair(2, 0.1, (3, 0, 0)) + pair(3, 0.2, (6, 0, 0))
+    hulls.append((cube + (9, 0, 0), 0.001, -1))  # A slab merged across objects.
+    extents = {1: 0.5, 2: 0.1, 3: 0.2}
+    fitted, simplified = fit_budget(hulls, extents, 7)
+    assert len(fitted) == 7 and simplified == ()
+    fitted, simplified = fit_budget(hulls, extents, 5)
+    assert simplified == (2, 3) and len(fitted) == 5  # Smallest objects first.
+    assert sum(owner == 1 for _, _, owner in fitted) == 2  # The big one keeps its shapes.
+    assert sum(owner == -1 for _, _, owner in fitted) == 1

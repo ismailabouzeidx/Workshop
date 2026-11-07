@@ -238,10 +238,35 @@ def merge_hulls(hulls, tolerance=MERGE_VOLUME, owners=None, deadline=None):
     # Slivers (a hull thinner than a millimeter, or smaller than a cubic centimeter) cannot
     # become closed collision solids; before, they vanished into their neighbours.
     return [
-        thin(points, volume)
-        for points, volume in items.values()
+        (*thin(points, volume), owner[i])
+        for i, (points, volume) in items.items()
         if volume >= MIN_HULL_VOLUME and (points.max(axis=0) - points.min(axis=0)).min() >= 1e-3
     ]
+
+
+def fit_budget(hulls, extents, budget):
+    """Keep at most `budget` hulls of (points, volume, owner): the smallest objects by
+    `extents[owner]` fall back to one hull each, smallest first, so a cluttered scene
+    loses collision detail on its ornaments rather than failing. Shapes merged across
+    objects (owner -1) stay. Returns the hulls and the owners that were simplified."""
+    by_owner = {}
+    for index, (_, _, owner) in enumerate(hulls):
+        if owner >= 0:
+            by_owner.setdefault(owner, []).append(index)
+    dropped, replacements = set(), {}
+    for owner in sorted(by_owner, key=lambda o: extents[o]):
+        if len(hulls) - len(dropped) + len(replacements) <= budget:
+            break
+        rows = by_owner[owner]
+        if len(rows) < 2:
+            continue
+        union = hull_of(np.vstack([hulls[i][0] for i in rows]))
+        if union is None:
+            continue
+        dropped.update(rows)
+        replacements[owner] = (*thin(*union), owner)
+    kept = [hull for index, hull in enumerate(hulls) if index not in dropped]
+    return kept + list(replacements.values()), tuple(replacements)
 
 
 def thin(points, volume, limit=STORED_HULL_VERTICES):

@@ -28,7 +28,14 @@ from ..scene import (
     TriangleMesh,
 )
 from ..training.files import write_json
-from .colliders import hull_mesh, merge_hulls, part_hulls, pick_spawns, spawn_candidates
+from .colliders import (
+    fit_budget,
+    hull_mesh,
+    merge_hulls,
+    part_hulls,
+    pick_spawns,
+    spawn_candidates,
+)
 from .models import EnvironmentAsset, EnvironmentVariant, ImportEnvironment, LayoutReport
 from .providers import BlenderProvider
 from .validation import clearance_check
@@ -46,6 +53,9 @@ from .worker import (
 
 MAX_PARTS = 40
 MAX_PART_HULLS = 128
+# Hulls are packed MAX_PART_HULLS to a part; a few parts stay in reserve for regions
+# whose triangles alone fill one.
+HULL_BUDGET = (MAX_PARTS - 4) * MAX_PART_HULLS
 MAX_PART_TRIANGLES = 262144
 MAX_SURFACE_TRIANGLES = 65536
 MAX_IMAGE_SIDE = 1024
@@ -388,7 +398,8 @@ def build_hulls(scene, geometry, request, deadline, merge_seconds=MERGE_SECONDS)
             "Nothing in the scene can collide; untag `workshop_collision` on floors and walls."
         )
     merged = merge_hulls(hulls, owners=owners, deadline=time.monotonic() + merge_seconds)
-    return merged, len(pieces)
+    fitted, simplified = fit_budget(merged, {i: d for d, i in pieces}, HULL_BUDGET)
+    return [(points, volume) for points, volume, _ in fitted], len(pieces), len(simplified)
 
 
 def balanced_percentiles(centroids, objects, percents):
@@ -550,7 +561,11 @@ def layout_report(scene, geometry):
 
 
 def partition(hull_points, centroids):
-    """Split hulls (and the triangles in their cells) into at most MAX_PARTS groups."""
+    """Split hulls (and the triangles in their cells) into at most MAX_PARTS groups.
+
+    Along its longest axis a group gives whole parts of MAX_PART_HULLS hulls to one side,
+    so n hulls take about n / MAX_PART_HULLS parts instead of a power of two; a group
+    whose triangles alone overfill a part is halved."""
     hull_centers = np.array([points.mean(axis=0) for points in hull_points])
     leaves = []
 
@@ -560,12 +575,12 @@ def partition(hull_points, centroids):
             return
         centers = hull_centers[hulls]
         axis = int(np.argmax(np.ptp(centers, axis=0)))
-        cut = float(np.median(centers[:, axis]))
-        left = centers[:, axis] <= cut
-        if left.all() or not left.any():
-            left = np.arange(len(hulls)) < len(hulls) // 2
-            cut = float(centers[np.argsort(centers[:, axis])][len(hulls) // 2 - 1, axis])
-        on_left = centroids[triangles, axis] <= cut
+        order = np.argsort(centers[:, axis], kind="stable")
+        parts = -(-len(hulls) // MAX_PART_HULLS)
+        count = parts // 2 * MAX_PART_HULLS if parts > 1 else len(hulls) // 2
+        left = np.zeros(len(hulls), dtype=bool)
+        left[order[:count]] = True
+        on_left = centroids[triangles, axis] <= float(centers[order[count - 1], axis])
         split(hulls[left], triangles[on_left])
         split(hulls[~left], triangles[~on_left])
 
@@ -818,7 +833,7 @@ def build_variant(directory, request, seed, exported, blobs):
     )
     draft = bool(getattr(request, "draft", False))
     deadline = time.monotonic() + (DRAFT_DECOMPOSITION_SECONDS if draft else DECOMPOSITION_SECONDS)
-    hulls, colliding = build_hulls(
+    hulls, colliding, simplified = build_hulls(
         scene, geometry, request, deadline, DRAFT_MERGE_SECONDS if draft else MERGE_SECONDS
     )
     hull_points = [points for points, _ in hulls]
@@ -896,6 +911,12 @@ def build_variant(directory, request, seed, exported, blobs):
         f"{colliding} of {len(scene['instances'])} objects collide "
         f"({len(hulls)} convex shapes); the rest are visual only.",
     )
+    if simplified:
+        notes.insert(
+            1,
+            f"The {simplified} smallest objects keep one collision shape each to fit the "
+            f"scene's budget of {HULL_BUDGET:,} shapes.",
+        )
     if draft:
         notes.insert(0, "Draft: unbaked, with coarse collision shapes; not loadable.")
     assets = [str(a) for a in scene.get("assets", [])[:64] if ASSET_NAME.fullmatch(str(a))]

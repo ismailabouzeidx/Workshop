@@ -51,11 +51,11 @@ from .worker import (
     store_blob,
 )
 
-MAX_PARTS = 40
+MAX_PARTS = 64
 MAX_PART_HULLS = 128
-# Hulls are packed MAX_PART_HULLS to a part; a few parts stay in reserve for regions
-# whose triangles alone fill one.
-HULL_BUDGET = (MAX_PARTS - 4) * MAX_PART_HULLS
+# Hulls are packed MAX_PART_HULLS to a part and capped so a scene stays quick to load;
+# the parts beyond them are for regions whose triangles or materials alone fill one.
+HULL_BUDGET = 36 * MAX_PART_HULLS
 MAX_PART_TRIANGLES = 262144
 MAX_SURFACE_TRIANGLES = 65536
 MAX_SURFACES = 32  # Render surfaces a part may carry (scene.MeshGeometry.surfaces).

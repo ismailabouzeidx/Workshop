@@ -466,7 +466,7 @@ request, authoring source, logs, per-seed folders with the scene's packed
 job/validation records. Source-code and geometry hashes, seeds, train/evaluation split
 and library versions bind outputs to their generator. Symlinks, unexpected file paths,
 altered manifests and oversized exports are rejected. A scene may have 3 million
-triangles after modifiers and 256 materials, within 64 m of the origin; it becomes at most 40 static parts with
+triangles after modifiers and 256 materials, within 64 m of the origin; it becomes at most 64 static parts with
 up to 128 convex shapes and 32 render surfaces each, packed 128 to a part (a part that
 would mix more materials is split further rather than failing). The scene keeps at most 4,608
 collision shapes: past that, the smallest objects fall back to one shape each (the

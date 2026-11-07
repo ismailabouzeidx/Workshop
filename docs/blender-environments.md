@@ -283,12 +283,20 @@ is checked again outside the sandbox.
 - **Collisions.** Objects collide unless tagged with a `workshop_collision = False`
   custom property (on the object, a parent or its instancer; an MJCF-derived
   `mjcf_collision` property is read the same way). Closed parts that are nearly convex
-  become their convex hull and clearly concave ones are decomposed by CoACD. Parts that
-  bevels or booleans left slightly open count as solids when their faces point outward.
-  Open surfaces — single-sided floors and walls, rooms modelled from the inside —
-  become 5 cm slabs behind their visible side. Neighbouring shapes then merge while the
-  merge fills less than a liter, so tiled floors become a few slabs while doorways, chair
-  legs and the space under tables stay apart. Parts under 4 cm or over 200 m never collide.
+  become their convex hull and clearly concave ones are decomposed by CoACD, the biggest
+  objects first so the five minutes of decomposition go to what a robot can bump into;
+  parts under 0.4 m across keep their hull, since a can's concavity is nothing to a
+  robot. Parts that bevels or booleans left slightly open count as solids when their
+  faces point outward. Open surfaces — single-sided floors and walls, rooms modelled
+  from the inside — become 5 cm slabs behind their visible side, unless a shell is
+  faceted into more than 48 pieces, which keeps its hull. Neighbouring shapes then merge
+  while the merge fills less than a liter: pieces of one object with each other, and
+  thin slabs across objects, so tiled floors become a few slabs while doorways, chair
+  legs and the space under tables stay apart, and a cluttered room no longer tries every
+  prop against its neighbours. Measured on an agent's garage of 190 objects and 750k
+  triangles, the import step fell from 963 s to 286 s: 246 s of CoACD's own budget, 24 s
+  of merging (it was 635 s) and 9 s of surfaces. A decomposition sliver whose hull is no
+  closed solid is dropped. Parts under 4 cm or over 200 m never collide.
 - **Parts.** The scene is split by location into at most 40 static entities, each with
   up to 64 convex shapes and one render surface per material.
 - **Spawn.** Empties named `workshop_spawn…` (up to four, in name order) are used as

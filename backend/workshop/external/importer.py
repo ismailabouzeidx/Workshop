@@ -503,8 +503,13 @@ def layout_report(scene, geometry):
             & (low[others, 2] <= high[i, 2])
             & (high[others, 2] >= low[i, 2])
         ).any()
-        # Lamps, fans and signs hang from a ceiling they touch from below.
-        above = flat & (np.abs(low[:, 2] - high[i, 2]) <= TOUCH)
+        # Lamps, fans and signs hang from a ceiling they touch from below or are set into.
+        above = (
+            flat
+            & (low[:, 2] - TOUCH <= high[i, 2])
+            & (high[i, 2] <= high[:, 2])
+            & (low[:, 2] > low[i, 2])
+        )
         above[i] = False
         hung = (above & (span[:, 0] * span[:, 1] > 0)).any()
         if held or hung:

@@ -332,9 +332,9 @@ class CriticModel(ToolModel):
 def test_a_blind_critic_scores_a_variant_against_the_request(tmp_path):
     service, job = job_with_previews(tmp_path)
     verdict = {
-        "score": 6,
+        "score": 6.4,  # Rounded.
         "verdict": "accept",  # Contradicts the score; the score decides.
-        "missing": ["the workbench"],
+        "missing": ["the workbench"] + [f"prop {n}" for n in range(14)],  # Keeps a dozen.
         "problems": ["the shelf floats"],
         "fixes": ["Add a workbench along the north wall", "Drop the shelf to the floor"],
         "summary": "Sparse and bare.",
@@ -362,6 +362,7 @@ def test_a_blind_critic_scores_a_variant_against_the_request(tmp_path):
         assert first.status == "succeeded" and first.result["score"] == 6
         assert first.result["verdict"] == "revise" and first.result["look"] == "editor"
         assert first.result["fixes"][0] == "Add a workbench along the north wall"
+        assert len(first.result["missing"]) == 12 and first.result["missing"][0] == "the workbench"
         assert second.status == "rejected" and "already has its verdict" in second.message
     finally:
         runtime.close()

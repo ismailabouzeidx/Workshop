@@ -4,7 +4,15 @@ from datetime import UTC, datetime
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Discriminator,
+    Field,
+    Tag,
+    field_validator,
+    model_validator,
+)
 from pydantic.json_schema import SkipJsonSchema
 
 from ..scene import EntityDefinition, EnvironmentSource, Vector3
@@ -261,13 +269,34 @@ class CritiqueRequest(VariantRequest):
 
 
 class CritiqueVerdict(BaseModel):
+    """A critic that lists more than fits is still a verdict: lists keep their first
+    dozen entries, the summary its first 600 characters, and a fractional score is
+    rounded, instead of the whole critique being refused."""
+
     model_config = ConfigDict(frozen=True, extra="forbid")
     score: int = Field(ge=1, le=10)
     verdict: Literal["accept", "revise"]
     missing: tuple[str, ...] = Field(default=(), max_length=12)
     problems: tuple[str, ...] = Field(default=(), max_length=12)
-    fixes: tuple[str, ...] = Field(default=(), max_length=10)
+    fixes: tuple[str, ...] = Field(default=(), max_length=12)
     summary: str = Field(default="", max_length=600)
+
+    @field_validator("missing", "problems", "fixes", mode="before")
+    @classmethod
+    def first_dozen(cls, value):
+        if isinstance(value, (list, tuple)):
+            return tuple(str(v)[:300] for v in value)[:12]
+        return value
+
+    @field_validator("summary", mode="before")
+    @classmethod
+    def short_summary(cls, value):
+        return value[:600] if isinstance(value, str) else value
+
+    @field_validator("score", mode="before")
+    @classmethod
+    def whole_score(cls, value):
+        return round(value) if isinstance(value, float) else value
 
 
 class PreviewRequest(VariantRequest):

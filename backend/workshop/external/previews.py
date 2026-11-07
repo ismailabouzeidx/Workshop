@@ -103,10 +103,17 @@ def photo_views(asset):
     span = max(x1 - x0, y1 - y0, 2.0)
     # The corner of the bounds farthest from the spawn, so the robot is in the picture.
     corner = (x1 if sx < cx else x0, y1 if sy < cy else y0)
+    # The eye stands well inside that corner, clear of the walls the bounds include.
+    diagonal = math.hypot(cx - corner[0], cy - corner[1])
+    inward = max(1.2, 0.25 * diagonal) / max(diagonal, 1e-6)
     eyes = {
         "robot": ((sx + 0.3, sy, floor + 0.45), (sx + 4.0, sy, floor + 0.2), 70.0, None),
         "corner": (
-            (corner[0] + 0.15 * (cx - corner[0]), corner[1] + 0.15 * (cy - corner[1]), floor + 1.6),
+            (
+                corner[0] + inward * (cx - corner[0]),
+                corner[1] + inward * (cy - corner[1]),
+                floor + 1.6,
+            ),
             (cx, cy, floor + 0.7),
             80.0,
             None,

@@ -175,7 +175,7 @@ def test_photo_cameras_look_from_the_robot_a_far_corner_and_a_cutaway_above(tmp_
     assert robot[0]["position"] == [-1.7, -1.0, 0.45] and robot[1] is None
     assert robot[0]["forward"][0] > 0.99 and robot[0]["fovy"] == 70  # Along +X, where it walks.
     # The corner across from the spawn, at a person's height, looking at the middle.
-    assert corner[0]["position"] == pytest.approx([3.4, 2.55, 1.6])
+    assert corner[0]["position"] == pytest.approx([3.0, 2.25, 1.6])  # 1.25 m in from (4, 3).
     assert corner[0]["forward"][0] < 0 and corner[0]["forward"][1] < 0 and corner[1] is None
     assert wide[0]["position"][2] > 2.7 and wide[0]["forward"][2] < -0.5
     assert wide[1] == CUTAWAY_HEIGHT  # The roof comes off for the layout view.

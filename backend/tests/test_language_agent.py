@@ -354,7 +354,7 @@ def test_parallel_model_calls_never_execute(world):
         content="",
         tool_calls=[
             {"name": "discover_tools", "args": {}, "id": "one"},
-            {"name": "discover_tools", "args": {}, "id": "two"},
+            {"name": "observe", "args": {}, "id": "two"},
         ],
     )
     runtime = AgentRuntime(
@@ -366,6 +366,26 @@ def test_parallel_model_calls_never_execute(world):
         assert runtime.snapshot().status == "failed" and "parallel" in runtime.snapshot().message
         assert all(s.status == "rejected" for s in runtime.snapshot().stages)
         assert world.snapshot() == before
+    finally:
+        runtime.close()
+
+
+def test_lookups_that_change_nothing_run_side_by_side(world):
+    lookups = AIMessage(
+        content="",
+        tool_calls=[
+            {"name": "discover_tools", "args": {}, "id": "one"},
+            {"name": "discover_tools", "args": {"group": "world"}, "id": "two"},
+        ],
+    )
+    runtime = AgentRuntime(
+        SessionEnvironment(world), model_factory=lambda: ToolModel(responses=[lookups])
+    )
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        stages = runtime.snapshot().stages
+        assert [s.status for s in stages][:2] == ["succeeded", "succeeded"], stages
     finally:
         runtime.close()
 

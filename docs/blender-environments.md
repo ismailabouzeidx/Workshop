@@ -60,7 +60,8 @@ small local models rarely do. Tool completion and physical validation are record
 independently of its final statement. Invalid code or unsupported geometry
 produces an explicit failed job. Its message, including the Python traceback from
 the authoring code, is returned to the model. After a failed job the model may submit
-corrected code, up to three generation attempts per run; nothing is retried implicitly.
+corrected code, up to eight generation attempts per run (each receipt counts those
+left, and the last is told to be a baked, non-draft job); nothing is retried implicitly.
 
 ## Textures
 
@@ -152,9 +153,13 @@ use_sky("kloofendal_48d_partly_cloudy")                 # lights bakes and photo
 Models arrive at their real size with their base at z = 0, parented to an Empty that
 `location`, `rotation` (about Z) and `scale` move; `on=<object>` stands a model on top of
 another object or placed model (a toolbox on a bench), and `bounds_of(obj)` measures
-anything. A model denser than 120,000 triangles is decimated at import to about that
+anything. A model denser than 120,000 triangles is lightened at import to about that
 (`triangles=` sets the budget), so a park of Poly Haven trees stays under the scene's
-3 million. A model whose file is grossly larger or smaller than the size the catalog
+3 million: solid surfaces are edge-collapsed, while scattered pieces such as leaf sprigs
+and twigs are thinned whole, the survivors enlarged to keep their cover, because
+collapsing them turns a canopy into confetti. It happens once, is printed into the
+variant's output, and later copies share the lightened meshes (so a park of ten trees
+costs one tree's memory). A model whose file is grossly larger or smaller than the size the catalog
 lists (one shelf's file is ten times its catalog size) is scaled to the listed size, and
 the scaling is printed into the variant's output. Later copies of a model share the
 first one's meshes, materials and textures, so repeated chairs cost no extra texture
@@ -225,7 +230,8 @@ models, placements and scripted meshes and the six heaviest assets by triangles.
 walls, ceilings and trees count as architecture and are not judged. Boxes are a rough
 measure, so a chair tucked under a table may show as overlapping it. The first findings
 are repeated in the variant's notes for the Environments tab, and a scene that passes
-the 3 million triangle limit now fails naming its heaviest objects.
+the 3 million triangle limit now fails naming its heaviest objects, as one that reaches
+beyond 64 m of the origin fails naming the object, before any bake.
 
 ## Building in rounds
 
@@ -346,8 +352,8 @@ camera agree with each other and with the Cycles render's look.
 
 ![Baked versus live lighting in the editor](images/workshop-baked-lighting.jpg)
 
-Limits: files up to 1 GiB; 3 million triangles after modifiers; 256 materials and 128
-images. External images that are not packed show as colors (in Blender, **File →
+Limits: files up to 1 GiB; 3 million triangles after modifiers; every part within 64 m
+of the origin; 256 materials and 128 images. External images that are not packed show as colors (in Blender, **File →
 External Data → Pack Resources** first). Doors and other moving parts stay where the
 file has them, so open a door in Blender before importing to walk through it. An import
 has 30 minutes in total, of which Blender has 15 minutes and 1800 CPU-seconds.
@@ -457,7 +463,7 @@ request, authoring source, logs, per-seed folders with the scene's packed
 job/validation records. Source-code and geometry hashes, seeds, train/evaluation split
 and library versions bind outputs to their generator. Symlinks, unexpected file paths,
 altered manifests and oversized exports are rejected. A scene may have 3 million
-triangles after modifiers and 256 materials; it becomes at most 40 static parts with
+triangles after modifiers and 256 materials, within 64 m of the origin; it becomes at most 40 static parts with
 up to 128 convex shapes each, packed 128 to a part. The scene keeps at most 4,608
 collision shapes: past that, the smallest objects fall back to one shape each (the
 variant's notes say how many) rather than failing after a bake. There are at most eight seeds per split and 4 GiB of raw

@@ -172,7 +172,14 @@ def invoke_assets(runtime, name, arguments):
             # Blender's time is bounded by the job itself, not the run's hour of model time.
             with runtime._lock:
                 runtime._waited += time.monotonic() - started
-        return job_receipt(job)
+        receipt = job_receipt(job)
+        receipt["generations_left"] = MAX_GENERATIONS - runtime._generations
+        if receipt["generations_left"] == 1:
+            receipt["advice"] = (
+                "One generation attempt is left: make it draft=false with look='baked' so "
+                "it can be validated and loaded."
+            )
+        return receipt
     if name == "critique_environment":
         request = CritiqueRequest.model_validate(arguments)
         job = service.get(request.job_id)

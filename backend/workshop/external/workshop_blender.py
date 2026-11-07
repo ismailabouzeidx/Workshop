@@ -1,11 +1,12 @@
 """Helpers for authoring code inside the Blender sandbox.
 
-    from workshop_blender import MATERIALS, use_material, use_model, use_sky
+    from workshop_blender import room, use_material, use_model, use_sky
 
-    floor = bpy.context.object
-    use_material(floor, "leafy_grass")           # tiles at the texture's real size
+    walls = room((7, 6), height=2.7, openings=[("+x", 0, 2.4, 2.2)],
+                 floor_material="concrete_floor_worn_001", wall_material=("red_brick", 1.2))
+    bench = use_model("workbench", location=(-3.0, -2.0, 0.0), rotation=1.57)
+    use_model("metal_toolbox", location=(-3.0, -2.2, 0.0), on=bench)  # Stands on the bench.
     use_material(crate, "weathered_brown_planks", scale=1.0, tint=(1.0, 0.9, 0.8))
-    cart = use_model("tool_cart", location=(1.5, 2.0, 0.0), rotation=1.57)
     use_sky("kloofendal_48d_partly_cloudy")
 
 use_model, use_sky and use_material with a downloaded texture need the asset fetched
@@ -102,11 +103,27 @@ def use_material(obj, material_id, scale=None, tint=(1.0, 1.0, 1.0)):
     return material
 
 
-def use_model(asset_id, location=(0.0, 0.0, 0.0), rotation=0.0, scale=1.0, collision=True):
+# A placed model keeps at most this many triangles; denser ones are decimated at
+# import, so a park of trees stays under the scene's 3 million.
+MODEL_TRIANGLES = 120_000
+
+
+def use_model(
+    asset_id,
+    location=(0.0, 0.0, 0.0),
+    rotation=0.0,
+    scale=1.0,
+    collision=True,
+    on=None,
+    triangles=None,
+):
     """Place a Poly Haven model downloaded with fetch_asset; returns its root object.
 
     Models are real-world size in meters with their base at z=0. `rotation` turns the
     model about Z in radians. collision=False makes it visual only, for small decoration.
+    `on` is an object (or a placed model's root) to stand this one on: the location's z
+    is replaced by the top of that object. Models denser than `triangles` (default
+    MODEL_TRIANGLES) are decimated to fit.
     """
     placed = next(
         (o for o in bpy.context.scene.objects if o.get("workshop_asset") == str(asset_id)), None
@@ -115,7 +132,7 @@ def use_model(asset_id, location=(0.0, 0.0, 0.0), rotation=0.0, scale=1.0, colli
         # Copies share the first one's meshes, materials and textures.
         root = copy_tree(placed, None)
     else:
-        folder, _ = downloaded("models", asset_id)
+        folder, manifest = downloaded("models", asset_id)
         model = next(iter(sorted(folder.glob("*.gltf"))), None)
         if model is None:
             raise ValueError(f"{asset_id!r} is not a downloaded model.")
@@ -126,6 +143,9 @@ def use_model(asset_id, location=(0.0, 0.0, 0.0), rotation=0.0, scale=1.0, colli
         for obj in bpy.data.objects:
             if obj not in before and obj is not root and obj.parent is None:
                 obj.parent = root
+        decimate(root, int(manifest.get("polycount") or 0), triangles or MODEL_TRIANGLES)
+    if on is not None:
+        location = (location[0], location[1], top_of(on))
     root.location = location
     root.rotation_euler = (0.0, 0.0, float(rotation))
     root.scale = (float(scale),) * 3
@@ -135,6 +155,140 @@ def use_model(asset_id, location=(0.0, 0.0, 0.0), rotation=0.0, scale=1.0, colli
     else:
         root["workshop_collision"] = False
     return root
+
+
+def decimate(root, polycount, budget):
+    """Collapse a model's meshes so the whole model keeps about `budget` triangles."""
+    if polycount <= budget or budget <= 0:
+        return
+    ratio = max(0.05, budget / polycount)
+    for obj in descendants(root):
+        if obj.type == "MESH":
+            modifier = obj.modifiers.new("workshop_decimate", "DECIMATE")
+            modifier.decimate_type = "COLLAPSE"
+            modifier.ratio = ratio
+            modifier.use_collapse_triangulate = True
+
+
+def descendants(obj):
+    yield obj
+    for child in obj.children:
+        yield from descendants(child)
+
+
+def bounds_of(obj):
+    """World-space bounds ((x0, y0, z0), (x1, y1, z1)) of an object and its children."""
+    import mathutils
+
+    low = mathutils.Vector((float("inf"),) * 3)
+    high = -low
+    for each in descendants(obj):
+        if each.type in ("MESH", "CURVE", "SURFACE", "META", "FONT"):
+            for corner in each.bound_box:
+                point = each.matrix_world @ mathutils.Vector(corner)
+                low = mathutils.Vector(map(min, low, point))
+                high = mathutils.Vector(map(max, high, point))
+    if low.x == float("inf"):
+        raise ValueError(f"{obj.name!r} has no mesh to measure.")
+    return tuple(low), tuple(high)
+
+
+def top_of(obj):
+    """Height of the top of an object, where something stood on it rests."""
+    bpy.context.view_layer.update()
+    return bounds_of(obj)[1][2]
+
+
+def box(name, size, center, collision=True):
+    """A box mesh of full `size` (x, y, z) meters at `center`; walls, floors, slabs."""
+    bpy.ops.mesh.primitive_cube_add(size=1, location=center)
+    obj = bpy.context.object
+    obj.name = name
+    obj.scale = tuple(float(v) for v in size)
+    bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+    if not collision:
+        obj["workshop_collision"] = False
+    return obj
+
+
+def room(
+    size,
+    height=2.7,
+    thickness=0.2,
+    center=(0.0, 0.0),
+    openings=(),
+    ceiling=False,
+    floor_material=None,
+    wall_material=None,
+    ceiling_material=None,
+):
+    """Architecture for a rectangular room: a floor slab whose top is z=0, four walls
+    outside the inner footprint `size` (x, y), optionally a ceiling, with openings cut as
+    separate wall pieces (so every piece stays a solid box that collides).
+
+    Each opening is (wall, offset, width, height[, sill]): wall is "+x", "-x", "+y" or
+    "-y"; offset runs along that wall from its middle in meters; sill is the height of
+    its bottom (0 for a doorway, about 0.9 for a window). Materials are library ids, or
+    (id, scale) pairs, for use_material. Returns {"floor", "walls", "ceiling"}.
+    """
+    width, depth = float(size[0]), float(size[1])
+    cx, cy = float(center[0]), float(center[1])
+    t = float(thickness)
+    made = {"floor": None, "walls": [], "ceiling": None}
+    made["floor"] = box(
+        "floor", (width + 2 * t, depth + 2 * t, max(0.1, t)), (cx, cy, -max(0.1, t) / 2)
+    )
+    cuts = {}
+    for opening in openings:
+        wall, offset, span, top, *rest = opening
+        cuts.setdefault(wall, []).append(
+            (float(offset), float(span), float(top), float(rest[0]) if rest else 0.0)
+        )
+    for wall in ("+x", "-x", "+y", "-y"):
+        along_x = wall[1] == "y"
+        length = width + 2 * t if along_x else depth + 2 * t
+        sign = 1.0 if wall[0] == "+" else -1.0
+        # The wall's middle line, outside the inner footprint.
+        across = (cy + sign * (depth / 2 + t / 2)) if along_x else (cx + sign * (width / 2 + t / 2))
+        middle = cx if along_x else cy
+
+        def piece(name, start, end, bottom, top):
+            if end - start < 1e-3 or top - bottom < 1e-3:
+                return
+            mid = (start + end) / 2
+            size = (end - start, t, top - bottom) if along_x else (t, end - start, top - bottom)
+            at = (mid, across, (bottom + top) / 2) if along_x else (across, mid, (bottom + top) / 2)
+            made["walls"].append(box(name, size, at))
+
+        edge = middle - length / 2
+        for number, (offset, span, top, sill) in enumerate(sorted(cuts.get(wall, ())), start=1):
+            start, end = middle + offset - span / 2, middle + offset + span / 2
+            piece(f"wall{wall}_{number}", edge, start, 0.0, height)
+            piece(f"wall{wall}_lintel_{number}", start, end, min(top, height), height)
+            piece(f"wall{wall}_sill_{number}", start, end, 0.0, min(sill, height))
+            edge = end
+        piece(
+            f"wall{wall}" if not cuts.get(wall) else f"wall{wall}_end",
+            edge,
+            middle + length / 2,
+            0.0,
+            height,
+        )
+    if ceiling:
+        made["ceiling"] = box(
+            "ceiling", (width + 2 * t, depth + 2 * t, 0.05), (cx, cy, height + 0.025)
+        )
+    for objects, material in (
+        ([made["floor"]], floor_material),
+        (made["walls"], wall_material),
+        ([made["ceiling"]] if made["ceiling"] else [], ceiling_material),
+    ):
+        if material is None:
+            continue
+        material_id, scale = (material, None) if isinstance(material, str) else material
+        for obj in objects:
+            use_material(obj, material_id, scale=scale)
+    return made
 
 
 def copy_tree(obj, parent):

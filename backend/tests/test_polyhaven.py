@@ -418,3 +418,45 @@ def test_browse_lists_catalog_sections_and_pages_through_one(haven):
     assert asset_tools.invoke_assets(runtime, "browse_assets", {"category": "Beds"})["assets"] == []
     with pytest.raises(ValueError):
         asset_tools.invoke_assets(runtime, "browse_assets", {"category": "x", "kind": "meshes"})
+
+
+ROOM = """import bpy
+from workshop_blender import bounds_of, room, use_model, use_sky
+made = room((6, 5), height=2.6, openings=[("+x", 0, 2.0, 2.2), ("-y", 1.0, 1.2, 2.0, 0.9)],
+            floor_material="fake_concrete", wall_material=("fake_concrete", 1.5))
+assert len(made["walls"]) == 3 + 4 + 1 + 1, [w.name for w in made["walls"]]  # Door, window, plain.
+low, high = bounds_of(made["floor"])
+assert abs(high[2]) < 1e-6 and abs(high[0] - 3.2) < 1e-6, (low, high)
+base = use_model("fake_crate", location=(1.0, 1.0, 0.0))
+top = use_model("fake_crate", location=(1.0, 1.0, 0.0), on=base)
+assert abs(top.location.z - 0.5) < 1e-6, top.location
+dense = use_model("fake_cart", location=(-2.0, -1.0, 0.0), triangles=450)  # 900 listed.
+assert dense.children[0].modifiers[0].ratio == 0.5, list(dense.children[0].modifiers)
+use_sky("fake_sky")
+"""
+
+
+@pytest.mark.skipif(not BLENDER, reason="Requires installed Blender and Bubblewrap")
+def test_room_stacking_and_decimation_helpers_build_a_judged_draft(haven, tmp_path):
+    from test_external import wait_job
+    from workshop.external.models import GenerateEnvironment
+    from workshop.external.service import EnvironmentService
+
+    for asset_id in ("fake_concrete", "fake_crate", "fake_cart", "fake_sky"):
+        polyhaven.fetch(asset_id)
+    service = EnvironmentService(tmp_path / "external")
+    try:
+        request = GenerateEnvironment(description="Room draft", authoring_code=ROOM, draft=True)
+        job = wait_job(service, service.start(request))
+        assert job.status == "ready", job.message
+        (variant,) = job.variants
+        assert variant.notes[0].startswith("Draft:")
+        layout = variant.layout
+        assert layout.models == 2 and layout.placements == 3 and layout.primitives == 10
+        assert layout.floating == () and layout.sunk == () and layout.outside == ()
+        assert variant.triangles < 3 * 12 + 10 * 12  # The decimated crate lost triangles.
+        assert [p.view for p in variant.photos] == ["robot", "corner", "wide"], variant.photo_note
+        with pytest.raises(ValueError, match="draft"):
+            service.validate(job.id, 42)
+    finally:
+        service.close()

@@ -48,10 +48,25 @@ class GenerateEnvironment(BaseModel):
         default="baked",
         description=(
             "baked: Cycles bakes the scene's own lights into its surfaces (looks like a "
-            "Blender render; about 1-2 minutes per seed). materials: the editor's live sun "
-            "lights plain materials (fast drafts)."
+            "Blender render; minutes per seed). materials: the editor's live sun lights "
+            "plain materials."
         ),
     )
+    draft: bool = Field(
+        default=False,
+        description=(
+            "True for a quick look at the layout, about a minute: no lighting bake and coarse "
+            "collision shapes; a draft returns its layout report and photos but cannot be "
+            "validated or loaded. Generate the accepted scene again with draft=false."
+        ),
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def drafts_are_not_baked(cls, values):
+        if isinstance(values, dict) and values.get("draft"):
+            return {**values, "look": "materials"}
+        return values
 
     @model_validator(mode="after")
     def dataset(self):

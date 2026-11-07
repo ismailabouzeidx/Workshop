@@ -504,3 +504,21 @@ def test_language_authorship_validation_and_import_complete_workflow(tmp_path):
         runtime.close()
         service.close()
         session.close()
+
+
+def test_drafts_are_unbaked_quick_looks_that_cannot_be_loaded(tmp_path):
+    request = GenerateEnvironment(
+        description="Draft", authoring_code="pass", look="baked", draft=True
+    )
+    assert request.look == "materials"  # A draft never bakes.
+    assert GenerateEnvironment(description="Final", authoring_code="pass").look == "baked"
+    service, job, _ = managed_asset(tmp_path)
+    try:
+        draft = job.model_copy(update={"request": request})
+        service._update(draft)
+        with pytest.raises(ValueError, match="draft"):
+            service.validate(draft.id, 42)
+        with pytest.raises(ValueError, match="draft=false"):
+            service.load_command(draft.id, 42, 0)
+    finally:
+        service.close()

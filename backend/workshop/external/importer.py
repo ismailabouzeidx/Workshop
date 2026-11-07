@@ -56,8 +56,10 @@ ATLAS_FILE = re.compile(r"lightmap-[0-9]{3}\.png")
 ASSET_NAME = re.compile(r"[A-Za-z0-9_]{1,80}")
 SWATCH_FILE = re.compile(r"bake-[0-9a-f]{16}\.png")
 SOURCE_LICENSE = "As licensed by the imported file"
-# Time for CoACD on concave solids; afterwards they fall back to their hull.
+# Time for CoACD on concave solids; afterwards they fall back to their hull. Drafts
+# are for looking at, so they get hulls almost at once.
 DECOMPOSITION_SECONDS = 300
+DRAFT_DECOMPOSITION_SECONDS = 15
 
 
 def load_export(directory, request, source_sha256):
@@ -453,6 +455,7 @@ def layout_report(scene, geometry):
     ground = (low[flat].min(axis=0)[:2], high[flat].max(axis=0)[:2]) if flat.any() else None
     floating, sunk, overlapping, outside = [], [], [], []
     props = np.flatnonzero(~architecture)
+    walls = np.flatnonzero(architecture & (size[:, 2] >= 1.8))
     for i in props:
         # Whatever lies under at least half of the prop's footprint can support it.
         span = np.maximum(
@@ -462,6 +465,18 @@ def layout_report(scene, geometry):
             high[:, 2] <= low[i, 2] + TOUCH
         )
         under[i] = False
+        # Things fixed to a wall (frames, sconces, a lintel between wall pieces) touch
+        # it from the side at their own height; they are held, not floating.
+        reach = np.maximum(
+            0,
+            np.minimum(high[walls, :2], high[i, :2] + TOUCH)
+            - np.maximum(low[walls, :2], low[i, :2] - TOUCH),
+        )
+        held = (
+            (reach > 0).all(axis=1) & (low[walls, 2] <= high[i, 2]) & (high[walls, 2] >= low[i, 2])
+        ).any()
+        if held:
+            continue
         if under.any():
             support = int(np.argmax(np.where(under, high[:, 2], -np.inf)))
             gap, name = float(low[i, 2] - high[support, 2]), names[support]
@@ -776,7 +791,8 @@ def build_variant(directory, request, seed, exported, blobs):
         reserved=sum(texture.width * texture.height for texture in atlases),
         needed=needed,
     )
-    deadline = time.monotonic() + DECOMPOSITION_SECONDS
+    draft = bool(getattr(request, "draft", False))
+    deadline = time.monotonic() + (DRAFT_DECOMPOSITION_SECONDS if draft else DECOMPOSITION_SECONDS)
     hulls, colliding = build_hulls(scene, geometry, request, deadline)
     hull_points = [points for points, _ in hulls]
     centroids = geometry["positions"].mean(axis=1)
@@ -853,6 +869,8 @@ def build_variant(directory, request, seed, exported, blobs):
         f"{colliding} of {len(scene['instances'])} objects collide "
         f"({len(hulls)} convex shapes); the rest are visual only.",
     )
+    if draft:
+        notes.insert(0, "Draft: unbaked, with coarse collision shapes; not loadable.")
     assets = [str(a) for a in scene.get("assets", [])[:64] if ASSET_NAME.fullmatch(str(a))]
     if assets:
         notes.append(f"Assets by Poly Haven (polyhaven.com), CC0: {', '.join(assets)}."[:300])

@@ -142,12 +142,16 @@ The brief goes into generate_environment's description.
 model filed there with its real size; search_assets with queries searches the whole list at
 once. Choose a real model for every object that is not architecture; fetch_asset them all in
 one call. Choose a sky (hdris) and textures for floors and walls (list_materials, or textures).
-3. Draft. Write authoring_code with look='materials' (no bake, about a minute): build the
+3. Draft. Write authoring_code and generate with draft=true (no bake, coarse collisions,
+about a minute plus photos): build the
 architecture yourself with bpy, place every model with use_model(id, location, rotation) at
 its real size (on=<object> stands it on top of that object), apply use_material to floors and
 walls, add real lights (a SUN plus AREA or POINT fixtures indoors) and use_sky, and an Empty
-named workshop_spawn about 0.55 m above open floor with 2 m clear along +X. Use seed and
-random only to vary positions between seeds.
+named workshop_spawn about 0.55 m above open floor with 2 m clear along +X. room(size,
+height, openings=[(wall, offset, width, height, sill)], floor_material=..., wall_material=...)
+builds a rectangular room with doorways and windows as solid wall pieces; box(name, size,
+center) makes any slab or block; bounds_of(obj) measures anything. Use seed and random only
+to vary positions between seeds.
 4. Look. A ready job returns a layout report (floating, sunk, overlapping and stray objects,
 the heaviest assets) and, for a model that accepts images, Cycles photos of the first training
 seed: the robot's eye, a corner at a person's height and a cutaway from above. Then call
@@ -157,11 +161,13 @@ where a texture belongs, wrong scale, objects through walls, a blocked path.
 5. Revise. Fix what the report, the critic and your own look found, then generate_environment
 again (8 jobs per run) until the critic accepts (8 or more) or two revisions stop improving.
 Each revision resends the whole authoring_code; keep the parts that work.
-6. Finish. Generate the accepted scene once more with look='baked' (Cycles bakes its lights
-into the surfaces; minutes per seed), validate_environment each seed, then load_environment
+6. Finish. Generate the accepted scene once more with draft=false and look='baked' (Cycles
+bakes its lights into the surfaces; minutes per seed), validate_environment each seed, then
+load_environment
 with the current scene_version. Loading replaces static props/terrain and keeps robots at
 the validated spawn points.
-All helpers come from `from workshop_blender import use_material, use_model, use_sky`.
+All helpers come from `from workshop_blender import room, box, bounds_of, use_material,
+use_model, use_sky`.
 authoring_code ONLY builds the Blender scene: Workshop tools are separate JSON tool calls, not
 Python functions inside Blender, and authoring code has no shell, network or host files.
 A failed job's message holds the Blender error: fix authoring_code and generate again.

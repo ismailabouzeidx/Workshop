@@ -52,17 +52,19 @@ def test_layout_reports_floating_sunk_overlapping_and_stray_props():
             ("barrel", "barrel", "barrel", (-2, -2, 0.3), (0.6, 0.6, 0.9)),  # Sunk.
             ("rug", "rug", None, (0, -1, 0.005), (2, 1.5, 0.01)),
             ("chair", "chair", "chair", (0, -1, 0.45), (0.5, 0.5, 0.9)),  # On the rug.
+            ("frame", "frame", "frame", (3.97, 2, 1.5), (0.05, 0.6, 0.4)),  # Hung on the wall.
+            ("lintel", "lintel", None, (4.1, -2, 2.45), (0.2, 1.2, 0.5)),  # Over a doorway.
         ]
     )
     report = layout_report(scene, geometry)
-    assert report.floor_z == 0 and report.models == 4 and report.placements == 7
-    assert report.primitives == 3  # The floor, the wall and the rug.
+    assert report.floor_z == 0 and report.models == 5 and report.placements == 8
+    assert report.primitives == 4  # The floor, the wall, the rug and the lintel.
     assert report.floating == ("crate_b floats 0.40 m above floor",)
     assert report.sunk == ("barrel is sunk 0.15 m into the floor",)
     assert report.overlapping == ("crate_a and crate_c overlap (64% of the smaller)",)
     assert report.outside == ("crate_d stands outside the floor",)
     assert report.heaviest[0] == "crate: 60 triangles" and len(report.heaviest) == 6
-    assert len(report.lines()) == 4
+    assert len(report.lines()) == 4  # The frame and the lintel are held by the wall.
 
 
 def test_layout_without_a_floor_or_models_judges_nothing():

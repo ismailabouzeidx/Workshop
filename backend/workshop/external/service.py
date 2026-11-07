@@ -290,6 +290,11 @@ class EnvironmentService:
         variant = next((v for v in job.variants if v.seed == seed), None)
         if job.status != "ready" or variant is None:
             raise ValueError("Choose a generated variant from a ready job.")
+        if getattr(job.request, "draft", False):
+            raise ValueError(
+                "This job is a draft, made for looking at: generate the accepted scene again "
+                "with draft=false (and look='baked'), then validate and load that."
+            )
         if require_validated and (not variant.validation or not variant.validation.passed):
             raise ValueError("Validate physical spawn/support before loading this variant.")
         file = self.root / str(job.id) / "variants" / str(seed) / "asset.json"

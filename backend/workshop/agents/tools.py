@@ -480,21 +480,23 @@ ASSET_CONTRACTS = (
         "texture from list_materials, box-projected every scale meters. Put an Empty named "
         "workshop_spawn where a robot starts (about 0.55 m above the floor, open floor along "
         "+X), pass spawn_points, or omit both to let Workshop find open floor. Place real "
-        "models fetched with fetch_asset via use_model(id, location, rotation) and light "
-        "with use_sky(id) instead of modelling props from boxes. Never call "
-        "Workshop tools inside Blender; no host files, network or packages. Use seed and "
-        "random to vary layouts between seeds. Waits for generation; read status/message. "
-        "Validate before loading.",
+        "models fetched with fetch_asset via use_model(id, location, rotation, on=object) "
+        "and light with use_sky(id) instead of modelling props from boxes; room(size, height, "
+        "openings=[...], floor_material=..., wall_material=...) builds a rectangular room with "
+        "doorways and windows. Never call Workshop tools inside Blender; no host files, "
+        "network or packages. Use seed and random to vary layouts between seeds. Waits for "
+        "generation; returns the job with each variant's layout report (floating, sunk, "
+        "overlapping and stray objects, heaviest assets). Validate before loading.",
         GenerateEnvironment,
         (
-            "Up to three jobs per run: after a failed job, or (for image-capable models "
-            "that saw its previews) up to two revisions of a ready job. No implicit retry. "
+            "Up to eight jobs per run: drafts (draft=true) to look at and revise, failed jobs "
+            "corrected, and the accepted scene generated once more baked. No implicit retry. "
             "Stop terminates the owned job.",
             "Identical train/evaluation geometry is rejected. "
             "Seed labels alone do not create unseen worlds.",
-            "Baked lighting takes about 1-2 minutes per seed on the CPU; use look='materials' "
-            "for quick drafts. Normal and roughness maps are not used by the editor. The "
-            "scene is static: no animation or simulated Blender objects.",
+            "A draft takes about a minute plus its photos; a baked seed takes minutes. Normal "
+            "and roughness maps are not used by the editor. The scene is static: no animation "
+            "or simulated Blender objects. Models denser than 120,000 triangles are decimated.",
         ),
         EnvironmentJob,
     ),

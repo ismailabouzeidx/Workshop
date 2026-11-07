@@ -60,6 +60,9 @@ SOURCE_LICENSE = "As licensed by the imported file"
 # are for looking at, so they get hulls almost at once.
 DECOMPOSITION_SECONDS = 300
 DRAFT_DECOMPOSITION_SECONDS = 15
+# Time for merging neighbouring shapes afterwards.
+MERGE_SECONDS = 60
+DRAFT_MERGE_SECONDS = 10
 
 
 def load_export(directory, request, source_sha256):
@@ -352,31 +355,40 @@ def surface_obj(positions, normals, uvs):
     return ("\n".join(lines) + "\n").encode()
 
 
-def build_hulls(scene, geometry, request, deadline):
-    """Collision shapes for every object that collides, merged across objects."""
+def build_hulls(scene, geometry, request, deadline, merge_seconds=MERGE_SECONDS):
+    """Collision shapes for every object that collides, merged within objects and
+    across slabs. The biggest objects are decomposed first, so the time budget goes
+    to what a robot can bump into rather than to clutter."""
     order = np.argsort(geometry["instances"], kind="stable")
     starts = np.searchsorted(geometry["instances"][order], np.arange(len(scene["instances"]) + 1))
-    hulls, colliding = [], 0
+    pieces = []
     for index, instance in enumerate(scene["instances"]):
         if instance.get("collision") is False:
             continue
         rows = order[starts[index] : starts[index + 1]]
         if not len(rows):
             continue
-        colliding += 1
         corners = geometry["positions"][rows].reshape(-1, 3)
-        hulls += part_hulls(
+        pieces.append((float(np.linalg.norm(corners.max(axis=0) - corners.min(axis=0))), index))
+    hulls, owners = [], []
+    for _, index in sorted(pieces, key=lambda piece: -piece[0]):
+        rows = order[starts[index] : starts[index + 1]]
+        corners = geometry["positions"][rows].reshape(-1, 3)
+        found = part_hulls(
             corners,
             np.arange(len(corners)).reshape(-1, 3),
             threshold=request.collision_threshold,
             seed=index,
             deadline=deadline,
         )
+        hulls += found
+        owners += [index] * len(found)
     if not hulls:
         raise ValueError(
             "Nothing in the scene can collide; untag `workshop_collision` on floors and walls."
         )
-    return merge_hulls(hulls), colliding
+    merged = merge_hulls(hulls, owners=owners, deadline=time.monotonic() + merge_seconds)
+    return merged, len(pieces)
 
 
 def balanced_percentiles(centroids, objects, percents):
@@ -798,7 +810,9 @@ def build_variant(directory, request, seed, exported, blobs):
     )
     draft = bool(getattr(request, "draft", False))
     deadline = time.monotonic() + (DRAFT_DECOMPOSITION_SECONDS if draft else DECOMPOSITION_SECONDS)
-    hulls, colliding = build_hulls(scene, geometry, request, deadline)
+    hulls, colliding = build_hulls(
+        scene, geometry, request, deadline, DRAFT_MERGE_SECONDS if draft else MERGE_SECONDS
+    )
     hull_points = [points for points, _ in hulls]
     centroids = geometry["positions"].mean(axis=1)
     low, high = robust_bounds(centroids, geometry["instances"])

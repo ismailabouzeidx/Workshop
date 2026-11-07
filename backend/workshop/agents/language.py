@@ -847,11 +847,22 @@ class CapabilityGate(AgentMiddleware):
             request.override(messages=[*request.messages, AIMessage(content=""), nudge])
         )
         if self._unusable(response):
+            text = self._text(response)
             raise RuntimeError(
                 "The model twice returned no usable reply (empty, or a tool call written as "
                 "text). Try a larger tool-capable model, such as qwen3:8b."
+                + (
+                    f" Its last reply began: {text[:400]!r}"
+                    if text
+                    else " Both replies were empty."
+                )
             )
         return response
+
+    @staticmethod
+    def _text(response):
+        message = response.result[-1] if isinstance(response, ModelResponse) else response
+        return message.text.strip() if isinstance(message, AIMessage) else ""
 
     @staticmethod
     def _unusable(response):

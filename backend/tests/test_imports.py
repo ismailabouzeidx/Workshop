@@ -88,6 +88,31 @@ def test_merging_joins_tiles_but_keeps_doorways_and_legs_apart():
     assert len(merge_hulls(legs)) == 4
 
 
+def test_props_merge_only_within_their_object_and_slabs_across_objects():
+    cube = trimesh.creation.box((0.5, 0.5, 0.5))
+    pair = [
+        hulls_of(cube.copy().apply_translation((x, 0, 0)))[0] for x in (0.0, 0.5)
+    ]  # Two touching cubes: cheap to merge.
+    assert len(merge_hulls(pair, owners=[1, 1])) == 1
+    assert len(merge_hulls(pair, owners=[1, 2])) == 2  # Clutter from two objects stays apart.
+    tiles = [
+        hulls_of(
+            trimesh.creation.box(
+                (0.49, 0.49, 0.02),
+                trimesh.transformations.translation_matrix((x * 0.5, y * 0.5, 0)),
+            )
+        )[0]
+        for x in range(4)
+        for y in range(4)
+    ]
+    assert len(merge_hulls(tiles, owners=list(range(16)))) == 1  # Tiles are slabs.
+    assert len(merge_hulls(pair, owners=[1, 1], deadline=time.monotonic() - 1)) == 2
+    # Small concave objects keep their hull; big ones are decomposed.
+    ring = trimesh.creation.annulus(r_min=0.06, r_max=0.1, height=0.08, sections=24)
+    assert ring.is_watertight and len(hulls_of(ring)) == 1
+    assert len(hulls_of(ring.copy().apply_scale(5))) >= 2
+
+
 def test_spawns_prefer_open_floor_with_room_ahead():
     def slab(size, center):
         return hulls_of(

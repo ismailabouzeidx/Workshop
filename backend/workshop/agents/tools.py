@@ -550,7 +550,7 @@ ASSET_CONTRACTS = (
         "asset before generate_environment.",
         FetchAsset,
         (
-            "At most 48 assets per run; cached assets return immediately. Assets that "
+            "At most 64 assets per run; cached assets return immediately. Assets that "
             "cannot be fetched are listed under failed, with the reason; choose another.",
             "CC0 license; Workshop credits each asset a scene uses.",
         ),

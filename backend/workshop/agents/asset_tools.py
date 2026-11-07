@@ -41,8 +41,8 @@ request asked for that is absent], "problems": [what looks wrong, naming objects
 "fixes": [up to 8 concrete changes, each saying what to add, move, remove or retexture and
 where], "summary": "one or two sentences"}. Accept only at 8 or more."""
 # Poly Haven downloads per run; already cached assets count too. A furnished room
-# places forty-odd distinct models.
-MAX_FETCHES = 48
+# places forty-odd distinct models, plus textures and a sky.
+MAX_FETCHES = 64
 
 
 def compact_snapshot(snapshot):
@@ -119,7 +119,11 @@ def invoke_assets(runtime, name, arguments):
                     failed.append({"id": asset_id, "error": str(error) or type(error).__name__})
             if not fetched:
                 raise ValueError(" ".join(f"{f['id']}: {f['error']}" for f in failed))
-            return {"assets": fetched, **({"failed": failed} if failed else {})}
+            return {
+                "assets": fetched,
+                **({"failed": failed} if failed else {}),
+                "fetches_left": MAX_FETCHES - runtime._fetches,
+            }
         except httpx.HTTPError as error:
             raise ValueError(f"Poly Haven could not be reached ({error}).") from None
     if name == "list_environments":

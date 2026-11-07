@@ -30,6 +30,12 @@ STORED_HULL_VERTICES = 64
 MAX_SHELL_FACES = 512
 # Larger parts (sky domes, backdrops) are scenery, never collision.
 MAX_PART_SIZE = 200.0
+# Parts smaller than this across keep their hull: a can's concavity is nothing to a robot.
+MIN_DECOMPOSE = 0.4
+# Thin, wide shapes (floor tiles, wall pieces) may merge across objects; solids merge only
+# within their own object, so clutter is never tried against neighbouring clutter.
+SLAB_THICKNESS = 0.08
+SLAB_WIDTH = 0.15
 
 
 def hull_of(points):
@@ -137,17 +143,18 @@ def part_hulls(vertices, faces, *, threshold=0.03, seed=0, deadline=None):
             hulls.extend(shell_slabs(piece))  # Flat: a floor, a wall or a pane.
             continue
         late = deadline is not None and time.monotonic() > deadline
+        small = size < MIN_DECOMPOSE
         if piece.is_watertight and piece.is_winding_consistent and piece.volume > 1e-9:
             # A closed solid facing outward. Closed meshes facing inward (rooms
             # modelled from inside) have negative volume and become shells below.
-            if hull[1] <= 1.03 * piece.volume or late or len(piece.faces) > 50_000:
+            if hull[1] <= 1.03 * piece.volume or late or small or len(piece.faces) > 50_000:
                 hulls.append(hull)
             else:
                 hulls.extend(decompose(piece, threshold, seed, "auto") or [hull])
         elif outward(piece, hull[0].mean(axis=0)):
             # Bevels and booleans often leave solids slightly open; treat them as
             # solids. Convex ones are their hull, others are repaired by CoACD.
-            if on_hull(piece, hull[0]) >= 0.9 or len(piece.faces) > 50_000:
+            if on_hull(piece, hull[0]) >= 0.9 or small or len(piece.faces) > 50_000:
                 hulls.append(hull)
             elif late:
                 # Out of decomposition time: slabs keep doorways open where a
@@ -160,11 +167,24 @@ def part_hulls(vertices, faces, *, threshold=0.03, seed=0, deadline=None):
     return hulls
 
 
-def merge_hulls(hulls, tolerance=MERGE_VOLUME):
-    """Greedily merge touching hulls whose union adds at most `tolerance` m³."""
+def is_slab(points):
+    """Thin and wide: a floor tile, a wall piece, a pane; never a prop."""
+    extent = np.sort(points.max(axis=0) - points.min(axis=0))
+    return extent[0] <= SLAB_THICKNESS and extent[1] >= SLAB_WIDTH
+
+
+def merge_hulls(hulls, tolerance=MERGE_VOLUME, owners=None, deadline=None):
+    """Greedily merge touching hulls whose union adds at most `tolerance` m³.
+
+    With `owners` (one per hull), solids merge only within their own object and
+    only slabs merge across objects, so a cluttered scene does not try every prop
+    against its neighbours. Past `deadline`, what is merged so far is returned.
+    """
     import rtree
 
     items = {i: hull for i, hull in enumerate(hulls)}
+    owner = dict(enumerate(owners if owners is not None else [0] * len(hulls)))
+    slab = {i: is_slab(points) for i, (points, _) in items.items()}
     index = rtree.index.Index(properties=rtree.index.Property(dimension=3))
     margin = 0.01
 
@@ -180,6 +200,8 @@ def merge_hulls(hulls, tolerance=MERGE_VOLUME):
         for j in index.intersection(box(points)):
             if j == i or j not in items:
                 continue
+            if owner[i] != owner[j] and not (slab[i] and slab[j]):
+                continue
             other, other_volume = items[j]
             union = hull_of(np.vstack([points, other]))
             if union is None or len(union[0]) > MAX_HULL_VERTICES:
@@ -192,9 +214,13 @@ def merge_hulls(hulls, tolerance=MERGE_VOLUME):
         consider(i)
     following = len(hulls)
     while heap:
+        if deadline is not None and time.monotonic() > deadline:
+            break
         _, _, i, j, union = heapq.heappop(heap)
         if i not in items or j not in items:
             continue
+        owner[following] = owner[i] if owner[i] == owner[j] else -1
+        slab[following] = slab[i] and slab[j]
         for k in (i, j):
             index.delete(k, box(items.pop(k)[0]))
         items[following] = union

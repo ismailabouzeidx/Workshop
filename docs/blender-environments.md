@@ -121,9 +121,9 @@ guessed. `search_assets` returns IDs, names, sections, tags, real sizes in meter
 polygon counts; `queries` searches a whole list at once, one result set per query. A query
 may list alternatives ("tyre barrel bucket"): assets matching the most words come first,
 plurals match ("shelves" finds shelf models) and a word inside a name counts ("shelf"
-finds a bookshelf). `fetch_asset` downloads up to 24 assets per call, 48 per run, so a
+finds a bookshelf). `fetch_asset` downloads up to 24 assets per call, 64 per run, so a
 whole scene's props cost one or two tool calls; a model Poly Haven publishes without a
-glTF file is listed under `failed` with the reason instead of ending the run:
+glTF file is listed under `failed` with the reason instead of ending the run (64 per run):
 
 - models as Poly Haven's 1K glTF with its textures (at most 96 MiB);
 - textures as their 1K color and roughness maps (32 MiB);
@@ -133,7 +133,7 @@ Only `api.polyhaven.com` and `dl.polyhaven.org` are contacted, from the host pro
 with Workshop's User-Agent, and never with redirects. File paths are checked and every
 file must match the size and MD5 Poly Haven lists before it is kept. The cache
 (`artifacts/polyhaven`, or `WORKSHOP_ASSET_CACHE`) records each file's SHA-256, and a
-file that changes afterwards is refused. A run may fetch at most 48 assets. Catalogs are
+file that changes afterwards is refused. A run may fetch at most 64 assets. Catalogs are
 cached for a week, and an asset is downloaded once.
 
 Generation jobs mount the cache read-only at `/assets`; Blender itself still has no
@@ -259,7 +259,10 @@ history; the newest stays in full for the model to revise. Lookups that change n
 (`browse_assets`, `search_assets`, `list_*`) may run side by side; world-changing tools
 run one at a time. Time spent inside a generation job does not count against the run's
 hour of model time, since the job's own deadlines bound it, and each generation allows
-six more model and tool calls. Every attempt is a separate recorded job.
+six more model and tool calls. Every attempt is a separate recorded job. A reply whose
+last line only announces the next step ("Now I'll build the draft") is asked once for
+the call itself, since some models write a long tool call as text and stop; setting
+`WORKSHOP_AGENT_TRACE=/path/to/replies.jsonl` records every model reply for diagnosis.
 
 ## Importing scenes
 

@@ -279,6 +279,50 @@ RUN_SECONDS = 3600
 # A tool call written into the reply text instead of the tool interface never runs.
 TOOL_NAMES = "|".join(t.name for t in ALL_TOOL_CONTRACTS)
 TEXT_TOOL_CALL = re.compile(rf'"name"\s*:\s*"(?:{TOOL_NAMES})"')
+# A reply whose last line says what it will do next, with no tool call behind it.
+ANNOUNCEMENT = re.compile(
+    r"^\s*(?:Now|Next|First|Then|Let me|Let's|I'll|I will|I am going to|I'm going to)\b",
+    re.IGNORECASE,
+)
+
+
+def trace_reply(response):
+    """Append each model reply to WORKSHOP_AGENT_TRACE as JSON lines, for diagnosing a
+    model that writes tool calls as text or stops short; off unless the path is set."""
+    import json
+    import os
+
+    path = os.environ.get("WORKSHOP_AGENT_TRACE", "").strip()
+    if not path:
+        return
+    message = response.result[-1] if isinstance(response, ModelResponse) else response
+    if not isinstance(message, AIMessage):
+        return
+    calls = [
+        {
+            "name": call["name"],
+            "args": {
+                key: (
+                    f"<{len(value)} chars>"
+                    if isinstance(value, str) and len(value) > 200
+                    else value
+                )
+                for key, value in call["args"].items()
+            },
+        }
+        for call in message.tool_calls
+    ]
+    with open(path, "a") as log:
+        log.write(
+            json.dumps(
+                {
+                    "text": message.text[:4000],
+                    "tool_calls": calls,
+                    "finish": (message.response_metadata or {}).get("finish_reason"),
+                }
+            )
+            + "\n"
+        )
 
 
 class ToolRejected(Exception):
@@ -792,6 +836,7 @@ class CapabilityGate(AgentMiddleware):
         self.model_calls = 0
         self.tool_calls = 0
         self.last = None
+        self.continued = False
 
     def allowance(self, base):
         runtime = self.toolkit.runtime
@@ -834,7 +879,25 @@ class CapabilityGate(AgentMiddleware):
             tools=[tool for tool in request.tools if tool.name in allowed], messages=messages
         )
         response = await handler(request)
+        trace_reply(response)
         if not self._unusable(response):
+            if self._announces_action(response) and not self.continued:
+                # A reply that only says what it will do next ends the run with nothing
+                # done; ask once for the call itself.
+                self.continued = True
+                response = await handler(
+                    request.override(
+                        messages=[
+                            *request.messages,
+                            self._message(response),
+                            HumanMessage(
+                                "You announced a next step but made no tool call, so nothing "
+                                "ran. Make that tool call now, or give the final result."
+                            ),
+                        ]
+                    )
+                )
+                trace_reply(response)
             return response
         # Small local models sometimes emit a malformed tool call that the provider
         # drops, or write the call as plain text. Ask once more, naming bound tools.
@@ -860,9 +923,21 @@ class CapabilityGate(AgentMiddleware):
         return response
 
     @staticmethod
-    def _text(response):
-        message = response.result[-1] if isinstance(response, ModelResponse) else response
+    def _message(response):
+        return response.result[-1] if isinstance(response, ModelResponse) else response
+
+    @classmethod
+    def _text(cls, response):
+        message = cls._message(response)
         return message.text.strip() if isinstance(message, AIMessage) else ""
+
+    @classmethod
+    def _announces_action(cls, response):
+        message = cls._message(response)
+        if not isinstance(message, AIMessage) or message.tool_calls:
+            return False
+        lines = [line for line in cls._text(response).splitlines() if line.strip()]
+        return bool(lines) and bool(ANNOUNCEMENT.match(lines[-1]))
 
     @staticmethod
     def _unusable(response):

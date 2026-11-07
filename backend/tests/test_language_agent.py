@@ -611,3 +611,26 @@ def test_followup_uses_prose_history_and_fresh_identity_without_replaying_action
         assert not runtime.snapshot().stages
     finally:
         runtime.close()
+
+
+def test_a_reply_that_only_announces_the_next_step_is_asked_to_make_the_call(world):
+    model = ToolModel(
+        responses=[
+            call("discover_tools"),
+            AIMessage(content="Now I'll observe the robot to read its joints."),
+            call("observe"),
+            AIMessage(content="The robot stands at rest."),
+        ]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        assert [s.title for s in record.stages] == ["discover_tools", "observe"]
+        nudge = model.inputs[2][-1]
+        assert "announced a next step" in nudge.content
+        assert model.inputs[2][-2].content == "Now I'll observe the robot to read its joints."
+    finally:
+        runtime.close()

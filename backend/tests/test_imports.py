@@ -686,3 +686,15 @@ def test_parts_pack_hulls_and_the_budget_collapses_clutter():
     assert simplified == (2, 3) and len(fitted) == 5  # Smallest objects first.
     assert sum(owner == 1 for _, _, owner in fitted) == 2  # The big one keeps its shapes.
     assert sum(owner == -1 for _, _, owner in fitted) == 1
+
+
+def test_on_hull_measures_convexity_in_blocks():
+    from workshop.external.colliders import on_hull
+
+    fine = trimesh.creation.icosphere(subdivisions=5)  # 20,480 facets force several blocks.
+    assert on_hull(trimesh.creation.icosphere(subdivisions=3), fine.vertices) > 0.99
+    ball = trimesh.creation.icosphere(subdivisions=3)
+    pair = trimesh.util.concatenate(
+        [ball.copy().apply_translation((-1.5, 0, 0)), ball.copy().apply_translation((1.5, 0, 0))]
+    )
+    assert on_hull(pair, pair.vertices) < 0.9  # The halves facing each other are inside.

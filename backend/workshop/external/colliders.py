@@ -127,7 +127,15 @@ def outward(piece, center):
 def on_hull(piece, points):
     """Share of the surface lying on the convex hull: near 1 for convex objects."""
     hull = ConvexHull(points)
-    distance = (piece.triangles_center @ hull.equations[:, :3].T + hull.equations[:, 3]).max(axis=1)
+    normals, offsets = hull.equations[:, :3], hull.equations[:, 3]
+    centers = piece.triangles_center
+    distance = np.empty(len(centers))
+    # Blocks of at most 32M products: a dense object against a hull of thousands of
+    # facets would otherwise want gigabytes at once.
+    step = max(1, (1 << 25) // max(len(offsets), 1))
+    for start in range(0, len(centers), step):
+        block = centers[start : start + step]
+        distance[start : start + step] = (block @ normals.T + offsets).max(axis=1)
     tolerance = max(0.005, 0.02 * float(np.linalg.norm(piece.extents)))
     return float(piece.area_faces[np.abs(distance) <= tolerance].sum() / max(piece.area, 1e-12))
 
@@ -156,7 +164,7 @@ def part_hulls(vertices, faces, *, threshold=0.03, seed=0, deadline=None):
         elif outward(piece, hull[0].mean(axis=0)):
             # Bevels and booleans often leave solids slightly open; treat them as
             # solids. Convex ones are their hull, others are repaired by CoACD.
-            if on_hull(piece, hull[0]) >= 0.9 or small or len(piece.faces) > 50_000:
+            if small or len(piece.faces) > 50_000 or on_hull(piece, hull[0]) >= 0.9:
                 hulls.append(hull)
             elif late:
                 # Out of decomposition time: slabs keep doorways open where a

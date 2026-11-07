@@ -365,8 +365,10 @@ credited in the environment's notes. Authoring code places them with
 Try: “Generate a cosy two-room house in Blender — a living room with a sofa, rug, table
 and chairs, and a bedroom, joined by an open doorway — with windows, library textures
 on the floor and walls, and warm afternoon sunlight. Validate it and load it.” The agent
-writes a whole Blender scene, any number of objects with modifiers, materials and
-lights; Workshop reads it like an imported file and bakes its lighting by default.
+works in rounds: it browses the catalog by section, drafts the scene unbaked in about a
+minute, reads a layout report and looks at Cycles photos of the draft, asks a blind
+critic to score them against the request, revises, and only then bakes the lighting,
+validates and loads. Workshop reads each attempt like an imported file.
 
 To bring in a scene you built yourself, click **Import scene…** in the
 **Environments** tab and choose a `.blend` or `.glb`. Workshop opens it in the same

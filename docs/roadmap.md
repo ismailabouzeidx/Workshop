@@ -235,5 +235,16 @@ baked lighting. Also: import of hand-built `.blend` and `.glb` scenes as static 
 with their materials, authored sun, convex collision shapes, automatic or tagged spawn
 points, previews, and the existing validate/load path; lighting baked by Cycles and
 calibrated for both the editor and robot cameras; and photoreal Cycles stills of the
-posed scene on demand, optionally on the GPU. Next: HDRI skies in the editor and
-openable doors from tagged hinges.
+posed scene on demand, optionally on the GPU.
+
+Also implemented: the agent builds a scene in rounds rather than in one shot. It browses
+Poly Haven's catalog by section and searches a whole shopping list at once, drafts the
+scene unbaked with coarse collision shapes in about a minute, reads a layout report
+(floating, sunk, overlapping and stray objects, the heaviest assets) and looks at Cycles
+photos from the robot's eye, a corner and a cutaway from above, asks a blind critic to
+score them against the request, revises up to six times, and only then bakes, validates
+and loads. Authoring code gets `room()`, `box()`, `bounds_of()`, `use_model(on=...)` and
+automatic decimation of dense models. Next: a sharper editor bake, so the editor shows
+what the photos show; more CC0 asset sources, since Poly Haven's 520 models thin out
+beyond workshops, living rooms and parks; HDRI skies in the editor; openable doors from
+tagged hinges; and MuJoCo's Filament renderer for real-time PBR lighting in the editor.

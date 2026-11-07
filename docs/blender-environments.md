@@ -159,9 +159,10 @@ anything. A model denser than 120,000 triangles is lightened at import to about 
 and twigs are thinned whole, the survivors enlarged to keep their cover, because
 collapsing them turns a canopy into confetti. It happens once, is printed into the
 variant's output, and later copies share the lightened meshes (so a park of ten trees
-costs one tree's memory). A model whose file is grossly larger or smaller than the size the catalog
-lists (one shelf's file is ten times its catalog size) is scaled to the listed size, and
-the scaling is printed into the variant's output. Later copies of a model share the
+costs one tree's memory). A model whose file is grossly larger or smaller in every
+direction than the size the catalog lists (one shelf's file is ten times its catalog
+size) is scaled to the listed size, and the scaling is printed into the variant's output;
+a single long axis is left alone, since a tree's listing spans the LOD copies in its .blend. Later copies of a model share the
 first one's meshes, materials and textures, so repeated chairs cost no extra texture
 budget. They collide like any other object unless `collision=False`. A downloaded
 texture becomes a library material: the host takes its color map from the verified

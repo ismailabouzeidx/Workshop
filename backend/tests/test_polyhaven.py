@@ -193,6 +193,13 @@ def haven(tmp_path, monkeypatch):
         {"name": "Giant Bin", "category": "Containers", "dimensions": [5000, 5000, 5000]},
         crate("fake_giant"),
     )
+    # Listed 5 m long: a tree's catalog box spans the LOD copies laid out in its .blend.
+    fake.add(
+        "models",
+        "fake_lods",
+        {"name": "Tree With LODs", "category": "Nature", "dimensions": [5000, 500, 500]},
+        crate("fake_lods"),
+    )
     fake.add(
         "models",
         "fake_sofa",
@@ -459,6 +466,8 @@ use_sky("fake_sky")
 print("measured crate", [round(v, 2) for v in bounds_of(base)[1]])
 giant = use_model("fake_giant", location=(2.0, -1.5, 0.0))
 assert abs(bounds_of(giant)[1][2] - 5.0) < 0.05, bounds_of(giant)  # Scaled to the catalog.
+lods = use_model("fake_lods", location=(-2.0, 1.5, 0.0))
+assert abs(bounds_of(lods)[1][2] - 0.5) < 0.05, bounds_of(lods)  # One long axis: left alone.
 """
 
 
@@ -468,7 +477,14 @@ def test_room_stacking_and_decimation_helpers_build_a_judged_draft(haven, tmp_pa
     from workshop.external.models import GenerateEnvironment
     from workshop.external.service import EnvironmentService
 
-    for asset_id in ("fake_concrete", "fake_crate", "fake_cart", "fake_giant", "fake_sky"):
+    for asset_id in (
+        "fake_concrete",
+        "fake_crate",
+        "fake_cart",
+        "fake_giant",
+        "fake_lods",
+        "fake_sky",
+    ):
         polyhaven.fetch(asset_id)
     service = EnvironmentService(tmp_path / "external")
     try:
@@ -478,9 +494,9 @@ def test_room_stacking_and_decimation_helpers_build_a_judged_draft(haven, tmp_pa
         (variant,) = job.variants
         assert variant.notes[0].startswith("Draft:")
         layout = variant.layout
-        assert layout.models == 3 and layout.placements == 4 and layout.primitives == 10
+        assert layout.models == 4 and layout.placements == 5 and layout.primitives == 10
         assert layout.floating == () and layout.sunk == () and layout.outside == ()
-        assert variant.triangles < 4 * 12 + 10 * 12  # The lightened cart lost triangles.
+        assert variant.triangles < 5 * 12 + 10 * 12  # The lightened cart lost triangles.
         assert "fake_cart: lightened from 12 to about 6 triangles." in variant.output
         assert [p.view for p in variant.photos] == ["robot", "corner", "wide"], variant.photo_note
         assert "measured crate [1.25, 1.25, 0.5]" in variant.output

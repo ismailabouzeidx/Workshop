@@ -166,7 +166,9 @@ def use_model(
 
 def fit_catalog_size(root, manifest):
     """Scale a model whose file is grossly larger or smaller than the size Poly Haven
-    lists for it (one shelf's file is ten times its catalog size), and say so."""
+    lists for it in every direction (one shelf's file is ten times its catalog size),
+    and say so. A single long axis is not a unit error: a tree's listing spans the
+    LOD copies laid out side by side in its .blend."""
     listed = manifest.get("dimensions_m") or []
     if len(listed) != 3 or min(listed) <= 0:
         return
@@ -175,11 +177,12 @@ def fit_catalog_size(root, manifest):
         low, high = bounds_of(root)
     except ValueError:
         return
-    actual = sorted(top - bottom for bottom, top in zip(low, high))
+    actual = sorted(max(top - bottom, 1e-6) for bottom, top in zip(low, high))
     wanted = sorted(float(v) for v in listed)
-    ratio = max(wanted) / max(actual[-1], 1e-6)
-    if 0.4 <= ratio <= 2.5:
+    ratios = [w / a for w, a in zip(wanted, actual)]
+    if not (all(r > 2.5 for r in ratios) or all(r < 0.4 for r in ratios)):
         return
+    ratio = sorted(ratios)[1]
     for obj in root.children:
         obj.scale = tuple(float(v) * ratio for v in obj.scale)
         obj.location = tuple(float(v) * ratio for v in obj.location)

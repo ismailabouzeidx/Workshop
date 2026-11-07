@@ -28,9 +28,10 @@ class Material(BaseModel):
     tags: tuple[str, ...]
     url: str = Field(pattern=r"^(https://dl\.polyhaven\.org/|file://)")
     sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
-    bytes: int = Field(gt=0, le=4 * 1024 * 1024)
-    width: int = Field(ge=1, le=1024)
-    height: int = Field(ge=1, le=1024)
+    bytes: int = Field(gt=0, le=8 * 1024 * 1024)
+    # Poly Haven's "1K" files are not always exactly 1024 pixels on a side.
+    width: int = Field(ge=1, le=2048)
+    height: int = Field(ge=1, le=2048)
 
 
 class MaterialManifest(BaseModel):

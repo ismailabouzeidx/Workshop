@@ -28,6 +28,7 @@ MAX_HULL_VERTICES = 256
 # Stored hulls keep their most spread-out vertices; bevelled cylinders have hundreds.
 STORED_HULL_VERTICES = 64
 MAX_SHELL_FACES = 512
+MAX_SLABS = 48
 # Larger parts (sky domes, backdrops) are scenery, never collision.
 MAX_PART_SIZE = 200.0
 # Parts smaller than this across keep their hull: a can's concavity is nothing to a robot.
@@ -158,13 +159,19 @@ def part_hulls(vertices, faces, *, threshold=0.03, seed=0, deadline=None):
                 hulls.append(hull)
             elif late:
                 # Out of decomposition time: slabs keep doorways open where a
-                # hull would fill them.
-                hulls.extend(shell_slabs(piece) if len(piece.faces) <= MAX_SHELL_FACES else [hull])
+                # hull would fill them, unless the part is faceted into hundreds.
+                hulls.extend(shell_slabs(piece) if slabbable(piece) else [hull])
             else:
                 hulls.extend(decompose(piece, threshold, seed, "on") or [hull])
         else:
-            hulls.extend(shell_slabs(piece))
+            hulls.extend(shell_slabs(piece) if slabbable(piece) else [hull])
     return hulls
+
+
+def slabbable(piece):
+    """Whether a shell is coarse enough to become one slab per facet: rooms and
+    panels are; a finely modelled prop would become hundreds of slivers."""
+    return len(piece.faces) <= MAX_SHELL_FACES and len(piece.facets) <= MAX_SLABS
 
 
 def is_slab(points):

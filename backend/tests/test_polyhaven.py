@@ -203,6 +203,16 @@ def haven(tmp_path, monkeypatch):
             "fake_concrete_rough_1k.jpg": jpeg((200, 200, 200)),
         },
     )
+    # Poly Haven's "1K" files are not always 1024 pixels on a side.
+    fake.add(
+        "textures",
+        "fake_carpet",
+        {"name": "Dirty Carpet", "tags": ["rug"], "dimensions": [2000, 2000]},
+        {
+            "fake_carpet_diff_1k.jpg": jpeg((90, 70, 60), size=1026),
+            "fake_carpet_rough_1k.jpg": jpeg((128, 128, 128), size=1026),
+        },
+    )
     fake.add(
         "hdris", "fake_sky", {"name": "Clear Sky", "tags": ["sunny"]}, {"fake_sky_1k.hdr": hdr()}
     )
@@ -277,6 +287,12 @@ def test_fetch_refuses_unexpected_files_and_leaves_nothing(haven, tamper, messag
         polyhaven.fetch("fake_crate")
     models = polyhaven.cache_root() / "models"
     assert not models.exists() or not any(models.iterdir())
+
+
+def test_an_oddly_sized_downloaded_texture_is_still_a_material(haven):
+    polyhaven.fetch("fake_carpet")
+    material, data = polyhaven.texture_material("fake_carpet")
+    assert (material.width, material.height) == (1026, 1026) and len(data) > 0
 
 
 def test_a_downloaded_texture_is_a_library_material(haven):

@@ -66,8 +66,9 @@ class ModelConnection:
                 api_key=self.api_key,
                 base_url="https://openrouter.ai/api/v1",
                 temperature=0,
-                # Whole-scene Blender scripts are long; tokens are billed as used.
-                max_tokens=16000,
+                # Whole-scene Blender scripts are long, and a reasoning model spends part
+                # of this on its thinking before the call; tokens are billed as used.
+                max_tokens=32000,
                 # Long scene scripts stream for minutes.
                 timeout=600_000,
                 max_retries=0,

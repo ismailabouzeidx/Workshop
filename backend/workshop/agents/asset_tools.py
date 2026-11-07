@@ -102,12 +102,13 @@ def invoke_assets(runtime, name, arguments):
                 )
             request = FetchAsset.model_validate(arguments)
             ids = list(dict.fromkeys(request.asset_ids))
-            if runtime._fetches + len(ids) > MAX_FETCHES:
-                raise ValueError(
-                    f"A run may fetch {MAX_FETCHES} assets; "
-                    f"{MAX_FETCHES - runtime._fetches} remain."
-                )
-            runtime._fetches += len(ids)
+            with runtime._lock:  # Fetches may run side by side; the cap counts each.
+                if runtime._fetches + len(ids) > MAX_FETCHES:
+                    raise ValueError(
+                        f"A run may fetch {MAX_FETCHES} assets; "
+                        f"{MAX_FETCHES - runtime._fetches} remain."
+                    )
+                runtime._fetches += len(ids)
             fetched, failed = [], []
             for asset_id in ids:
                 try:

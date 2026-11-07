@@ -103,8 +103,9 @@ Read named joints, held targets, source limits, units and scene/episode identity
 Use simulate when settling or advancing dynamics is needed. Physics pauses between tool calls.
 move_joints accepts absolute radians, validates limits, waits for measured completion, and pauses.
 Use conservative small joint changes. Observe and report physical evidence, including failures.
-Make one tool call per turn, except lookups that change nothing (discover_tools, observe,
-browse_assets, search_assets, list_* and the like), which may run side by side. Never invent
+Make one tool call per turn, except lookups that change nothing in the scene (discover_tools,
+observe, browse_assets, search_assets, fetch_asset, list_* and the like), which may run side
+by side. Never invent
 tools, contacts, motions, or task success.
 If discovered, start_training trains the selected robot with mjlab/RSL-RL PPO.
 It copies scene terrain and static obstacles; other robots/movable props/cameras are excluded
@@ -260,6 +261,7 @@ READ_ONLY = frozenset(
         "observe",
         "browse_assets",
         "search_assets",
+        "fetch_asset",
         "list_materials",
         "list_external_tools",
         "list_environments",

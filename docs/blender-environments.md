@@ -154,7 +154,9 @@ Models arrive at their real size with their base at z = 0, parented to an Empty 
 another object or placed model (a toolbox on a bench), and `bounds_of(obj)` measures
 anything. A model denser than 120,000 triangles is decimated at import to about that
 (`triangles=` sets the budget), so a park of Poly Haven trees stays under the scene's
-3 million. Later copies of a model share the
+3 million. A model whose file is grossly larger or smaller than the size the catalog
+lists (one shelf's file is ten times its catalog size) is scaled to the listed size, and
+the scaling is printed into the variant's output. Later copies of a model share the
 first one's meshes, materials and textures, so repeated chairs cost no extra texture
 budget. They collide like any other object unless `collision=False`. A downloaded
 texture becomes a library material: the host takes its color map from the verified

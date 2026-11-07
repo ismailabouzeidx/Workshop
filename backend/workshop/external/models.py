@@ -172,7 +172,11 @@ class SearchAssets(BaseModel):
     @model_validator(mode="after")
     def one_form(self):
         if bool(self.query.strip()) == bool(self.queries):
-            raise ValueError("Give either query or queries.")
+            raise ValueError(
+                "search_assets needs query (one string, e.g. 'grass lawn') or queries (a list, "
+                "e.g. ['grass lawn', 'gravel path']), not both and not neither; this call "
+                f"had {'both' if self.queries else 'neither'}."
+            )
         return self
 
 

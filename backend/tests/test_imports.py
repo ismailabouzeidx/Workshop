@@ -665,6 +665,13 @@ def test_parts_pack_hulls_and_the_budget_collapses_clutter():
     heavy = np.repeat([[-0.5, 0, 0], [1.5, 0, 0]], 131073, axis=0)  # Overfills one part.
     leaves = partition([cube, cube + (1.0, 0, 0)], heavy)
     assert len(leaves) == 2 and all(len(rows) == 131073 for _, rows in leaves)
+    varied = np.repeat([[-0.5, 0, 0], [1.5, 0, 0]], 40, axis=0)  # 80 materials, two sides.
+    keys = np.arange(80)
+    leaves = partition([cube, cube + (1.0, 0, 0)], varied, keys)
+    assert len(leaves) == 4 and all(len(np.unique(keys[rows])) <= 32 for _, rows in leaves)
+    assert sorted(len(hulls) for hulls, _ in leaves) == [1, 1, 1, 1]  # The lone hull is shared.
+    assert all(len(rows) for _, rows in leaves)
+    assert len(partition([cube], varied, np.zeros(80, dtype=int))) == 1  # One material fits.
 
     def pair(owner, size, origin):
         box = trimesh.creation.box((size, size, size)).vertices + origin

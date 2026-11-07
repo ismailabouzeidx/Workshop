@@ -465,7 +465,8 @@ job/validation records. Source-code and geometry hashes, seeds, train/evaluation
 and library versions bind outputs to their generator. Symlinks, unexpected file paths,
 altered manifests and oversized exports are rejected. A scene may have 3 million
 triangles after modifiers and 256 materials, within 64 m of the origin; it becomes at most 40 static parts with
-up to 128 convex shapes each, packed 128 to a part. The scene keeps at most 4,608
+up to 128 convex shapes and 32 render surfaces each, packed 128 to a part (a part that
+would mix more materials is split further rather than failing). The scene keeps at most 4,608
 collision shapes: past that, the smallest objects fall back to one shape each (the
 variant's notes say how many) rather than failing after a bake. There are at most eight seeds per split and 4 GiB of raw
 exports per job. Portable project JSON is capped at 32 MiB: an agent's garage of 230 objects needs 10-14 MiB of collision shapes.

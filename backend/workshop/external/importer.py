@@ -58,6 +58,7 @@ MAX_PART_HULLS = 128
 HULL_BUDGET = (MAX_PARTS - 4) * MAX_PART_HULLS
 MAX_PART_TRIANGLES = 262144
 MAX_SURFACE_TRIANGLES = 65536
+MAX_SURFACES = 32  # Render surfaces a part may carry (scene.MeshGeometry.surfaces).
 MAX_IMAGE_SIDE = 1024
 MAX_COORDINATE = 1000.0
 UNPAINTED = (0.55, 0.6, 0.65)
@@ -565,18 +566,39 @@ def layout_report(scene, geometry):
     )
 
 
-def partition(hull_points, centroids):
+def partition(hull_points, centroids, keys=None):
     """Split hulls (and the triangles in their cells) into at most MAX_PARTS groups.
 
     Along its longest axis a group gives whole parts of MAX_PART_HULLS hulls to one side,
     so n hulls take about n / MAX_PART_HULLS parts instead of a power of two; a group
-    whose triangles alone overfill a part is halved."""
+    whose triangles alone overfill a part, or would need more than MAX_SURFACES render
+    surfaces (`keys` names each triangle's), is halved. When only a lone hull is left to
+    such a crowd of triangles, the triangles are halved and both halves keep the hull."""
     hull_centers = np.array([points.mean(axis=0) for points in hull_points])
+    keys = np.zeros(len(centroids), dtype=np.int64) if keys is None else np.asarray(keys)
     leaves = []
 
+    def surfaces(triangles):
+        counts = np.unique(keys[triangles], return_counts=True)[1]
+        return int(np.ceil(counts / MAX_SURFACE_TRIANGLES).sum())
+
     def split(hulls, triangles):
-        if len(hulls) <= MAX_PART_HULLS and len(triangles) <= MAX_PART_TRIANGLES or len(hulls) < 2:
+        fits = (
+            len(hulls) <= MAX_PART_HULLS
+            and len(triangles) <= MAX_PART_TRIANGLES
+            and surfaces(triangles) <= MAX_SURFACES
+        )
+        if fits or len(hulls) < 2 and len(triangles) < 2:
             leaves.append((hulls, triangles))
+            return
+        if len(hulls) < 2:
+            centers = centroids[triangles]
+            axis = int(np.argmax(np.ptp(centers, axis=0)))
+            order = np.argsort(centers[:, axis], kind="stable")
+            left = np.zeros(len(triangles), dtype=bool)
+            left[order[: len(triangles) // 2]] = True
+            split(hulls, triangles[left])
+            split(hulls, triangles[~left])
             return
         centers = hull_centers[hulls]
         axis = int(np.argmax(np.ptp(centers, axis=0)))
@@ -604,6 +626,15 @@ def proxy_mesh(meshes):
     return TriangleMesh(vertices=largest.vertices.tolist(), faces=largest.faces.tolist())
 
 
+def facing_of(geometry, rows):
+    """Each triangle's normal, and the axis and side it mostly faces as 0..5."""
+    world = geometry["positions"][rows]
+    normals = np.cross(world[:, 1] - world[:, 0], world[:, 2] - world[:, 0])
+    axis = np.abs(normals).argmax(axis=1)
+    side = normals[np.arange(len(rows)), axis] < 0
+    return normals, axis * 2 + side
+
+
 def baked_surfaces(geometry, rows, atlases, center):
     """Lightmapped triangles grouped by atlas and the axis they mostly face.
 
@@ -611,10 +642,8 @@ def baked_surfaces(geometry, rows, atlases, center):
     so walls facing away from the sun keep their baked brightness too.
     """
     world = geometry["positions"][rows]
-    normals = np.cross(world[:, 1] - world[:, 0], world[:, 2] - world[:, 0])
-    axis = np.abs(normals).argmax(axis=1)
-    side = normals[np.arange(len(rows)), axis] < 0
-    keys = geometry["atlas"][rows].astype(int) * 6 + axis * 2 + side
+    normals, facing = facing_of(geometry, rows)
+    keys = geometry["atlas"][rows].astype(int) * 6 + facing
     surfaces = []
     for key in np.unique(keys):
         chosen = np.flatnonzero(keys == key)
@@ -639,8 +668,15 @@ def baked_surfaces(geometry, rows, atlases, center):
 
 def build_entities(request, geometry, looks, hull_points, blobs, atlases=()):
     centroids = geometry["positions"].mean(axis=1)
-    leaves = partition(hull_points, centroids)
     material_ids = geometry["materials"]
+    # The render surface each triangle will join: its material, or for lightmapped
+    # triangles its atlas and facing, so no part is cut to carry more than it may.
+    keys = np.asarray(material_ids, dtype=np.int64).copy()
+    if atlases:
+        baked = np.flatnonzero(geometry["atlas"] >= 0)
+        atlas = geometry["atlas"][baked].astype(np.int64)
+        keys[baked] = int(keys.max()) + 1 + atlas * 6 + facing_of(geometry, baked)[1]
+    leaves = partition(hull_points, centroids, keys)
     entities, signatures, triangles = [], [], 0
     for number, (hulls, rows) in enumerate(leaves):
         points = [hull_points[i] for i in hulls]

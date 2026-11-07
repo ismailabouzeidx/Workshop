@@ -1,7 +1,11 @@
 """Language adapters for managed external authoring; all imports use the owner port."""
 
+import time
+
 from ..external.models import (
     BrowseAssets,
+    CritiqueRequest,
+    CritiqueVerdict,
     EnvironmentRequest,
     FetchAsset,
     GenerateEnvironment,
@@ -13,10 +17,29 @@ from ..external.models import (
 from .runtime import RunCancelled
 
 # A failed job's error goes back to the model, which may correct its code.
-# Accepted jobs are never retried implicitly; each attempt is a new job.
-MAX_GENERATIONS = 3
-# A model that can see previews may revise a ready job this many times.
-MAX_REVISIONS = 2
+# Accepted jobs are never retried implicitly; each attempt is a new job. Scenes are
+# built in rounds: unbaked drafts, looked at and revised, then one baked finish.
+MAX_GENERATIONS = 8
+# Revisions of ready jobs within those; a model that sees photos must look first.
+MAX_REVISIONS = 6
+# Score at which the critic accepts a scene.
+ACCEPT_SCORE = 8
+
+CRITIC_PROMPT = """You are a demanding art director judging a 3D environment built for a robot
+simulation. You see photos of the scene rendered with its own lights: the robot's eye at its
+start (looking where it will walk), a person's eye from a corner, and a cutaway from above with
+roofs removed. Judge only what the photos show against the user's request, as a photograph of a
+real place would be judged. Score 1-10: 9-10 looks like a photo of a real, complete, lived-in
+place; 7-8 believable with small fixes; 5-6 recognizable but sparse, flat, bare or wrongly
+scaled; 4 or less broken (floating, missing walls or floor, objects through each other, empty).
+Look for: everything the request names; realistic materials and textures rather than flat
+colors; density and variety, with things on surfaces, walls and floors as in real places; real
+scale (a Go2 robot is 0.4 m tall); lighting and shadows that read as the requested time and
+place; nothing floating, sunk, intersecting or outside; an open path ahead of the robot.
+Answer with JSON only: {"score": n, "verdict": "accept" or "revise", "missing": [what the
+request asked for that is absent], "problems": [what looks wrong, naming objects and where],
+"fixes": [up to 8 concrete changes, each saying what to add, move, remove or retexture and
+where], "summary": "one or two sentences"}. Accept only at 8 or more."""
 # Poly Haven downloads per run; already cached assets count too. A furnished room
 # places forty-odd distinct models.
 MAX_FETCHES = 48
@@ -108,12 +131,11 @@ def invoke_assets(runtime, name, arguments):
         revision = False
         if runtime._owned_environment is not None:
             owned = service.get(runtime._owned_environment)
-            if owned.status == "ready" and runtime._vision:
+            if owned.status == "ready":
                 # A revision must respond to what the model actually saw.
-                if owned.id not in runtime._previews_shown:
+                if runtime._vision and owned.id not in runtime._previews_shown:
                     raise ValueError(
-                        f"Look at job {owned.id}'s previews (preview_environment) before "
-                        "revising it."
+                        f"Look at job {owned.id}'s photos (preview_environment) before revising it."
                     )
                 if runtime._revisions >= MAX_REVISIONS:
                     raise ValueError(
@@ -121,11 +143,8 @@ def invoke_assets(runtime, name, arguments):
                         "load the best ready job."
                     )
                 revision = True
-            elif owned.status != "failed":
-                raise ValueError(
-                    f"This run already generated job {owned.id} ({owned.status}). "
-                    "Validate and load its variants instead of generating again."
-                )
+            elif owned.active:
+                raise ValueError(f"Job {owned.id} is still running.")
         if runtime._generations >= MAX_GENERATIONS:
             raise ValueError(
                 f"This run already used its {MAX_GENERATIONS} generation attempts. "
@@ -137,13 +156,39 @@ def invoke_assets(runtime, name, arguments):
         runtime._revisions += revision
         # Durable owner performs generation. This tool waits off the GUI thread
         # and can be cancelled; accepted jobs are never implicitly retried.
-        while job.active:
-            if runtime._cancel.wait(0.1):
-                service.cancel(job.id)
-                raise RunCancelled("Cancelled environment generation.")
-            runtime._observe()
-            job = service.get(job.id)
+        started = time.monotonic()
+        try:
+            while job.active:
+                if runtime._cancel.wait(0.1):
+                    service.cancel(job.id)
+                    raise RunCancelled("Cancelled environment generation.")
+                runtime._observe()
+                job = service.get(job.id)
+        finally:
+            # Blender's time is bounded by the job itself, not the run's hour of model time.
+            with runtime._lock:
+                runtime._waited += time.monotonic() - started
         return job_receipt(job)
+    if name == "critique_environment":
+        request = CritiqueRequest.model_validate(arguments)
+        job = service.get(request.job_id)
+        variant = next((v for v in job.variants if v.seed == request.seed), None)
+        if job.status != "ready" or variant is None:
+            raise ValueError("Choose a variant of a ready job.")
+        if job.id in runtime._critiqued:
+            raise ValueError(
+                f"Job {job.id} already has its verdict: act on it, generate again and "
+                "critique the new job."
+            )
+        look = "photo" if variant.photos else "editor"
+        shots = variant.photos if look == "photo" else variant.previews
+        if not shots:
+            raise ValueError(variant.photo_note or variant.preview_note or "No images to judge.")
+        read = service.photo if look == "photo" else service.preview
+        images = [(p.view, read(job.id, variant.seed, p.view)) for p in shots]
+        verdict = critique(runtime, job, variant, look, images)
+        runtime._critiqued.add(job.id)
+        return {"job_id": str(job.id), "seed": variant.seed, "look": look, **verdict}
     if name == "preview_environment":
         request = PreviewRequest.model_validate(arguments)
         job = service.get(request.job_id)
@@ -183,3 +228,50 @@ def invoke_assets(runtime, name, arguments):
         command = service.load_command(request.job_id, request.seed, request.scene_version)
         return compact_snapshot(runtime._edit(command))
     raise ValueError("Unknown external asset tool.")
+
+
+def critique(runtime, job, variant, look, images):
+    """Ask the connected model, in a fresh context without tools, to judge a variant's
+    images against the user's request; its own authorship is not in front of it."""
+    import base64
+    import json
+    import re
+
+    from langchain_core.messages import HumanMessage, SystemMessage
+
+    request = runtime.snapshot().request.prompt
+    layout = variant.layout.lines() if variant.layout else ()
+    text = (
+        f"The user asked for: {request}\n\nThe author's brief: {job.request.description}\n\n"
+        + (
+            "Measured layout problems: " + "; ".join(layout) + ".\n\n"
+            if layout
+            else "No floating, sunk, overlapping or stray objects were measured.\n\n"
+        )
+        + (
+            "Cycles photos follow: the robot's eye along its path, a corner at a person's "
+            "height, and a cutaway from above."
+            if look == "photo"
+            else "Only the editor's own renders are available: an overview and the robot's eye. "
+            "Textures and lighting are approximate there; judge layout and content."
+        )
+    )
+    blocks = [{"type": "text", "text": text}]
+    for _, data in images:
+        url = "data:image/jpeg;base64," + base64.b64encode(data).decode()
+        blocks.append({"type": "image_url", "image_url": {"url": url}})
+    model = runtime._model_factory() if runtime._model_factory else runtime._connection.build()
+    reply = model.invoke([SystemMessage(CRITIC_PROMPT), HumanMessage(content=blocks)])
+    content = reply.text if isinstance(reply.text, str) else str(reply.content)
+    found = re.search(r"\{.*\}", content, re.DOTALL)
+    try:
+        verdict = CritiqueVerdict.model_validate(json.loads(found.group(0) if found else content))
+    except (ValueError, TypeError) as error:
+        raise ValueError(
+            f"The critic's reply was not the expected JSON ({error}); ask again."
+        ) from None
+    if (verdict.verdict == "accept") != (verdict.score >= ACCEPT_SCORE):
+        verdict = verdict.model_copy(
+            update={"verdict": "accept" if verdict.score >= ACCEPT_SCORE else "revise"}
+        )
+    return verdict.model_dump(mode="json")

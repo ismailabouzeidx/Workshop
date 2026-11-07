@@ -92,6 +92,7 @@ class AgentRuntime:
         self._trained: dict = {}
         self._training_budget = 0.0
         self._previews_shown: set = set()
+        self._critiqued: set = set()
         # None probes the connected model; tests and setup may force it.
         self.vision: bool | None = None
         self._vision = False
@@ -153,6 +154,7 @@ class AgentRuntime:
         self._trained = {}
         self._training_budget = request.training_hours * 3600 if language else 0.0
         self._previews_shown = set()
+        self._critiqued = set()
         self._vision = False
         self._identity = TaskIdentity.model_validate(
             request.model_dump(include={"scene_id", "scene_version", "episode", "entity_id"})

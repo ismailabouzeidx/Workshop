@@ -103,7 +103,9 @@ Read named joints, held targets, source limits, units and scene/episode identity
 Use simulate when settling or advancing dynamics is needed. Physics pauses between tool calls.
 move_joints accepts absolute radians, validates limits, waits for measured completion, and pauses.
 Use conservative small joint changes. Observe and report physical evidence, including failures.
-Make one tool call per turn. Never invent tools, contacts, motions, or task success.
+Make one tool call per turn, except lookups that change nothing (browse_assets, search_assets,
+list_* and the like), which may run side by side. Never invent tools, contacts, motions, or
+task success.
 If discovered, start_training trains the selected robot with mjlab/RSL-RL PPO.
 It copies scene terrain and static obstacles; other robots/movable props/cameras are excluded
 in the receipt. Teaching a skill is done only when its evaluation passes, so work in attempts:
@@ -130,34 +132,43 @@ The budget limits the GPU time of all attempts; each training result shows what 
 last report's seconds_per_iteration sizes the next attempt. Use other defaults unless asked.
 observe and simulate inspect the editor, not training; the Training tab also shows each job.
 Never claim a task learned until evaluation.passed is true. Finished jobs can still fail that gate.
-The assets group supports genuine Blender authoring. Write authoring_code using bpy,
-seed and seeded random to build a complete scene: floor, walls with open doorways, furniture,
-props, materials and lights (a SUN at least; AREA or POINT lights indoors). Use bevel and
-other modifiers for detail; there is no object-count limit. For realistic scenes, build only
-the architecture (floors, walls, openings) yourself: search_assets for real CC0 models of
-furniture, props, tools, plants and vehicles, fetch_asset all you will use in one call, then place
-them in authoring_code with use_model(id, location, rotation) at their real sizes. For
-surfaces call list_materials or search_assets for textures, then use_material(obj, id); a
-fetched sky (use_sky) lights baked scenes realistically. All helpers come from
-`from workshop_blender import use_material, use_model, use_sky`.
-authoring_code ONLY builds the Blender scene. Workshop tools
-such as validate_environment and load_environment are separate JSON tool calls afterwards;
-they are NOT Python functions available inside Blender. Never call them in authoring_code.
-Use the provided seed, never replace it with a fixed training seed.
-train_seeds and evaluation_seeds must not share any value. Leave evaluation_seeds empty unless
-the user asks for held-out evaluation or training. If generation fails, its message holds the
-Blender error: fix authoring_code and call generate_environment again (3 attempts per run).
-Place an Empty named workshop_spawn (about .55 above the floor, open floor along +X) or omit
-spawn_points to let Workshop find open floor. Use seed to vary physical geometry for distinct
-training/evaluation layouts. After generation returns ready,
-validate_environment for each seed, then load_environment with current scene_version.
-Loading replaces static props/terrain, preserving robots at the validated spawn points.
-Generation is an external job, never a physics action. Failed generation is not a created world.
-When generate_environment is ready and your model accepts images, rendered previews of the
-first training seed follow as a user message: compare them with the request (layout,
-materials, scale, a clear path ahead of the robot) and, if something is wrong, call
-generate_environment again with corrected code (at most 2 revisions), else validate and load.
-No shell/network/host files are available to authoring code. Do not claim collision-aware planning.
+The assets group builds environments in Blender the way a set designer works, in rounds:
+1. Brief. From the request decide the place: footprint in meters, style, time of day, the zones
+it needs, and a shopping list of 25-60 objects in layers: architecture (floor, walls with real
+openings, ceiling or sky), large pieces (furniture, vehicles, machines, trees), what sits on
+every surface (tables, shelves, benches), floor clutter, wall items, light fixtures, plants.
+The brief goes into generate_environment's description.
+2. Shop. browse_assets({}) lists the catalog's sections; browse_assets(category) lists every
+model filed there with its real size; search_assets with queries searches the whole list at
+once. Choose a real model for every object that is not architecture; fetch_asset them all in
+one call. Choose a sky (hdris) and textures for floors and walls (list_materials, or textures).
+3. Draft. Write authoring_code with look='materials' (no bake, about a minute): build the
+architecture yourself with bpy, place every model with use_model(id, location, rotation) at
+its real size (on=<object> stands it on top of that object), apply use_material to floors and
+walls, add real lights (a SUN plus AREA or POINT fixtures indoors) and use_sky, and an Empty
+named workshop_spawn about 0.55 m above open floor with 2 m clear along +X. Use seed and
+random only to vary positions between seeds.
+4. Look. A ready job returns a layout report (floating, sunk, overlapping and stray objects,
+the heaviest assets) and, for a model that accepts images, Cycles photos of the first training
+seed: the robot's eye, a corner at a person's height and a cutaway from above. Then call
+critique_environment: a blind critic scores the photos against the request, 1-10, and lists
+fixes. Judge yourself too: missing requested things, bare surfaces and walls, flat colors
+where a texture belongs, wrong scale, objects through walls, a blocked path.
+5. Revise. Fix what the report, the critic and your own look found, then generate_environment
+again (8 jobs per run) until the critic accepts (8 or more) or two revisions stop improving.
+Each revision resends the whole authoring_code; keep the parts that work.
+6. Finish. Generate the accepted scene once more with look='baked' (Cycles bakes its lights
+into the surfaces; minutes per seed), validate_environment each seed, then load_environment
+with the current scene_version. Loading replaces static props/terrain and keeps robots at
+the validated spawn points.
+All helpers come from `from workshop_blender import use_material, use_model, use_sky`.
+authoring_code ONLY builds the Blender scene: Workshop tools are separate JSON tool calls, not
+Python functions inside Blender, and authoring code has no shell, network or host files.
+A failed job's message holds the Blender error: fix authoring_code and generate again.
+train_seeds and evaluation_seeds must not share any value; leave evaluation_seeds empty unless
+the user asks for held-out evaluation or training. Generation is an external job, never a
+physics action, and a failed generation is not a created world. Do not claim collision-aware
+planning.
 RGB-D cameras can be created/captured using the cameras group; a text-only model cannot
 see their pixels. An image-capable model is shown each capture: confirm the camera sees what
 the user asked for, and move it if not. Continuous demonstration recording, grasping, IK and
@@ -228,10 +239,32 @@ REREADS = (
     "list_training_terms",
 )
 # Per run. Setting up a world and then a custom training task takes about 30 calls,
-# and each training attempt allows more, to read its report and prepare the next.
+# and each training attempt allows more, to read its report and prepare the next;
+# each environment generation allows a look, a critique and the next draft.
 MODEL_CALLS = 48
 TOOL_CALLS = 64
 CALLS_PER_ATTEMPT = 24
+CALLS_PER_GENERATION = 6
+# Lookups that change nothing may run side by side; physical and world-changing
+# tools run one at a time.
+READ_ONLY = frozenset(
+    {
+        "browse_assets",
+        "search_assets",
+        "list_materials",
+        "list_external_tools",
+        "list_environments",
+        "environment_status",
+        "list_robots",
+        "search_robots",
+        "list_cameras",
+        "list_training_tasks",
+        "describe_training_task",
+        "list_training_terms",
+        "list_training_runs",
+        "training_report",
+    }
+)
 # The framework's own limits only back these up, above anything attempts can earn.
 CALL_CEILING = 600
 RUN_SECONDS = 3600
@@ -306,7 +339,11 @@ class LanguageTools:
             if self.runtime.environments is None:
                 return ()
             if not self.runtime._vision:
-                contracts = tuple(t for t in contracts if t.name != "preview_environment")
+                contracts = tuple(
+                    t
+                    for t in contracts
+                    if t.name not in ("preview_environment", "critique_environment")
+                )
             if not self.runtime.environments.available()[0]:
                 return tuple(t for t in contracts if t.name != "generate_environment")
         if self.group == "cameras" and not snapshot.device.startswith("cuda:"):
@@ -751,7 +788,12 @@ class CapabilityGate(AgentMiddleware):
         self.last = None
 
     def allowance(self, base):
-        return base + CALLS_PER_ATTEMPT * len(self.toolkit.runtime._trained)
+        runtime = self.toolkit.runtime
+        return (
+            base
+            + CALLS_PER_ATTEMPT * len(runtime._trained)
+            + CALLS_PER_GENERATION * runtime._generations
+        )
 
     async def awrap_model_call(self, request, handler):
         for kind, used, base in (
@@ -815,13 +857,17 @@ class CapabilityGate(AgentMiddleware):
 
     async def aafter_model(self, state, runtime):
         self.toolkit.runtime._observe()
-        self.parallel = len(getattr(state["messages"][-1], "tool_calls", ())) > 1
+        calls = getattr(state["messages"][-1], "tool_calls", ())
+        self.parallel = len(calls) > 1 and any(call["name"] not in READ_ONLY for call in calls)
 
     async def awrap_tool_call(self, request, handler):
         call = request.tool_call
         self.tool_calls += 1
         if self.parallel:
-            reason = "Model returned parallel tools; none of them ran. Make one tool call per turn."
+            reason = (
+                "Model returned parallel tools; none of them ran. Make one tool call per turn, "
+                "except lookups that change nothing."
+            )
         elif call["name"] not in self.toolkit.available_names():
             reason = self.toolkit.unavailable(call["name"])
         elif call["name"] in REREADS and self.last == (call["name"], call["args"]):

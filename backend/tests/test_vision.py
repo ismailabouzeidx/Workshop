@@ -12,9 +12,11 @@ import httpx
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from PIL import Image
+from pydantic import Field
 from test_agent import wait_for
 from test_external import managed_asset
 from test_language_agent import ToolModel, call
+from test_polyhaven import haven  # noqa: F401
 from test_session import TestEngine
 from workshop.agents import asset_tools, provider
 from workshop.agents.environment import SessionEnvironment
@@ -179,32 +181,36 @@ def generation_runtime(vision):
         _vision=vision,
         _cancel=threading.Event(),
         _observe=lambda: None,
+        _lock=threading.Lock(),
+        _waited=0.0,
     )
 
 
 REQUEST = {"description": "Yard", "authoring_code": "pass"}
 
 
-def test_revisions_require_seen_previews_and_stay_bounded():
+def test_revisions_require_seen_photos_and_stay_bounded():
     runtime = generation_runtime(vision=True)
     first = asset_tools.invoke_assets(runtime, "generate_environment", REQUEST)
-    with pytest.raises(ValueError, match="previews"):
+    with pytest.raises(ValueError, match="photos"):
         asset_tools.invoke_assets(runtime, "generate_environment", REQUEST)
-    for _ in range(2):
+    for _ in range(asset_tools.MAX_REVISIONS):
         runtime._previews_shown.add(runtime._owned_environment)
         asset_tools.invoke_assets(runtime, "generate_environment", REQUEST)
-    assert (runtime._generations, runtime._revisions) == (3, 2)
+    assert (runtime._generations, runtime._revisions) == (7, 6)
     runtime._previews_shown.add(runtime._owned_environment)
-    with pytest.raises(ValueError, match="2 revisions"):
+    with pytest.raises(ValueError, match="6 revisions"):
         asset_tools.invoke_assets(runtime, "generate_environment", REQUEST)
     assert first["status"] == "ready"
 
 
-def test_text_models_cannot_revise_ready_jobs():
+def test_text_models_revise_from_the_layout_report():
     runtime = generation_runtime(vision=False)
     asset_tools.invoke_assets(runtime, "generate_environment", REQUEST)
-    runtime._previews_shown.add(runtime._owned_environment)
-    with pytest.raises(ValueError, match="Validate and load"):
+    asset_tools.invoke_assets(runtime, "generate_environment", REQUEST)  # No look needed.
+    assert (runtime._generations, runtime._revisions) == (2, 1)
+    runtime._generations = asset_tools.MAX_GENERATIONS
+    with pytest.raises(ValueError, match="8 generation attempts"):
         asset_tools.invoke_assets(runtime, "generate_environment", REQUEST)
 
 
@@ -310,3 +316,91 @@ def test_capability_probes_and_override(monkeypatch):
     assert not connection.vision() and not provider._VISION  # Failures are not cached.
     monkeypatch.setenv("WORKSHOP_AGENT_VISION", "1")
     assert connection.vision()
+
+
+class CriticModel(ToolModel):
+    """Records the critic's own (tool-less, synchronous) call separately."""
+
+    critic_inputs: list = Field(default_factory=list)
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        if "art director" in getattr(messages[0], "content", ""):
+            self.critic_inputs.append(messages)
+        return super()._generate(messages, stop, run_manager, **kwargs)
+
+
+def test_a_blind_critic_scores_a_variant_against_the_request(tmp_path):
+    service, job = job_with_previews(tmp_path)
+    verdict = {
+        "score": 6,
+        "verdict": "accept",  # Contradicts the score; the score decides.
+        "missing": ["the workbench"],
+        "problems": ["the shelf floats"],
+        "fixes": ["Add a workbench along the north wall", "Drop the shelf to the floor"],
+        "summary": "Sparse and bare.",
+    }
+    model = CriticModel(
+        responses=[
+            call("discover_tools", {"group": "assets"}),
+            call("critique_environment", {"job_id": str(job.id), "seed": 42}),
+            AIMessage(content="Here is my verdict:\n" + json.dumps(verdict)),
+            call("critique_environment", {"job_id": str(job.id), "seed": 42}),
+            AIMessage(content="Revising."),
+        ]
+    )
+    runtime, session = run(service, model, vision=True)
+    try:
+        assert runtime.snapshot().status == "completed", runtime.snapshot().message
+        assert "critique_environment" in model.bindings[1]
+        (critic_call,) = model.critic_inputs
+        system, human = critic_call
+        assert "art director" in system.content and "JSON" in system.content
+        assert "Check the generated environment" in human.content[0]["text"]  # The request.
+        assert "Test floor" in human.content[0]["text"]  # The author's brief.
+        assert len(images_in([human])) == 2 and "editor's own renders" in human.content[0]["text"]
+        first, second = runtime.snapshot().stages[1], runtime.snapshot().stages[2]
+        assert first.status == "succeeded" and first.result["score"] == 6
+        assert first.result["verdict"] == "revise" and first.result["look"] == "editor"
+        assert first.result["fixes"][0] == "Add a workbench along the north wall"
+        assert second.status == "rejected" and "already has its verdict" in second.message
+    finally:
+        runtime.close()
+        session.close()
+        service.close()
+
+
+def test_lookups_may_run_side_by_side_but_not_world_changes(tmp_path, haven):  # noqa: F811
+    service, job = job_with_previews(tmp_path)
+    lookups = AIMessage(
+        content="",
+        tool_calls=[
+            {"name": "search_assets", "args": {"query": "crate"}, "id": "one"},
+            {"name": "browse_assets", "args": {}, "id": "two"},
+        ],
+    )
+    model = ToolModel(
+        responses=[
+            call("discover_tools", {"group": "assets"}),
+            lookups,
+            AIMessage(content="Found crates."),
+        ]
+    )
+    runtime, session = run(service, model, vision=False)
+    try:
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        assert [s.status for s in record.stages] == ["succeeded"] * 3
+        results = {s.title: s.result for s in record.stages}
+        assert results["search_assets"]["assets"][0]["id"] == "fake_crate"
+        assert results["browse_assets"]["sections"]
+    finally:
+        runtime.close()
+        session.close()
+        service.close()
+
+
+def test_each_generation_allows_more_calls():
+    from workshop.agents.language import CALLS_PER_GENERATION, MODEL_CALLS, CapabilityGate
+
+    gate = CapabilityGate(SimpleNamespace(runtime=SimpleNamespace(_trained={}, _generations=3)))
+    assert gate.allowance(MODEL_CALLS) == MODEL_CALLS + 3 * CALLS_PER_GENERATION

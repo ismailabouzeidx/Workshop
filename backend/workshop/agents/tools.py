@@ -17,6 +17,7 @@ from ..contracts import (
 )
 from ..external.models import (
     BrowseAssets,
+    CritiqueRequest,
     EnvironmentJob,
     EnvironmentRequest,
     EnvironmentValidation,
@@ -567,6 +568,21 @@ ASSET_CONTRACTS = (
             "Only for models that accept images. A ready job shows its first training "
             "seed's photos automatically; photos exist for that seed only.",
             "Judge content from the photos; the editor's baked look is an approximation.",
+        ),
+        None,
+    ),
+    ToolContract(
+        "critique_environment",
+        "Have a critic judge a variant",
+        "A blind critic (the connected model in a fresh context, without your authorship in "
+        "front of it) scores a ready variant's photos against the user's request, 1-10, and "
+        "returns what is missing, what looks wrong and up to eight concrete fixes. Accept at 8 "
+        "or more; otherwise revise and generate again. One verdict per job.",
+        CritiqueRequest,
+        (
+            "Only for models that accept images. Judges the first training seed's photos, or "
+            "the editor's previews when photos are unavailable.",
+            "A verdict is advice from a model, not a physical measurement.",
         ),
         None,
     ),

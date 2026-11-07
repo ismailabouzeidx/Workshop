@@ -36,6 +36,7 @@ MAX_BYTES = {"models": 96 * 2**20, "textures": 32 * 2**20, "hdris": 16 * 2**20}
 TEXTURE_MAPS = {"Diffuse": "diff", "Rough": "rough"}
 
 _lock = threading.Lock()
+_catalogs = threading.RLock()
 _verified: dict[Path, tuple[int, int, int]] = {}
 
 
@@ -61,18 +62,20 @@ def catalog(kind, http=None):
     if kind not in KINDS:
         raise ValueError("Choose models, textures or hdris.")
     path = cache_root() / f"catalog-{kind}.json"
-    if path.is_file() and time.time() - path.stat().st_mtime < CATALOG_SECONDS:
-        return json.loads(path.read_text())
-    with client() if http is None else _borrow(http) as session:
-        data = _json(session, f"{API}/assets?t={kind}")
-    if not isinstance(data, dict) or not all(isinstance(v, dict) for v in data.values()):
-        raise ValueError("Poly Haven returned an unexpected asset list.")
-    data = {key: value for key, value in data.items() if ASSET_ID.fullmatch(key)}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(data))
-    temporary.replace(path)
-    return data
+    with _catalogs:
+        # Lookups may run side by side; one of them refreshes a stale catalog.
+        if path.is_file() and time.time() - path.stat().st_mtime < CATALOG_SECONDS:
+            return json.loads(path.read_text())
+        with client() if http is None else _borrow(http) as session:
+            data = _json(session, f"{API}/assets?t={kind}")
+        if not isinstance(data, dict) or not all(isinstance(v, dict) for v in data.values()):
+            raise ValueError("Poly Haven returned an unexpected asset list.")
+        data = {key: value for key, value in data.items() if ASSET_ID.fullmatch(key)}
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+        temporary.write_text(json.dumps(data))
+        temporary.replace(path)
+        return data
 
 
 class _borrow:

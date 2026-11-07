@@ -241,6 +241,20 @@ class Preview(BaseModel):
     height: int = Field(ge=1, le=2048)
 
 
+class CritiqueRequest(VariantRequest):
+    """A blind critic's verdict on a variant's photos, against the user's request."""
+
+
+class CritiqueVerdict(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    score: int = Field(ge=1, le=10)
+    verdict: Literal["accept", "revise"]
+    missing: tuple[str, ...] = Field(default=(), max_length=12)
+    problems: tuple[str, ...] = Field(default=(), max_length=12)
+    fixes: tuple[str, ...] = Field(default=(), max_length=10)
+    summary: str = Field(default="", max_length=600)
+
+
 class PreviewRequest(VariantRequest):
     look: Literal["photo", "editor"] = Field(
         default="photo",

@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 from ..assets import AssetStore, MissingAsset
 from ..contracts import LoadEnvironment
-from ..projects import ProjectDocument
+from ..projects import MAX_PROJECT_BYTES, ProjectDocument
 from ..training.files import write_json
 from .models import (
     MAX_IMPORT_BYTES,
@@ -302,7 +302,7 @@ class EnvironmentService:
             file.is_symlink()
             or file.resolve() != file.absolute()
             or not file.is_file()
-            or file.stat().st_size > 8 * 1024 * 1024
+            or file.stat().st_size > MAX_PROJECT_BYTES
         ):
             raise ValueError("Invalid managed asset file.")
         contents = file.read_bytes()

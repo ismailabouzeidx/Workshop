@@ -486,7 +486,8 @@ ASSET_CONTRACTS = (
         "doorways and windows. Never call Workshop tools inside Blender; no host files, "
         "network or packages. Use seed and random to vary layouts between seeds. Waits for "
         "generation; returns the job with each variant's layout report (floating, sunk, "
-        "overlapping and stray objects, heaviest assets). Validate before loading.",
+        "overlapping and stray objects, heaviest assets) and whatever the code printed "
+        "(measure with bounds_of and print). Validate before loading.",
         GenerateEnvironment,
         (
             "Up to eight jobs per run: drafts (draft=true) to look at and revise, failed jobs "

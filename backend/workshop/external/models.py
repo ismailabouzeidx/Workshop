@@ -301,6 +301,8 @@ class EnvironmentVariant(BaseModel):
     # Cycles photos of a generated job's first training variant, and why they are absent.
     photos: tuple[Preview, ...] = ()
     photo_note: str = ""
+    # What the authoring code printed while building this seed (its last 2,000 characters).
+    output: str = ""
     layout: LayoutReport | None = None
     validation: EnvironmentValidation | None = None
 

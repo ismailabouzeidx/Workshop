@@ -4,7 +4,9 @@ Runs the model's authoring code once per seed on an empty scene, then reads each
 result with blender_scene exactly as an imported file is read.
 """
 
+import contextlib
 import hashlib
+import io
 import json
 import random
 import sys
@@ -25,9 +27,18 @@ for seed in (*request["train_seeds"], *request["evaluation_seeds"]):
     bpy.context.scene.unit_settings.scale_length = 1
     random.seed(seed)
     namespace = {"bpy": bpy, "seed": seed, "random": random, "__name__": "__authoring__"}
-    exec(compile(code, "authoring.py", "exec"), namespace)
+    # Whatever the code prints (measurements, choices) goes back to its author, whether
+    # the build succeeds or fails.
+    variant = Path("/workspace/variants") / str(seed)
+    variant.mkdir(parents=True, exist_ok=True)
+    printed = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(printed):
+            exec(compile(code, "authoring.py", "exec"), namespace)
+    finally:
+        (variant / "authoring.txt").write_text(printed.getvalue()[-4000:])
     extract(
-        Path("/workspace/variants") / str(seed) / "import",
+        variant / "import",
         look=request.get("look", "baked"),
         source_sha256=code_sha256,
     )

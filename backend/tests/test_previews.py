@@ -242,3 +242,15 @@ def test_photos_of_the_first_training_seed_are_rendered_recorded_and_served(tmp_
         directory, list(variants), directory / "blobs", "/opt/blender/blender"
     )
     assert plain.photos == () and "photo budget" in plain.photo_note
+
+
+def test_what_authoring_code_printed_comes_back_bounded(tmp_path):
+    directory = tmp_path / "job"
+    (directory / "variants" / "42").mkdir(parents=True)
+    assert worker.script_output(directory, 42) == ""
+    (directory / "variants" / "42" / "authoring.txt").write_text("x" * 3000 + "\nbench top 0.94\n")
+    printed = worker.script_output(directory, 42)
+    assert printed.endswith("bench top 0.94\n") and len(printed) == 2000
+    (directory / "variants" / "42" / "authoring.txt").unlink()
+    (directory / "variants" / "42" / "authoring.txt").symlink_to("/etc/hostname")
+    assert worker.script_output(directory, 42) == ""  # Links out of the job are refused.

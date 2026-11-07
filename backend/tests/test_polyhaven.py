@@ -449,6 +449,7 @@ assert abs(top.location.z - 0.5) < 1e-6, top.location
 dense = use_model("fake_cart", location=(-2.0, -1.0, 0.0), triangles=450)  # 900 listed.
 assert dense.children[0].modifiers[0].ratio == 0.5, list(dense.children[0].modifiers)
 use_sky("fake_sky")
+print("measured crate", [round(v, 2) for v in bounds_of(base)[1]])
 """
 
 
@@ -472,6 +473,7 @@ def test_room_stacking_and_decimation_helpers_build_a_judged_draft(haven, tmp_pa
         assert layout.floating == () and layout.sunk == () and layout.outside == ()
         assert variant.triangles < 3 * 12 + 10 * 12  # The decimated crate lost triangles.
         assert [p.view for p in variant.photos] == ["robot", "corner", "wide"], variant.photo_note
+        assert variant.output.strip() == "measured crate [1.25, 1.25, 0.5]"
         with pytest.raises(ValueError, match="draft"):
             service.validate(job.id, 42)
     finally:

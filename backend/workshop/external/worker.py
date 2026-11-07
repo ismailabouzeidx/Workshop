@@ -358,6 +358,21 @@ def run_blender(directory, command, *, seconds, files, size, activity="authoring
     check(None)
 
 
+# Blender's glTF importer logs every imported node to stdout; the author's own prints
+# are what matter.
+IMPORTER_LOG = re.compile(r"^\d\d:\d\d:\d\d \| (?:INFO|WARNING|ERROR|DEBUG): ")
+
+
+def script_output(directory, seed):
+    """What the authoring code printed for a seed, as the sandbox wrote it."""
+    try:
+        path = safe_file(directory / "variants" / str(seed), "authoring.txt", 16 * 1024)
+    except (ValueError, OSError):
+        return ""
+    lines = path.read_text(errors="replace").splitlines(keepends=True)
+    return "".join(line for line in lines if not IMPORTER_LOG.match(line))[-2000:]
+
+
 def run(directory, executable):
     from .importer import blobs_folder, build_variant, runner_sha256
 
@@ -366,13 +381,19 @@ def run(directory, executable):
         directory / "phase.json",
         {"status": "generating", "message": "Authoring scenes in isolated Blender."},
     )
-    run_blender(
-        directory,
-        BlenderProvider(Path(executable)).command(directory),
-        seconds=900,
-        files=2048,
-        size=4 * 1024**3,
-    )
+    try:
+        run_blender(
+            directory,
+            BlenderProvider(Path(executable)).command(directory),
+            seconds=900,
+            files=2048,
+            size=4 * 1024**3,
+        )
+    except RuntimeError as error:
+        printed = "".join(script_output(directory, seed) for seed in request.seeds[:1])
+        raise RuntimeError(
+            str(error) + (f"\nThe code printed before failing:\n{printed}" if printed else "")
+        ) from None
     blobs = blobs_folder(directory)
     variants, blender = [], ""
     for seed in request.seeds:
@@ -382,7 +403,7 @@ def run(directory, executable):
         )
         exported = directory / "variants" / str(seed) / "import"
         variant, blender = build_variant(directory, request, seed, exported, blobs)
-        variants.append(variant)
+        variants.append(variant.model_copy(update={"output": script_output(directory, seed)}))
     if sum(p.stat().st_size for p in blobs.iterdir()) > MAX_BLOB_BYTES:
         raise ValueError("Render data exceeds 256 MiB; use fewer seeds or simpler meshes.")
     variants = render_variant_previews(directory, variants, blobs)

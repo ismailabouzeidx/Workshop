@@ -150,8 +150,9 @@ walls, add real lights (a SUN plus AREA or POINT fixtures indoors) and use_sky, 
 named workshop_spawn about 0.55 m above open floor with 2 m clear along +X. room(size,
 height, openings=[(wall, offset, width, height, sill)], floor_material=..., wall_material=...)
 builds a rectangular room with doorways and windows as solid wall pieces; box(name, size,
-center) makes any slab or block; bounds_of(obj) measures anything. Use seed and random only
-to vary positions between seeds.
+center) makes any slab or block; bounds_of(obj) measures anything, and whatever the code
+prints comes back in the variant's output, so measure and print instead of guessing. Use
+seed and random only to vary positions between seeds.
 4. Look. A ready job returns a layout report (floating, sunk, overlapping and stray objects,
 the heaviest assets) and, for a model that accepts images, Cycles photos of the first training
 seed: the robot's eye, a corner at a person's height and a cutaway from above. Then call

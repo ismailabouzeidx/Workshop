@@ -45,7 +45,7 @@ from .worker import (
 )
 
 MAX_PARTS = 40
-MAX_PART_HULLS = 64
+MAX_PART_HULLS = 128
 MAX_PART_TRIANGLES = 262144
 MAX_SURFACE_TRIANGLES = 65536
 MAX_IMAGE_SIDE = 1024
@@ -492,7 +492,11 @@ def layout_report(scene, geometry):
             & (low[others, 2] <= high[i, 2])
             & (high[others, 2] >= low[i, 2])
         ).any()
-        if held:
+        # Lamps, fans and signs hang from a ceiling they touch from below.
+        above = flat & (np.abs(low[:, 2] - high[i, 2]) <= TOUCH)
+        above[i] = False
+        hung = (above & (span[:, 0] * span[:, 1] > 0)).any()
+        if held or hung:
             continue
         if under.any():
             support = int(np.argmax(np.where(under, high[:, 2], -np.inf)))

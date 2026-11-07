@@ -19,7 +19,7 @@ PROJECT_FILENAME = "project.workshop"
 SCHEMA_VERSION = 2
 MAX_TEXTURES = 64
 MAX_TEXELS = 8 * 1024 * 1024
-MAX_PROJECT_BYTES = 8 * 1024 * 1024
+MAX_PROJECT_BYTES = 32 * 1024 * 1024
 Template = Literal["playground", "empty", "go2_check"]
 
 
@@ -194,7 +194,7 @@ def open_project(path: Path) -> Project:
     with path.open("rb") as stream:
         contents = stream.read(MAX_PROJECT_BYTES + 1)
     if len(contents) > MAX_PROJECT_BYTES:
-        raise ValueError("The project file exceeds the supported size of 8 MiB.")
+        raise ValueError("The project file exceeds the supported size of 32 MiB.")
     document = ProjectDocument.model_validate_json(contents)
     return Project(path, document)
 
@@ -213,7 +213,7 @@ def _write(project: Project) -> None:
     try:
         contents = project.document.model_dump_json(indent=2) + "\n"
         if len(contents.encode()) > MAX_PROJECT_BYTES:
-            raise ValueError("The project exceeds the supported geometry size of 8 MiB.")
+            raise ValueError("The project exceeds the supported geometry size of 32 MiB.")
         with tempfile.NamedTemporaryFile(
             mode="w",
             encoding="utf-8",

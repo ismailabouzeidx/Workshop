@@ -186,6 +186,9 @@ from solid boxes: a floor slab whose top is z = 0, four walls outside the inner
 footprint, an optional ceiling, and every opening `(wall, offset, width, height, sill)`
 cut as separate wall pieces (a lintel above, a sill below a window), so each piece stays
 a convex solid that collides. `box(name, size, center)` makes any other slab or block.
+Whatever the authoring code prints comes back as the variant's `output` (its last 2,000
+characters), and with a failed job's error, so an author measures a model with
+`bounds_of` and prints the result rather than guessing or raising to see a value.
 
 ## Previews and photos
 
@@ -454,7 +457,7 @@ and library versions bind outputs to their generator. Symlinks, unexpected file 
 altered manifests and oversized exports are rejected. A scene may have 3 million
 triangles after modifiers and 256 materials; it becomes at most 40 static parts with
 up to 64 convex shapes each. There are at most eight seeds per split and 4 GiB of raw
-exports per job. Portable project JSON is capped at 8 MiB.
+exports per job. Portable project JSON is capped at 32 MiB: an agent's garage of 230 objects needs 10-14 MiB of collision shapes.
 
 Geometry-only hashing rejects an evaluation layout identical to any training
 layout. Different seed numbers or material colors alone do not establish an

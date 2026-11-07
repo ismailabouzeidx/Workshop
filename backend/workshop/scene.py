@@ -153,7 +153,7 @@ class MeshAppearance(BaseModel):
 class MeshGeometry(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     visual: TriangleMesh
-    colliders: tuple[TriangleMesh, ...] = Field(min_length=1, max_length=64)
+    colliders: tuple[TriangleMesh, ...] = Field(min_length=1, max_length=128)
     # One render surface per material; imported scenes mix several per entity.
     surfaces: tuple[MeshAppearance, ...] = Field(default=(), max_length=32)
 

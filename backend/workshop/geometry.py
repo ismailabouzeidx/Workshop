@@ -6,6 +6,7 @@ This module builds model descriptions only. It never advances physical state.
 import logging
 
 import mujoco
+import numpy as np
 
 from .scene import EntityDefinition
 
@@ -54,6 +55,28 @@ def add_geometry(
     return True
 
 
+def box_of(mesh):
+    """Half-size and centre of a collider that is an axis-aligned box (exactly its eight
+    corners), or None. MuJoCo's analytic box contacts are exact and steady where the
+    convex contacts of a huge flat hull are not: a robot could stand on a 30 m path
+    hull but fell over on the 120 m lawn hull under it."""
+    vertices = np.asarray(mesh.vertices, dtype=np.float64)
+    if len(vertices) != 8:
+        return None
+    low, high = vertices.min(axis=0), vertices.max(axis=0)
+    size = high - low
+    if np.any(size <= 1e-6):
+        return None
+    corners = np.array(
+        [[(high, low)[(i >> axis) & 1][axis] for axis in range(3)] for i in range(8)]
+    )
+    apart = np.abs(vertices[:, None, :] - corners[None, :, :]).max(axis=2)
+    tolerance = 1e-4 * max(float(size.max()), 1.0)
+    if np.any(apart.min(axis=1) > tolerance) or np.any(apart.min(axis=0) > tolerance):
+        return None
+    return (size / 2).tolist(), ((low + high) / 2).tolist()
+
+
 def add_mesh_geometry(
     spec, body, entity, name, assets=None, lighting=("classic", (0.3, -0.3, -1.0))
 ) -> bool:
@@ -69,6 +92,21 @@ def add_mesh_geometry(
     for index, mesh in enumerate((entity.mesh.visual, *entity.mesh.colliders)):
         if index == 0 and shown:
             continue  # The textured surface replaces the welded proxy on screen.
+        box = box_of(mesh) if index else None
+        if box is not None:
+            body.add_geom(
+                name=f"{name}_collision_{index}",
+                type=mujoco.mjtGeom.mjGEOM_BOX,
+                size=box[0],
+                pos=box[1],
+                group=5,
+                contype=1,
+                conaffinity=1,
+                rgba=[*color, 1],
+                mass=entity.mass * volumes[index - 1] / sum(volumes) if entity.mass else 0,
+                friction=[0.8, 0.005, 0.0001],
+            )
+            continue
         mesh_name = f"{entity.id}_mesh_{index}"
         spec.add_mesh(
             name=mesh_name,

@@ -349,6 +349,8 @@ def test_agent_tools_search_fetch_cap_downloads_and_explain_outages(haven):
     assert found["results"][1]["assets"][0]["category"].startswith("Furniture/")
     with pytest.raises(ValueError, match="not both and not neither"):
         asset_tools.invoke_assets(runtime, "search_assets", {"query": "sofa", "queries": ["x"]})
+    tour = asset_tools.invoke_assets(runtime, "search_assets", {"kind": "models", "limit": 6})
+    assert tour["kind"] == "models" and tour["sections"] and "no query" in tour["note"]
     # One call fetches everything a scene needs; one bad id does not stop the rest, and
     # neither does a model Poly Haven publishes without a glTF file.
     fetched = asset_tools.invoke_assets(

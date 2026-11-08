@@ -84,6 +84,20 @@ def invoke_assets(runtime, name, arguments):
 
         try:
             if name == "search_assets":
+                if isinstance(arguments, dict) and not (
+                    str(arguments.get("query") or "").strip() or arguments.get("queries")
+                ):
+                    # A search with nothing to look for (one model keeps sending these)
+                    # becomes a tour of the catalog's sections instead of a dead end.
+                    kind = arguments.get("kind")
+                    kind = kind if kind in ("models", "textures", "hdris") else "models"
+                    return {
+                        "kind": kind,
+                        "sections": polyhaven.categories(kind),
+                        "note": f"This search had no query, so these are the catalog's {kind} "
+                        "sections; call search_assets with queries=['grass lawn', ...] or "
+                        "browse_assets with one of these categories.",
+                    }
                 request = SearchAssets.model_validate(arguments)
                 if request.queries:
                     return {

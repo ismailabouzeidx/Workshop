@@ -226,8 +226,7 @@ def lighten(root, asset_id, budget):
     for obj in meshes:
         positions, loop_vertices, starts, totals = mesh_arrays(obj.data)
         labels = mesh_pieces.pieces(positions, loop_vertices, starts, totals)
-        at = mesh_pieces.centres(positions, loop_vertices, starts, totals, labels)
-        keep, scatter = mesh_pieces.thin(labels, totals - 2, ratio, seed, at=at)
+        keep, scatter = mesh_pieces.thin(labels, totals - 2, ratio, seed)
         if scatter.any():
             positions = mesh_pieces.enlarge(
                 positions, loop_vertices, starts, totals, labels, keep, scatter, factor

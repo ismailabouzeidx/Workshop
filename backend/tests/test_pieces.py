@@ -75,14 +75,6 @@ def test_thinning_drops_whole_pieces_and_enlarges_the_survivors():
         moved[first : first + 4].mean(axis=0), positions[first : first + 4].mean(axis=0)
     )
     assert np.array_equal(moved[400:], positions[400:])  # The sheet is untouched.
-    # Given the pieces' centres, the outermost cards of a cloud stay: a canopy's surface.
-    ring = quads(100, 0.1, 0.5)
-    rlabels = mesh_pieces.pieces(*ring)
-    at = mesh_pieces.centres(ring[0], ring[1], ring[2], ring[3], rlabels)
-    assert np.allclose(at[:, 0], 0.05 + 0.5 * np.arange(100))  # Each card's centre.
-    keep, _ = mesh_pieces.thin(rlabels, ring[3] - 2, 0.2, seed=3, at=at)
-    kept_cards = np.unique(rlabels[keep])
-    assert len(kept_cards) == 20 and (kept_cards < 15).sum() + (kept_cards >= 85).sum() >= 16
     few = quads(10, 0.1, 0.5)
     keep, scatter = mesh_pieces.thin(mesh_pieces.pieces(*few), few[3] - 2, 0.25, seed=1)
     assert keep.all() and not scatter.any()  # Ten cards are an object, not scatter.

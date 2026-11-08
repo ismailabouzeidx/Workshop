@@ -27,13 +27,13 @@ def jpeg(color, size=64):
     return buffer.getvalue()
 
 
-def fake_library(tmp_path, count=2):
+def fake_library(tmp_path, count=2, side=64):
     """A manifest of tiny file:// textures plus its source files."""
     sources = tmp_path / "sources"
     sources.mkdir()
     entries = []
     for index in range(count):
-        data = jpeg((40 * index % 255, 120, 60))
+        data = jpeg((40 * index % 255, 120, 60), side)
         path = sources / f"m{index}.jpg"
         path.write_bytes(data)
         entries.append(
@@ -46,8 +46,8 @@ def fake_library(tmp_path, count=2):
                 "url": path.as_uri(),
                 "sha256": hashlib.sha256(data).hexdigest(),
                 "bytes": len(data),
-                "width": 64,
-                "height": 64,
+                "width": side,
+                "height": side,
             }
         )
     manifest = tmp_path / "manifest.json"
@@ -249,6 +249,31 @@ def test_textures_beyond_the_texel_budget_are_rejected(tmp_path, library):
         importer.material_looks(
             tmp_path, "generated", [library_material("m0")], tmp_path, reserved=MAX_TEXELS
         )
+
+
+def test_library_textures_shrink_into_the_texel_budget(tmp_path, monkeypatch):
+    from fetch_materials import fetch
+    from workshop.external import importer
+    from workshop.projects import MAX_TEXELS
+
+    manifest_path = fake_library(tmp_path, count=3, side=512)
+    root = tmp_path / "library"
+    fetch(manifest_path, root)
+    manifest = MaterialManifest.model_validate_json(manifest_path.read_bytes())
+    monkeypatch.setattr(worker, "library_status", lambda: (True, "verified"))
+    monkeypatch.setattr(worker, "load_manifest", lambda: manifest)
+    monkeypatch.setattr(worker, "library_root", lambda: root)
+    blobs = tmp_path / "blobs"
+    blobs.mkdir()
+    materials = [library_material(f"m{i}") for i in range(3)]
+    room = MAX_TEXELS - 3 * 300**2  # Three 512² textures overflow; three 256² fit.
+    looks, used = importer.material_looks(tmp_path, "generated", materials, blobs, reserved=room)
+    assert used == {"m0", "m1", "m2"}
+    assert [(look["texture"].width, look["texture"].height) for look in looks[:3]] == [
+        (256, 256)
+    ] * 3
+    looks, _ = importer.material_looks(tmp_path, "generated", materials, blobs, reserved=0)
+    assert looks[0]["texture"].width == 512  # Within budget they keep their size.
 
 
 def test_missing_library_rejects_library_surfaces(tmp_path, library, monkeypatch):

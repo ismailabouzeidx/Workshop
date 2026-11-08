@@ -104,8 +104,9 @@ and maps them like library textures every `material["workshop_scale"]` meters
 (default 2). Baking is deterministic, so identical materials across seeds share one
 file. A bake costs well under a CPU-second; each seed's `scene.json` records the
 runner's CPU-seconds so far against the 1800 CPU-second limit. All textures of a scene
-share its budget of 8 million texels (images are downscaled to fit; too many library or
-procedural materials fail the job). Normal, roughness and other maps are not baked:
+share its budget of 8 million texels: the scene's own images, then the library's photo
+textures, then the swatches baked from procedural materials are downscaled to fit, largest
+first, and only a scene that overflows at their smallest fails. Normal, roughness and other maps are not baked:
 neither MuJoCo renderer uses them. With baked lighting (the default), surfaces show
 their lightmap instead, which already holds their textures' colors.
 

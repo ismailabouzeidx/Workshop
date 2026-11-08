@@ -183,6 +183,27 @@ def hex_of(rgb):
     return "#" + "".join(f"{round(channel * 255):02x}" for channel in rgb)
 
 
+def shrink_texture(data, side, media_type):
+    """An encoded texture downscaled so neither side exceeds `side`, with its size."""
+    from PIL import Image
+
+    with Image.open(io.BytesIO(data)) as image:
+        if max(image.size) <= side:
+            return data, image.size
+        image = image.convert("RGB")
+        scale = side / max(image.size)
+        image = image.resize(
+            (max(1, round(image.width * scale)), max(1, round(image.height * scale))),
+            Image.Resampling.LANCZOS,
+        )
+        buffer = io.BytesIO()
+        if media_type == "image/png":
+            image.save(buffer, format="PNG", optimize=True)
+        else:
+            image.save(buffer, format="JPEG", quality=90, optimize=True)
+        return buffer.getvalue(), image.size
+
+
 def image_texture(directory, name, side):
     """Decode a copied image within limits, downscale, and re-encode it."""
     from PIL import Image
@@ -219,23 +240,34 @@ def material_looks(directory, label, materials, blobs, *, reserved=0, needed=Non
     images = {m.get("image") for m in wanted if m.get("kind") == "image"}
     swatches = sum(1 for m in wanted if m.get("kind") == "swatch")
     library = {
-        material.id: material.width * material.height
+        material.id: max(material.width, material.height)
         for material in (library_surface(m)[0] for m in wanted if m.get("kind") == "library")
     }
-    reserved += sum(library.values())
+    # Fit every texture into the scene's texel budget by downscaling, the largest kind
+    # first: the images a scene brings, then the library's photo textures, then the
+    # swatches baked from procedural materials.
+    sizes = {"image": MAX_IMAGE_SIDE, "library": 2048, "swatch": 512}
+    floors = {"image": 64, "library": 256, "swatch": 128}
 
-    def texels(side):
-        return reserved + len(images) * side**2 + swatches * 512**2
-
-    # Fit every texture into the scene's texel budget by downscaling images.
-    side = MAX_IMAGE_SIDE
-    while images and side > 64 and texels(side) > MAX_TEXELS:
-        side //= 2
-    if texels(side if images else 0) > MAX_TEXELS:
-        raise ValueError(
-            "The scene's textures exceed the 8 million texels a scene can hold; use fewer "
-            "library or procedural materials."
+    def texels():
+        return (
+            reserved
+            + len(images) * sizes["image"] ** 2
+            + sum(min(size, sizes["library"]) ** 2 for size in library.values())
+            + swatches * sizes["swatch"] ** 2
         )
+
+    while texels() > MAX_TEXELS:
+        kind = max(sizes, key=lambda k: (sizes[k] > floors[k], sizes[k]))
+        if sizes[kind] <= floors[kind]:
+            break
+        sizes[kind] //= 2
+    if texels() > MAX_TEXELS:
+        raise ValueError(
+            "The scene's textures exceed the 8 million texels a scene can hold even at "
+            "their smallest; use fewer library or procedural materials."
+        )
+    side = sizes["image"]
     looks, decoded, libraries = [], {}, set()
     for index, entry in enumerate(materials):
         specular, shininess = finish(entry)
@@ -257,13 +289,14 @@ def material_looks(directory, label, materials, blobs, *, reserved=0, needed=Non
             libraries.add(material.id)
             look.update(color=mean, tint=(*tint, alpha))
             if index in needed:
+                data, (width, height) = shrink_texture(data, sizes["library"], "image/jpeg")
                 look.update(
                     texture=store_blob(
                         blobs,
                         data,
                         "image/jpeg",
-                        width=material.width,
-                        height=material.height,
+                        width=width,
+                        height=height,
                         source=f"polyhaven/{material.id}@{material.sha256[:12]}",
                         license=library_license(),
                     ),
@@ -299,6 +332,7 @@ def material_looks(directory, label, materials, blobs, *, reserved=0, needed=Non
             scale, _, data, size, mean = baked_surface(
                 directory, {"file": entry["swatch"], "scale": entry.get("scale", 1.0)}
             )
+            data, (size, _) = shrink_texture(data, sizes["swatch"], "image/png")
             look.update(
                 texture=store_blob(
                     blobs,

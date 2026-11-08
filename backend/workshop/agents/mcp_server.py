@@ -315,7 +315,11 @@ class ToolHost:
         pending, self.tools.pending_message = self.tools.pending_message, None
         if pending is None:
             return []
-        message, _ = pending
+        message, job_id = pending
+        if job_id is not None:
+            # The connected agent sees these photos now, so it may revise the job; the
+            # built-in loop's gate records the same when it delivers the message.
+            self.runtime._previews_shown.add(job_id)
         blocks = message.content if isinstance(message.content, list) else []
         content = []
         for block in blocks:

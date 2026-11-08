@@ -2,14 +2,19 @@
 
 import os
 
+from PySide6.QtCore import QSignalBlocker, QTimer
 from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
+    QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPushButton,
     QVBoxLayout,
 )
 
@@ -18,12 +23,14 @@ from .model_preferences import ModelPreferences
 
 
 class ModelConnectionDialog(QDialog):
-    def __init__(self, connection, parent=None, *, preferences=None):
+    def __init__(self, connection, parent=None, *, preferences=None, hosting=None):
         super().__init__(parent)
         self.setWindowTitle("Model connection — Workshop")
-        self.setMinimumWidth(460)
+        self.setMinimumWidth(520)
         self.preferences = preferences if preferences is not None else ModelPreferences()
         self.connection = connection
+        # The editor's switch for serving its tools to an outside agent; None headless.
+        self.hosting = hosting
         self._drafts = {connection.provider: (connection.model, connection.base_url)}
         self._provider = connection.provider
         layout = QVBoxLayout(self)
@@ -62,6 +69,7 @@ class ModelConnectionDialog(QDialog):
         note.setWordWrap(True)
         note.setObjectName("muted")
         layout.addWidget(note)
+        self._hosting_controls(layout)
         self.error = QLabel()
         self.error.setWordWrap(True)
         layout.addWidget(self.error)
@@ -73,6 +81,85 @@ class ModelConnectionDialog(QDialog):
         layout.addWidget(buttons)
         self.provider.currentIndexChanged.connect(self._provider_changed)
         self._update_fields()
+
+    def _hosting_controls(self, layout):
+        """The switch that serves this project's tools to an outside agent, the line that
+        registers the editor in Claude Code, and who is connected. The switch acts at once;
+        OK and Cancel are for the model fields."""
+        self.share = QCheckBox("Let another agent drive this project over MCP")
+        self.share.setAccessibleName("Host the MCP server")
+        self.share.setToolTip(
+            "Serve this project's agent tools to an outside agent such as Claude Code, over "
+            "HTTP on this computer only (127.0.0.1)."
+        )
+        layout.addWidget(self.share)
+        row = QHBoxLayout()
+        self.command = QLineEdit()
+        self.command.setReadOnly(True)
+        self.command.setAccessibleName("Claude Code registration command")
+        row.addWidget(self.command, 1)
+        self.copy = QPushButton("Copy")
+        self.copy.setToolTip("Copy the command to the clipboard")
+        self.copy.clicked.connect(self._copy_command)
+        row.addWidget(self.copy)
+        layout.addLayout(row)
+        self.share_status = QLabel()
+        self.share_status.setWordWrap(True)
+        self.share_status.setObjectName("muted")
+        layout.addWidget(self.share_status)
+        self._copied = QTimer(self)
+        self._copied.setSingleShot(True)
+        self._copied.setInterval(1500)
+        self._copied.timeout.connect(lambda: self.copy.setText("Copy"))
+        self._share_timer = QTimer(self)
+        self._share_timer.setInterval(500)
+        self._share_timer.timeout.connect(self._refresh_share)
+        if self.hosting is None:
+            for widget in (self.share, self.command, self.copy, self.share_status):
+                widget.hide()
+            return
+        self.share.setChecked(self.hosting.enabled)
+        self.share.toggled.connect(self._share_toggled)
+        self._refresh_share()
+        self._share_timer.start()
+
+    def _share_toggled(self, checked):
+        if checked:
+            try:
+                self.hosting.start()
+            except (OSError, RuntimeError, TimeoutError) as error:
+                self.error.setText(str(error))
+                with QSignalBlocker(self.share):
+                    self.share.setChecked(False)
+        else:
+            self.hosting.stop()
+        self._refresh_share()
+
+    def _refresh_share(self):
+        enabled = self.hosting.enabled
+        self.command.setText(self.hosting.command)
+        self.command.setVisible(enabled)
+        self.copy.setVisible(enabled)
+        client = self.hosting.client
+        self.share_status.setText(
+            f"{client} is connected and driving the scene; the Agent panel shows its calls "
+            "and your prompt waits. Turn the switch off to disconnect it."
+            if client
+            else "Listening on 127.0.0.1 only; other hosts and origins are refused. Register "
+            "the line in Claude Code once: the port is remembered. One agent connects at a "
+            "time, with the same tools and checks as this app's own agent."
+            if enabled
+            else "Off. Only this app's own agent drives the project."
+        )
+
+    def _copy_command(self):
+        QApplication.clipboard().setText(self.hosting.command)
+        self.copy.setText("Copied")
+        self._copied.start()
+
+    def done(self, result):
+        self._share_timer.stop()
+        super().done(result)
 
     def _provider_changed(self):
         self._drafts[self._provider] = (self.model.text(), self.endpoint.text())

@@ -543,8 +543,39 @@ without tool support cannot operate the harness. Inference timeouts remain visib
 ## Drive Workshop from another agent (MCP)
 
 Workshop's agent tools are also an MCP server, so an outside agent such as Claude Code can
-build scenes, spawn robots and start training in a project through the same validated
-contracts the built-in agent uses. Serve a project over stdio (a missing folder is created):
+build scenes, spawn robots and start training through the same validated contracts the
+built-in agent uses. Every tool except `discover_tools` and `ask_user` is listed with its
+schema and rules. Calls run one at a time, photos and previews come back as images, and an
+error result reports the same reason the built-in agent would see and changes nothing.
+Training tools need a CUDA device and a trainable robot; scene generation needs Blender and
+the sandbox described above.
+
+### From the running editor
+
+Open **Model** in the Agent panel and turn on *Let another agent drive this project over
+MCP*. The editor then serves the scene you are watching over HTTP on this computer only
+(127.0.0.1, on a free port it remembers) and shows the line that registers it in Claude
+Code, with a Copy button:
+
+```bash
+claude mcp add --transport http workshop http://127.0.0.1:PORT/mcp
+```
+
+Register it once: the switch and the port are remembered, so the editor listens again at
+its next launch. While an agent is connected, the Agent panel shows its calls as a run of
+stages, says who is connected ("Claude Code is connected"), and keeps your own prompt and
+the playback controls waiting, as it does while the built-in agent works; the project marks
+itself modified as the scene changes, so Save works as usual. The agent holds the scene from
+its handshake or first call until it disconnects or has made no call for two minutes; its
+next call opens a new run. One agent connects at a time, requests from any other host or
+origin are refused, and turning the switch off, or closing the project, disconnects the
+agent and closes the port. `critique_environment` asks the model connected in Model setup;
+when no connection has a key, it tells the agent so and asks it to judge the photos it was
+shown itself.
+
+### Headless, over stdio
+
+Serve a project without the editor (a missing folder is created):
 
 ```bash
 PYTHONPATH=backend .venv/bin/python -m workshop.agents.mcp_server --project ~/workshop-projects/demo --device cpu
@@ -556,13 +587,8 @@ Register it in Claude Code once, with absolute paths:
 claude mcp add workshop --env PYTHONPATH=/path/to/workshop/backend -- /path/to/workshop/.venv/bin/python -m workshop.agents.mcp_server --project /path/to/workshop-projects/demo --device cpu
 ```
 
-Every tool except `discover_tools` and `ask_user` is listed with its schema and rules. Calls
-run one at a time, photos and previews come back as images, and an error result reports the
-same reason the built-in agent would see and changes nothing. The connected agent shows up
-in the project as a run of stages, and the scene is saved to the project when it
-disconnects, so opening the project in the editor shows what it built. Training tools need
-a CUDA device and a trainable robot; scene generation needs Blender and the sandbox
-described above.
+The connected agent shows up in the project as a run of stages, and the scene is saved to
+the project when it disconnects, so opening the project in the editor shows what it built.
 
 ## Train Go2 to walk
 

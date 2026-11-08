@@ -273,15 +273,23 @@ def critique(runtime, job, variant, look, images):
         url = "data:image/jpeg;base64," + base64.b64encode(data).decode()
         blocks.append({"type": "image_url", "image_url": {"url": url}})
     model = runtime._model_factory() if runtime._model_factory else runtime._connection.build()
-    reply = model.invoke([SystemMessage(CRITIC_PROMPT), HumanMessage(content=blocks)])
-    content = reply.text if isinstance(reply.text, str) else str(reply.content)
-    found = re.search(r"\{.*\}", content, re.DOTALL)
-    try:
-        verdict = CritiqueVerdict.model_validate(json.loads(found.group(0) if found else content))
-    except (ValueError, TypeError) as error:
-        raise ValueError(
-            f"The critic's reply was not the expected JSON ({error}); ask again."
-        ) from None
+    messages = [SystemMessage(CRITIC_PROMPT), HumanMessage(content=blocks)]
+    # A reasoning model sometimes answers with nothing or with prose; it gets asked again.
+    for attempt in range(3):
+        reply = model.invoke(messages)
+        content = reply.text if isinstance(reply.text, str) else str(reply.content)
+        found = re.search(r"\{.*\}", content, re.DOTALL)
+        try:
+            verdict = CritiqueVerdict.model_validate(
+                json.loads(found.group(0) if found else content)
+            )
+            break
+        except (ValueError, TypeError) as error:
+            if attempt == 2:
+                raise ValueError(
+                    f"The critic's reply was not the expected JSON ({error}) three times; "
+                    "ask again later."
+                ) from None
     if (verdict.verdict == "accept") != (verdict.score >= ACCEPT_SCORE):
         verdict = verdict.model_copy(
             update={"verdict": "accept" if verdict.score >= ACCEPT_SCORE else "revise"}

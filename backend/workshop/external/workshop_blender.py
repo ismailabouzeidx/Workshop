@@ -110,7 +110,7 @@ def use_material(obj, material_id, scale=None, tint=(1.0, 1.0, 1.0)):
 # import so a park of trees stays under the scene's 3 million: scattered pieces (leaf
 # sprigs, twigs, pebbles) are thinned with the survivors enlarged to keep their cover,
 # and solid surfaces are collapsed. Collapsing scattered pieces makes confetti.
-MODEL_TRIANGLES = 120_000
+MODEL_TRIANGLES = 200_000
 
 
 def use_model(

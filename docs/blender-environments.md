@@ -156,9 +156,9 @@ elsewhere, as a hanging lamp's does at its mount, is moved so, and the variant's
 says by how much and how tall the model is), parented to an Empty that
 `location`, `rotation` (about Z) and `scale` move; `on=<object>` stands a model on top of
 another object or placed model (a toolbox on a bench), and `bounds_of(obj)` measures
-anything. A model denser than 120,000 triangles is lightened at import to about that
-(`triangles=` sets the budget), so a park of Poly Haven trees stays under the scene's
-3 million: solid surfaces are edge-collapsed, while scattered pieces such as leaf sprigs
+anything. A model denser than 200,000 triangles is lightened at import to about that
+(`triangles=` sets the budget), so a dozen Poly Haven trees stay under the scene's
+3 million while their canopies keep enough leaves to read as trees: solid surfaces are edge-collapsed, while scattered pieces such as leaf sprigs
 and twigs are thinned whole, the survivors enlarged to keep their cover, because
 collapsing them turns a canopy into confetti. It happens once, is printed into the
 variant's output, and later copies share the lightened meshes (so a park of ten trees

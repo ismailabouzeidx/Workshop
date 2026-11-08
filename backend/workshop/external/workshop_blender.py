@@ -53,7 +53,7 @@ def downloaded(kind, asset_id):
 def use_material(obj, material_id, scale=None, tint=(1.0, 1.0, 1.0)):
     """Cover `obj` with a CC0 texture, tiled every `scale` meters: one of MATERIALS or a
     Poly Haven texture downloaded with fetch_asset."""
-    rough = None
+    rough = height = None
     if material_id in MATERIALS:
         tile = float(scale or MATERIALS[material_id]["tile_m"])
         color = LIBRARY / f"{material_id}.jpg"
@@ -70,6 +70,7 @@ def use_material(obj, material_id, scale=None, tint=(1.0, 1.0, 1.0)):
         tile = float(scale or min(20.0, max(0.2, size)))
         color = folder / f"{material_id}_diff_1k.jpg"
         rough = folder / f"{material_id}_rough_1k.jpg"
+        height = folder / f"{material_id}_disp_1k.jpg"
     material = bpy.data.materials.new(name=material_id)
     material.use_nodes = True
     nodes, links = material.node_tree.nodes, material.node_tree.links
@@ -91,6 +92,19 @@ def use_material(obj, material_id, scale=None, tint=(1.0, 1.0, 1.0)):
         roughness.projection, roughness.projection_blend = "BOX", 0.15
         links.new(size.outputs["Vector"], roughness.inputs["Vector"])
         links.new(roughness.outputs["Color"], nodes["Principled BSDF"].inputs["Roughness"])
+    if height is not None and height.is_file():
+        # The surface's relief as a bump, about 2 cm per meter of tile: grazing light
+        # then picks out the litter, stones and grain the photo shows flat.
+        relief = nodes.new("ShaderNodeTexImage")
+        relief.image = bpy.data.images.load(str(height), check_existing=True)
+        relief.image.colorspace_settings.name = "Non-Color"
+        relief.projection, relief.projection_blend = "BOX", 0.15
+        links.new(size.outputs["Vector"], relief.inputs["Vector"])
+        bump = nodes.new("ShaderNodeBump")
+        bump.inputs["Strength"].default_value = 0.8
+        bump.inputs["Distance"].default_value = 0.02 * tile
+        links.new(relief.outputs["Color"], bump.inputs["Height"])
+        links.new(bump.outputs["Normal"], nodes["Principled BSDF"].inputs["Normal"])
     color = image.outputs["Color"]
     if any(abs(value - 1) > 1e-6 for value in tint):
         mix = nodes.new("ShaderNodeMix")

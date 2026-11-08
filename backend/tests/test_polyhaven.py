@@ -139,7 +139,9 @@ class FakeHaven:
                 for key, name in (
                     ("Diffuse", f"{asset_id}_diff_1k.jpg"),
                     ("Rough", f"{asset_id}_rough_1k.jpg"),
+                    ("Displacement", f"{asset_id}_disp_1k.jpg"),
                 )
+                if name in files
             }
         else:
             name = f"{asset_id}_1k.hdr"
@@ -233,6 +235,7 @@ def haven(tmp_path, monkeypatch):
         {
             "fake_carpet_diff_1k.jpg": jpeg((90, 70, 60), size=1026),
             "fake_carpet_rough_1k.jpg": jpeg((128, 128, 128), size=1026),
+            "fake_carpet_disp_1k.jpg": jpeg((100, 100, 100), size=1026),
         },
     )
     fake.add(
@@ -520,3 +523,26 @@ def test_room_stacking_and_decimation_helpers_build_a_judged_draft(haven, tmp_pa
             service.validate(job.id, 42)
     finally:
         service.close()
+
+
+def test_a_texture_cached_before_height_maps_is_topped_up_once(haven):
+    import json
+
+    polyhaven.fetch("fake_carpet")
+    folder = polyhaven.cache_root() / "textures" / "fake_carpet"
+    manifest = json.loads((folder / "manifest.json").read_text())
+    assert (
+        manifest["maps"] == ["diff", "disp", "rough"]
+        and (folder / "fake_carpet_disp_1k.jpg").is_file()
+    )
+    # As a cache written before Workshop kept height maps: no height, no list of maps.
+    (folder / "fake_carpet_disp_1k.jpg").unlink()
+    del manifest["files"]["fake_carpet_disp_1k.jpg"], manifest["maps"]
+    (folder / "manifest.json").write_text(json.dumps(manifest))
+    downloads = len(haven.requests)
+    polyhaven.fetch("fake_carpet")
+    assert len(haven.requests) > downloads and (folder / "fake_carpet_disp_1k.jpg").is_file()
+    assert not any(p.name.startswith(".old-") for p in folder.parent.iterdir())
+    downloads = len(haven.requests)
+    polyhaven.fetch("fake_carpet")
+    assert len(haven.requests) == downloads  # Topped up once; now it is current.

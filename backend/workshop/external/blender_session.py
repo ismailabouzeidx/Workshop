@@ -41,6 +41,8 @@ edits = 0
 VIEWS = ("robot", "corner", "wide")
 # As previews.CUTAWAY_HEIGHT: what hangs wholly above this over the floor is a roof.
 CUTAWAY_HEIGHT = 2.2
+# As previews.OPEN_SPAN and CORNER_REACH: big open scenes are framed around the spawn.
+OPEN_SPAN, CORNER_REACH = 36.0, 12.0
 PREFIX = "workshop_look_"
 QUALITY = {"quick": (640, 360, 16), "fine": (960, 540, 64)}
 # Spawn points are about this far above the floor; the Go2 stands with its base this high.
@@ -211,6 +213,22 @@ def default_cameras(info, names):
             None,
         ),
     }
+    if not covered and span > OPEN_SPAN:
+        eye = eyes["corner"][0]
+        dx, dy = eye[0] - sx, eye[1] - sy
+        scale = min(1.0, CORNER_REACH / max(math.hypot(dx, dy), 1e-6))
+        eyes["corner"] = (
+            (sx + dx * scale, sy + dy * scale, floor + 1.6),
+            (sx + 0.15 * dx * scale, sy + 0.15 * dy * scale, floor + 0.5),
+            80.0,
+            None,
+        )
+        eyes["wide"] = (
+            (sx - 0.6 * OPEN_SPAN, sy - 0.6 * OPEN_SPAN, floor + 0.25 * OPEN_SPAN),
+            (sx, sy, floor + 0.05 * OPEN_SPAN),
+            50.0,
+            None,
+        )
     return [(name, *eyes[name]) for name in names]
 
 

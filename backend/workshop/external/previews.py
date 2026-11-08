@@ -90,6 +90,10 @@ PHOTO_VIEWS = ("robot", "corner", "wide")
 # Meshes whose lowest point is above this height over the floor are left out of the
 # cutaway: ceilings, roofs and joists, not walls or trees.
 CUTAWAY_HEIGHT = 2.2
+# An open scene wider than this is framed around its first spawn, where it was built:
+# the corner eye stands within CORNER_REACH of it and the overlook frames OPEN_SPAN.
+OPEN_SPAN = 36.0
+CORNER_REACH = 12.0
 
 
 def roofed(asset, point, floor):
@@ -167,6 +171,24 @@ def photo_views(asset):
             None,
         ),
     }
+    if not covered and span > OPEN_SPAN:
+        # A far corner of a big open scene is usually bare ground: look from a person's
+        # walk away from the spawn, back at it, and overlook the ground around it.
+        eye = eyes["corner"][0]
+        dx, dy = eye[0] - sx, eye[1] - sy
+        scale = min(1.0, CORNER_REACH / max(math.hypot(dx, dy), 1e-6))
+        eyes["corner"] = (
+            (sx + dx * scale, sy + dy * scale, floor + 1.6),
+            (sx + 0.15 * dx * scale, sy + 0.15 * dy * scale, floor + 0.5),
+            80.0,
+            None,
+        )
+        eyes["wide"] = (
+            (sx - 0.6 * OPEN_SPAN, sy - 0.6 * OPEN_SPAN, floor + 0.25 * OPEN_SPAN),
+            (sx, sy, floor + 0.05 * OPEN_SPAN),
+            50.0,
+            None,
+        )
     views = []
     for view in PHOTO_VIEWS:
         eye, target, fovy, cutaway = eyes[view]

@@ -149,12 +149,24 @@ def image_source(socket):
             node.blend_type != "MULTIPLY"
             or factor.is_linked
             or abs(factor.default_value - 1) > 1e-4
-            or a.is_linked == b.is_linked
         ):
+            return None
+        painted = [vertex_colors(side) for side in (a, b)]
+        if a.is_linked and b.is_linked and painted[0] != painted[1]:
+            # An image times vertex colors (Poly Haven's bark and twigs): the renderers
+            # have no vertex colors, so the image shows as it is.
+            socket = b if painted[0] else a
+            continue
+        if a.is_linked == b.is_linked:
             return None
         constant, socket = (b, a) if a.is_linked else (a, b)
         tint = tint * np.array(constant.default_value[:3])
     return None
+
+
+def vertex_colors(socket):
+    """Whether a socket reads the mesh's color attribute."""
+    return socket.is_linked and socket.links[0].from_node.type in ("VERTEX_COLOR", "ATTRIBUTE")
 
 
 class SceneReader:
@@ -509,15 +521,21 @@ def extract(out, *, look, source_sha256, notes=None):
             parts, reader.materials, descriptions, instances, out, reader.scale, notes
         )
     del parts
+    # Surfaces too fine to bake keep live lighting, so their materials still need colors.
+    live = (
+        {int(m) for m in np.unique(arrays["materials"][arrays["atlas"] < 0]) if m >= 0}
+        if bake is not None
+        else None
+    )
     np.savez(out / "geometry.npz", **arrays)
     del arrays
 
     swatches = 0
-    for material, entry in zip(reader.materials, descriptions, strict=True):
+    for index, (material, entry) in enumerate(zip(reader.materials, descriptions, strict=True)):
         if entry["kind"] != "procedural":
             continue
         entry["kind"] = "color"  # A lighting bake carries the color; else unless baked below.
-        if bake is not None or swatches >= MAX_SWATCHES:
+        if (live is not None and index not in live) or swatches >= MAX_SWATCHES:
             continue
         name = f"bake-{swatches:016x}.png"
         try:

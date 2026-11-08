@@ -139,7 +139,8 @@ whole scene's props cost one or two tool calls; a model Poly Haven publishes wit
 glTF file is listed under `failed` with the reason instead of ending the run (64 per run):
 
 - models as Poly Haven's 1K glTF with its textures;
-- textures as their 1K color and roughness maps;
+- textures as their 1K color, roughness and height maps (a texture cached before
+  Workshop kept height maps is topped up once on its next fetch);
 - skies as a 1K HDR.
 
 Downloads have no size cap: Poly Haven's mature scanned trees are hundreds of MiB at 1K
@@ -165,6 +166,22 @@ use_model("hand_truck", location=(0.5, 3.0, 0.0), collision=False)  # decoration
 use_material(floor, "concrete_floor_worn_001")          # a downloaded texture
 use_sky("kloofendal_48d_partly_cloudy")                 # lights bakes and photos
 ```
+
+`use_material` turns a downloaded texture's height map into a Cycles bump about 2 cm
+deep per meter of tile, so photos, looks and baked lighting show the relief of litter,
+stones and grain that the photo texture alone shows flat at grazing light. The editor
+draws the color map as before; a baked surface carries the bump in its lightmap.
+
+Many Poly Haven vegetation and rock files hold several plants or stones side by side:
+`fir_tree_01` is three firs in a row, and the saplings come in threes, which is why a
+catalog width of 20 m or more on a single tree is a tell. Placed whole, such a file always
+shows the same row. `model_parts(id, triangles=...)` splits it into one root per part,
+each standing at its own foot at the origin, with the thinned needles and leaves visual
+only (`leaves_collide=True` keeps them solid) so trunks collide and a robot passes under
+the branches; `place_copy(part, location, rotation, scale)` places more copies sharing
+its meshes. Lightening keeps a model's vertex colors: Poly Haven's firs take both their
+bark color and their needle cut-out from them, and until 2026-11-08 every thinned copy
+rendered as black poles without needles.
 
 Models arrive at their real size with their base at z = 0 (a file whose origin sits
 elsewhere, as a hanging lamp's does at its mount, is moved so, and the variant's output

@@ -311,6 +311,7 @@ robot-eye Cycles photo of the run's last ready job.
 | Living room, DeepSeek | crashed after one minute on a missing glTF entry, twice | 27 min, $0.13, loaded; eight generations two to three minutes apart; the Go2 stands on the floor |
 | Park, DeepSeek | 12 min, $0.03, loaded with live lighting and collapse-decimated trees | 29 min, $0.09, loaded and baked; cobbled paths, statue, hedges; the trees are the weak point |
 | Cafe, Claude Opus 5.5 | not run | 27 min, $6.90, loaded; six generations, the critic's 6/10 rose to 8/10 once the agent found the window glass blocking the sun; the best photos of the day; the Go2 stands at its spawn and on open floor |
+| Kitchen, DeepSeek, $0.06 budget | not run | 13 min, $0.045, loaded and baked; three drafts, then the agent made the final build "rather than spend the remaining budget" on a third revision; lit in the editor |
 
 Running the loop found faults that single-shot runs never reached, all fixed in the
 commits of that day: collapse decimation turned photogrammetry trees into confetti and

@@ -17,6 +17,7 @@ from .models import (
     Observation,
     PendingQuestion,
     RunRequest,
+    RunStatus,
     TaskIdentity,
 )
 from .provider import ModelConnection
@@ -116,9 +117,52 @@ class AgentRuntime:
             return self._start(request)
 
     def _start(self, request: RunRequest | LanguageRequest) -> AgentRun:
+        record = self._open(request)
+        self._thread = threading.Thread(target=self._execute, name="workshop-agent", daemon=True)
+        self._thread.start()
+        return record
+
+    def host(self, request: LanguageRequest, *, client: str) -> AgentRun:
+        """Open a run whose tools another agent drives, through LanguageTools.
+
+        No worker thread and no model of its own: the connected agent (over MCP) decides
+        each call, and the run's record of stages shows what it did. `release` ends it.
+        """
+        with self._lifecycle:
+            if self._closed:
+                raise ValueError("Agent runtime is closed.")
+            return self._open(request, hosted_by=client)
+
+    def release(self, status: RunStatus = "completed", message: str = "") -> AgentRun | None:
+        """End a hosted run: stop its own movement, pause the world and close its record."""
+        with self._lifecycle:
+            record = self.snapshot()
+            if record is None or not record.active or self.working:
+                return record
+            cleanup_error = self._cleanup()
+            if cleanup_error:
+                status, message = "failed", f"{message} {cleanup_error}".strip()
+            return self._finish(status, message)
+
+    def _finish(self, status: RunStatus, message: str) -> AgentRun:
+        with self._lock:
+            stages = tuple(
+                s.model_copy(update={"status": status, "message": message})
+                if s.status == "running"
+                else s
+                for s in self._run.stages
+            )
+            self._run = self._run.model_copy(
+                update={"status": status, "message": message, "stages": stages}
+            )
+            return self._run
+
+    def _open(self, request: RunRequest | LanguageRequest, *, hosted_by=None) -> AgentRun:
         request = type(request).model_validate(request.model_dump())
         if self.working:
             raise ValueError("A task is already running.")
+        if self._run is not None and self._run.active:
+            raise ValueError("Another agent is connected to this runtime.")
         snapshot = self.environment.observe()
         self._validate_identity(snapshot, request)
         if not snapshot.ready or snapshot.status != "paused":
@@ -138,7 +182,8 @@ class AgentRuntime:
         self._connection = (
             self.connection or ModelConnection.from_environment() if language else None
         )
-        if language and self._model_factory is None:
+        if language and self._model_factory is None and hosted_by is None:
+            # A hosted run's connection serves only the critic, which checks the key.
             self._connection.validate()
         self._cancel.clear()
         self._user_cancel.clear()
@@ -155,7 +200,8 @@ class AgentRuntime:
         self._training_budget = request.training_hours * 3600 if language else 0.0
         self._previews_shown = set()
         self._critiqued = set()
-        self._vision = False
+        # A hosting agent sees the pictures itself; the built-in loop probes its model.
+        self._vision = hosted_by is not None
         self._identity = TaskIdentity.model_validate(
             request.model_dump(include={"scene_id", "scene_version", "episode", "entity_id"})
         )
@@ -172,15 +218,13 @@ class AgentRuntime:
                     {
                         "profile": "language",
                         "stages": (),
-                        "model": self._connection.model or "Injected test model",
+                        "model": hosted_by or self._connection.model or "Injected test model",
                     }
                     if language
                     else {}
                 ),
             )
             record = self._run
-        self._thread = threading.Thread(target=self._execute, name="workshop-agent", daemon=True)
-        self._thread.start()
         return record
 
     def ask(self, request) -> str | None:
@@ -556,13 +600,4 @@ class AgentRuntime:
             cleanup_error = self._cleanup()
             if cleanup_error:
                 status, message = "failed", f"{message} {cleanup_error}"
-            with self._lock:
-                stages = tuple(
-                    s.model_copy(update={"status": status, "message": message})
-                    if s.status == "running"
-                    else s
-                    for s in self._run.stages
-                )
-                self._run = self._run.model_copy(
-                    update={"status": status, "message": message, "stages": stages}
-                )
+            self._finish(status, message)

@@ -534,6 +534,30 @@ If the run reports an Ollama connection error, check that the server is running,
 its URL is correct, and `ollama list` includes the exact configured tag. A model
 without tool support cannot operate the harness. Inference timeouts remain visible.
 
+## Drive Workshop from another agent (MCP)
+
+Workshop's agent tools are also an MCP server, so an outside agent such as Claude Code can
+build scenes, spawn robots and start training in a project through the same validated
+contracts the built-in agent uses. Serve a project over stdio (a missing folder is created):
+
+```bash
+PYTHONPATH=backend .venv/bin/python -m workshop.agents.mcp_server --project ~/workshop-projects/demo --device cpu
+```
+
+Register it in Claude Code once, with absolute paths:
+
+```bash
+claude mcp add workshop --env PYTHONPATH=/path/to/workshop/backend -- /path/to/workshop/.venv/bin/python -m workshop.agents.mcp_server --project /path/to/workshop-projects/demo --device cpu
+```
+
+Every tool except `discover_tools` and `ask_user` is listed with its schema and rules. Calls
+run one at a time, photos and previews come back as images, and an error result reports the
+same reason the built-in agent would see and changes nothing. The connected agent shows up
+in the project as a run of stages, and the scene is saved to the project when it
+disconnects, so opening the project in the editor shows what it built. Training tools need
+a CUDA device and a trainable robot; scene generation needs Blender and the sandbox
+described above.
+
 ## Train Go2 to walk
 
 With a prepared Go2 selected and an Ollama model connected, enter:

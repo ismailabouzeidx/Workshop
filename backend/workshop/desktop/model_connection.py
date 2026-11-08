@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from ..agents import mcp_clients
 from ..agents.provider import ModelConnection
 from .model_preferences import ModelPreferences
 
@@ -41,6 +42,8 @@ class ModelConnectionDialog(QDialog):
         self.provider = QComboBox()
         self.provider.addItem("Ollama", "ollama")
         self.provider.addItem("OpenRouter", "openrouter")
+        for client in mcp_clients.CLIENTS.values():
+            self.provider.addItem(client.label, client.key)
         self.provider.setCurrentIndex(max(0, self.provider.findData(connection.provider)))
         self.model = QLineEdit(connection.model)
         self.endpoint = QLineEdit(connection.base_url)
@@ -55,10 +58,14 @@ class ModelConnectionDialog(QDialog):
         self.budget.setToolTip(
             "GPU time one request may spend training and retrying until its task passes."
         )
+        # Whether the chosen command-line agent is installed on this computer.
+        self.agent_status = QLabel()
+        self.agent_status.setWordWrap(True)
         self.form.addRow("Provider", self.provider)
         self.form.addRow("Model", self.model)
         self.form.addRow("Ollama server", self.endpoint)
         self.form.addRow("API key", self.api_key)
+        self.form.addRow("Agent", self.agent_status)
         self.form.addRow("Training budget", self.budget)
         layout.addLayout(self.form)
         note = QLabel(
@@ -107,6 +114,13 @@ class ModelConnectionDialog(QDialog):
         self.share_status.setWordWrap(True)
         self.share_status.setObjectName("muted")
         layout.addWidget(self.share_status)
+        self.open_agent = QPushButton()
+        self.open_agent.setToolTip(
+            "Open the agent in a terminal beside the scene, with this project served to it."
+        )
+        self.open_agent.clicked.connect(self._open_agent)
+        self.open_agent.hide()
+        layout.addWidget(self.open_agent)
         self._copied = QTimer(self)
         self._copied.setSingleShot(True)
         self._copied.setInterval(1500)
@@ -115,7 +129,7 @@ class ModelConnectionDialog(QDialog):
         self._share_timer.setInterval(500)
         self._share_timer.timeout.connect(self._refresh_share)
         if self.hosting is None:
-            for widget in (self.share, self.command, self.copy, self.share_status):
+            for widget in (self.share, self.command, self.copy, self.share_status, self.open_agent):
                 widget.hide()
             return
         self.share.setChecked(self.hosting.enabled)
@@ -137,7 +151,9 @@ class ModelConnectionDialog(QDialog):
 
     def _refresh_share(self):
         enabled = self.hosting.enabled
-        self.command.setText(self.hosting.command)
+        provider = self.provider.currentData()
+        agent = mcp_clients.CLIENTS.get(provider)
+        self.command.setText(self.hosting.register_line(provider if agent else "claude-code"))
         self.command.setVisible(enabled)
         self.copy.setVisible(enabled)
         client = self.hosting.client
@@ -145,17 +161,30 @@ class ModelConnectionDialog(QDialog):
             f"{client} is connected and driving the scene; the Agent panel shows its calls "
             "and your prompt waits. Turn the switch off to disconnect it."
             if client
-            else "Listening on 127.0.0.1 only; other hosts and origins are refused. Register "
-            "the line in Claude Code once: the port is remembered. One agent connects at a "
-            "time, with the same tools and checks as this app's own agent."
+            else "Listening on 127.0.0.1 only; other hosts and origins are refused. The line "
+            "registers this editor with your agent for good; opening the agent from here "
+            "registers it for that run instead. One agent connects at a time, with the same "
+            "tools and checks as this app's own agent."
             if enabled
             else "Off. Only this app's own agent drives the project."
         )
+        self.open_agent.setVisible(agent is not None)
+        if agent is not None:
+            self.open_agent.setText(f"Open {agent.label} beside the scene")
 
     def _copy_command(self):
-        QApplication.clipboard().setText(self.hosting.command)
+        QApplication.clipboard().setText(self.command.text())
         self.copy.setText("Copied")
         self._copied.start()
+
+    def _open_agent(self):
+        try:
+            self.hosting.launch(self.provider.currentData())
+        except (OSError, RuntimeError, TimeoutError, ValueError) as error:
+            self.error.setText(str(error))
+            return
+        self.error.clear()
+        self._refresh_share()
 
     def done(self, result):
         self._share_timer.stop()
@@ -171,12 +200,32 @@ class ModelConnectionDialog(QDialog):
         self._update_fields()
 
     def _update_fields(self):
-        remote = self.provider.currentData() == "openrouter"
-        self.form.setRowVisible(self.endpoint, not remote)
+        provider = self.provider.currentData()
+        agent = mcp_clients.CLIENTS.get(provider)
+        remote = provider == "openrouter"
+        self.form.setRowVisible(self.model, agent is None)
+        self.form.setRowVisible(self.endpoint, agent is None and not remote)
         self.form.setRowVisible(self.api_key, remote)
+        self.form.setRowVisible(self.agent_status, agent is not None)
         self.model.setPlaceholderText("provider/model-id" if remote else "Ollama model tag")
+        if agent is not None:
+            path = mcp_clients.find(provider)
+            self.agent_status.setText(
+                f"{agent.executable} found at {path}."
+                if path
+                else f"Not installed: {agent.executable} is not on PATH. Install it with "
+                f"`{agent.install}` and sign in to it once."
+            )
         self.description.setText(
-            "Connect a tool-capable OpenRouter model. Tasks and environment observations, "
+            f"{agent.label} runs as the agent on your own plan, signed in to it on this "
+            "computer; Workshop never sees that login. Sending from the Agent panel opens "
+            f"{agent.label} in a terminal beside the scene with your message, this project "
+            "served to it over MCP, and the method this app's own agent follows in its notes. "
+            "Its calls show in the Agent panel while your prompt waits. Only "
+            "critique_environment would use a model of Workshop's own; without one the agent "
+            "judges the photos itself."
+            if agent is not None
+            else "Connect a tool-capable OpenRouter model. Tasks and environment observations, "
             "including rendered environment previews when the model accepts images, are "
             "sent to OpenRouter and the model provider. API usage is billed by OpenRouter."
             if remote
@@ -184,6 +233,8 @@ class ModelConnectionDialog(QDialog):
             "Tasks and environment observations, including rendered environment previews "
             "when the model accepts images, are sent to this server."
         )
+        if self.hosting is not None:
+            self._refresh_share()
 
     def _accept(self):
         connection = ModelConnection(

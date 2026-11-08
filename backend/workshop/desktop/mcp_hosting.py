@@ -1,21 +1,29 @@
 """The editor's switch for letting an outside agent drive the open project over MCP."""
 
-from ..agents.mcp_server import LoopbackServer
+import shlex
+import tempfile
+from pathlib import Path
 
-COMMAND = "claude mcp add --transport http workshop {url}"
+from ..agents import mcp_clients
+from ..agents.mcp_server import LoopbackServer
 
 
 class McpHosting:
-    """Serve the Agent panel's runtime on a loopback HTTP port while the switch is on.
+    """Serve the Agent panel's runtime on a loopback HTTP port while the switch is on, and
+    open the user's own Claude Code or Codex on it.
 
     The switch and the port are remembered in the model preferences: the editor listens
     again at its next launch, on the same port when that is free, so a client registered
     once with the shown command keeps working.
     """
 
-    def __init__(self, runtime, preferences):
+    def __init__(self, runtime, preferences, *, context_root=None, starter=None):
         self.runtime = runtime
         self.preferences = preferences
+        # Where a launched agent starts and reads its notes: the project's .workshop/agent.
+        self.context_root = Path(context_root) if context_root is not None else None
+        # Opens the terminal; QProcess.startDetached unless a test looks instead.
+        self.starter = starter
         self.server = None
         self.error = ""
 
@@ -30,7 +38,11 @@ class McpHosting:
     @property
     def command(self):
         """The line that registers this editor with Claude Code."""
-        return COMMAND.format(url=self.url) if self.enabled else ""
+        return self.register_line("claude-code")
+
+    def register_line(self, key):
+        """The line that registers this editor with the agent `key` for good."""
+        return mcp_clients.CLIENTS[key].register_line(self.url) if self.enabled else ""
 
     @property
     def client(self):
@@ -41,7 +53,11 @@ class McpHosting:
         """Listen on the remembered loopback port, or a free one, and remember the choice."""
         if self.enabled:
             return
-        server = LoopbackServer(self.runtime, port=self.preferences.mcp_port())
+        server = LoopbackServer(
+            self.runtime,
+            port=self.preferences.mcp_port(),
+            training_hours=self.preferences.training_hours(),
+        )
         try:
             server.start()
         except (OSError, RuntimeError, TimeoutError) as error:
@@ -67,3 +83,28 @@ class McpHosting:
                 self.start()
             except (OSError, RuntimeError, TimeoutError):
                 pass
+
+    def launch(self, key, prompt=""):
+        """Open Claude Code or Codex in a terminal beside the scene: this project is served
+        to it for that run, and its notes (the project, the scene now, the method) wait in
+        the folder it starts in. Returns the agent's own command line."""
+        from PySide6.QtCore import QProcess
+
+        self.start()
+        folder = self.context_root or Path(tempfile.mkdtemp(prefix="workshop-agent-"))
+        project = self.context_root.parent.parent if self.context_root else folder
+        name = project.name if self.context_root else "Untitled scene"
+        snapshot = self.runtime.environment.observe()
+        if self.runtime.environments is not None:
+            blender = self.runtime.environments.available()
+        else:
+            blender = (False, "this project has no environment service")
+        notes = mcp_clients.project_notes(key, name, project, snapshot, blender)
+        mcp_clients.write_context(folder, self.url, notes)
+        argv = mcp_clients.command(key, folder, self.url, prompt)
+        line = mcp_clients.terminal_command(argv, folder)
+        start = self.starter or QProcess.startDetached
+        started = start(line[0], line[1:], str(folder))
+        if not (started[0] if isinstance(started, tuple) else started):
+            raise RuntimeError(f"Could not open a terminal: {shlex.join(line)}")
+        return argv

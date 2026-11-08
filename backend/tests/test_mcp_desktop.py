@@ -113,3 +113,85 @@ def test_connected_agent_drives_the_open_scene_while_the_prompt_waits(
         done.set()
         editor.close()
         assert session.closed and not panel.hosting.enabled
+
+
+def test_sending_to_claude_code_opens_it_beside_the_scene_with_the_project_served(
+    qt_app, tmp_path, monkeypatch
+):
+    import json
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QMessageBox
+    from test_session import TestEngine
+    from workshop.agents import mcp_clients
+    from workshop.desktop.model_connection import ModelConnectionDialog
+    from workshop.desktop.window import WorkshopWindow
+    from workshop.projects import create_project
+    from workshop.session import SimulationSession
+
+    installed = {"claude": "/fake/bin/claude", "gnome-terminal": "/fake/bin/gnome-terminal"}
+    monkeypatch.setattr(mcp_clients, "which", installed.get)
+    monkeypatch.delenv("TERMINAL", raising=False)
+    project = create_project(tmp_path, "Shared scene", "go2_check")
+    session = SimulationSession(scene=project.document.scene, engine_factory=TestEngine)
+    editor = WorkshopWindow(session, project=project, remember_layout=False)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Discard)
+    panel = editor.agent
+    opened = []
+    panel.hosting.starter = lambda program, args, cwd: opened.append((program, args, cwd)) or True
+    try:
+        editor.show()
+        editor.bridge.submit("prepare")
+        wait_for(
+            lambda: editor.snapshot.ready and not editor.view.loading and not editor.bridge.busy,
+            timeout=60,
+        )
+        dialog = ModelConnectionDialog(
+            panel.runtime.connection, editor, preferences=panel.preferences, hosting=panel.hosting
+        )
+        dialog.show()
+        qt_app.processEvents()
+        dialog.provider.setCurrentIndex(dialog.provider.findData("claude-code"))
+        assert not dialog.model.isVisible() and not dialog.api_key.isVisible()
+        assert dialog.agent_status.isVisible() and "/fake/bin/claude" in dialog.agent_status.text()
+        assert dialog.open_agent.isVisible()
+        assert dialog.open_agent.text() == "Open Claude Code beside the scene"
+        dialog.provider.setCurrentIndex(dialog.provider.findData("codex"))
+        assert dialog.agent_status.text().startswith("Not installed")
+        dialog.provider.setCurrentIndex(dialog.provider.findData("claude-code"))
+        dialog._accept()
+        assert dialog.result() and dialog.connection.provider == "claude-code"
+        assert panel.preferences.load().provider == "claude-code"
+        panel.runtime.connection = dialog.connection
+        panel._mode_changed()
+        assert panel.model_button.text() == "Claude Code"
+        assert panel.run_button.toolTip() == "Open Claude Code with this message"
+        panel.prompt.setPlainText("Spawn a second Go2 next to the first.")
+        assert panel.run_button.isEnabled()
+        QTest.mouseClick(panel.run_button, Qt.MouseButton.LeftButton)
+        assert panel.hosting.enabled and panel.prompt.toPlainText() == ""
+        folder = project.file.parent / ".workshop" / "agent"
+        program, args, cwd = opened[-1]
+        assert program == "/fake/bin/gnome-terminal" and cwd == str(folder)
+        assert args == [
+            f"--working-directory={folder}",
+            "--",
+            "/fake/bin/claude",
+            "Spawn a second Go2 next to the first.",
+            "--mcp-config",
+            str(folder / "mcp.json"),
+        ]
+        notes = (folder / "CLAUDE.md").read_text()
+        assert notes.startswith("# Shared scene\n") and "go2_1 (unitree_go2)" in notes
+        assert "workshop_blender" in notes and "two quiet minutes" in notes
+        registered = json.loads((folder / "mcp.json").read_text())
+        assert registered["mcpServers"]["workshop"]["url"] == panel.hosting.url
+        # The dialog's own button opens the agent without a message.
+        dialog._open_agent()
+        assert opened[-1][1][-2:] == ["--mcp-config", str(folder / "mcp.json")]
+        assert "/fake/bin/claude" == opened[-1][1][2] and len(opened[-1][1]) == 5
+        dialog.close()
+    finally:
+        editor.close()
+        assert session.closed and not panel.hosting.enabled

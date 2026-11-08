@@ -246,6 +246,8 @@ def invoke_assets(runtime, name, arguments):
             # A connected agent sees the pictures itself; when Workshop has no model of its
             # own to ask, it says so instead of failing on the missing key.
             try:
+                if runtime._connection.hosts_agent:
+                    raise ValueError(f"{runtime._connection.label} is the agent itself")
                 runtime._connection.validate()
             except ValueError as error:
                 return {

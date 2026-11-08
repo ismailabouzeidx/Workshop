@@ -573,6 +573,16 @@ agent and closes the port. `critique_environment` asks the model connected in Mo
 when no connection has a key, it tells the agent so and asks it to judge the photos it was
 shown itself.
 
+The shortest path is to pick **Claude Code** or **Codex** as the provider in Model setup.
+Workshop checks that the command is installed, and Send in the Agent panel then opens that
+agent in a terminal beside the scene with your message as its first prompt, this project
+served to it over MCP for that run only, and its notes written to the project's
+`.workshop/agent/` folder as `CLAUDE.md` and `AGENTS.md`: what the project is, the scene at
+that moment, what this computer can do, and the method the built-in agent follows, in the
+same words. The same method is the MCP server's instructions, so an agent registered by hand
+gets it too. The agent runs on its own plan, signed in on your computer; Workshop never sees
+that login.
+
 ### Headless, over stdio
 
 Serve a project without the editor (a missing folder is created):

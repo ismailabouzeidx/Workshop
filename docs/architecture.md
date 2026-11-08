@@ -313,6 +313,18 @@ project's dirty state follows the scene as for any edit. On a hosted run,
 `critique_environment` returns a note instead of failing when no model connection has a key,
 since the connected agent sees the photos itself.
 
+`backend/workshop/agents/mcp_clients.py` knows the user's own command-line agents, Claude
+Code and Codex: where their executables are, the line that registers Workshop for good, the
+command that opens one in a terminal with the server registered for that run only
+(`--mcp-config` for Claude Code, a `-c mcp_servers.workshop.url=` override for Codex), and
+the notes it reads from the folder it starts in (the project's `.workshop/agent/`). The
+notes and the server's `instructions` are one guide: the built-in prompt in `language.py` is
+split into the loop's own rules and a shared `DOMAIN_GUIDE`, so an outside agent is told the
+scene-building rounds, the training attempts and the robot rules in the loop's words, under
+Codex's 32 KiB limit for project notes. `ModelConnection` treats these agents as providers
+that host themselves (`hosts_agent`): nothing to build, and the Agent panel's Send opens the
+agent with the message instead of starting a run of its own.
+
 The model initially receives only `discover_tools`. It returns a typed catalog,
 source joint limits, units, world identity and the available discovery groups.
 Core discovery exposes robot actions and learning lifecycle. Focused world,

@@ -108,7 +108,11 @@ class AgentPanel(QFrame):
         )
         self.preferences = ModelPreferences()
         self.runtime.connection = self.preferences.load()
-        self.hosting = McpHosting(self.runtime, self.preferences)
+        self.hosting = McpHosting(
+            self.runtime,
+            self.preferences,
+            context_root=root.parent / "agent" if training_root is not None else None,
+        )
         self.conversation = Conversation(
             root.parent / "conversation.json" if training_root is not None else None
         )
@@ -484,8 +488,17 @@ class AgentPanel(QFrame):
         self.prompt.setVisible(language)
         self.form.setRowVisible(self.target, not language)
         connection = self.runtime.connection or ModelConnection.from_environment()
-        self.model_button.setText(connection.model.rsplit("/", 1)[-1] or "Choose model")
+        self.model_button.setText(
+            connection.label
+            if connection.hosts_agent
+            else connection.model.rsplit("/", 1)[-1] or "Choose model"
+        )
         self.model_button.setToolTip(f"Model setup · {connection.label}")
+        self.run_button.setToolTip(
+            f"Open {connection.label} with this message"
+            if connection.hosts_agent
+            else "Send message"
+        )
         if hasattr(self, "run_button"):
             self._controls()
 
@@ -625,6 +638,20 @@ class AgentPanel(QFrame):
         self._presentation()
 
     def _start(self):
+        connection = self.runtime.connection or ModelConnection.from_environment()
+        if self.mode.currentIndex() == 0 and connection.hosts_agent:
+            # The user's own command-line agent takes the message, in a terminal beside
+            # the scene; its calls come back through the hosted run.
+            try:
+                self.hosting.launch(connection.provider, self.prompt.toPlainText().strip())
+            except (OSError, RuntimeError, TimeoutError, ValueError) as error:
+                self._start_error = str(error)
+                self.summary.setText(str(error))
+                return
+            self.prompt.clear()
+            self.conversation.save(draft="")
+            self.refresh()
+            return
         try:
             identity = dict(
                 scene_id=self._snapshot.scene.id,

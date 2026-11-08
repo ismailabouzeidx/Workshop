@@ -27,6 +27,7 @@ from pathlib import Path
 
 from ..contracts import Command
 from .language import READ_ONLY, LanguageTools
+from .mcp_clients import agent_guide
 from .models import LanguageRequest
 from .runtime import AgentRuntime, describe_error
 from .tools import ALL_TOOL_CONTRACTS, TOOL_GROUPS
@@ -135,13 +136,16 @@ class ToolHost:
     one client at a time, until its session ends or it goes quiet (`watch`).
     """
 
-    def __init__(self, runtime, *, client: str = "MCP client", on_close=None):
+    def __init__(self, runtime, *, client: str = "MCP client", on_close=None, training_hours=None):
         # An AgentRuntime, or a zero-argument callable that builds one once serving has
         # started (so a project's physics loads after stdout is the protocol's).
         self._source = runtime
         self.runtime: AgentRuntime | None = runtime if isinstance(runtime, AgentRuntime) else None
         self.client = client
         self.on_close = on_close
+        # The GPU time the hosted run's training attempts may take; the request's default
+        # when the editor's preference is not known.
+        self.training_hours = training_hours
         self.tools: LanguageTools | None = None
         self._serial = asyncio.Lock()
         # Per-client hosting: who holds the run (a session's connection, or a session-less
@@ -168,6 +172,7 @@ class ToolHost:
             episode=snapshot.episode,
             entity_id=robot,
             prompt=f"{self.client} drives the tools over MCP.",
+            **({"training_hours": self.training_hours} if self.training_hours else {}),
         )
         self.runtime.host(request, client=self.client)
         self.tools = LanguageTools(self.runtime)
@@ -373,7 +378,9 @@ def build_server(
 
     server = Server(
         name,
-        instructions=INSTRUCTIONS,
+        # How the server works, then the built-in agent's own method, so a connected agent
+        # knows as much as the loop does about scenes, training and robots.
+        instructions=agent_guide(),
         lifespan=lifespan,
         on_list_tools=list_tools,
         on_call_tool=call_tool,
@@ -403,12 +410,12 @@ class LoopbackServer:
     or first call until it disconnects or goes quiet (`ToolHost.attach`).
     """
 
-    def __init__(self, runtime, *, port: int = 0, name: str = SERVER_NAME):
+    def __init__(self, runtime, *, port: int = 0, name: str = SERVER_NAME, training_hours=None):
         self.runtime = runtime
         self.preferred = port
         self.name = name
         self.port = 0
-        self.host = ToolHost(runtime)
+        self.host = ToolHost(runtime, training_hours=training_hours)
         self._socket: socket.socket | None = None
         self._server = None
         self._thread: threading.Thread | None = None

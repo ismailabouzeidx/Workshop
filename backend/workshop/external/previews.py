@@ -92,15 +92,50 @@ PHOTO_VIEWS = ("robot", "corner", "wide")
 CUTAWAY_HEIGHT = 2.2
 
 
+def roofed(asset, point, floor):
+    """Whether something hangs wholly above the cutaway height over `point` (x, y): a
+    ceiling or roof the layout view takes off. An open scene keeps its sky instead."""
+    px, py = point
+    for entity in asset.entities:
+        if entity.mesh is not None:
+            shapes = [
+                [tuple(v + p for v, p in zip(vertex, entity.position)) for vertex in c.vertices]
+                for c in entity.mesh.colliders
+            ]
+        elif entity.shape == "box":
+            half = [s / 2 for s in entity.size]
+            shapes = [
+                [
+                    tuple(p - h for p, h in zip(entity.position, half)),
+                    tuple(p + h for p, h in zip(entity.position, half)),
+                ]
+            ]
+        else:
+            continue
+        for points in shapes:
+            low = [min(v[i] for v in points) for i in range(3)]
+            high = [max(v[i] for v in points) for i in range(3)]
+            if (
+                low[2] > floor + CUTAWAY_HEIGHT
+                and low[0] <= px <= high[0]
+                and low[1] <= py <= high[1]
+            ):
+                return True
+    return False
+
+
 def photo_views(asset):
     """Cameras for a variant's Cycles photos: the robot's eye at the first spawn, a
-    person's eye in the corner across from it, and a cutaway from above with the roof
-    removed, so the whole layout shows. Returns (view, camera, cutaway height)."""
+    person's eye in the corner across from it, and a layout view: a cutaway from above
+    with the roof removed when the spawn is under one, or an overlook from the edge of
+    an open scene, which keeps the sky and the far ground in the picture instead of
+    showing a patch floating in space. Returns (view, camera, cutaway height)."""
     (x0, y0, z0), (x1, y1, z1) = asset.source.bounds
     floor = 0.0 if z0 <= 0 <= z1 else z0
     sx, sy, _ = asset.source.spawn_points[0]
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     span = max(x1 - x0, y1 - y0, 2.0)
+    covered = roofed(asset, (sx, sy), floor)
     # The corner of the bounds farthest from the spawn, so the robot is in the picture.
     corner = (x1 if sx < cx else x0, y1 if sy < cy else y0)
     # The eye stands well inside that corner, clear of the walls the bounds include.
@@ -123,6 +158,13 @@ def photo_views(asset):
             (cx, cy, floor + 0.3),
             50.0,
             floor + CUTAWAY_HEIGHT,
+        )
+        if covered
+        else (
+            (cx - 0.6 * span, cy - 0.6 * span, floor + 0.25 * span),
+            (cx, cy, floor + 0.05 * span),
+            50.0,
+            None,
         ),
     }
     views = []

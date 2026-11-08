@@ -214,8 +214,10 @@ The first training seed of a generated job is also photographed by Cycles, in th
 sandbox as photos of the editor, from the variant's own packed scene with its lights,
 materials and sky, at 960 × 540 with 48 samples and denoising: the robot's eye at the
 spawn looking along +X, a person's eye from the corner across from the spawn, and a
-cutaway from above with every mesh that hangs wholly above 2.2 m (ceilings, roofs,
-joists) left out, so the whole layout shows. Photos use the GPU only when
+layout view: under a roof, a cutaway from above with every mesh that hangs wholly above
+2.2 m (ceilings, roofs, joists) left out, so the whole layout shows; in the open, an
+overlook from the edge of the scene, low enough to keep the sky and the far ground in
+the picture rather than a patch floating in space. Photos use the GPU only when
 `WORKSHOP_BLENDER_GPU=1`, as photos of the editor do, and take about half a minute per
 view on the CPU. They are what the scene can look like; the editor shows a baked
 approximation. Files go into the job's `previews/` and `photos/` folders, created by the

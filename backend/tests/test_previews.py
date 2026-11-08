@@ -177,6 +177,22 @@ def test_photo_cameras_look_from_the_robot_a_far_corner_and_a_cutaway_above(tmp_
     # The corner across from the spawn, at a person's height, looking at the middle.
     assert corner[0]["position"] == pytest.approx([3.0, 2.25, 1.6])  # 1.25 m in from (4, 3).
     assert corner[0]["forward"][0] < 0 and corner[0]["forward"][1] < 0 and corner[1] is None
+    # Nothing over the spawn: an overlook from the edge, low enough to keep the sky.
+    assert wide[0]["position"][2] == pytest.approx(2.0) and -0.5 < wide[0]["forward"][2] < 0
+    assert wide[1] is None
+    from workshop.scene import EntityDefinition
+
+    ceiling = EntityDefinition(
+        id="ceiling",
+        name="ceiling",
+        shape="box",
+        size=(8.0, 6.0, 0.2),
+        position=(0.0, 0.0, 2.8),
+        color="#ffffff",
+    )
+    roofed = asset.model_copy(update={"entities": (*asset.entities, ceiling)})
+    views = dict((view, (camera, cutaway)) for view, camera, cutaway in photo_views(roofed))
+    wide = views["wide"]
     assert wide[0]["position"][2] > 2.7 and wide[0]["forward"][2] < -0.5
     assert wide[1] == CUTAWAY_HEIGHT  # The roof comes off for the layout view.
 
@@ -212,7 +228,7 @@ def test_photos_of_the_first_training_seed_are_rendered_recorded_and_served(tmp_
         directory, list(variants), directory / "blobs", "/opt/blender/blender"
     )
     assert [p.view for p in rendered.photos] == ["robot", "corner", "wide"]
-    assert [r["cutaway"] for r in requests] == [None, None, 2.2]
+    assert [r["cutaway"] for r in requests] == [None, None, None]  # No roof: an overlook.
     assert all(r["environment"] and r["samples"] == worker.PHOTO_SAMPLES for r in requests)
     assert not (directory / "photos" / "42-wide").exists()  # Workspaces are cleaned up.
     data = (directory / "photos" / "42-corner.jpg").read_bytes()

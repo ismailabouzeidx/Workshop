@@ -273,13 +273,50 @@ sent) or Ollama's `/api/show` capabilities. `WORKSHOP_AGENT_VISION=1` or `0` ove
 the answer; an unreachable probe means text only. Images ride only on the next model
 call, so they are not resent. Earlier attempts' `authoring_code` is shortened in the
 history; the newest stays in full for the model to revise. Lookups that change nothing
-(`browse_assets`, `search_assets`, `list_*`) may run side by side; world-changing tools
-run one at a time. Time spent inside a generation job does not count against the run's
+in the scene (`discover_tools`, `observe`, `browse_assets`, `search_assets`,
+`fetch_asset`, `list_*`) may run side by side; world-changing tools run one at a time. Time spent inside a generation job does not count against the run's
 hour of model time, since the job's own deadlines bound it, and each generation allows
 six more model and tool calls. Every attempt is a separate recorded job. A reply whose
 last line only announces the next step ("Now I'll build the draft") is asked once for
 the call itself, since some models write a long tool call as text and stop; setting
 `WORKSHOP_AGENT_TRACE=/path/to/replies.jsonl` records every model reply for diagnosis.
+
+### Measured on 2026-11-08
+
+The same four prompts were run on the previous pipeline (one-shot generation, three
+attempts, no photos or critic) and on the rounds pipeline, with the same models through
+OpenRouter, one run at a time on a 16-core laptop with an RTX 3060. Each row shows the
+robot-eye Cycles photo of the run's last ready job.
+
+![Before and after: old pipeline on the left, rounds on the right](images/workshop-environment-rounds.jpg)
+
+| Scene, model | Old pipeline | Rounds pipeline |
+| --- | --- | --- |
+| Garage, DeepSeek V4.1 Flash | 52 min, about $0.35, hit its 48-call limit, nothing loadable: a bare hall | 39 min, $0.16, loaded: a lit bay with a covered car, benches, drums and pegboards, 361 objects |
+| Garage, Claude Sonnet 5.5 | 21 min, $0.90, 85 objects, no ceiling | 25 min, $3.48, loaded: car, hanging lamps, carts, wainscot |
+| Living room, DeepSeek | crashed after one minute on a missing glTF entry, twice | 27 min, $0.13, loaded; eight generations two to three minutes apart; the Go2 stands on the floor |
+| Park, DeepSeek | 12 min, $0.03, loaded with live lighting and collapse-decimated trees | 29 min, $0.09, loaded and baked; cobbled paths, statue, hedges; the trees are the weak point |
+
+Running the loop found faults that single-shot runs never reached, all fixed in the
+commits of that day: collapse decimation turned photogrammetry trees into confetti and
+a decimate modifier per copy ran Blender out of memory (models are lightened once, by
+thinning scattered pieces, and copies share the result); a 140 m lawn failed after a
+bake with a message that did not say why (the reach check runs while authoring and
+names the object); a draft took 22 minutes to build because a convexity test wanted a
+10 GiB matrix and two potted plants' 27,000 leaf hulls made 7 million merge candidates
+before the deadline was checked (50 s now); parts failed past 32 materials or 40 parts
+(split further; 64 parts); textures failed past the texel budget (downscaled instead);
+render files failed past 256 MiB at 2 million triangles (512 MiB); a pendant lamp's
+file hangs below its origin (bases are grounded); a 120 m lawn hull let the robot fall
+over because MuJoCo's convex contacts jitter on huge flat hulls (box hulls are MuJoCo
+boxes now); and DeepSeek repeats a query-less `search_assets` until the run stops (it
+gets the catalog's sections instead). The blind critic sometimes answers with nothing
+(asked again) and sometimes calls present objects absent, since it judges three photos.
+
+What still caps quality: the only CC0 trees are 1-2 million triangle scans, so a park
+of a dozen real trees sits at the 3 million triangle cap even lightened to 200,000 each,
+and models tend to fall back to stylized primitives for the rest; the critic's three
+viewpoints; the editor's 2048² lightmaps; and the Workbench renderer in the editor.
 
 ## Importing scenes
 

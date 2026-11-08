@@ -8,6 +8,7 @@ import sys
 import textwrap
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from test_session import TestEngine, control
 from workshop.contracts import SpawnRobot
@@ -287,6 +288,79 @@ def test_real_blender_session_looks_and_builds_what_it_showed(tmp_path):
         job = service.get(job.id)
         assert job.status == "ready", job.message
         assert "built" in job.variants[0].output and "moved" in job.variants[0].output
+    finally:
+        opened.close()
+        service.close()
+
+
+def fake_pair(cache):
+    """A downloaded "model" holding two plants side by side, as Poly Haven's fir_tree_01
+    does: each a trunk and 120 leaf cards whose vertex colors the material reads."""
+    import trimesh
+
+    folder = cache / "models" / "fake_pair"
+    folder.mkdir(parents=True)
+    scene = trimesh.Scene()
+    for letter, x in (("a", 0.0), ("b", 6.0)):
+        trunk = trimesh.creation.cylinder(radius=0.15, height=4.0, sections=24)
+        trunk.apply_translation((x, 0.0, 2.0))
+        cards = []
+        for index in range(120):
+            card = trimesh.creation.box((0.3, 0.02, 0.3))
+            angle = index * 0.7
+            card.apply_translation(
+                (x + 0.8 * np.cos(angle), 0.8 * np.sin(angle), 1.5 + index * 0.02)
+            )
+            cards.append(card)
+        plant = trimesh.util.concatenate([trunk, *cards])
+        # glTF is Y-up; Blender's importer turns +Y back into +Z.
+        plant.apply_transform(trimesh.transformations.rotation_matrix(-np.pi / 2, (1, 0, 0)))
+        plant.visual.vertex_colors = np.tile([200, 120, 40, 255], (len(plant.vertices), 1))
+        scene.add_geometry(plant, node_name=f"fake_pair_{letter}_LOD0", geom_name=f"plant_{letter}")
+    files = trimesh.exchange.gltf.export_gltf(scene)
+    for name, data in files.items():
+        (folder / ("fake_pair_1k.gltf" if name.endswith(".gltf") else name)).write_bytes(data)
+    (folder / "manifest.json").write_text(json.dumps({"id": "fake_pair", "kind": "models"}))
+
+
+@pytest.mark.skipif(
+    os.getenv("WORKSHOP_TEST_BLENDER") != "1", reason="Requires installed Blender and Bubblewrap"
+)
+def test_real_blender_splits_a_model_and_keeps_its_vertex_colors(tmp_path, monkeypatch):
+    from workshop.external.service import EnvironmentService
+
+    cache = tmp_path / "polyhaven"
+    fake_pair(cache)
+    monkeypatch.setenv("WORKSHOP_ASSET_CACHE", str(cache))
+    service = EnvironmentService(tmp_path / "external")
+    opened = service.open_session()
+    try:
+        answer = opened.edit(
+            "import bpy\nfrom workshop_blender import bounds_of, model_parts, place_copy\n"
+            "parts = model_parts('fake_pair', triangles=3000)\n"
+            "print(sorted(parts))\n"
+            "copy = place_copy(parts['fake_pair_a'], location=(10.0, 10.0, 0.0), rotation=1.0)\n"
+            "def near(obj, x, y):\n"
+            "    low, high = bounds_of(obj)\n"
+            "    cx, cy = (low[0] + high[0]) / 2, (low[1] + high[1]) / 2\n"
+            "    return abs(cx - x) < 1 and abs(cy - y) < 1\n"
+            "for name, root in sorted(parts.items()):\n"
+            "    print(name, near(root, 0, 0))\n"
+            "print('copy', near(copy, 10, 10))\n"
+            "for obj in copy.children:\n"
+            "    colors = obj.data.color_attributes\n"
+            "    print(obj.name, len(colors), obj.get('workshop_collision'))\n"
+        )
+        assert answer["ok"], answer["error"]
+        lines = answer["output"].strip().splitlines()
+        assert "['fake_pair_a', 'fake_pair_b']" in lines
+        # Each part stands at its own foot at the origin; the copy where it was put.
+        assert "fake_pair_a True" in lines and "fake_pair_b True" in lines
+        assert "copy True" in lines
+        children = [line for line in lines if line.startswith("fake_pair_a_LOD0")]
+        # The thinned leaf cards kept their colors and are visual only; the trunk collides.
+        assert any(line.endswith(" 1 False") and ".scatter" in line for line in children)
+        assert any(line.endswith(" 1 None") and ".scatter" not in line for line in children)
     finally:
         opened.close()
         service.close()

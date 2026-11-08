@@ -513,7 +513,8 @@ ASSET_CONTRACTS = (
         "ground or architecture, lights and a sky, then models in groups), measure with "
         "bounds_of and print, and fix what you see. The same environment as authoring_code: "
         "bpy, seed, random, the workshop_blender helpers (room, box, bounds_of, "
-        "use_material, use_model, use_sky) and models fetched with fetch_asset; no host "
+        "use_material, use_model, model_parts, place_copy, use_sky) and models fetched with "
+        "fetch_asset; no host "
         "files, network or packages. Returns what the edit printed, its error if it raised "
         "(what it did up to that point stays), and the scene now: objects, triangles, "
         "bounds, placed models, spawn points, lights and sky.",

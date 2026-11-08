@@ -8,6 +8,8 @@
     use_model("metal_toolbox", location=(-3.0, -2.2, 0.0), on=bench)  # Stands on the bench.
     use_material(crate, "weathered_brown_planks", scale=1.0, tint=(1.0, 0.9, 0.8))
     use_sky("kloofendal_48d_partly_cloudy")
+    firs = model_parts("fir_tree_01", triangles=400000)  # Three firs in one file.
+    place_copy(firs["fir_tree_01_a"], location=(6.0, 4.0, 0.0), rotation=2.1, scale=0.9)
 
 use_model, use_sky and use_material with a downloaded texture need the asset fetched
 first with the fetch_asset tool; MATERIALS lists the pinned texture library.
@@ -18,6 +20,7 @@ Cycles sees the same texture when it bakes lighting or renders photos.
 """
 
 import json
+import re
 import zlib
 from pathlib import Path
 
@@ -165,6 +168,77 @@ def use_model(
     return root
 
 
+def model_parts(asset_id, triangles=None, leaves_collide=False):
+    """Split a model whose file holds several plants or rocks side by side into one root
+    per part, each standing at its own foot at the origin: fir_tree_01 is three firs in
+    a row, so placing it whole always shows the same row of three. The catalog's width
+    tells such files apart. Returns {part name: root}; move each root, and place more of
+    it with place_copy. Thinned needles, leaves and twigs are visual only unless
+    `leaves_collide`, so the trunks collide and a robot passes under the branches."""
+    import mathutils
+
+    whole = use_model(asset_id, triangles=triangles)
+    bpy.context.view_layer.update()
+    # Files often wrap their parts in one empty node (a glTF scene root); look inside.
+    wrappers, top = [], whole
+    while len(top.children) == 1 and top.children[0].type == "EMPTY" and top.children[0].children:
+        top = top.children[0]
+        wrappers.append(top)
+    groups = {}
+    for child in list(top.children):
+        stem = re.sub(r"(_LOD\d+)?(\.scatter)?(\.\d+)?$", "", child.name)
+        groups.setdefault(stem, []).append(child)
+    roots = {}
+    for stem, parts in groups.items():
+        meshes = [o for part in parts for o in descendants(part) if o.type == "MESH" and o.data]
+        if not meshes:
+            continue
+        feet = []
+        lowest = min(bounds_of(o)[0][2] for o in meshes)
+        for obj in meshes:
+            points = np.empty(len(obj.data.vertices) * 3)
+            obj.data.vertices.foreach_get("co", points)
+            matrix = np.array(obj.matrix_world)
+            world = points.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]
+            feet.append(world[world[:, 2] < lowest + 0.3][:, :2])
+        foot = np.concatenate(feet).mean(axis=0)
+        root = bpy.data.objects.new(stem, None)
+        bpy.context.scene.collection.objects.link(root)
+        root["workshop_asset"] = str(asset_id)
+        root.location = (float(foot[0]), float(foot[1]), 0.0)
+        bpy.context.view_layer.update()
+        inverse = root.matrix_world.inverted()
+        for part in parts:
+            placed = part.matrix_world.copy()
+            part.parent = root
+            # The offset lives in the part's own transform, so linked copies keep it.
+            part.matrix_parent_inverse = mathutils.Matrix.Identity(4)
+            part.matrix_basis = inverse @ placed
+            if part.name.endswith(".scatter") and not leaves_collide:
+                part["workshop_collision"] = False
+        root.location = (0.0, 0.0, 0.0)
+        roots[stem] = root
+    for wrapper in reversed(wrappers):
+        bpy.data.objects.remove(wrapper)
+    bpy.data.objects.remove(whole)
+    print(f"{asset_id}: {len(roots)} parts: {', '.join(sorted(roots))}.")
+    return roots
+
+
+def place_copy(model, location=(0.0, 0.0, 0.0), rotation=0.0, scale=1.0, collision=True):
+    """A linked copy of a placed model or part (sharing its meshes, materials and
+    textures), moved, turned about Z and scaled like use_model places one."""
+    clone = copy_tree(model, None)
+    clone.location = location
+    clone.rotation_euler = (0.0, 0.0, float(rotation))
+    clone.scale = (float(scale),) * 3
+    if collision:
+        clone.pop("workshop_collision", None)
+    else:
+        clone["workshop_collision"] = False
+    return clone
+
+
 def fit_catalog_size(root, manifest):
     """Scale a model whose file is grossly larger or smaller than the size Poly Haven
     lists for it in every direction (one shelf's file is ten times its catalog size),
@@ -275,8 +349,10 @@ def mesh_arrays(mesh):
 
 
 def subset_mesh(mesh, keep, positions):
-    """A new mesh of the kept polygons at `positions`, with their UV layers, custom
-    normals, materials and smoothing."""
+    """A new mesh of the kept polygons at `positions`, with their UV layers, color
+    attributes, custom normals, materials and smoothing. Poly Haven's conifers color
+    their bark and cut their needles out with vertex colors, so a copy without them
+    renders black trunks and no needles at all."""
     _, loop_vertices, starts, totals = mesh_arrays(mesh)
     polygon_of_loop = np.repeat(np.arange(len(starts)), totals)
     kept_loops = keep[polygon_of_loop]
@@ -306,6 +382,7 @@ def subset_mesh(mesh, keep, positions):
         made.uv_layers.new(name=layer.name).uv.foreach_set(
             "vector", values.reshape(-1, 2)[kept_loops].ravel()
         )
+    copy_colors(mesh, made, used, kept_loops, keep)
     for material in mesh.materials:
         made.materials.append(material)
     made.update(calc_edges=True)
@@ -318,6 +395,25 @@ def subset_mesh(mesh, keep, positions):
         except Exception:  # Shading falls back to the faces' own normals.
             pass
     return made
+
+
+def copy_colors(mesh, made, used, kept_loops, kept_polygons):
+    """`mesh`'s color attributes onto `made`, for the kept vertices, corners or faces,
+    keeping which one renders and which one is active."""
+    kept = {"POINT": used, "CORNER": kept_loops, "FACE": kept_polygons}
+    names = [attribute.name for attribute in mesh.color_attributes]
+    for attribute in mesh.color_attributes:
+        if attribute.domain not in kept:
+            continue
+        values = np.empty(len(attribute.data) * 4, np.float32)
+        attribute.data.foreach_get("color", values)
+        values = values.reshape(-1, 4)[kept[attribute.domain]]
+        target = made.color_attributes.new(attribute.name, attribute.data_type, attribute.domain)
+        target.data.foreach_set("color", values.ravel())
+    for index_name in ("render_color_index", "active_color_index"):
+        index = getattr(mesh.color_attributes, index_name)
+        if 0 <= index < len(names) and names[index] in made.color_attributes:
+            setattr(made.color_attributes, index_name, made.color_attributes.find(names[index]))
 
 
 def replace_mesh(obj, mesh):
@@ -466,11 +562,18 @@ def room(
 
 
 def copy_tree(obj, parent):
-    """A linked duplicate of `obj` and everything parented to it."""
+    """A linked duplicate of `obj` and everything parented to it, each part where it
+    sits relative to its parent (assigning a parent drops its parent-inverse matrix, so
+    that offset moves into the copy's own transform)."""
     clone = obj.copy()
     for collection in obj.users_collection:
         collection.objects.link(clone)
+    import mathutils
+
+    local = obj.matrix_parent_inverse @ obj.matrix_basis
     clone.parent = parent
+    clone.matrix_parent_inverse = mathutils.Matrix.Identity(4)
+    clone.matrix_basis = local
     for child in obj.children:
         copy_tree(child, clone)
     return clone

@@ -147,8 +147,14 @@ def atlas_textures(directory, label, scene, blobs):
         with Image.open(safe_file(directory, name, 64 * 1024 * 1024)) as image:
             if image.format != "PNG" or image.size != (size, size):
                 raise ValueError("Lightmaps must be square PNGs of their recorded size.")
+            color = image.convert("RGB")
+            if color.getbbox() is None:
+                raise ValueError(
+                    f"Lightmap {name} is entirely black: the lighting bake wrote no light "
+                    "into it, so the scene would render black in the editor."
+                )
             buffer = io.BytesIO()
-            image.convert("RGB").save(buffer, format="PNG", compress_level=6)
+            color.save(buffer, format="PNG", compress_level=6)
         textures.append(
             store_blob(
                 blobs,

@@ -22,6 +22,10 @@ DEFAULT_SUN = (0.3, -0.3, -1.0)
 DENSITY = ((50, 256, 2048), (10, 64, 1024))
 # Share of an atlas that packed islands fill, for sizing it.
 PACKING = 0.5
+# Lightmap texels a triangle needs for the bake to say anything about it. A model
+# tessellated finer than that unwraps into so many islands that their packing margins
+# crowd the atlas, so it keeps live lighting instead.
+MIN_TEXELS = 4
 
 
 def atlas_size(area, density, low, high):
@@ -192,6 +196,16 @@ def select_only(target):
     bpy.context.view_layer.objects.active = target
 
 
+def lightmap_texels(target, size):
+    """How many texels of a `size`² atlas the target's lightmap islands cover."""
+    mesh = target.data
+    values = np.empty(2 * len(mesh.loops), np.float32)
+    mesh.uv_layers["workshop_lightmap"].uv.foreach_get("vector", values)
+    uv = values.reshape(-1, 3, 2).astype(np.float64)
+    a, b = uv[:, 1] - uv[:, 0], uv[:, 2] - uv[:, 0]
+    return float(0.5 * np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum()) * size * size
+
+
 def unwrap(target, size, largest):
     """Lightmap UVs: angle-based islands at one texel density, packed as boxes.
 
@@ -208,7 +222,7 @@ def unwrap(target, size, largest):
     values = np.empty(2 * len(mesh.loops), np.float32)
     while True:
         bpy.ops.uv.pack_islands(
-            shape_method="AABB", margin_method="FRACTION", margin=4 / size, rotate=True
+            shape_method="AABB", margin_method="FRACTION", margin=2 / size, rotate=True
         )
         bpy.ops.object.mode_set(mode="OBJECT")
         layer = target.data.uv_layers["workshop_lightmap"]
@@ -253,6 +267,22 @@ def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
         cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
         areas.append(0.5 * np.linalg.norm(cross, axis=1))
     density, _, largest = DENSITY[0]
+    live = []
+    for index, (group, area) in enumerate(zip(groups, areas, strict=True)):
+        baked = group >= 0
+        count = int(baked.sum())
+        if count and float(area[baked].sum()) * density**2 < MIN_TEXELS * count:
+            group[baked] = -1
+            live.append((count, str(instances[index].get("name", index))))
+    if live:
+        live.sort(reverse=True)
+        notes.append(
+            f"{len(live)} models with {sum(c for c, _ in live):,} triangles are tessellated "
+            "finer than the lightmap resolves and keep live lighting: "
+            + ", ".join(name for _, name in live[:6])
+            + ("…" if len(live) > 6 else "")
+            + "."
+        )
     opaque = sum(float(area[group >= 0].sum()) for area, group in zip(areas, groups))
     if opaque * density**2 / PACKING <= largest**2:
         # The whole scene fits the first atlas at full density; nothing needs to be far.
@@ -277,6 +307,20 @@ def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
     for index, (atlas, size, target, copies, count) in enumerate(targets):
         size = unwrap(target, size, DENSITY[atlas][2])
         targets[index] = (atlas, size, target, copies, count)
+        # Blender's packer shrinks a layout to fit its islands' margins rather than
+        # overflow, so a layout of too many islands collapses below a texel and the
+        # bake would write nothing. Compare what the islands cover with what they need.
+        wanted = sum(
+            float(each[group == atlas].sum()) for each, group in zip(areas, groups, strict=True)
+        ) * DENSITY[atlas][0] ** 2
+        filled = lightmap_texels(target, size)
+        if filled < 0.25 * min(wanted, PACKING * size * size):
+            raise ValueError(
+                f"The {size}² lightmap layout collapsed: {count:,} triangles unwrapped into "
+                f"islands covering {filled:,.0f} texels where they need {wanted:,.0f}. "
+                "The scene has too many small surfaces to lightmap; use fewer or lighter "
+                "models, or the materials look."
+            )
     unwrapped = time.monotonic()
     scene.render.engine = "CYCLES"
     device = cycles_device()

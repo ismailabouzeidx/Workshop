@@ -183,9 +183,11 @@ result generated, baked and validated in about a minute.
 Measured with a real 29,394-triangle tool cart, a downloaded concrete texture and a
 sky on an 8 m slab: generation took 12 s with live materials and 29 s baked on the CPU.
 The cart became 31 convex shapes, and a robot spawn was found beside it. A detailed
-model unwraps into many lightmap islands, so the atlas grows until their margins fit;
-here the whole scene took one 1024² atlas. Scene bounds and the far-atlas split weigh
-every object equally, so one finely modelled prop does not shrink them onto itself.
+model unwraps into many lightmap islands whose packing margins would crowd out the
+atlas, so a model tessellated finer than four texels per triangle keeps live lighting
+and the lightmap holds the rest; here the scene took one 1024² atlas. Scene bounds and
+the far-atlas split weigh every object equally, so one finely modelled prop does not
+shrink them onto itself.
 
 ## Rooms, slabs and stacking
 
@@ -296,6 +298,7 @@ robot-eye Cycles photo of the run's last ready job.
 | Garage, Claude Sonnet 5.5 | 21 min, $0.90, 85 objects, no ceiling | 25 min, $3.48, loaded: car, hanging lamps, carts, wainscot |
 | Living room, DeepSeek | crashed after one minute on a missing glTF entry, twice | 27 min, $0.13, loaded; eight generations two to three minutes apart; the Go2 stands on the floor |
 | Park, DeepSeek | 12 min, $0.03, loaded with live lighting and collapse-decimated trees | 29 min, $0.09, loaded and baked; cobbled paths, statue, hedges; the trees are the weak point |
+| Cafe, Claude Opus 5.5 | not run | 27 min, $6.90, loaded; six generations, the critic's 6/10 rose to 8/10 once the agent found the window glass blocking the sun; the best photos of the day |
 
 Running the loop found faults that single-shot runs never reached, all fixed in the
 commits of that day: collapse decimation turned photogrammetry trees into confetti and
@@ -313,10 +316,21 @@ boxes now); and DeepSeek repeats a query-less `search_assets` until the run stop
 gets the catalog's sections instead). The blind critic sometimes answers with nothing
 (asked again) and sometimes calls present objects absent, since it judges three photos.
 
+Looking at the cafe in the editor, not only in its Cycles photos, exposed one more
+fault: every baked scene of the day had an all-black 2048² lightmap and rendered black
+in the editor and robot cameras. Scanned models unwrapped into hundreds of thousands of
+lightmap islands, and Blender's packer shrank the layout to fit their margins until no
+island covered a texel. Models tessellated finer than the lightmap now keep live
+lighting, a collapsed layout fails, and the importer rejects a black atlas; the same
+cafe re-imported through the sandbox then drew lit in the editor.
+
+![Cafe by Opus 5.5: Cycles photos above; below, the editor before and after the lightmap fix](images/workshop-cafe-opus.jpg)
+
 What still caps quality: the only CC0 trees are 1-2 million triangle scans, so a park
 of a dozen real trees sits at the 3 million triangle cap even lightened to 200,000 each,
 and models tend to fall back to stylized primitives for the rest; the critic's three
-viewpoints; the editor's 2048² lightmaps; and the Workbench renderer in the editor.
+viewpoints; the editor's 2048² lightmaps; the flat live shading of dense models that
+stay out of the lightmap; and the Workbench renderer in the editor.
 
 ## Importing scenes
 
@@ -379,8 +393,15 @@ Generated texture coordinates through mesh attributes, and glass is left out so 
 passes through windows. Lightmap UVs come from Blender's angle-based unwrap at one
 texel density, packed as boxes. The middle of the scene gets an atlas sized for about
 2 cm texels (up to 2048²); far-reaching grounds and backdrops share a coarse one (about
-10 cm, up to 1024²), so an 80 m ground does not crowd out the house. The atlases are
-saved through the file's own color management (for example AgX).
+10 cm, up to 1024²), so an 80 m ground does not crowd out the house. Models tessellated
+finer than the lightmap resolves (fewer than four texels per triangle at the atlas's
+density: photogrammetry furniture, plants) stay out of the atlas and keep live lighting
+under the editor's sun, with a note naming them. Their islands' packing margins would
+otherwise make Blender's packer shrink the whole layout below a texel, and the bake
+would write nothing: that is what happened to every baked scene before 2026-11-08, which
+rendered black in the editor while its Cycles photos looked fine. A layout that still
+collapses now fails the job, and the importer rejects an all-black atlas. The atlases
+are saved through the file's own color management (for example AgX).
 
 MuJoCo's two renderers light surfaces differently, so baked surfaces are calibrated per
 renderer when the scene compiles (`render_look.baked_finish`), from the direction each

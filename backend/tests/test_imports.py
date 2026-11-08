@@ -182,7 +182,8 @@ def write_export(directory, *, source_sha256, tamper=None, baked=False):
         ).astype(np.float32)
         if tamper == "lightmap":
             extra["lightmap"][0, 0, 0] = 3.0
-        Image.new("RGB", (64, 64), (230, 210, 180)).save(exported / "lightmap-000.png")
+        shade = (0, 0, 0) if tamper == "black" else (230, 210, 180)
+        Image.new("RGB", (64, 64), shade).save(exported / "lightmap-000.png")
     np.savez(
         exported / "geometry.npz",
         positions=positions,
@@ -420,6 +421,10 @@ def test_baked_lighting_becomes_calibrated_lightmapped_surfaces(tmp_path):
     directory = tmp_path / "00000000-0000-4000-8000-000000000001"
     write_export(directory, source_sha256=request.source_sha256, baked=True, tamper="lightmap")
     with pytest.raises(ValueError, match="out of range"):
+        importer.build(directory, request)
+    directory = tmp_path / "00000000-0000-4000-8000-000000000002"
+    write_export(directory, source_sha256=request.source_sha256, baked=True, tamper="black")
+    with pytest.raises(ValueError, match="entirely black"):
         importer.build(directory, request)
 
 

@@ -1,6 +1,7 @@
 """The MCP server lists the agent's tool contracts and runs them through its runtime."""
 
 import asyncio
+import time
 
 import pytest
 from test_session import TestEngine, control
@@ -119,3 +120,147 @@ def test_open_or_create_makes_a_project_folder(tmp_path):
     assert open_or_create(tmp_path / "demo").document.name == project.document.name
     with pytest.raises(ValueError, match="does not exist"):
         open_or_create(tmp_path / "missing.workshop")
+
+
+def wait_until(predicate, timeout=10):
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        assert time.monotonic() < deadline, "The condition did not come true in time"
+        time.sleep(0.02)
+
+
+async def settle(predicate, timeout=10):
+    deadline = time.monotonic() + timeout
+    while not predicate() and time.monotonic() < deadline:
+        await asyncio.sleep(0.02)
+    return predicate()
+
+
+def test_loopback_server_hosts_a_handshake_client_on_127_0_0_1_only(world):
+    import socket
+
+    import httpx
+    from mcp import Client
+    from mcp.types import Implementation
+    from workshop.agents.mcp_server import LoopbackServer
+
+    runtime = AgentRuntime(SessionEnvironment(world))
+    server = LoopbackServer(runtime)
+    port = server.start()
+    try:
+        assert server.running and server.address == ("127.0.0.1", port)
+        assert server.url == f"http://127.0.0.1:{port}/mcp"
+        # The SDK's transport security turns away the requests a web page could forge.
+        initialize = {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "probe", "version": "0"},
+            },
+        }
+        headers = {
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        }
+        with httpx.Client() as http:
+            foreign = http.post(
+                server.url, json=initialize, headers={**headers, "Host": f"evil.example:{port}"}
+            )
+            assert foreign.status_code == 421
+            cross = http.post(
+                server.url, json=initialize, headers={**headers, "Origin": "http://evil.example"}
+            )
+            assert cross.status_code == 403
+        assert not runtime.hosted and server.client is None
+        seen = []
+
+        async def go():
+            agent = Implementation(name="claude-code", version="2.0")
+            async with Client(server.url, client_info=agent, mode="legacy") as client:
+                # The handshake opened the run: the editor shows the client before any call.
+                assert await settle(lambda: runtime.hosted)
+                seen.append((server.client, runtime.snapshot().model))
+                listed = await client.list_tools()
+                result = await client.call_tool("observe", {})
+                return listed, result
+
+        listed, result = asyncio.run(go())
+        assert {t.name for t in listed.tools} >= {"observe", "spawn_robot"}
+        assert not result.is_error and result.structured_content["scene_version"] == 1
+        assert seen == [("Claude Code", "Claude Code")]
+        # The client's DELETE ended its session, and with it the hosted run.
+        wait_until(lambda: not runtime.hosted)
+        record = runtime.snapshot()
+        assert record.status == "completed" and server.client is None
+        assert record.message == "Claude Code disconnected after 1 tool call: observe."
+        assert [s.title for s in record.stages] == ["observe"]
+    finally:
+        server.stop()
+    assert not server.running
+    with pytest.raises(OSError):
+        socket.create_connection(("127.0.0.1", port), timeout=1).close()
+
+
+def test_a_session_less_client_holds_the_run_by_its_calls_until_it_goes_quiet(world, monkeypatch):
+    from mcp import Client
+    from mcp.types import Implementation
+    from workshop.agents import mcp_server
+    from workshop.agents.mcp_server import LoopbackServer
+
+    monkeypatch.setattr(mcp_server, "IDLE_SECONDS", 1)
+    runtime = AgentRuntime(SessionEnvironment(world))
+    server = LoopbackServer(runtime)
+    server.start()
+    try:
+
+        async def go():
+            one = Implementation(name="claude-code", version="2.0")
+            two = Implementation(name="other-agent", version="1.0")
+            # The SDK's default mode speaks 2026-07-28: no handshake, no session.
+            async with Client(server.url, client_info=one) as first:
+                listed = await first.list_tools()
+                before = runtime.hosted
+                await first.call_tool("observe", {})
+                during = (runtime.hosted, server.client)
+                async with Client(server.url, client_info=two) as second:
+                    refused = await second.call_tool("observe", {})
+                again = await first.call_tool("observe", {})
+            return listed, before, during, refused, again
+
+        listed, before, during, refused, again = asyncio.run(go())
+        assert len(listed.tools) > 10 and before is False and during == (True, "Claude Code")
+        assert refused.is_error and "Claude Code is connected" in refused.content[0].text
+        assert not again.is_error and runtime.hosted
+        # Nothing but silence ends a session-less client's hold on the scene.
+        wait_until(lambda: not runtime.hosted)
+        record = runtime.snapshot()
+        assert record.status == "completed"
+        assert record.message == "Claude Code went idle after 2 tool calls: observe."
+        assert [s.title for s in record.stages] == ["observe", "observe"]
+    finally:
+        server.stop()
+
+
+def test_loopback_server_prefers_its_remembered_port(world):
+    from workshop.agents.mcp_server import LoopbackServer
+
+    runtime = AgentRuntime(SessionEnvironment(world))
+    first = LoopbackServer(runtime)
+    port = first.start()
+    # Another editor asking for the same remembered port gets a free one instead.
+    other = LoopbackServer(runtime, port=port)
+    try:
+        assert other.start() != port
+    finally:
+        other.stop()
+    # The remembered port itself serves again once it is free.
+    first.stop()
+    first = LoopbackServer(runtime, port=port)
+    try:
+        assert first.start() == port
+    finally:
+        first.stop()
+    assert not first.running and runtime.snapshot() is None

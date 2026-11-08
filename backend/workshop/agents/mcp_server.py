@@ -7,7 +7,8 @@ same LanguageTools dispatch as the built-in agent: the same validation, the same
 commands into the one simulation session, and the same run record of stages. Pictures a
 tool produces (Cycles photos, editor previews, camera captures) come back as image
 content beside the JSON result. `python -m workshop.agents.mcp_server --project DIR`
-serves a project over stdio and saves its scene on exit.
+serves a project over stdio and saves its scene on exit; the running editor serves the
+scene the user is watching over loopback HTTP instead (`LoopbackServer`).
 """
 
 from __future__ import annotations
@@ -16,7 +17,10 @@ import argparse
 import asyncio
 import json
 import os
+import re
+import socket
 import sys
+import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -70,6 +74,10 @@ INSTRUCTIONS = (
     "scene generation needs Blender; unsupported tools say so when called."
 )
 READY_SECONDS = 600
+# A connected client holds the scene while it calls; after this long without a call it
+# hands the scene back, and its next call opens a new run. A 2026-07-28 client has no
+# session, so its calls are the only sign of it; a quiet handshake client lets go too.
+IDLE_SECONDS = 120
 
 
 def tool_definitions():
@@ -100,8 +108,32 @@ def tool_definitions():
     return tools
 
 
+def client_label(params) -> str | None:
+    """A readable name for the connected agent from its initialize request: its title, or
+    its name with hyphens and underscores as spaces ("claude-code" reads Claude Code)."""
+    info = getattr(params, "client_info", None)
+    if info is None:
+        return None
+    if info.title:
+        return info.title
+    words = [w for w in re.split(r"[-_\s]+", info.name) if w]
+    return " ".join(w.capitalize() if w.islower() else w for w in words) or None
+
+
+def client_key(params):
+    """What tells one session-less (2026-07-28) client from another: its declared identity."""
+    info = getattr(params, "client_info", None)
+    return (info.name, info.version) if info is not None else ("client",)
+
+
 class ToolHost:
-    """One hosted run of the agent runtime, driven by a connected agent's tool calls."""
+    """One hosted run of the agent runtime, driven by a connected agent's tool calls.
+
+    Over stdio one client is one process, so the server's lifespan opens the run (`begin`)
+    and ends it (`end`). Over HTTP the server outlives its clients, so a client's handshake
+    or first call opens the run instead (`attach`) and the client holds it while it calls:
+    one client at a time, until its session ends or it goes quiet (`watch`).
+    """
 
     def __init__(self, runtime, *, client: str = "MCP client", on_close=None):
         # An AgentRuntime, or a zero-argument callable that builds one once serving has
@@ -112,6 +144,18 @@ class ToolHost:
         self.on_close = on_close
         self.tools: LanguageTools | None = None
         self._serial = asyncio.Lock()
+        # Per-client hosting: who holds the run (a session's connection, or a session-less
+        # client's identity), how its opening went for calls that arrive meanwhile, and
+        # when it last called.
+        self._holder = None
+        self._opened: asyncio.Event | None = None
+        self._open_error: str | None = None
+        self._last_call = 0.0
+
+    @property
+    def attached(self) -> bool:
+        """Whether a client holds the run (per-client hosting)."""
+        return self._holder is not None
 
     def begin(self) -> None:
         if self.runtime is None:
@@ -123,7 +167,7 @@ class ToolHost:
             scene_version=snapshot.scene.version,
             episode=snapshot.episode,
             entity_id=robot,
-            prompt=f"Tools driven over MCP by {self.client}.",
+            prompt=f"{self.client} drives the tools over MCP.",
         )
         self.runtime.host(request, client=self.client)
         self.tools = LanguageTools(self.runtime)
@@ -149,11 +193,83 @@ class ToolHost:
             snapshot = environment.submit(Command.PAUSE).result(timeout=10)
         return snapshot
 
-    def end(self) -> None:
+    def end(self, how: str = "disconnected") -> None:
         if self.runtime is not None and self.tools is not None:
-            self.runtime.release("completed", f"{self.client} disconnected.")
+            self.tools = None
+            record = self.runtime.snapshot()
+            stages = record.stages if record is not None else ()
+            called = list(dict.fromkeys(s.title for s in stages))
+            self.runtime.release(
+                "completed",
+                f"{self.client} {how}"
+                + (
+                    f" after {len(stages)} tool call{'s' if len(stages) != 1 else ''}: "
+                    f"{', '.join(called[:8])}."
+                    if called
+                    else " without calling a tool."
+                ),
+            )
         if self.on_close is not None:
             self.on_close()
+
+    async def attach(self, context) -> str | None:
+        """Open the run for the client behind `context`, once, and let it hold the run while
+        it calls. A handshake client holds it through its session, whose end releases it; a
+        2026-07-28 client has no session, so its declared identity holds it until it goes
+        quiet. Returns why the client cannot drive the run, or None."""
+        # The lowlevel request context has no public accessor for its Connection in SDK
+        # 2.3.0; the connection's exit stack is where the SDK expects handlers to push
+        # per-connection cleanup, and only a session's connection outlives one request.
+        connection = context.session._connection
+        session = connection.session_id is not None
+        holder = connection if session else client_key(connection.client_params)
+        self._last_call = time.monotonic()
+        if self._holder == holder:
+            await self._opened.wait()
+            return self._open_error
+        if self._holder is not None:
+            return (
+                f"{self.client} is connected to this project already; Workshop hosts one "
+                "agent at a time. Call again once it has disconnected or gone quiet."
+            )
+        self._holder, self._opened, self._open_error = holder, asyncio.Event(), None
+        self.client = client_label(connection.client_params) or self.client
+        try:
+            await asyncio.to_thread(self.begin)
+        except Exception as error:  # A busy or unready world: the next call tries again.
+            self._open_error, self._holder = describe_error(error), None
+        finally:
+            self._opened.set()
+        if self._open_error is None and session:
+            connection.exit_stack.push_async_callback(self.detach, connection)
+        return self._open_error
+
+    async def detach(self, connection) -> None:
+        """A handshake client's session ended: its DELETE, the transport's idle timeout or
+        the server's shutdown."""
+        if self._holder is not connection:
+            return
+        self._holder = None
+        await asyncio.to_thread(self.end)
+
+    async def watch(self) -> None:
+        """Hand the scene back once the holder has made no call for IDLE_SECONDS; a call in
+        progress, however long, is not quiet. The holder's next call opens a new run."""
+        while True:
+            await asyncio.sleep(1)
+            if (
+                self._holder is not None
+                and self._opened.is_set()
+                and not self._serial.locked()
+                and time.monotonic() - self._last_call >= IDLE_SECONDS
+            ):
+                self._holder = None
+                await asyncio.to_thread(self.end, "went idle")
+
+    def close(self) -> None:
+        """End the run whatever became of its holder; the server is stopping."""
+        self._holder = None
+        self.end()
 
     async def call(self, name: str, arguments):
         import mcp.types as types
@@ -180,6 +296,7 @@ class ToolHost:
             except Exception as error:  # Recorded on the run's stage; nothing ran.
                 return failure(describe_error(error))
             pictures = self._pictures()
+        self._last_call = time.monotonic()
         text = json.dumps(result, default=str)
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=text), *pictures],
@@ -206,15 +323,38 @@ class ToolHost:
         return content
 
 
-def build_server(runtime, *, name: str = SERVER_NAME, client: str = "MCP client", on_close=None):
-    """An MCP server over `runtime` (an AgentRuntime or a callable building one)."""
+def build_server(
+    runtime,
+    *,
+    name: str = SERVER_NAME,
+    client: str = "MCP client",
+    on_close=None,
+    host: ToolHost | None = None,
+    per_client: bool = False,
+):
+    """An MCP server over `runtime` (an AgentRuntime or a callable building one).
+
+    By default the server's lifespan is the hosted run, as over stdio where one client is
+    one process. With `per_client` the server outlives its clients (the editor's HTTP
+    server): a client's handshake or first call opens the run, and it holds the run while
+    it calls (`ToolHost.attach`, `watch`).
+    """
     import mcp.types as types
     from mcp.server.lowlevel import Server
 
-    host = ToolHost(runtime, client=client, on_close=on_close)
+    host = host or ToolHost(runtime, client=client, on_close=on_close)
 
     @asynccontextmanager
     async def lifespan(server):
+        if per_client:
+            watchdog = asyncio.create_task(host.watch())
+            try:
+                yield host
+            finally:
+                watchdog.cancel()
+                # Sessions end before the lifespan does; this covers a holder that has none.
+                await asyncio.to_thread(host.close)
+            return
         await asyncio.to_thread(host.begin)
         try:
             yield host
@@ -225,15 +365,139 @@ def build_server(runtime, *, name: str = SERVER_NAME, client: str = "MCP client"
         return types.ListToolsResult(tools=tool_definitions())
 
     async def call_tool(context, params):
+        if per_client and (reason := await host.attach(context)) is not None:
+            return types.CallToolResult(
+                content=[types.TextContent(type="text", text=reason)], is_error=True
+            )
         return await host.call(params.name, params.arguments)
 
-    return Server(
+    server = Server(
         name,
         instructions=INSTRUCTIONS,
         lifespan=lifespan,
         on_list_tools=list_tools,
         on_call_tool=call_tool,
     )
+    if per_client:
+
+        async def initialized(context, params):
+            # The handshake is done: the run opens now, so the editor shows the client
+            # as connected before its first call. (A 2026-07-28 client has no handshake
+            # and is seen at its first call.)
+            await host.attach(context)
+
+        server.add_notification_handler(
+            "notifications/initialized", types.NotificationParams, initialized
+        )
+    return server
+
+
+class LoopbackServer:
+    """The MCP server on a loopback HTTP port in a background thread, for the running editor.
+
+    Only this computer can reach it: the socket binds 127.0.0.1, and the SDK's transport
+    security answers any other Host with 421 and any other Origin with 403, so a web page
+    cannot drive the scene through DNS rebinding. The remembered port is tried first, so a
+    client registered once keeps working across launches; when it is busy (another editor,
+    say) a free one is taken. One client at a time holds the hosted run, from its handshake
+    or first call until it disconnects or goes quiet (`ToolHost.attach`).
+    """
+
+    def __init__(self, runtime, *, port: int = 0, name: str = SERVER_NAME):
+        self.runtime = runtime
+        self.preferred = port
+        self.name = name
+        self.port = 0
+        self.host = ToolHost(runtime)
+        self._socket: socket.socket | None = None
+        self._server = None
+        self._thread: threading.Thread | None = None
+
+    @property
+    def url(self) -> str:
+        return f"http://127.0.0.1:{self.port}/mcp"
+
+    @property
+    def address(self):
+        """The bound (host, port), for checks that nothing else was bound."""
+        return self._socket.getsockname() if self._socket is not None else None
+
+    @property
+    def running(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    @property
+    def client(self) -> str | None:
+        """The connected agent's name while one holds the run."""
+        return self.host.client if self.host.attached else None
+
+    def start(self, timeout: float = 10.0) -> int:
+        """Listen and return the port. Raises OSError when no loopback port can be bound."""
+        import uvicorn
+        from mcp.server.transport_security import TransportSecuritySettings
+
+        if self.running:
+            return self.port
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.bind(("127.0.0.1", self.preferred))
+        except OSError:
+            sock.bind(("127.0.0.1", 0))
+        self.port = sock.getsockname()[1]
+        names = [f"127.0.0.1:{self.port}", f"localhost:{self.port}"]
+        server = build_server(self.runtime, name=self.name, host=self.host, per_client=True)
+        app = server.streamable_http_app(
+            transport_security=TransportSecuritySettings(
+                enable_dns_rebinding_protection=True,
+                allowed_hosts=names,
+                allowed_origins=[f"http://{name}" for name in names],
+            ),
+        )
+        self._server = uvicorn.Server(
+            uvicorn.Config(
+                app,
+                host="127.0.0.1",
+                port=self.port,
+                log_config=None,
+                log_level="warning",
+                access_log=False,
+                lifespan="on",
+                timeout_graceful_shutdown=1,
+            )
+        )
+        self._socket = sock
+        self._thread = threading.Thread(
+            target=self._server.run, kwargs={"sockets": [sock]}, name="workshop-mcp", daemon=True
+        )
+        self._thread.start()
+        deadline = time.monotonic() + timeout
+        while not self._server.started:
+            if not self._thread.is_alive():
+                self._reset()
+                raise RuntimeError("The MCP server stopped while starting.")
+            if time.monotonic() > deadline:
+                self.stop()
+                raise TimeoutError("The MCP server did not start in time.")
+            time.sleep(0.01)
+        return self.port
+
+    def stop(self, timeout: float = 5.0) -> None:
+        """Close the port and end every client's session, and with it the hosted run."""
+        if self._server is None:
+            return
+        self._server.should_exit = True
+        self._thread.join(timeout)
+        if self._thread.is_alive():
+            self._server.force_exit = True
+            self._thread.join(timeout)
+        self.host.close()
+        self._reset()
+
+    def _reset(self) -> None:
+        if self._socket is not None:
+            self._socket.close()
+        self._socket = self._server = self._thread = None
 
 
 async def serve(runtime, *, wire=None, **options):

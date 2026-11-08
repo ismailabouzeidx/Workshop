@@ -17,13 +17,16 @@ from ..contracts import (
 )
 from ..external.models import (
     BrowseAssets,
+    BuildScene,
     CritiqueRequest,
+    EditScene,
     EnvironmentJob,
     EnvironmentRequest,
     EnvironmentValidation,
     FetchAsset,
     GenerateEnvironment,
     LoadEnvironmentRequest,
+    LookAtScene,
     PreviewRequest,
     SearchAssets,
     VariantRequest,
@@ -499,6 +502,63 @@ ASSET_CONTRACTS = (
             "and roughness maps are not used by the editor. The scene is static: no animation "
             "or simulated Blender objects. Models denser than 200,000 triangles are lightened "
             "(solid surfaces collapsed, scattered leaves thinned); triangles= sets the budget.",
+        ),
+        EnvironmentJob,
+    ),
+    ToolContract(
+        "edit_blender_scene",
+        "Edit the live Blender scene",
+        "Run Blender Python in a live scene that stays open for the whole run: each edit "
+        "sees everything the earlier edits built, so make the scene in small steps (the "
+        "ground or architecture, lights and a sky, then models in groups), measure with "
+        "bounds_of and print, and fix what you see. The same environment as authoring_code: "
+        "bpy, seed, random, the workshop_blender helpers (room, box, bounds_of, "
+        "use_material, use_model, use_sky) and models fetched with fetch_asset; no host "
+        "files, network or packages. Returns what the edit printed, its error if it raised "
+        "(what it did up to that point stays), and the scene now: objects, triangles, "
+        "bounds, placed models, spawn points, lights and sky.",
+        EditScene,
+        (
+            "Every edit is kept in order and replayed by build_blender_scene, so never depend "
+            "on time, files or anything outside the scene; an edit that raised replays and "
+            "raises at the same point.",
+            "Blender restarts by itself after a crash, an edit over 10 minutes or 30 idle "
+            "minutes, replaying the edits.",
+            "Triangles count as in generate_environment: models are lightened to their "
+            "triangles= budget when placed, and a build fails above 3,000,000.",
+        ),
+        None,
+    ),
+    ToolContract(
+        "look_at_blender_scene",
+        "Look at the live scene",
+        "Render quick Cycles views of the live scene with its own lights and sky and a Go2 "
+        "standing at the first spawn for scale: the robot's eye, a corner, a wide view, or "
+        "your own cameras (position, look_at, fov). Seconds per view at quick quality, and "
+        "a look changes nothing. Judge every view as a photograph of the real place, then "
+        "fix what is wrong with edit_blender_scene and look again before building.",
+        LookAtScene,
+        (
+            "Only for models that accept images; the renders follow as images.",
+            "One to four views per look.",
+        ),
+        None,
+    ),
+    ToolContract(
+        "build_blender_scene",
+        "Build the live scene",
+        "Build the live scene as an environment job, as generate_environment builds "
+        "authoring code: the session's edits replay in a fresh Blender for each seed, then "
+        "collision shapes, the lighting bake and photos follow. draft=true returns the "
+        "layout report and photos in about a minute; build the accepted scene with "
+        "draft=false and look='baked', validate_environment each seed, then "
+        "load_environment. The live scene stays open, so keep editing and build again.",
+        BuildScene,
+        (
+            "Builds count against the eight generation jobs and six revisions of a run; a "
+            "revision follows a look at the previous job's photos. Stop terminates the job.",
+            "Seeds other than the session's own replay the same edits, so only what they "
+            "place with random differs.",
         ),
         EnvironmentJob,
     ),

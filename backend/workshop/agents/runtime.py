@@ -107,6 +107,10 @@ class AgentRuntime:
         self.conversation: tuple[dict[str, str], ...] = ()
         # The outside agent whose run `host` opened, until `release` ends it.
         self._client: str | None = None
+        # The live Blender scene (external.session.BlenderSession) and the looks at it.
+        self._session = None
+        self._session_client: str | None = None
+        self._looks = 0
 
     def snapshot(self) -> AgentRun | None:
         with self._lock:
@@ -215,6 +219,11 @@ class AgentRuntime:
         self._cycle_marks = []
         self._previews_shown = set()
         self._critiqued = set()
+        self._looks = 0
+        if self._session is not None and (hosted_by is None or hosted_by != self._session_client):
+            # A live scene belongs to the agent that built it; the same agent coming back
+            # after a quiet spell keeps it.
+            self.close_session()
         # A hosting agent sees the pictures itself; the built-in loop probes its model.
         self._vision = hosted_by is not None
         self._client = hosted_by
@@ -344,6 +353,21 @@ class AgentRuntime:
             with self._lock:
                 self._waited += time.monotonic() - started
 
+    def blender_session(self):
+        """This run's live Blender scene, opened on first use."""
+        if self._session is None:
+            if self.environments is None:
+                raise ValueError("No external asset service is attached to this project.")
+            self._session = self.environments.open_session()
+            self._session_client = self._client
+        return self._session
+
+    def close_session(self) -> None:
+        session, self._session = self._session, None
+        self._session_client = None
+        if session is not None:
+            session.close()
+
     def cancel(self) -> None:
         self._user_cancel.set()
         self._cancel.set()
@@ -355,6 +379,7 @@ class AgentRuntime:
             worker = self._thread
         if worker is not None:
             worker.join(timeout=2)
+        self.close_session()
 
     def charge(self, message) -> float:
         """Add a model reply's reported cost (OpenRouter's usage.cost) to this run's spend."""
@@ -665,6 +690,8 @@ class AgentRuntime:
                 self.training.cancel(self._owned_training)
             if self._cancel.is_set() and self._owned_environment is not None:
                 self.environments.cancel(self._owned_environment)
+            # The built-in agent's live scene ends with its run.
+            self.close_session()
             cleanup_error = self._cleanup()
             if cleanup_error:
                 status, message = "failed", f"{message} {cleanup_error}"

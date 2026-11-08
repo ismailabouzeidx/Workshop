@@ -4,12 +4,15 @@ import time
 
 from ..external.models import (
     BrowseAssets,
+    BuildScene,
     CritiqueRequest,
     CritiqueVerdict,
+    EditScene,
     EnvironmentRequest,
     FetchAsset,
     GenerateEnvironment,
     LoadEnvironmentRequest,
+    LookAtScene,
     PreviewRequest,
     SearchAssets,
     VariantRequest,
@@ -48,6 +51,8 @@ CRITIC_CRITERIA = (
     "and place; nothing floating, sunk, intersecting or outside; an open path ahead of the "
     "robot. Score 1-10 and accept at 8 or more; otherwise list concrete fixes and revise."
 )
+# Looks at the live Blender scene per run; each is a few CPU-seconds per view.
+MAX_LOOKS = 60
 # Poly Haven downloads per run; already cached assets count too. A furnished room
 # places forty-odd distinct models, plus textures and a sky.
 MAX_FETCHES = 64
@@ -153,8 +158,27 @@ def invoke_assets(runtime, name, arguments):
         if arguments:
             raise ValueError("list_environments takes {}.")
         return {"jobs": [job_receipt(j) for j in service.jobs()]}
-    if name == "generate_environment":
-        request = GenerateEnvironment.model_validate(arguments)
+    if name in ("edit_blender_scene", "look_at_blender_scene"):
+        return live_scene(runtime, name, arguments)
+    if name in ("generate_environment", "build_blender_scene"):
+        if name == "build_blender_scene":
+            build = BuildScene.model_validate(arguments)
+            session = runtime._session
+            if session is None or not session.edits:
+                raise ValueError(
+                    "Nothing to build yet: make the scene with edit_blender_scene first."
+                )
+            request = GenerateEnvironment(
+                description=build.description,
+                authoring_code=session.replay(),
+                train_seeds=(session.seed,),
+                evaluation_seeds=build.evaluation_seeds,
+                spawn_points=build.spawn_points,
+                look=build.look,
+                draft=build.draft,
+            )
+        else:
+            request = GenerateEnvironment.model_validate(arguments)
         revision = False
         if runtime._owned_environment is not None:
             owned = service.get(runtime._owned_environment)
@@ -305,6 +329,50 @@ def invoke_assets(runtime, name, arguments):
         command = service.load_command(request.job_id, request.seed, request.scene_version)
         return compact_snapshot(runtime._edit(command))
     raise ValueError("Unknown external asset tool.")
+
+
+def live_scene(runtime, name, arguments):
+    """An edit of the live Blender scene, or a look at it. Blender's time does not count
+    against the run's wall-clock limit, as a generation's does not."""
+    from ..external.session import SessionStopped
+
+    if name == "edit_blender_scene":
+        request = EditScene.model_validate(arguments)
+        session = runtime.blender_session()
+    else:
+        request = LookAtScene.model_validate(arguments)
+        session = runtime._session
+        if session is None or not session.edits:
+            raise ValueError("The scene is empty: build it with edit_blender_scene first.")
+        if runtime._looks >= MAX_LOOKS:
+            raise ValueError(f"This run already used its {MAX_LOOKS} looks; build the scene.")
+    runtime._observe()
+    started = time.monotonic()
+    try:
+        if name == "edit_blender_scene":
+            return session.edit(request.code, stop=runtime._cancel.is_set)
+        answer, images = session.look(
+            request.views,
+            [camera.model_dump() for camera in request.cameras],
+            request.quality,
+            stop=runtime._cancel.is_set,
+        )
+    except SessionStopped as error:
+        raise RunCancelled(str(error)) from None
+    finally:
+        with runtime._lock:
+            runtime._waited += time.monotonic() - started
+    runtime._looks += 1
+    return {
+        "views": [view for view, _ in images],
+        "seconds": answer["seconds"],
+        "size": [answer["width"], answer["height"]],
+        "looks_left": MAX_LOOKS - runtime._looks,
+        "note": "The renders follow as images.",
+        **({"restarted": answer["note"]} if answer.get("note") else {}),
+        # Taken off by LanguageTools before the result is recorded or shown as JSON.
+        "_images": images,
+    }
 
 
 def critique(runtime, job, variant, look, images):

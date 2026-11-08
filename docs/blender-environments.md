@@ -307,7 +307,10 @@ is checked again outside the sandbox.
   books) collides as clumps, one hull per meter-sized cell, rather than as a shape per
   piece: two potted plants once made 27,000 hulls and 7 million merge candidates, and a
   draft that took 20 minutes to build now takes 50 s. Parts that bevels or booleans left
-  slightly open count as solids when their faces point outward. Open surfaces — single-sided floors and walls, rooms modelled
+  slightly open count as solids when their faces point outward. A hull that is an
+  axis-aligned box (a floor, a lawn, a wall piece) reaches MuJoCo as an analytic box
+  rather than a convex mesh: box contacts are exact and steady, where a robot dropped on a
+  120 m lawn hull fell over while it stood on the 30 m path hull laid over it. Open surfaces — single-sided floors and walls, rooms modelled
   from the inside — become 5 cm slabs behind their visible side, unless a shell is
   faceted into more than 48 pieces, which keeps its hull. Neighbouring shapes then merge
   while the merge fills less than a liter: pieces of one object with each other, and

@@ -20,8 +20,25 @@ HEADLIGHT_AMBIENT, HEADLIGHT_DIFFUSE = 0.22, 0.3
 BAKED_SHADOW = 0.45
 
 
-def apply_look(spec: mujoco.MjSpec, *, outdoor: bool = False) -> None:
+def sky_horizon(png: bytes):
+    """The average color of a skybox cross's horizon band, for fog and haze."""
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    with Image.open(io.BytesIO(png)) as image:
+        pixels = np.asarray(image.convert("RGB"), dtype=np.float64) / 255
+    face = pixels.shape[0] // 3
+    # The middle row of faces holds the four horizontal views; take a band at eye level.
+    band = pixels[face + int(0.45 * face) : face + int(0.55 * face)]
+    return tuple(float(v) for v in band.reshape(-1, 3).mean(axis=0))
+
+
+def apply_look(spec: mujoco.MjSpec, *, outdoor: bool = False, sky: bytes | None = None) -> None:
     zenith, horizon = DAYLIGHT if outdoor else STUDIO
+    if sky is not None:
+        horizon = sky_horizon(sky)
     visual = spec.visual
     visual.global_.fovy = 45
     # A dim headlight keeps faces readable; the sun provides shape and shadows.
@@ -34,15 +51,30 @@ def apply_look(spec: mujoco.MjSpec, *, outdoor: bool = False) -> None:
     visual.map.fogend = 6
     visual.rgba.fog = [*horizon, 1]
     visual.rgba.haze = [*horizon, 1]
-    spec.add_texture(
-        name="background",
-        type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,
-        builtin=mujoco.mjtBuiltin.mjBUILTIN_GRADIENT,
-        rgb1=zenith,
-        rgb2=horizon,
-        width=256,
-        height=1536,
-    )
+    if sky is not None:
+        # Fog is drawn over the skybox too; a real sky gives depth itself, so the fog
+        # only tints what lies far beyond the scene.
+        visual.map.fogstart = 2
+        visual.map.fogend = 1000
+        # The world that lit the scene, rendered by Blender as MuJoCo's cube cross.
+        spec.assets = {**spec.assets, "workshop_sky.png": sky}
+        spec.add_texture(
+            name="background",
+            type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,
+            file="workshop_sky.png",
+            gridsize=[3, 4],
+            gridlayout=".U..LFRB.D..",
+        )
+    else:
+        spec.add_texture(
+            name="background",
+            type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,
+            builtin=mujoco.mjtBuiltin.mjBUILTIN_GRADIENT,
+            rgb1=zenith,
+            rgb2=horizon,
+            width=256,
+            height=1536,
+        )
     # Geoms without their own material get a soft, low-gloss finish instead of
     # MuJoCo's plastic default. Its rgba matches the default geom color, so the
     # renderer keeps using each geom's own color.

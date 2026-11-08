@@ -184,6 +184,9 @@ class EnvironmentSource(BaseModel):
     source_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     # Direction the authored sun's light travels; the editor's sun follows it.
     sun_direction: Vector3 | None = None
+    # The world that lit the scene as the editor's skybox: MuJoCo's cube cross
+    # ".U..LFRB.D.." in a 4x3 grid of square faces.
+    sky: TextureRef | None = None
 
     @model_validator(mode="after")
     def region(self):

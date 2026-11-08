@@ -354,7 +354,7 @@ class EnvironmentService:
             for surface in entity.mesh.surfaces
             for ref in (surface.mesh, surface.texture)
             if ref is not None
-        ]
+        ] + ([asset.source.sky] if asset.source.sky is not None else [])
         blobs = AssetStore(self.root / str(job.id) / "blobs")
         try:
             for ref in refs:

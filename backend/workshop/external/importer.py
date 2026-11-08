@@ -826,6 +826,47 @@ RUNNER_FILES = {
 }
 
 
+SKY_LAYOUT = ".U..LFRB.D.."
+
+
+def sky_texture(directory, sky, blobs):
+    """The six face renders as MuJoCo's skybox cube cross, a checked PNG texture; None
+    without a sky or when its faces are not what the runner writes."""
+    from PIL import Image
+
+    if not isinstance(sky, dict) or not isinstance(sky.get("faces"), dict):
+        return None
+    size = int(sky.get("size") or 0)
+    if not 64 <= size <= 512 or set(sky["faces"]) != set(SKY_LAYOUT) - {"."}:
+        return None
+    cross = np.zeros((3 * size, 4 * size, 3), np.uint8)
+    for index, letter in enumerate(SKY_LAYOUT):
+        if letter == ".":
+            continue
+        name = str(sky["faces"][letter])
+        if not re.fullmatch(r"sky-[A-Z]\.png", name):
+            return None
+        with Image.open(safe_file(directory, name, 4 * 1024 * 1024)) as image:
+            if image.size != (size, size):
+                return None
+            pixels = np.asarray(image.convert("RGB"))
+        row, column = divmod(index, 4)
+        # MuJoCo shows a skybox face mirrored left to right from inside.
+        cross[row * size : (row + 1) * size, column * size : (column + 1) * size] = pixels[:, ::-1]
+    buffer = io.BytesIO()
+    Image.fromarray(cross).save(buffer, format="PNG", optimize=True)
+    name = str(sky.get("name") or "the scene's world")[:120]
+    return store_blob(
+        blobs,
+        buffer.getvalue(),
+        "image/png",
+        width=4 * size,
+        height=3 * size,
+        source=f"Sky: {name}"[:200],
+        license="CC0-1.0" if sky.get("poly_haven") else "Scene's own",
+    )
+
+
 def runner_sha256(kind):
     sha = hashlib.sha256()
     for name in RUNNER_FILES[kind]:
@@ -993,6 +1034,7 @@ def build_variant(directory, request, seed, exported, blobs):
         spawn_points=spawns,
         bounds=(tuple(float(v) for v in low), tuple(float(v) for v in high)),
         sun_direction=tuple(float(v) for v in direction) if direction else None,
+        sky=sky_texture(exported, scene.get("sky"), blobs),
         **origin,
     )
     asset = EnvironmentAsset(source=source, entities=tuple(entities))

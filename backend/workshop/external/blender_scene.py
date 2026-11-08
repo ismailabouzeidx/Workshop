@@ -22,6 +22,17 @@ MAX_MATERIALS = 256
 MAX_IMAGES = 128
 MAX_IMAGE_BYTES = 64 * 1024 * 1024
 MAX_SWATCHES = 64
+SKY_FACE = 512
+# Each face of the editor's skybox: the direction it shows and the camera's up. MuJoCo
+# shows every face mirrored left to right from inside, so the host flips each render.
+SKY_FACES = {
+    "R": ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+    "B": ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+    "L": ((-1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+    "F": ((0.0, -1.0, 0.0), (0.0, 0.0, 1.0)),
+    "U": ((0.0, 0.0, 1.0), (0.0, 1.0, 0.0)),
+    "D": ((0.0, 0.0, -1.0), (0.0, -1.0, 0.0)),
+}
 PNG, JPEG = b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"
 IDENTITY = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
 
@@ -517,6 +528,7 @@ def extract(out, *, look, source_sha256, notes=None):
         entry.update(kind="swatch", swatch=name, scale=float(material.get("workshop_scale", 1.0)))
         swatches += 1
 
+    sky = sky_faces(out, notes)
     usage = resource.getrusage(resource.RUSAGE_SELF)
     (out / "scene.json").write_text(
         json.dumps(
@@ -530,9 +542,64 @@ def extract(out, *, look, source_sha256, notes=None):
                 "sun": sun,
                 "camera": camera,
                 "spawns": spawns,
+                "sky": sky,
                 "assets": assets,
                 "notes": notes[:20],
                 "cpu_seconds": round(usage.ru_utime + usage.ru_stime, 2),
             }
         )
     )
+
+
+def sky_faces(out, notes):
+    """The scene's world as six square Cycles renders of the background alone, one per
+    cube face, with the photos' view transform, so the editor's sky is the one that lit
+    the scene. Runs last: the objects it hides and the settings it changes stay so only
+    in this seed's discarded scene. None without an authored world."""
+    from mathutils import Matrix, Vector
+
+    scene = bpy.context.scene
+    world = scene.world
+    if world is None:
+        return None
+    for obj in scene.objects:
+        obj.hide_render = True
+    lens = bpy.data.cameras.new("workshop_sky_lens")
+    lens.sensor_fit = "AUTO"
+    lens.angle = math.pi / 2
+    lens.clip_start, lens.clip_end = 0.01, 10.0
+    camera = bpy.data.objects.new("workshop_sky_camera", lens)
+    scene.collection.objects.link(camera)
+    scene.camera = camera
+    render = scene.render
+    render.engine = "CYCLES"
+    render.resolution_x = render.resolution_y = SKY_FACE
+    render.resolution_percentage = 100
+    render.film_transparent = False
+    render.image_settings.file_format = "PNG"
+    render.image_settings.color_mode = "RGB"
+    render.image_settings.color_depth = "8"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 4
+    scene.cycles.use_adaptive_sampling = False
+    scene.cycles.use_denoising = False
+    scene.view_settings.view_transform = "AgX"
+    faces = {}
+    try:
+        for face, (forward, up) in SKY_FACES.items():
+            f, w = Vector(forward), Vector(up)
+            camera.matrix_world = Matrix((f.cross(w), w, -f)).transposed().to_4x4()
+            name = f"sky-{face}.png"
+            render.filepath = str(out / name)
+            bpy.ops.render.render(write_still=True)
+            faces[face] = name
+    except RuntimeError as error:
+        notes.append(f"The sky could not be rendered for the editor: {error}"[:300])
+        return None
+    label = str(world["workshop_sky"]) if "workshop_sky" in world else world.name
+    return {
+        "faces": faces,
+        "size": SKY_FACE,
+        "name": label[:120],
+        "poly_haven": "workshop_sky" in world,
+    }

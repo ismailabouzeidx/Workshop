@@ -184,7 +184,11 @@ only (`leaves_collide=True` keeps them solid) so trunks collide and a robot pass
 the branches; `place_copy(part, location, rotation, scale)` places more copies sharing
 its meshes. Lightening keeps a model's vertex colors: Poly Haven's firs take both their
 bark color and their needle cut-out from them, and until 2026-11-08 every thinned copy
-rendered as black poles without needles.
+rendered as black poles without needles. Neither editor renderer has vertex colors, so
+an image multiplied by vertex colors exports as its image (bark and needles show their
+textures in the editor), and in a baked scene a procedural material on surfaces too fine to
+bake (grass blades sharing one UV square) still gets its swatch instead of the default
+white of an unbaked color.
 
 Models arrive at their real size with their base at z = 0 (a file whose origin sits
 elsewhere, as a hanging lamp's does at its mount, is moved so, and the variant's output

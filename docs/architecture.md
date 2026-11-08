@@ -63,7 +63,7 @@ validated path; agents never receive engine objects.
 | Agent lifecycle | `backend/workshop/agents/runtime.py` | Shared run ownership, identity validation, cancellation, reference graph |
 | Language policy | `backend/workshop/agents/language.py` | LangChain agent, discovered tools, bounded physical feedback |
 | Model provider | `backend/workshop/agents/provider.py` | Native Ollama/OpenRouter adapters, outside the environment port |
-| MCP server | `backend/workshop/agents/mcp_server.py` | The tool contracts served to outside agents over stdio, as a hosted run of the same runtime |
+| MCP server | `backend/workshop/agents/mcp_server.py` | The tool contracts served to outside agents over stdio, or over loopback HTTP from the running editor, as a hosted run of the same runtime |
 | External jobs | `backend/workshop/external/` | Managed isolated Blender authorship, Trimesh/CoACD import, seed/provenance and independent physical probes |
 | Learning contracts | `backend/workshop/training/models.py` | Validated budgets, jobs, identities and physical evaluation |
 | Learning owner | `backend/workshop/training/service.py` | Worker launch/reaping, metrics, durable immutable job evidence |
@@ -297,6 +297,21 @@ into the one simulation session, and the same record of stages, with no model of
 Calls run one at a time; photos, previews and captures return as image content; the
 project's scene is saved when the client disconnects. The transport points fd 1 at stderr
 while serving, so physics and Blender output never reach the protocol stream.
+
+The running editor hosts the same server over loopback HTTP (`LoopbackServer`: the SDK's
+Streamable HTTP transport, served by uvicorn in a background thread) while the switch in
+Model setup is on; `McpHosting` in the desktop package owns the switch, remembers it and the
+port in the model preferences, and stops the server when the project closes. The socket
+binds 127.0.0.1 only, and the SDK's transport security answers any other Host or Origin
+with 421 or 403. The HTTP transport enters the server lifespan once, so the hosted run opens
+per client instead (`ToolHost.attach`): a handshake client's session holds it until the
+session ends, a 2026-07-28 client (no handshake, no session) holds it by its declared
+identity while it calls, and either hands the scene back after `IDLE_SECONDS` without a call;
+one client at a time. `AgentRuntime.hosted` lets the Agent panel show the client's stages
+live, say who is connected and keep the user's prompt and the playback controls waiting; the
+project's dirty state follows the scene as for any edit. On a hosted run,
+`critique_environment` returns a note instead of failing when no model connection has a key,
+since the connected agent sees the photos itself.
 
 The model initially receives only `discover_tools`. It returns a typed catalog,
 source joint limits, units, world identity and the available discovery groups.

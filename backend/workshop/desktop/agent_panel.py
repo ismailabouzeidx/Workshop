@@ -41,6 +41,7 @@ from .camera_panel import CameraPanel
 from .conversation import Conversation, ConversationView
 from .environment_panel import EnvironmentPanel
 from .icons import icon
+from .mcp_hosting import McpHosting
 from .model_connection import ModelConnectionDialog
 from .model_preferences import ModelPreferences
 from .prompt_examples import EXAMPLE_SEQUENCE
@@ -107,6 +108,7 @@ class AgentPanel(QFrame):
         )
         self.preferences = ModelPreferences()
         self.runtime.connection = self.preferences.load()
+        self.hosting = McpHosting(self.runtime, self.preferences)
         self.conversation = Conversation(
             root.parent / "conversation.json" if training_root is not None else None
         )
@@ -406,6 +408,11 @@ class AgentPanel(QFrame):
         self._mode_changed()
         self.update_environment(self._snapshot)
         self.tool_inspector = ToolInspector(self, training=training, environments=environments)
+        # Listen for an outside agent again if the switch was left on.
+        self.hosting.restore()
+        if self.hosting.error:
+            self._start_error = self.hosting.error
+            self._controls()
 
     def set_primary_mode(self, primary):
         self._primary = primary
@@ -458,7 +465,10 @@ class AgentPanel(QFrame):
 
     def _configure_model(self):
         dialog = ModelConnectionDialog(
-            self.runtime.connection or self.preferences.load(), self, preferences=self.preferences
+            self.runtime.connection or self.preferences.load(),
+            self,
+            preferences=self.preferences,
+            hosting=self.hosting,
         )
         if dialog.exec():
             self.runtime.connection = dialog.connection
@@ -550,7 +560,8 @@ class AgentPanel(QFrame):
 
     @property
     def working(self):
-        return self.runtime.working or self.environment_panel.busy
+        # A connected outside agent owns the scene like a running task does.
+        return self.runtime.working or self.runtime.hosted or self.environment_panel.busy
 
     def _controls(self):
         working = self.working
@@ -575,7 +586,9 @@ class AgentPanel(QFrame):
         self.budget.setEnabled(not working)
         self.prompt.setEnabled(not working)
         self.mode.setEnabled(not working)
-        self.model_button.setEnabled(not working)
+        # Model setup holds the hosting switch, so it stays reachable while an agent is
+        # connected; only this app's own work locks it.
+        self.model_button.setEnabled(not (self.runtime.working or self.environment_panel.busy))
         self.export.setEnabled(self._record is not None and not working)
         self.environment_panel.blocked = self.runtime.working or self._blocked
         if self._record is None:
@@ -718,11 +731,13 @@ class AgentPanel(QFrame):
                         self.training_panel.refresh()
                         self.tabs.setCurrentWidget(self.training_panel)
             completed = sum(s.status == "succeeded" for s in record.stages)
+            hosted = self.runtime.hosted
             stage = (
                 "Waiting for your answer"
                 if record.question
                 else next(
-                    (s.title for s in record.stages if s.status == "running"), "Choosing a tool…"
+                    (s.title for s in record.stages if s.status == "running"),
+                    "waiting for its next call" if hosted else "Choosing a tool…",
                 )
             )
             budget = getattr(record.request, "budget_usd", None)
@@ -733,7 +748,9 @@ class AgentPanel(QFrame):
             )
             self.summary.setText(
                 (
-                    f"{completed} tools complete · {stage}"
+                    f"{record.model} is connected · {completed} tools complete · {stage}"
+                    if hosted
+                    else f"{completed} tools complete · {stage}"
                     if record.active and record.profile == "language"
                     else f"{completed} / 5 · {stage}"
                     if record.active
@@ -799,6 +816,8 @@ class AgentPanel(QFrame):
     def close_runtime(self):
         self.tool_inspector.close()
         self._timer.stop()
+        # Disconnect an outside agent first, so its run ends before the runtime closes.
+        self.hosting.stop(remember=False)
         self.runtime.close()
         record = self.runtime.snapshot()
         if (

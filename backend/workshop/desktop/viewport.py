@@ -82,7 +82,8 @@ class SceneView(QOpenGLWidget):
     def apply_snapshot(self, snapshot: Snapshot) -> None:
         self._latest = snapshot
         if snapshot.scene.version != self._built.definition.version:
-            if self._loading_version != snapshot.scene.version:
+            # A released view (its window is closing) builds nothing more.
+            if self._loading_version != snapshot.scene.version and not self._closing:
                 self._loading_version = snapshot.scene.version
                 future = self._executor.submit(compile_render_model, snapshot.scene, self.assets)
 
@@ -199,7 +200,10 @@ class SceneView(QOpenGLWidget):
             self._renderer = mujoco.MjrContext(self.model, mujoco.mjtFontScale.mjFONTSCALE_100)
             self._sharpen_textures()
             self._mesh_outline = MeshOutline()
-            self.context().aboutToBeDestroyed.connect(self.release)
+            # Qt recreates the context when the widget's top-level window changes (and
+            # offscreen while showing); only the GL resources go with it, and the next
+            # initializeGL rebuilds them. The render executor lives until release().
+            self.context().aboutToBeDestroyed.connect(self._free_gl)
         except Exception as error:
             self._failed = True
             self.render_failed.emit(str(error))
@@ -425,8 +429,12 @@ class SceneView(QOpenGLWidget):
             super().keyPressEvent(event)
 
     def release(self) -> None:
+        """The window is closing: stop building and free the GL resources."""
         self._closing = True
         self._executor.shutdown(wait=False, cancel_futures=True)
+        self._free_gl()
+
+    def _free_gl(self) -> None:
         self._mesh_outline = None
         if self._renderer is not None:
             self.makeCurrent()

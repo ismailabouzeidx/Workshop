@@ -72,3 +72,21 @@ class ModelPreferences:
 
     def save_budget_usd(self, value):
         self.settings.setValue("agent/budget_usd", float(value))
+
+    def mcp_hosting(self):
+        """Whether the editor serves its agent tools to outside agents over local HTTP."""
+        return bool(self.settings.value("agent/mcp_hosting", False, type=bool))
+
+    def save_mcp_hosting(self, enabled):
+        self.settings.setValue("agent/mcp_hosting", bool(enabled))
+
+    def mcp_port(self):
+        """The loopback port the MCP server listened on last time; 0 takes any free port."""
+        try:
+            port = int(self.settings.value("agent/mcp_port", 0))
+        except (TypeError, ValueError):
+            return 0
+        return port if 0 < port < 65536 else 0
+
+    def save_mcp_port(self, port):
+        self.settings.setValue("agent/mcp_port", int(port))

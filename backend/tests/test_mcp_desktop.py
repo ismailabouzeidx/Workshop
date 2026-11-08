@@ -1,0 +1,115 @@
+"""The running editor hosts the MCP server; a connected agent drives the scene on screen."""
+
+import asyncio
+import os
+import threading
+
+import pytest
+from test_desktop import wait_for
+
+pytestmark = pytest.mark.skipif(
+    os.getenv("WORKSHOP_TEST_DESKTOP") != "1", reason="Enable native desktop checks"
+)
+
+
+def test_connected_agent_drives_the_open_scene_while_the_prompt_waits(
+    qt_app, tmp_path, monkeypatch
+):
+    from mcp import Client
+    from mcp.types import Implementation
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from test_session import TestEngine
+    from workshop.desktop.model_connection import ModelConnectionDialog
+    from workshop.desktop.window import WorkshopWindow
+    from workshop.projects import create_project
+    from workshop.session import SimulationSession
+
+    project = create_project(tmp_path, "Shared scene", "go2_check")
+    session = SimulationSession(scene=project.document.scene, engine_factory=TestEngine)
+    editor = WorkshopWindow(session, project=project, remember_layout=False)
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Discard)
+    panel = editor.agent
+    done = threading.Event()
+    results = {}
+
+    def drive(url):
+        async def go():
+            agent = Implementation(name="claude-code", version="2.0")
+            # The handshake protocol, as Claude Code speaks it: a session the client ends.
+            async with Client(url, client_info=agent, mode="legacy") as client:
+                results["observe"] = await client.call_tool("observe", {})
+                version = results["observe"].structured_content["scene_version"]
+                results["spawn"] = await client.call_tool(
+                    "spawn_robot", {"scene_version": version, "asset_id": "unitree_go2"}
+                )
+                # Stay connected until the editor has been looked at.
+                await asyncio.to_thread(done.wait, 30)
+
+        asyncio.run(go())
+
+    try:
+        editor.show()
+        editor.bridge.submit("prepare")
+        wait_for(
+            lambda: editor.snapshot.ready and not editor.view.loading and not editor.bridge.busy,
+            timeout=60,
+        )
+        assert not panel.hosting.enabled and panel.prompt.isEnabled()
+        dialog = ModelConnectionDialog(
+            panel.runtime.connection, editor, preferences=panel.preferences, hosting=panel.hosting
+        )
+        dialog.show()
+        qt_app.processEvents()
+        assert dialog.share.isVisible() and not dialog.command.isVisible()
+        dialog.share.setChecked(True)
+        assert panel.hosting.enabled and panel.preferences.mcp_hosting()
+        port = panel.hosting.server.port
+        assert panel.preferences.mcp_port() == port
+        command = f"claude mcp add --transport http workshop http://127.0.0.1:{port}/mcp"
+        assert dialog.command.isVisible() and dialog.command.text() == command
+        assert "127.0.0.1" in dialog.share_status.text()
+        QTest.mouseClick(dialog.copy, Qt.MouseButton.LeftButton)
+        assert QApplication.clipboard().text() == command and dialog.copy.text() == "Copied"
+
+        agent = threading.Thread(target=drive, args=(panel.hosting.url,), daemon=True)
+        agent.start()
+        wait_for(lambda: panel.runtime.hosted)
+        wait_for(lambda: panel.summary.text().startswith("Claude Code is connected"))
+        assert not panel.prompt.isEnabled() and not panel.run_button.isEnabled()
+        assert panel.model_button.isEnabled()  # The switch stays reachable.
+        assert not editor.actions["play"].isEnabled() and not editor.actions["spawn"].isEnabled()
+        wait_for(lambda: "spawn" in results, timeout=30)
+        assert not results["spawn"].is_error, results["spawn"].content[0].text
+        wait_for(
+            lambda: (
+                panel.execution.topLevelItemCount() == 2
+                and panel.execution.topLevelItem(1).text(1) == "Succeeded"
+            )
+        )
+        assert panel.execution.topLevelItem(1).text(0).endswith("spawn_robot")
+        # The scene changed under the project: the title shows it and closing asks to save.
+        wait_for(lambda: editor.project_dirty and editor.isWindowModified())
+        assert sum(e.shape == "robot" for e in editor.snapshot.scene.entities) == 2
+        dialog._refresh_share()
+        assert dialog.share_status.text().startswith("Claude Code is connected")
+
+        done.set()
+        agent.join(10)
+        wait_for(lambda: not panel.runtime.hosted)
+        wait_for(lambda: panel.prompt.isEnabled())
+        record = panel.runtime.snapshot()
+        assert record.status == "completed"
+        assert record.message == (
+            "Claude Code disconnected after 2 tool calls: observe, spawn_robot."
+        )
+        assert panel.summary.text().startswith("Completed · Claude Code disconnected")
+        dialog.share.setChecked(False)
+        assert not panel.hosting.enabled and not panel.preferences.mcp_hosting()
+        assert not dialog.command.isVisible() and dialog.share_status.text().startswith("Off")
+        dialog.close()
+    finally:
+        done.set()
+        editor.close()
+        assert session.closed and not panel.hosting.enabled

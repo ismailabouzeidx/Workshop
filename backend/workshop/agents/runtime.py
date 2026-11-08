@@ -105,6 +105,8 @@ class AgentRuntime:
         self._connection = None
         self.connection: ModelConnection | None = None
         self.conversation: tuple[dict[str, str], ...] = ()
+        # The outside agent whose run `host` opened, until `release` ends it.
+        self._client: str | None = None
 
     def snapshot(self) -> AgentRun | None:
         with self._lock:
@@ -113,6 +115,12 @@ class AgentRuntime:
     @property
     def working(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
+
+    @property
+    def hosted(self) -> bool:
+        """Whether an outside agent's run (`host`) is open on this runtime."""
+        record = self.snapshot()
+        return self._client is not None and record is not None and record.active
 
     def start(self, request: RunRequest | LanguageRequest) -> AgentRun:
         with self._lifecycle:
@@ -209,6 +217,7 @@ class AgentRuntime:
         self._critiqued = set()
         # A hosting agent sees the pictures itself; the built-in loop probes its model.
         self._vision = hosted_by is not None
+        self._client = hosted_by
         self._identity = TaskIdentity.model_validate(
             request.model_dump(include={"scene_id", "scene_version", "episode", "entity_id"})
         )

@@ -40,6 +40,14 @@ Answer with JSON only: {"score": n, "verdict": "accept" or "revise", "missing": 
 request asked for that is absent], "problems": [what looks wrong, naming objects and where],
 "fixes": [up to 8 concrete changes, each saying what to add, move, remove or retexture and
 where], "summary": "one or two sentences"}. Accept only at 8 or more."""
+# What the critic looks for, told to a connected agent that has to judge without one.
+CRITIC_CRITERIA = (
+    "everything the request names; realistic materials and textures rather than flat colors; "
+    "density and variety, with things on surfaces, walls and floors as in real places; real "
+    "scale (a Go2 robot is 0.4 m tall); lighting and shadows that read as the requested time "
+    "and place; nothing floating, sunk, intersecting or outside; an open path ahead of the "
+    "robot. Score 1-10 and accept at 8 or more; otherwise list concrete fixes and revise."
+)
 # Poly Haven downloads per run; already cached assets count too. A furnished room
 # places forty-odd distinct models, plus textures and a sky.
 MAX_FETCHES = 64
@@ -234,6 +242,23 @@ def invoke_assets(runtime, name, arguments):
         shots = variant.photos if look == "photo" else variant.previews
         if not shots:
             raise ValueError(variant.photo_note or variant.preview_note or "No images to judge.")
+        if runtime.hosted and runtime._model_factory is None:
+            # A connected agent sees the pictures itself; when Workshop has no model of its
+            # own to ask, it says so instead of failing on the missing key.
+            try:
+                runtime._connection.validate()
+            except ValueError as error:
+                return {
+                    "job_id": str(job.id),
+                    "seed": variant.seed,
+                    "look": look,
+                    "verdict": None,
+                    "note": (
+                        f"Workshop has no critic to ask ({error}) so nothing was scored. You "
+                        f"have seen this variant's {look} images through preview_environment; "
+                        "judge them yourself as the critic would: " + CRITIC_CRITERIA
+                    ),
+                }
         read = service.photo if look == "photo" else service.preview
         images = [(p.view, read(job.id, variant.seed, p.view)) for p in shots]
         verdict = critique(runtime, job, variant, look, images)

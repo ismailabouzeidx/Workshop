@@ -725,12 +725,21 @@ class AgentPanel(QFrame):
                     (s.title for s in record.stages if s.status == "running"), "Choosing a tool…"
                 )
             )
+            budget = getattr(record.request, "budget_usd", None)
+            spend = (
+                f" · ${record.spent_usd:.2f}" + (f" of ${budget:.2f}" if budget else "")
+                if budget or record.spent_usd
+                else ""
+            )
             self.summary.setText(
-                f"{completed} tools complete · {stage}"
-                if record.active and record.profile == "language"
-                else f"{completed} / 5 · {stage}"
-                if record.active
-                else f"{record.status.capitalize()} · {record.message}"
+                (
+                    f"{completed} tools complete · {stage}"
+                    if record.active and record.profile == "language"
+                    else f"{completed} / 5 · {stage}"
+                    if record.active
+                    else f"{record.status.capitalize()} · {record.message}"
+                )
+                + spend
             )
             self.summary.setStyleSheet(
                 "color: #edab9f"

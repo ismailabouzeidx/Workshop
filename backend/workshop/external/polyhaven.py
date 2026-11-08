@@ -30,8 +30,6 @@ KINDS = ("models", "textures", "hdris")
 ASSET_ID = re.compile(r"[A-Za-z0-9_]{1,80}")
 SAFE_PATH = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*")
 CATALOG_SECONDS = 7 * 24 * 3600
-# Largest download per asset: a 1K model with its textures, three texture maps, a sky.
-MAX_BYTES = {"models": 96 * 2**20, "textures": 32 * 2**20, "hdris": 16 * 2**20}
 # The texture maps Workshop keeps: color for every renderer, roughness for Cycles.
 TEXTURE_MAPS = {"Diffuse": "diff", "Rough": "rough"}
 
@@ -240,10 +238,8 @@ def _plan(kind, asset_id, files):
         if not SAFE_PATH.fullmatch(relative) or ".." in relative.split("/"):
             raise ValueError("Poly Haven listed an unexpected file path.")
         checked.append((relative, listed["url"], md5, size))
-    if sum(size for *_, size in checked) > MAX_BYTES[kind]:
-        raise ValueError(
-            f"This asset is larger than {MAX_BYTES[kind] // 2**20} MiB at 1K; choose another."
-        )
+    # No size cap: the dense scanned trees are hundreds of MiB at 1K, and use_model
+    # lightens any model to its triangle budget inside Blender's memory limit.
     return checked
 
 

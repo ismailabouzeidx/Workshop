@@ -300,7 +300,6 @@ def test_fetch_verifies_each_file_and_keeps_one_copy(haven):
             lambda listing: listing["include"].update({"../x.bin": entry(DOWNLOADS, b"x")}),
             "file path",
         ),
-        (lambda listing: listing.update(size=200 * 2**20), "larger than 96 MiB"),
     ],
 )
 def test_fetch_refuses_unexpected_files_and_leaves_nothing(haven, tamper, message):

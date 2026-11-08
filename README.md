@@ -573,6 +573,13 @@ agent and closes the port. `critique_environment` asks the model connected in Mo
 when no connection has a key, it tells the agent so and asks it to judge the photos it was
 shown itself.
 
+Scenes are built in a live Blender scene that stays open for the agent's run:
+`edit_blender_scene` runs a small piece of Blender Python against it, `look_at_blender_scene`
+renders Cycles views of it in seconds from any camera, and `build_blender_scene` replays the
+edits through ordinary generation, so the agent can look and correct dozens of times instead
+of waiting minutes per round. An agent that goes quiet and comes back keeps its live scene.
+See [the live Blender scene](docs/blender-environments.md#the-live-blender-scene).
+
 The shortest path is to pick **Claude Code** or **Codex** as the provider in Model setup.
 Workshop checks that the command is installed, and Send in the Agent panel then opens that
 agent in a terminal beside the scene with your message as its first prompt, this project

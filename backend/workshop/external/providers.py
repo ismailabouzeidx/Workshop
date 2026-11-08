@@ -127,6 +127,7 @@ class BlenderProvider:
         pieces = Path(__file__).with_name("mesh_pieces.py").resolve()
         common = Path(__file__).with_name("blender_common.py").resolve()
         baking = Path(__file__).with_name("blender_bake.py").resolve()
+        layouts = Path(__file__).with_name("uv_layouts.py").resolve()
         reading = Path(__file__).with_name("blender_scene.py").resolve()
         # Mount the texture library only when it exactly matches the pinned manifest.
         library = (
@@ -199,6 +200,9 @@ class BlenderProvider:
             "--ro-bind",
             str(baking),
             "/opt/workshop/blender_bake.py",
+            "--ro-bind",
+            str(layouts),
+            "/opt/workshop/uv_layouts.py",
             "--ro-bind",
             str(reading),
             "/opt/workshop/blender_scene.py",

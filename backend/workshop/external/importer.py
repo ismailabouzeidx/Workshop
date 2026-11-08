@@ -819,7 +819,7 @@ def build_entities(request, geometry, looks, hull_points, blobs, atlases=()):
 
 
 # The sandbox code each job kind runs; recorded with every job's versions.
-SANDBOX_CODE = ("blender_scene.py", "blender_common.py", "blender_bake.py")
+SANDBOX_CODE = ("blender_scene.py", "blender_common.py", "blender_bake.py", "uv_layouts.py")
 RUNNER_FILES = {
     "import": ("blender_import.py", *SANDBOX_CODE),
     "generate": ("blender_export.py", "workshop_blender.py", "mesh_pieces.py", *SANDBOX_CODE),

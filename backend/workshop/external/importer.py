@@ -862,7 +862,9 @@ def build(directory, request):
     blobs = blobs_folder(directory)
     variant, blender = build_variant(directory, request, 0, directory / "import", blobs)
     if sum(p.stat().st_size for p in blobs.iterdir()) > MAX_BLOB_BYTES:
-        raise ValueError("Render data exceeds 256 MiB; decimate the scene and import again.")
+        raise ValueError(
+            f"Render data exceeds {MAX_BLOB_BYTES >> 20} MiB; decimate the scene and import again."
+        )
     (variant,) = render_variant_previews(directory, [variant], blobs)
     # The arrays served their purpose; render files live in blobs/.
     (directory / "import" / "geometry.npz").unlink()

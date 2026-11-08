@@ -74,7 +74,9 @@ def blender_failure(log, returncode):
     return "Blender authoring failed:\n" + "\n".join(lines)[-1500:]
 
 
-MAX_BLOB_BYTES = 256 * 1024 * 1024
+# Render files are indexed OBJ text at about 130 bytes a triangle, so this holds a scene
+# at the 3 million triangle cap; MuJoCo reads it in well under a minute.
+MAX_BLOB_BYTES = 512 * 1024 * 1024
 BAKED_FILE = re.compile(r"bake-[0-9a-f]{16}\.png")
 
 
@@ -405,7 +407,10 @@ def run(directory, executable):
         variant, blender = build_variant(directory, request, seed, exported, blobs)
         variants.append(variant.model_copy(update={"output": script_output(directory, seed)}))
     if sum(p.stat().st_size for p in blobs.iterdir()) > MAX_BLOB_BYTES:
-        raise ValueError("Render data exceeds 256 MiB; use fewer seeds or simpler meshes.")
+        raise ValueError(
+            f"Render data exceeds {MAX_BLOB_BYTES >> 20} MiB; use fewer seeds, fewer copies "
+            "of dense models or a lower triangles= budget in use_model."
+        )
     variants = render_variant_previews(directory, variants, blobs)
     variants = render_variant_photos(directory, variants, blobs, executable)
     training_hashes = {v.content_sha256 for v in variants if v.split == "train"}

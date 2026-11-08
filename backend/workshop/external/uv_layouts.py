@@ -7,6 +7,8 @@ so coincident vertices are welded first (glTF splits them at every seam) and UVs
 edge collapse pulled slightly apart are snapped together. Pure NumPy, shared by the
 Blender sandbox and the tests."""
 
+import math
+
 import numpy as np
 
 MERGE = 1e-4  # Vertices this close (meters) are one.
@@ -143,6 +145,22 @@ def own_layout(uv, corners, areas, density, min_texels):
     if float(areas[inside].sum()) * density**2 < min_texels * count:
         return None
     return np.where(inside[:, None, None], uv, np.nan)
+
+
+# Islands keep at least this share of the texels their surface asks for; below it the
+# atlas grows, since Blender's packer shrinks a layout to fit rather than overflow.
+KEEP_DENSITY = 0.8
+
+
+def grown_size(filled, wanted, size, largest, keep=KEEP_DENSITY):
+    """The atlas side that gives islands covering `filled` texels of a `size`² atlas the
+    `wanted` texels their surface asks for, or `size` when they already have `keep` of it
+    or the `largest` side is reached. The packed layout fills the same share of any
+    side, so texels grow with the side squared."""
+    if filled <= 0 or wanted <= 0 or filled >= keep * wanted or size >= largest:
+        return size
+    side = size * math.sqrt(wanted / filled)
+    return int(min(largest, 2 ** math.ceil(math.log2(side))))
 
 
 def tile_offset(index):

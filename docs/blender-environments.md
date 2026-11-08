@@ -429,7 +429,13 @@ black in the editor while its Cycles photos looked fine. A layout that still col
 fails the job, and the importer rejects an all-black atlas. The middle of the scene gets
 an atlas sized for about 2 cm texels (up to 2048²); far-reaching grounds and backdrops
 share a coarse one (about 10 cm, up to 1024²), so an 80 m ground does not crowd out the
-house. The atlases are saved through the file's own color management (for example AgX),
+house. Since the packer shrinks every island to fit, the atlas side then grows until the
+islands keep at least 80% of the texels their surface asks for, up to those limits: a
+floor baked at half its texel density shows its lighting as soft blotches in the editor.
+Black texels, the gaps between islands and the floor under objects where no light
+arrives, take the nearest lit texel's colour when the importer stores the atlas, so the
+renderer's filtering has no darkness to blend into the visible surface beside them. The
+atlases are saved through the file's own color management (for example AgX),
 and `scene.json` records how many layouts were reused and the share of the texels each
 atlas's islands asked for that the packer could give them.
 

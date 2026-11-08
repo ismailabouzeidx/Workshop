@@ -135,6 +135,19 @@ def load_export(directory, request, source_sha256):
     return scene, geometry
 
 
+def fill_dark_texels(pixels):
+    """Black texels, the gaps between islands and the floor under objects where no light
+    arrives, take the nearest lit texel's colour: the renderer's bilinear and mipmap
+    filtering would otherwise blend their darkness into the visible surface beside them."""
+    from scipy import ndimage
+
+    dark = pixels.max(axis=2) < 3
+    if not dark.any():
+        return pixels
+    _, (rows, columns) = ndimage.distance_transform_edt(dark, return_indices=True)
+    return pixels[rows, columns]
+
+
 def atlas_textures(directory, label, scene, blobs):
     """The baked lightmaps, checked, re-encoded and stored as textures."""
     from PIL import Image
@@ -154,7 +167,9 @@ def atlas_textures(directory, label, scene, blobs):
                     "into it, so the scene would render black in the editor."
                 )
             buffer = io.BytesIO()
-            color.save(buffer, format="PNG", compress_level=6)
+            Image.fromarray(fill_dark_texels(np.asarray(color))).save(
+                buffer, format="PNG", compress_level=6
+            )
         textures.append(
             store_blob(
                 blobs,

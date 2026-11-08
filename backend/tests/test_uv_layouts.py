@@ -89,6 +89,17 @@ def test_own_layout_rejects_tiled_degenerate_and_too_fine_layouts():
     assert uv_layouts.own_layout(uv[:0], corners[:0], areas[:0], 50, 4) is None
 
 
+def test_atlas_grows_until_islands_keep_their_texel_density():
+    # Half the asked texels at 1024²: the side doubles, which quadruples the texels.
+    assert uv_layouts.grown_size(filled=500_000, wanted=1_000_000, size=1024, largest=2048) == 2048
+    # Already most of them, or at the largest side, or nothing measured: unchanged.
+    assert uv_layouts.grown_size(850_000, 1_000_000, 1024, 2048) == 1024
+    assert uv_layouts.grown_size(100_000, 1_000_000, 2048, 2048) == 2048
+    assert uv_layouts.grown_size(0, 1_000_000, 512, 2048) == 512
+    # A fifth of the texels wants a side 2.24 times longer: the next power of two.
+    assert uv_layouts.grown_size(200_000, 1_000_000, 256, 2048) == 1024
+
+
 def test_tile_offsets_are_distinct_cells_clear_of_the_unit_square():
     offsets = np.array([uv_layouts.tile_offset(i) for i in range(200)])
     assert len(np.unique(offsets, axis=0)) == 200

@@ -183,7 +183,13 @@ def write_export(directory, *, source_sha256, tamper=None, baked=False):
         if tamper == "lightmap":
             extra["lightmap"][0, 0, 0] = 3.0
         shade = (0, 0, 0) if tamper == "black" else (230, 210, 180)
-        Image.new("RGB", (64, 64), shade).save(exported / "lightmap-000.png")
+        lightmap = Image.new("RGB", (64, 64), shade)
+        if tamper == "holes":
+            # Unbaked gap along one edge and a black patch where an object stands.
+            lightmap.paste((0, 0, 0), (0, 48, 64, 64))
+            lightmap.paste((0, 0, 0), (20, 20, 30, 30))
+            lightmap.paste((120, 60, 40), (31, 20, 40, 30))
+        lightmap.save(exported / "lightmap-000.png")
     np.savez(
         exported / "geometry.npz",
         positions=positions,
@@ -426,6 +432,17 @@ def test_baked_lighting_becomes_calibrated_lightmapped_surfaces(tmp_path):
     write_export(directory, source_sha256=request.source_sha256, baked=True, tamper="black")
     with pytest.raises(ValueError, match="entirely black"):
         importer.build(directory, request)
+    directory = tmp_path / "00000000-0000-4000-8000-000000000003"
+    write_export(directory, source_sha256=request.source_sha256, baked=True, tamper="holes")
+    importer.build(directory, request)
+    asset = json.loads((directory / "variants" / "0" / "asset.json").read_text())
+    surfaces = [s for e in asset["entities"] for s in e["mesh"]["surfaces"]]
+    sha256 = next(s["texture"]["sha256"] for s in surfaces if s["lighting"] == "baked")
+    stored = np.asarray(Image.open(directory / "blobs" / f"{sha256}.png").convert("RGB"))
+    assert stored.max(axis=2).min() >= 3  # No black texel is left to blend into the floor.
+    assert tuple(stored[25, 25]) == (230, 210, 180)  # The patch took the floor's colour,
+    assert tuple(stored[25, 31]) == (120, 60, 40)  # not the darker surface beside it.
+    assert tuple(stored[60, 10]) == (230, 210, 180)  # The gap took its island's colour.
 
 
 def test_baked_finish_keeps_lightmap_texels_in_both_renderers():

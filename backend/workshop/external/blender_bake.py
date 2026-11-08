@@ -14,7 +14,7 @@ from collections import Counter
 import bpy
 import numpy as np
 from mathutils import Vector
-from uv_layouts import LOST_SHARE, own_layout, snap_uvs, tile_offset, weld_corners
+from uv_layouts import LOST_SHARE, grown_size, own_layout, snap_uvs, tile_offset, weld_corners
 
 # Matches render_look.DEFAULT_SUN, the editor's sun when a scene brings none.
 DEFAULT_SUN = (0.3, -0.3, -1.0)
@@ -302,12 +302,14 @@ def lightmap_texels(target, size):
     return float(0.5 * np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]).sum()) * size * size
 
 
-def unwrap(target, size, largest, unwrapped):
+def unwrap(target, size, largest, unwrapped, wanted):
     """Lightmap UVs: the models' own islands and angle-based islands for the `unwrapped`
     triangles, all at one texel density and packed as boxes.
 
-    Returns the atlas side the islands fit in: a detailed model unwraps into so many
-    small islands that the margins between them need more texels than its area.
+    Returns the atlas side the islands fit in. Blender's packer shrinks a layout to fit
+    its islands and their margins rather than overflow, so the side grows (up to
+    `largest`) until the islands cover most of the `wanted` texels their surface asks
+    for; a floor baked at half its texel density shows its lighting as soft blotches.
     """
     mesh = target.data
     mesh.polygons.foreach_set("select", unwrapped)
@@ -328,9 +330,12 @@ def unwrap(target, size, largest, unwrapped):
         layer = target.data.uv_layers["workshop_lightmap"]
         layer.uv.foreach_get("vector", values)
         spread = float(values.max(initial=0))
-        if spread <= 1 or size >= largest:
+        grown = grown_size(lightmap_texels(target, size), wanted, size, largest)
+        if spread <= 1 and grown == size:
             break
-        size = min(largest, 2 ** math.ceil(math.log2(size * spread)))
+        if spread > 1 and size >= largest:
+            break
+        size = max(grown, min(largest, 2 ** math.ceil(math.log2(size * spread))))
         bpy.ops.object.mode_set(mode="EDIT")
         bpy.ops.mesh.select_all(action="SELECT")
     if spread > 1:
@@ -420,17 +425,16 @@ def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
             obj.hide_render = True
     coverage = []
     for index, (atlas, size, target, copies, count, unwrapped) in enumerate(targets):
-        size = unwrap(target, size, DENSITY[atlas][2], unwrapped)
-        targets[index] = (atlas, size, target, copies, count, unwrapped)
-        # Blender's packer shrinks a layout to fit its islands' margins rather than
-        # overflow, so a layout of too many islands collapses below a texel and the
-        # bake would write nothing. Compare what the islands cover with what they need.
         wanted = (
             sum(
                 float(each[group == atlas].sum()) for each, group in zip(areas, groups, strict=True)
             )
             * DENSITY[atlas][0] ** 2
         )
+        size = unwrap(target, size, DENSITY[atlas][2], unwrapped, wanted)
+        targets[index] = (atlas, size, target, copies, count, unwrapped)
+        # Even the largest atlas can leave a layout of too many islands collapsed below
+        # a texel, and the bake would write nothing: compare cover with need.
         filled = lightmap_texels(target, size)
         coverage.append(round(filled / max(wanted, 1.0), 3))
         if filled < 0.25 * min(wanted, PACKING * size * size):

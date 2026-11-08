@@ -338,8 +338,9 @@ class SceneReader:
                         "Heaviest so far: "
                         + ", ".join(f"{name} ({number:,})" for name, number in heavy)
                         + ". Use fewer or lighter models (search_assets and browse_assets list "
-                        "polycounts; a model placed twice counts twice), or decimate dense "
-                        "meshes."
+                        "polycounts; a model placed twice counts twice), or a lower triangles= "
+                        "budget in use_model, which lightens a model without shattering its "
+                        "foliage; a Decimate modifier on leaves makes confetti."
                     )
                 vertices = np.empty(len(mesh.vertices) * 3, np.float32)
                 mesh.vertices.foreach_get("co", vertices)

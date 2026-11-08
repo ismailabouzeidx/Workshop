@@ -497,7 +497,8 @@ ASSET_CONTRACTS = (
             "Seed labels alone do not create unseen worlds.",
             "A draft takes about a minute plus its photos; a baked seed takes minutes. Normal "
             "and roughness maps are not used by the editor. The scene is static: no animation "
-            "or simulated Blender objects. Models denser than 120,000 triangles are decimated.",
+            "or simulated Blender objects. Models denser than 120,000 triangles are lightened "
+            "(solid surfaces collapsed, scattered leaves thinned); triangles= sets the budget.",
         ),
         EnvironmentJob,
     ),

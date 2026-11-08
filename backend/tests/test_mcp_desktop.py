@@ -89,8 +89,8 @@ def test_connected_agent_drives_the_open_scene_while_the_prompt_waits(
             )
         )
         assert panel.execution.topLevelItem(1).text(0).endswith("spawn_robot")
-        # The scene changed under the project, so closing asks to save as after any edit.
-        wait_for(lambda: editor.project_dirty)
+        # The scene changed under the project: the title shows it and closing asks to save.
+        wait_for(lambda: editor.project_dirty and editor.isWindowModified())
         assert sum(e.shape == "robot" for e in editor.snapshot.scene.entities) == 2
         dialog._refresh_share()
         assert dialog.share_status.text().startswith("Claude Code is connected")

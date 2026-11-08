@@ -184,10 +184,11 @@ Measured with a real 29,394-triangle tool cart, a downloaded concrete texture an
 sky on an 8 m slab: generation took 12 s with live materials and 29 s baked on the CPU.
 The cart became 31 convex shapes, and a robot spawn was found beside it. A detailed
 model unwraps into many lightmap islands whose packing margins would crowd out the
-atlas, so a model tessellated finer than four texels per triangle keeps live lighting
-and the lightmap holds the rest; here the scene took one 1024² atlas. Scene bounds and
-the far-atlas split weigh every object equally, so one finely modelled prop does not
-shrink them onto itself.
+atlas, so a scanned model's own UV layout serves as its islands instead, and a model
+without a usable layout that is tessellated finer than four texels per triangle keeps
+live lighting; here the scene took one 1024² atlas. Scene bounds and the far-atlas
+split weigh every object equally, so one finely modelled prop does not shrink them
+onto itself.
 
 ## Rooms, slabs and stacking
 
@@ -322,15 +323,18 @@ in the editor and robot cameras. Scanned models unwrapped into hundreds of thous
 lightmap islands, and Blender's packer shrank the layout to fit their margins until no
 island covered a texel. Models tessellated finer than the lightmap now keep live
 lighting, a collapsed layout fails, and the importer rejects a black atlas; the same
-cafe re-imported through the sandbox then drew lit in the editor.
+cafe re-imported through the sandbox then drew lit in the editor. Its furniture stayed
+flat beside the baked room until the models' own UV layouts became their lightmap
+islands (see [Baked lighting](#baked-lighting) below).
 
 ![Cafe by Opus 5.5: Cycles photos above; below, the editor before and after the lightmap fix](images/workshop-cafe-opus.jpg)
 
 What still caps quality: the only CC0 trees are 1-2 million triangle scans, so a park
 of a dozen real trees sits at the 3 million triangle cap even lightened to 200,000 each,
 and models tend to fall back to stylized primitives for the rest; the critic's three
-viewpoints; the editor's 2048² lightmaps; the flat live shading of dense models that
-stay out of the lightmap; and the Workbench renderer in the editor.
+viewpoints; the editor's 2048² lightmaps; the flat live shading of the plants and other
+models whose UV layouts stack or mirror and so stay out of the lightmap; and the
+Workbench renderer in the editor.
 
 ## Importing scenes
 
@@ -390,18 +394,43 @@ and bounce light into lightmaps, so the editor and robot cameras show the scene 
 Blender renders it. The bake runs on one mesh made of exactly the imported triangles,
 so the atlas maps back onto them one to one; procedural materials keep their Object and
 Generated texture coordinates through mesh attributes, and glass is left out so light
-passes through windows. Lightmap UVs come from Blender's angle-based unwrap at one
-texel density, packed as boxes. The middle of the scene gets an atlas sized for about
-2 cm texels (up to 2048²); far-reaching grounds and backdrops share a coarse one (about
-10 cm, up to 1024²), so an 80 m ground does not crowd out the house. Models tessellated
-finer than the lightmap resolves (fewer than four texels per triangle at the atlas's
-density: photogrammetry furniture, plants) stay out of the atlas and keep live lighting
-under the editor's sun, with a note naming them. Their islands' packing margins would
-otherwise make Blender's packer shrink the whole layout below a texel, and the bake
-would write nothing: that is what happened to every baked scene before 2026-11-08, which
-rendered black in the editor while its Cycles photos looked fine. A layout that still
-collapses now fails the job, and the importer rejects an all-black atlas. The atlases
-are saved through the file's own color management (for example AgX).
+passes through windows. Lightmap UVs reuse each model's own UV layout where it can
+carry a lightmap, and come from Blender's angle-based unwrap for the rest, all brought
+to one texel density and packed as boxes. A model's layout is judged per material,
+since each material's texture fills the unit square on its own. Faces that reach
+outside the square (a tiled texture) or overlap other faces (Blender's exact test) are
+unwrapped afresh, and when they are most of the layout, as in a mirrored model or a
+plant whose every leaf reads one texture region, the whole layout is set aside; faces
+starved of texels (degenerate UVs) stay and read their neighbours' texels, so they may
+cover at most 2% of the layout; and the islands need at least four texels each at the
+atlas's density. Coincident vertices are welded first, because glTF splits them at
+every seam while Blender joins islands only through shared edges, and UVs that an edge
+collapse pulled slightly apart are snapped together, so a lightened scan keeps its few
+islands instead of one per triangle. Whatever has no usable layout of its own
+(generated boxes and rooms, text, the odd mirrored model) is unwrapped afresh; when
+that is tessellated finer than four texels per triangle it stays out of the atlas and
+keeps live lighting under the editor's sun, with a note naming the models and counting
+those that are live only in part. Angle-based islands of such models would otherwise
+make Blender's packer shrink the whole layout below a texel, and the bake would write
+nothing: that is what happened to every baked scene before 2026-11-08, which rendered
+black in the editor while its Cycles photos looked fine. A layout that still collapses
+fails the job, and the importer rejects an all-black atlas. The middle of the scene gets
+an atlas sized for about 2 cm texels (up to 2048²); far-reaching grounds and backdrops
+share a coarse one (about 10 cm, up to 1024²), so an 80 m ground does not crowd out the
+house. The atlases are saved through the file's own color management (for example AgX),
+and `scene.json` records how many layouts were reused and the share of the texels each
+atlas's islands asked for that the packer could give them.
+
+Measured on the cafe of 2026-11-08 (216 objects, 1.0 M triangles): 222 of its 255
+material layouts came in as their own islands, so the 2048² atlas holds 470k triangles
+where the angle-based unwrap alone could hold the 11k of the architecture, and the
+islands got 95% of the texel density they asked for. 26 models (420k triangles) stay
+live-lit: the plants' leaves, pebbles and soil, whose every piece reads one texture
+region, cakes whose islands are a texel each, and the chalk text; the overlapping or
+tiled parts of 29 more (the bar chairs' woven seats, the mirrored half of the coffee
+cart's props) do too. The bake took 106 s on the CPU, 16 s of it unwrapping.
+
+![Editor view of the cafe with dense models live-lit, and with their own UV layouts in the lightmap](images/workshop-cafe-own-uv.jpg)
 
 MuJoCo's two renderers light surfaces differently, so baked surfaces are calibrated per
 renderer when the scene compiles (`render_look.baked_finish`), from the direction each

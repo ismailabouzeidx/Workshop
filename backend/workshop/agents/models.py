@@ -51,6 +51,9 @@ class LanguageRequest(TaskIdentity):
     # Set in Model setup; the agent trains and retries until a task passes or this
     # much GPU time has gone into its attempts.
     training_hours: float = Field(default=3.0, gt=0, le=48, allow_inf_nan=False)
+    # Model spend this task may use, in US dollars as the provider reports each call's
+    # cost; None is no limit. The agent plans its scene drafts to finish within it.
+    budget_usd: float | None = Field(default=None, gt=0, le=1000, allow_inf_nan=False)
 
     @field_validator("prompt", mode="before")
     @classmethod
@@ -180,6 +183,8 @@ class AgentRun(BaseModel):
         default_factory=lambda: tuple(Stage(key=key, title=title) for key, title in STAGES)
     )
     message: str = ""
+    # Model spend so far, in US dollars, from the provider's reported cost per call.
+    spent_usd: float = 0.0
 
     @property
     def active(self) -> bool:

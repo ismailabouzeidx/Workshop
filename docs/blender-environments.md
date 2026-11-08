@@ -63,6 +63,17 @@ the authoring code, is returned to the model. After a failed job the model may s
 corrected code, up to eight generation attempts per run (each receipt counts those
 left, and the last is told to be a baked, non-draft job); nothing is retried implicitly.
 
+A task may also carry a spend budget in dollars (the **$** field beside the prompt; 0 is no
+budget), metered from the cost the provider reports for every model call, so a local
+Ollama model has nothing to meter. The agent reads it in its instructions and in every
+tool result (`budget.spent_usd`, `budget.left_usd`), and `generate_environment` adapts the
+rounds to it: it measures what the model time between two generations cost (writing the
+scene, then looking, critiquing and revising), and once the spend left covers fewer than two
+such cycles it refuses another draft and says to make the next build the final one, baked
+and loadable; when it covers less than one it refuses generation and says to load the best
+ready job. Once the budget is used up the model can only answer in text, so a scene left
+loaded before that is the task's result. The run record keeps the spend (`spent_usd`).
+
 ## Textures
 
 `resources/materials/manifest.json` pins 35 CC0 textures from

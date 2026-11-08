@@ -425,6 +425,12 @@ Verification covers SDK tool-call serialization, tool results, authentication/se
 failures and native provider switching using local HTTP fixtures; it does not claim
 a live paid-model task has been verified.
 
+The **$** field beside the prompt sets a spend budget for the task, from the cost OpenRouter
+reports for each model call. The agent plans its scene drafts to finish within it: the last
+generation the budget affords becomes the final baked build, and once the budget is used up
+it answers in text. Leave it at **No budget** for no limit; a local Ollama model reports no
+cost, so a budget cannot bind there.
+
 ## Run a language task with Ollama
 
 Install [Ollama](https://docs.ollama.com/linux), then start its server if your

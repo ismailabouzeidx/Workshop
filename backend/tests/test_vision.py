@@ -183,6 +183,11 @@ def generation_runtime(vision):
         _observe=lambda: None,
         _lock=threading.Lock(),
         _waited=0.0,
+        # No spend budget: generation plans by attempts alone.
+        generation_fits=lambda **kwargs: None,
+        mark_generation=lambda: None,
+        budget=lambda: None,
+        charge=lambda reply: 0.0,
     )
 
 

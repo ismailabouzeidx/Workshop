@@ -64,7 +64,7 @@ def language_request(session, prompt="Move the front-right hip to 0.08 rad then 
 def movement(session, target, **changes):
     request = language_request(session)
     return {
-        **request.model_dump(mode="json", exclude={"prompt", "training_hours"}),
+        **request.model_dump(mode="json", exclude={"prompt", "training_hours", "budget_usd"}),
         "targets": [{"name": "FR_hip_joint", "position": target}],
         **changes,
     }
@@ -654,3 +654,68 @@ def test_a_reply_that_only_announces_the_next_step_is_asked_to_make_the_call(wor
         assert model.inputs[2][-2].content == "Now I'll observe the robot to read its joints."
     finally:
         runtime.close()
+
+
+def test_spend_budget_is_metered_and_ends_the_run_in_text(world):
+    responses = [call("discover_tools"), call("observe"), AIMessage(content="Done, in budget.")]
+    for response in responses:
+        response.response_metadata = {"cost": 0.4}
+    model = ToolModel(responses=responses)
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    with pytest.raises(ValueError):
+        LanguageRequest(**{**language_request(world).model_dump(), "budget_usd": 0})
+    request = language_request(world).model_copy(update={"budget_usd": 0.5})
+    runtime.start(request)
+    wait_for(lambda: not runtime.working, timeout=20)
+    record = runtime.snapshot()
+    assert record.status == "completed", record.message
+    assert record.spent_usd == pytest.approx(1.2)
+    assert [s.title for s in record.stages] == ["discover_tools", "observe"]
+    # The first result already carried the budget; the second call used it up, so the
+    # third bound no tools and asked for the account in text.
+    discovered = next(m for m in model.inputs[-1] if isinstance(m, ToolMessage))
+    assert '"left_usd": 0.1' in discovered.content
+    assert "budget is used up ($0.80 of $0.50)" in model.inputs[-1][-1].content
+    assert model.bindings[-1] == () if len(model.bindings) == 3 else len(model.bindings) == 2
+    assert "Spend budget" in model.inputs[0][0].content and "$0.50" in model.inputs[0][0].content
+
+
+def test_generation_adapts_to_the_spend_left(world):
+    from workshop.agents import asset_tools
+    from workshop.external.models import EnvironmentJob
+
+    class Service:
+        def __init__(self):
+            self.jobs = {}
+
+        def start(self, request):
+            job = EnvironmentJob(request=request, status="ready", message="Ready.")
+            self.jobs[job.id] = job
+            return job
+
+        def get(self, job_id):
+            return self.jobs[job_id]
+
+    runtime = AgentRuntime(SessionEnvironment(world), environments=Service())
+    runtime.host(language_request(world).model_copy(update={"budget_usd": 1.0}), client="test")
+    runtime._vision = False  # The stub has no pictures to queue.
+    scene = {
+        "description": "A room",
+        "authoring_code": "import bpy\nbpy.ops.mesh.primitive_cube_add()",
+    }
+
+    def generate(draft, spent):
+        runtime._spent = spent
+        return asset_tools.invoke_assets(
+            runtime, "generate_environment", {**scene, "draft": draft, "look": "baked"}
+        )
+
+    first = generate(True, 0.3)  # Planning cost 0.30; 0.70 left covers two such cycles.
+    assert first["status"] == "ready" and "advice" not in first
+    with pytest.raises(ValueError, match="make it draft=false"):
+        generate(True, 0.6)  # The look and revision cost 0.30; 0.40 left covers one cycle.
+    final = generate(False, 0.6)
+    assert "about one more generation" in final["advice"]
+    with pytest.raises(ValueError, match="does not cover another generation"):
+        generate(False, 0.95)
+    assert runtime._generations == 2 and runtime._cycle_marks == [0.3, 0.6]

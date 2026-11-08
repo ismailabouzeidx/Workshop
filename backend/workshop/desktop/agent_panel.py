@@ -215,6 +215,21 @@ class AgentPanel(QFrame):
         self.robot.setMinimumContentsLength(10)
         self.robot.currentIndexChanged.connect(self._robot_changed)
         self.robot.hide()
+        self.budget = QDoubleSpinBox()
+        self.budget.setAccessibleName("Task spend budget")
+        self.budget.setRange(0, 1000)
+        self.budget.setDecimals(2)
+        self.budget.setSingleStep(0.5)
+        self.budget.setPrefix("$")
+        self.budget.setSpecialValueText("No budget")
+        self.budget.setKeyboardTracking(False)
+        self.budget.setValue(self.preferences.budget_usd())
+        self.budget.setToolTip(
+            "Model spend this task may use; the agent plans its scene drafts to finish "
+            "within it and answers in text once it is used up."
+        )
+        self.budget.valueChanged.connect(self.preferences.save_budget_usd)
+        context.addWidget(self.budget)
         context.addStretch()
         submission = QHBoxLayout()
         submission.addStretch()
@@ -557,6 +572,7 @@ class AgentPanel(QFrame):
         self.stop_button.setVisible(self.runtime.working)
         self.robot.setEnabled(not working)
         self.target.setEnabled(not working)
+        self.budget.setEnabled(not working)
         self.prompt.setEnabled(not working)
         self.mode.setEnabled(not working)
         self.model_button.setEnabled(not working)
@@ -608,6 +624,7 @@ class AgentPanel(QFrame):
                     **identity,
                     prompt=self.prompt.toPlainText(),
                     training_hours=self.preferences.training_hours(),
+                    budget_usd=self.budget.value() or None,
                 )
                 if self.mode.currentIndex() == 0
                 else RunRequest(**identity, target=self.target.value())

@@ -36,6 +36,8 @@ def test_native_language_prompt_tool_feedback_stop_and_model_setup(qt_app, tmp_p
         panel = editor.agent
         assert panel.mode.currentIndex() == 0 and panel.prompt.isVisible()
         assert not panel.target.isVisible() and not panel.run_button.isEnabled()
+        panel.budget.setValue(2.5)
+        assert panel.preferences.budget_usd() == 2.5
         panel.prompt.setPlainText(
             "Let the Go2 settle, move its front-right hip to 0.08 radians, "
             "then return it to the starting target and report the measured results."
@@ -67,6 +69,7 @@ def test_native_language_prompt_tool_feedback_stop_and_model_setup(qt_app, tmp_p
         editor.bridge.refresh()
         record = panel.runtime.snapshot()
         assert record.status == "completed", record.message
+        assert record.request.budget_usd == 2.5 and record.spent_usd == 0
         assert record.request.prompt in requests[0]["messages"][-1]["content"]
         assert panel.execution.topLevelItemCount() == panel.trace.topLevelItemCount() == 7
         assert panel.reply.isVisible() and record.model_response in panel.reply.toPlainText()

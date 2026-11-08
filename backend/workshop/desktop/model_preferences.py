@@ -61,3 +61,14 @@ class ModelPreferences:
 
     def save_training_hours(self, hours):
         self.settings.setValue("agent/training_hours", float(hours))
+
+    def budget_usd(self):
+        """Model spend one request may use, in dollars; 0 is no limit."""
+        try:
+            value = float(self.settings.value("agent/budget_usd", 0.0))
+        except (TypeError, ValueError):
+            return 0.0
+        return value if 0 <= value <= 1000 else 0.0
+
+    def save_budget_usd(self, value):
+        self.settings.setValue("agent/budget_usd", float(value))

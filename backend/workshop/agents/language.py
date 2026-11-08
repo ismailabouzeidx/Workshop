@@ -456,6 +456,9 @@ class LanguageTools:
         # discard the result, so Stop cannot erase a completed world mutation.
         try:
             result = self._invoke(name, arguments, key)
+            budget = self.runtime.budget()
+            if budget is not None and isinstance(result, dict):
+                result["budget"] = budget
             action = result.get("action") if name == "move_joints" else None
             status = action["status"] if action else "succeeded"
             changes = {}
@@ -832,6 +835,21 @@ def shorten_earlier_code(messages):
     return messages
 
 
+def budget_guidance(runtime):
+    """System prompt lines for a task with a spend budget; empty without one."""
+    budget = runtime.budget()
+    if budget is None:
+        return ""
+    return (
+        f"\nSpend budget: this task may use ${budget['limit_usd']:.2f} of model time, as the "
+        "provider reports each call's cost. Every tool result carries budget.spent_usd and "
+        "budget.left_usd. Plan to finish inside it: generate_environment reports what the "
+        "last cycle cost and refuses a draft the budget could not follow with a final build; "
+        "the final build is draft=false with look='baked', validated and loaded. Once the "
+        "budget is used up you can only answer in text, so leave the scene loaded before that."
+    )
+
+
 class CapabilityGate(AgentMiddleware):
     """Filter bindings after discovery and reject unsupported or parallel operations."""
 
@@ -842,6 +860,7 @@ class CapabilityGate(AgentMiddleware):
         self.tool_calls = 0
         self.last = None
         self.continued = False
+        self.closing = False
 
     def allowance(self, base):
         runtime = self.toolkit.runtime
@@ -880,17 +899,32 @@ class CapabilityGate(AgentMiddleware):
             messages = [*messages, message]
             if previewed is not None:
                 self.toolkit.runtime._previews_shown.add(previewed)
+        runtime = self.toolkit.runtime
+        if runtime.exhausted:
+            # The budget is spent: no more tools, just the account of what was done.
+            allowed = set()
+            if not self.closing:
+                self.closing = True
+                budget = runtime.budget()
+                messages = [
+                    *messages,
+                    HumanMessage(
+                        f"The spend budget is used up (${budget['spent_usd']:.2f} of "
+                        f"${budget['limit_usd']:.2f}). Make no more tool calls: report what "
+                        "was built, validated and loaded, and what remains."
+                    ),
+                ]
         request = request.override(
             tools=[tool for tool in request.tools if tool.name in allowed], messages=messages
         )
-        response = await handler(request)
-        trace_reply(response)
+        response = await self._call(handler, request)
         if not self._unusable(response):
             if self._announces_action(response) and not self.continued:
                 # A reply that only says what it will do next ends the run with nothing
                 # done; ask once for the call itself.
                 self.continued = True
-                response = await handler(
+                response = await self._call(
+                    handler,
                     request.override(
                         messages=[
                             *request.messages,
@@ -900,9 +934,8 @@ class CapabilityGate(AgentMiddleware):
                                 "ran. Make that tool call now, or give the final result."
                             ),
                         ]
-                    )
+                    ),
                 )
-                trace_reply(response)
             return response
         # Small local models sometimes emit a malformed tool call that the provider
         # drops, or write the call as plain text. Ask once more, naming bound tools.
@@ -911,8 +944,8 @@ class CapabilityGate(AgentMiddleware):
             f"Available tools now: {', '.join(sorted(allowed)) or 'none'}. "
             "Make exactly one tool call through the tool interface, or answer in text."
         )
-        response = await handler(
-            request.override(messages=[*request.messages, AIMessage(content=""), nudge])
+        response = await self._call(
+            handler, request.override(messages=[*request.messages, AIMessage(content=""), nudge])
         )
         if self._unusable(response):
             text = self._text(response)
@@ -925,6 +958,12 @@ class CapabilityGate(AgentMiddleware):
                     else " Both replies were empty."
                 )
             )
+        return response
+
+    async def _call(self, handler, request):
+        response = await handler(request)
+        trace_reply(response)
+        self.toolkit.runtime.charge(self._message(response))
         return response
 
     @staticmethod
@@ -1002,7 +1041,7 @@ async def execute_language(runtime):
     graph = create_agent(
         model=model,
         tools=toolkit.bindings(),
-        system_prompt=SYSTEM_PROMPT,
+        system_prompt=SYSTEM_PROMPT + budget_guidance(runtime),
         middleware=[
             CapabilityGate(toolkit),
             ModelCallLimitMiddleware(run_limit=CALL_CEILING, exit_behavior="error"),

@@ -164,6 +164,22 @@ def invoke_assets(runtime, name, arguments):
                 revision = True
             elif owned.active:
                 raise ValueError(f"Job {owned.id} is still running.")
+        fits = runtime.generation_fits()
+        if fits is not None:
+            cycles, cycle = fits
+            left = runtime.budget()["left_usd"]
+            if cycles < 1:
+                raise ValueError(
+                    f"Spend left ${left:.2f} does not cover another generation: the model "
+                    f"time since the last one cost ${cycle:.2f}. Validate and load the best "
+                    "ready job, or report that the budget was too small."
+                )
+            if request.draft and cycles < 2:
+                raise ValueError(
+                    f"Spend left ${left:.2f} covers one more generation at the ~${cycle:.2f} "
+                    "the last cycle cost: make it draft=false with look='baked' so it can be "
+                    "validated and loaded."
+                )
         if runtime._generations >= MAX_GENERATIONS:
             raise ValueError(
                 f"This run already used its {MAX_GENERATIONS} generation attempts. "
@@ -173,6 +189,7 @@ def invoke_assets(runtime, name, arguments):
         runtime._owned_environment = job.id
         runtime._generations += 1
         runtime._revisions += revision
+        runtime.mark_generation()
         # Durable owner performs generation. This tool waits off the GUI thread
         # and can be cancelled; accepted jobs are never implicitly retried.
         started = time.monotonic()
@@ -193,6 +210,13 @@ def invoke_assets(runtime, name, arguments):
             receipt["advice"] = (
                 "One generation attempt is left: make it draft=false with look='baked' so "
                 "it can be validated and loaded."
+            )
+        fits = runtime.generation_fits(completed=True)
+        if fits is not None and fits[0] < 2 and "advice" not in receipt:
+            receipt["advice"] = (
+                f"Spend left ${runtime.budget()['left_usd']:.2f} covers about one more "
+                f"generation at the ~${fits[1]:.2f} a cycle has cost: make it draft=false "
+                "with look='baked', then validate and load."
             )
         return receipt
     if name == "critique_environment":
@@ -291,6 +315,7 @@ def critique(runtime, job, variant, look, images):
     # A reasoning model sometimes answers with nothing or with prose; it gets asked again.
     for attempt in range(3):
         reply = model.invoke(messages)
+        runtime.charge(reply)
         content = reply.text if isinstance(reply.text, str) else str(reply.content)
         found = re.search(r"\{.*\}", content, re.DOTALL)
         try:

@@ -280,6 +280,13 @@ model/provider types never cross the environment port. The LangChain integration
 are MIT licensed; the OpenRouter SDK is Apache-2.0. They support the project's
 Python range and are pinned alongside LangGraph.
 
+A language request may carry `budget_usd`: the model spend the task may use, metered from
+the cost OpenRouter reports on each reply (`AgentRuntime.charge`) and shown to the model
+in its instructions and every tool result. Generation tools measure what a draft cycle
+cost and turn the last affordable generation into the final baked build; when the budget
+is used up the gate binds no tools and asks for the account in text, so the run ends
+completed with the scene already loaded. The run record carries `spent_usd`.
+
 The same contracts are also an MCP server for outside agents (`python -m
 workshop.agents.mcp_server --project DIR`), on the official `mcp` SDK 2.3.0 (MIT, Python
 ≥3.10) over stdio. It lists every contract except `discover_tools` (the client sees the

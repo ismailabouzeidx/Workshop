@@ -93,6 +93,11 @@ def test_remembers_the_training_budget_for_each_request(tmp_path):
     assert preferences.training_hours() == 3
     preferences.save_training_hours(5.5)
     assert ModelPreferences(settings).training_hours() == 5.5
+    assert preferences.budget_usd() == 0.0
+    preferences.save_budget_usd(2.5)
+    assert ModelPreferences(settings).budget_usd() == 2.5
+    settings.setValue("agent/budget_usd", -3)
+    assert preferences.budget_usd() == 0.0
     # A value the request would refuse falls back to the default.
     for broken in ("lots", 0, 100):
         settings.setValue("agent/training_hours", broken)

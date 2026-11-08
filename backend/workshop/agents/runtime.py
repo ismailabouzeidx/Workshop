@@ -92,6 +92,10 @@ class AgentRuntime:
         # Training jobs this run started: when each started and, once seen, ended.
         self._trained: dict = {}
         self._training_budget = 0.0
+        self._budget: float | None = None
+        self._spent = 0.0
+        # Spend at the start of each generation; the deltas are what a draft cycle cost.
+        self._cycle_marks: list[float] = []
         self._previews_shown: set = set()
         self._critiqued: set = set()
         # None probes the connected model; tests and setup may force it.
@@ -198,6 +202,9 @@ class AgentRuntime:
         self._waited = 0.0
         self._trained = {}
         self._training_budget = request.training_hours * 3600 if language else 0.0
+        self._budget = request.budget_usd if language else None
+        self._spent = 0.0
+        self._cycle_marks = []
         self._previews_shown = set()
         self._critiqued = set()
         # A hosting agent sees the pictures itself; the built-in loop probes its model.
@@ -339,6 +346,58 @@ class AgentRuntime:
             worker = self._thread
         if worker is not None:
             worker.join(timeout=2)
+
+    def charge(self, message) -> float:
+        """Add a model reply's reported cost (OpenRouter's usage.cost) to this run's spend."""
+        metadata = getattr(message, "response_metadata", None) or {}
+        try:
+            cost = float(metadata.get("cost") or 0.0)
+        except (TypeError, ValueError):
+            cost = 0.0
+        if cost <= 0:
+            return 0.0
+        with self._lock:
+            self._spent += cost
+            if self._run is not None:
+                self._run = self._run.model_copy(update={"spent_usd": round(self._spent, 6)})
+        return cost
+
+    @property
+    def exhausted(self) -> bool:
+        return self._budget is not None and self._spent >= self._budget
+
+    def budget(self) -> dict | None:
+        """What the task may still spend, for tool results; None without a budget."""
+        if self._budget is None:
+            return None
+        return {
+            "limit_usd": round(self._budget, 2),
+            "spent_usd": round(self._spent, 4),
+            "left_usd": round(max(self._budget - self._spent, 0.0), 4),
+        }
+
+    def mark_generation(self) -> None:
+        self._cycle_marks.append(self._spent)
+
+    def generation_fits(self, *, completed: bool = False) -> tuple[float, float] | None:
+        """How many generation cycles the spend left covers, and what one costs.
+
+        A cycle is the model time between two generations: writing the scene, then
+        looking, critiquing and revising. Before a generation starts the cycle just
+        finished is measured; with `completed` (right after one started) the previous
+        cycle is, since the new one has cost nothing yet. None without a budget, and
+        None while no cost has been reported (a local model has none to report).
+        """
+        if self._budget is None:
+            return None
+        points = [0.0, *self._cycle_marks, self._spent]
+        deltas = [b - a for a, b in zip(points[:-1], points[1:], strict=True)]
+        if completed and len(deltas) > 1:
+            deltas = deltas[:-1]
+        cycle = deltas[-1]
+        if cycle <= 0:
+            return None
+        return max(self._budget - self._spent, 0.0) / cycle, cycle
 
     @staticmethod
     def _validate_identity(snapshot: Snapshot, request: TaskIdentity) -> None:

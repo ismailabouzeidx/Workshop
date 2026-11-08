@@ -167,7 +167,10 @@ use_material(floor, "concrete_floor_worn_001")          # a downloaded texture
 use_sky("kloofendal_48d_partly_cloudy")                 # lights bakes and photos
 ```
 
-`use_material` turns a downloaded texture's height map into a Cycles bump about 2 cm
+`use_material(..., variation=0.3)` shades a texture within 30% in slow noise about four
+tiles across, so an 80 m ground stops showing its repeats from above; Cycles and baked
+lighting show it, a live-lit surface in the editor does not. `use_material` also turns a
+downloaded texture's height map into a Cycles bump about 2 cm
 deep per meter of tile, so photos, looks and baked lighting show the relief of litter,
 stones and grain that the photo texture alone shows flat at grazing light. The editor
 draws the color map as before; a baked surface carries the bump in its lightmap.

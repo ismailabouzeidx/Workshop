@@ -163,7 +163,8 @@ once. Choose a real model for every object that is not architecture; fetch_asset
 one call. Choose a sky (hdris) and textures for floors and walls (list_materials, or textures).
 3. Build live. edit_blender_scene runs Blender Python in a live scene that stays open for the
 run; each edit keeps what the earlier ones built. Work in steps: first the ground or the
-architecture with its textures, real lights (a SUN plus AREA or POINT fixtures indoors),
+architecture with its textures (use_material(..., variation=0.3) on a large ground hides its
+repeats), real lights (a SUN plus AREA or POINT fixtures indoors),
 use_sky, and an Empty named workshop_spawn about 0.55 m above open floor with 2 m clear along
 +X; then the models in groups with use_model(id, location, rotation) at their real size
 (on=<object> stands one on another). A model whose catalog width spans several plants or

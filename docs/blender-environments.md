@@ -138,9 +138,13 @@ finds a bookshelf). `fetch_asset` downloads up to 24 assets per call, 64 per run
 whole scene's props cost one or two tool calls; a model Poly Haven publishes without a
 glTF file is listed under `failed` with the reason instead of ending the run (64 per run):
 
-- models as Poly Haven's 1K glTF with its textures (at most 96 MiB);
-- textures as their 1K color and roughness maps (32 MiB);
-- skies as a 1K HDR (16 MiB).
+- models as Poly Haven's 1K glTF with its textures;
+- textures as their 1K color and roughness maps;
+- skies as a 1K HDR.
+
+Downloads have no size cap: Poly Haven's mature scanned trees are hundreds of MiB at 1K
+(`pine_tree_01` is 17 million triangles), and `use_model` lightens any model to its
+`triangles=` budget inside Blender's 8 GiB.
 
 Only `api.polyhaven.com` and `dl.polyhaven.org` are contacted, from the host process,
 with Workshop's User-Agent, and never with redirects. File paths are checked and every
@@ -256,7 +260,9 @@ beyond 64 m of the origin fails naming the object, before any bake.
 ## Building in rounds
 
 A scene is built the way a set designer works, not in one shot. The system prompt lays
-out the rounds and the tools make each one cheap:
+out the rounds and the tools make each one cheap. Since 2026-11-08 the agent builds in a
+live Blender scene (next section) and drafts from it; `generate_environment` still builds
+a whole script in one job, and the rounds below describe both:
 
 1. **Brief.** The agent decides the footprint, style, time of day, zones and a shopping
    list of 25-60 objects in layers (architecture, large pieces, what sits on every
@@ -499,6 +505,55 @@ on four CPU threads.
 
 ![Cycles photo of a Go2 in the imported house](images/workshop-photo.jpg)
 
+## The live Blender scene
+
+Every look used to cost a whole generation: Blender started, the agent's full script ran,
+the scene was exported and decomposed and three Cycles photos rendered in separate Blender
+processes, about five minutes per round. Realism comes from many small corrections, so
+that loop capped quality. A live session keeps one sandboxed Blender running for the run
+instead (`backend/workshop/external/session.py`, runner `blender_session.py`), with the
+same isolation as generation: Bubblewrap with no network, read-only helpers, models and
+textures, 8 GiB of memory, no GPU (the agent's code runs there), and four CPU-hours.
+
+- `edit_blender_scene(code)` runs Blender Python against the scene in memory, in one
+  namespace prepared exactly as generation prepares authoring code (an empty scene,
+  `bpy`, `seed`, and `random` seeded with it). It returns what the code printed, its
+  error with the edit's own frames, and the scene: object counts, triangles before
+  modifiers, bounds, placed models, spawn points, lights and sky. Edits that place no
+  new model return in well under a second; a 66k-triangle boulder takes about 1.5 s.
+- `look_at_blender_scene(views, cameras, quality)` renders Cycles views with the scene's
+  own lights and sky and a Go2 standing at the first spawn for scale: the photos' robot,
+  corner and wide cameras, or up to four cameras the agent places. Quick quality is
+  640 × 360 at 16 samples with denoising, about 2-3 s per view on a small scene; Cycles
+  keeps its data between looks. A look restores every setting it changes and removes
+  what it adds, and the Go2 lives in its own collection with prefixed names, so the scene
+  an edit sees is never altered by looking.
+- `build_blender_scene(description, draft, look)` replays the edits in order as authoring
+  code (an edit that raised in the session raises at the same point in the replay and is
+  passed over) and builds it through ordinary generation, with every check, report,
+  photo and limit `generate_environment` has. The session stays open for more edits.
+
+Every edit is kept on the host. When Blender crashes, an edit runs past 10 minutes or the
+session idles for 30 minutes, the process stops and the next call starts a fresh Blender
+and replays the edits first, so only the edit that broke it is lost. The live scene
+belongs to the agent that built it: an outside agent that goes quiet and comes back
+keeps it, while a different agent or the built-in agent's next run starts empty.
+
+## The editor's sky
+
+The editor used to draw every generated scene under a blue gradient, so an outdoor scene
+looked like a tile floating in a studio even when its Cycles photos showed a forest. At
+the end of each seed's export, Blender now renders the world alone (every object hidden)
+as six 512 × 512 cube faces with Cycles and the photos' AgX view transform, so the
+editor's sky is the world that lit the scene, rotation and strength included, whether a
+Poly Haven sky or any authored world shader. The host checks the faces, mirrors each
+left to right (MuJoCo shows skybox faces mirrored from inside; measured with a marked
+test cube) and stores them as MuJoCo's 2048 × 1536 cube cross `.U..LFRB.D..` on the
+scene's `source_environment.sky`, a checked texture copied into the project on load
+like any other. The editor's fog takes the sky's eye-level color and starts far beyond
+the scene, since fog is drawn over the skybox too. The sky is a render-only texture: it
+is not part of the 8 million texel budget, physics or robot cameras.
+
 ## Contracts and ownership
 
 | Tool | Result |
@@ -511,13 +566,16 @@ on four CPU threads.
 | `preview_environment` | For image-capable models: a ready variant's Cycles photos (robot, corner, cutaway) or editor previews, sent as images on the next call. |
 | `critique_environment` | For image-capable models: a blind critic's score, missing items, problems and fixes for a ready variant, judged from its photos against the request. |
 | `generate_environment` | Managed job UUID, variants with their layout reports, hashes and library versions. Drafts skip the bake. Waits off the GUI thread; Stop cancels its owned job. |
+| `edit_blender_scene` | Runs code in the live Blender scene; returns its output, its error and the scene's counts, triangles, bounds, placed models, spawns, lights and sky. |
+| `look_at_blender_scene` | For image-capable models: quick Cycles views of the live scene, sent as images on the next call. |
+| `build_blender_scene` | The live scene's edits replayed and built as a managed job, exactly as `generate_environment` builds authoring code. |
 | `environment_status`, `list_environments` | Actual job status, variant inventory and validation evidence. |
 | `cancel_environment` | Terminates and reaps the generation process, retaining partial artifacts. |
 | `validate_environment` | Headless MuJoCo spawn-volume, drop/contact and settling probes. |
 | `load_environment` | Same-owner scene transaction, using job UUID, seed and current scene version. |
 
-`GenerateEnvironment` accepts a description, `authoring_code` (up to 60,000
-characters), distinct `train_seeds`/`evaluation_seeds`, optional `spawn_points`, a CoACD
+`GenerateEnvironment` accepts a description, `authoring_code` (up to 400,000
+characters, room for a live session's replayed edits), distinct `train_seeds`/`evaluation_seeds`, optional `spawn_points`, a CoACD
 collision tolerance and a `look` (`baked`, the default, or `materials` for quick live-lit
 drafts). Blender runs the code once per seed on an empty scene with `bpy`, `seed` and
 seeded `random`, in meters and Z-up; each seed's scene is then read exactly like an

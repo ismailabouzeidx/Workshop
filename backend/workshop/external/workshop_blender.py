@@ -50,9 +50,11 @@ def downloaded(kind, asset_id):
     return folder, json.loads(manifest.read_text())
 
 
-def use_material(obj, material_id, scale=None, tint=(1.0, 1.0, 1.0)):
+def use_material(obj, material_id, scale=None, tint=(1.0, 1.0, 1.0), variation=0.0):
     """Cover `obj` with a CC0 texture, tiled every `scale` meters: one of MATERIALS or a
-    Poly Haven texture downloaded with fetch_asset."""
+    Poly Haven texture downloaded with fetch_asset. `variation` (0-0.6) darkens and
+    lightens it in slow drifts about four tiles across, so a large ground stops showing
+    its repeats; Cycles and baked lighting show it, a live-lit editor surface does not."""
     rough = height = None
     if material_id in MATERIALS:
         tile = float(scale or MATERIALS[material_id]["tile_m"])
@@ -114,6 +116,24 @@ def use_material(obj, material_id, scale=None, tint=(1.0, 1.0, 1.0)):
         mix.inputs[7].default_value = (*(max(0.0, value) ** 2.2 for value in tint), 1.0)
         links.new(color, mix.inputs[6])
         color = mix.outputs[2]
+    variation = min(0.6, max(0.0, float(variation)))
+    if variation > 0:
+        drift = nodes.new("ShaderNodeTexNoise")
+        drift.inputs["Scale"].default_value = 1.0 / (4.0 * tile)
+        drift.inputs["Detail"].default_value = 2.0
+        links.new(position.outputs["Position"], drift.inputs["Vector"])
+        spread = nodes.new("ShaderNodeMapRange")
+        spread.inputs["To Min"].default_value = 1.0 - variation
+        spread.inputs["To Max"].default_value = 1.0 + variation
+        spread.inputs["From Min"].default_value = 0.3
+        spread.inputs["From Max"].default_value = 0.7
+        links.new(drift.outputs["Fac"], spread.inputs["Value"])
+        shade = nodes.new("ShaderNodeMix")
+        shade.data_type, shade.blend_type = "RGBA", "MULTIPLY"
+        shade.inputs[0].default_value = 1.0
+        links.new(color, shade.inputs[6])
+        links.new(spread.outputs["Result"], shade.inputs[7])
+        color = shade.outputs[2]
     links.new(color, nodes["Principled BSDF"].inputs["Base Color"])
     material["workshop_material"] = material_id
     material["workshop_scale"] = tile

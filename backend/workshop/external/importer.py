@@ -515,6 +515,17 @@ def layout_report(scene, geometry):
         hung = (above & (span[:, 0] * span[:, 1] > 0)).any()
         if held or hung:
             continue
+        # Something almost fixed to a wall or shelf side is told how far off it is.
+        beside = ""
+        if len(others):
+            apart = np.maximum(low[others, :2], low[i, :2]) - np.minimum(
+                high[others, :2], high[i, :2]
+            )
+            level = (low[others, 2] <= high[i, 2]) & (high[others, 2] >= low[i, 2])
+            distance = np.where(level, apart.max(axis=1), np.inf)
+            nearest = int(np.argmin(distance))
+            if TOUCH < distance[nearest] <= 0.25:
+                beside = f", {distance[nearest]:.2f} m off {names[others[nearest]]}"
         if under.any():
             support = int(np.argmax(np.where(under, high[:, 2], -np.inf)))
             gap, name = float(low[i, 2] - high[support, 2]), names[support]
@@ -523,7 +534,7 @@ def layout_report(scene, geometry):
         else:
             continue
         if gap > FLOAT_GAP:
-            floating.append(f"{names[i]} floats {gap:.2f} m above {name}")
+            floating.append(f"{names[i]} floats {gap:.2f} m above {name}{beside}")
         elif gap < -SINK_DEPTH and name == "the floor":
             sunk.append(f"{names[i]} is sunk {-gap:.2f} m into the floor")
         if ground is not None and not (

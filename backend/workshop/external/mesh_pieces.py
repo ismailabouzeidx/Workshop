@@ -44,11 +44,28 @@ def pieces(positions, loop_vertices, loop_starts, loop_totals, rounds=64):
     return compact
 
 
-def thin(labels, triangles, ratio, seed, small=SCATTER_TRIANGLES, many=SCATTER_PIECES):
+def centres(positions, loop_vertices, loop_starts, loop_totals, labels):
+    """The mean vertex position of every piece (rows for unsettled labels are zero)."""
+    positions = np.asarray(positions, dtype=np.float64).reshape(-1, 3)
+    labels = np.asarray(labels, dtype=np.int64)
+    count = int(labels.max()) + 1 if len(labels) else 0
+    polygon_of_loop = np.repeat(np.arange(len(loop_starts)), np.asarray(loop_totals))
+    piece = labels[polygon_of_loop]
+    chosen = piece >= 0
+    vertices = np.asarray(loop_vertices)[chosen]
+    total = np.zeros((count, 3))
+    np.add.at(total, piece[chosen], positions[vertices])
+    members = np.bincount(piece[chosen], minlength=count)[:, None]
+    return total / np.maximum(members, 1)
+
+
+def thin(labels, triangles, ratio, seed, small=SCATTER_TRIANGLES, many=SCATTER_PIECES, at=None):
     """Which polygons to keep so the scattered pieces fall to about `ratio` of their
     triangles: (keep per polygon, scatter per piece). Pieces of at most `small` triangles
-    are scatter when there are at least `many` of them; each is kept or dropped whole,
-    chosen with `seed` so every seed and copy of a model agrees."""
+    are scatter when there are at least `many` of them; each is kept or dropped whole.
+    With `at` (a centre per piece) the outermost pieces of the scatter stay, since the
+    inside of a canopy is hidden by its surface; otherwise the choice is random. Either
+    way `seed` makes every seed and copy of a model agree."""
     labels = np.asarray(labels, dtype=np.int64)
     triangles = np.asarray(triangles, dtype=np.float64)
     count = int(labels.max()) + 1 if len(labels) else 0
@@ -59,7 +76,15 @@ def thin(labels, triangles, ratio, seed, small=SCATTER_TRIANGLES, many=SCATTER_P
     if scatter.sum() < many or ratio >= 1:
         return keep, np.zeros(count, dtype=bool)
     ids = np.flatnonzero(scatter)
-    order = np.random.default_rng(seed).permutation(ids)
+    rng = np.random.default_rng(seed)
+    if at is None:
+        order = rng.permutation(ids)
+    else:
+        spots = np.asarray(at, dtype=np.float64)[ids]
+        reach = np.linalg.norm(spots - spots.mean(axis=0), axis=1)
+        # A little jitter keeps the kept pieces from forming a hard shell.
+        score = reach + rng.uniform(0, 0.15 * max(float(reach.max()), 1e-9), len(ids))
+        order = ids[np.argsort(-score, kind="stable")]
     dropped = np.zeros(count, dtype=bool)
     dropped[order[max(1, int(round(len(ids) * ratio))) :]] = True
     keep[settled] = ~dropped[labels[settled]]

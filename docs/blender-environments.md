@@ -298,7 +298,7 @@ robot-eye Cycles photo of the run's last ready job.
 | Garage, Claude Sonnet 5.5 | 21 min, $0.90, 85 objects, no ceiling | 25 min, $3.48, loaded: car, hanging lamps, carts, wainscot |
 | Living room, DeepSeek | crashed after one minute on a missing glTF entry, twice | 27 min, $0.13, loaded; eight generations two to three minutes apart; the Go2 stands on the floor |
 | Park, DeepSeek | 12 min, $0.03, loaded with live lighting and collapse-decimated trees | 29 min, $0.09, loaded and baked; cobbled paths, statue, hedges; the trees are the weak point |
-| Cafe, Claude Opus 5.5 | not run | 27 min, $6.90, loaded; six generations, the critic's 6/10 rose to 8/10 once the agent found the window glass blocking the sun; the best photos of the day |
+| Cafe, Claude Opus 5.5 | not run | 27 min, $6.90, loaded; six generations, the critic's 6/10 rose to 8/10 once the agent found the window glass blocking the sun; the best photos of the day; the Go2 stands at its spawn and on open floor |
 
 Running the loop found faults that single-shot runs never reached, all fixed in the
 commits of that day: collapse decimation turned photogrammetry trees into confetti and

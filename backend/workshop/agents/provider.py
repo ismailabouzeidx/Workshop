@@ -4,6 +4,11 @@ import os
 from dataclasses import dataclass, field
 from urllib.parse import quote, urlparse
 
+# A request with a top-level cache_control caches the transcript so far on Claude models;
+# OpenRouter moves the breakpoint to the last block itself. An hour-long entry outlives a
+# long build between two turns, where the five-minute default would expire.
+CACHED = {"cache_control": {"type": "ephemeral", "ttl": "1h"}}
+
 
 @dataclass(frozen=True)
 class ModelConnection:
@@ -72,6 +77,7 @@ class ModelConnection:
                 # Long scene scripts stream for minutes.
                 timeout=600_000,
                 max_retries=0,
+                model_kwargs=CACHED if "anthropic/" in self.model else {},
                 # Explicitly disable SDK retries as well as adapter retries.
                 client=OpenRouter(
                     api_key=self.api_key,

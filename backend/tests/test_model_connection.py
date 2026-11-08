@@ -57,6 +57,18 @@ def test_native_provider_switch_and_key_validation(qt_app, monkeypatch):
         dialog.close()
 
 
+def test_claude_requests_cache_the_transcript(monkeypatch):
+    import langchain_openrouter
+
+    captured = []
+    monkeypatch.setattr(langchain_openrouter, "ChatOpenRouter", lambda **kw: captured.append(kw))
+    for model in ("anthropic/claude-opus-5.5", "deepseek/deepseek-v4.1-flash-1017"):
+        ModelConnection(model=model, provider="openrouter", api_key="test-secret").build()
+    claude, deepseek = captured
+    assert claude["model_kwargs"] == {"cache_control": {"type": "ephemeral", "ttl": "1h"}}
+    assert deepseek["model_kwargs"] == {}
+
+
 def test_remembers_provider_and_secret_separately_across_launches(tmp_path):
     from PySide6.QtCore import QSettings
     from workshop.desktop.model_preferences import ModelPreferences

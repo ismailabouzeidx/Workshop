@@ -341,7 +341,9 @@ OpenRouter is the default. An entered key is saved with `keyring` 25.7.0
 An unavailable/locked store is reported as session-only persistence. Saved choices
 take precedence over `.env`, which also accepts `OPENROUTER_API_KEY`. Ollama remains
 available with no API key. Keys are excluded from project/run records and connection repr. Hosted tasks and tool observations are sent to OpenRouter
-and the selected model provider. SDK retries are explicitly disabled. Remote
+and the selected model provider. SDK retries are explicitly disabled. Requests to Claude models carry
+OpenRouter's top-level `cache_control` with an hour-long entry, so each turn reads the
+transcript so far from the prompt cache instead of paying for it again. Remote
 tracing remains disabled. Provider selection never changes the tool contracts. Model
 memory is additional to the physics process. Tests execute the real agent framework,
 SDK serialization and native GPU workflow against explicit model/HTTP fixtures.

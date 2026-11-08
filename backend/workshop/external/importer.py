@@ -21,6 +21,7 @@ import numpy as np
 from ..meshes import validate_geometry
 from ..projects import MAX_TEXELS
 from ..scene import (
+    MAX_ENVIRONMENT_PARTS,
     EntityDefinition,
     EnvironmentSource,
     MeshAppearance,
@@ -51,7 +52,7 @@ from .worker import (
     store_blob,
 )
 
-MAX_PARTS = 64
+MAX_PARTS = MAX_ENVIRONMENT_PARTS
 MAX_PART_HULLS = 128
 # Hulls are packed MAX_PART_HULLS to a part and capped so a scene stays quick to load;
 # the parts beyond them are for regions whose triangles or materials alone fill one.

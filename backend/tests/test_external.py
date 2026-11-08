@@ -522,3 +522,21 @@ def test_drafts_are_unbaked_quick_looks_that_cannot_be_loaded(tmp_path):
             service.load_command(draft.id, 42, 0)
     finally:
         service.close()
+
+
+def test_an_environment_of_as_many_parts_as_the_importer_makes_can_be_recorded_and_loaded():
+    from workshop.contracts import LoadEnvironment
+    from workshop.external import importer
+    from workshop.external.models import EnvironmentAsset
+    from workshop.scene import MAX_SCENE_ENTITIES
+
+    # One limit: a 52-part forest built for 22 minutes, then failed on a stale cap of 48.
+    for model in (EnvironmentAsset, LoadEnvironment):
+        limit = next(
+            m.max_length
+            for m in model.model_fields["entities"].metadata
+            if hasattr(m, "max_length")
+        )
+        assert limit == importer.MAX_PARTS
+    # A full environment still leaves the project room for robots and objects.
+    assert MAX_SCENE_ENTITIES >= importer.MAX_PARTS + 16

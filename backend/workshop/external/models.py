@@ -15,7 +15,7 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
-from ..scene import EntityDefinition, EnvironmentSource, Vector3
+from ..scene import MAX_ENVIRONMENT_PARTS, EntityDefinition, EnvironmentSource, Vector3
 
 # Scene files people bring in; the copy lives inside the job folder.
 MAX_IMPORT_BYTES = 1024 * 1024 * 1024
@@ -406,7 +406,7 @@ class EnvironmentVariant(BaseModel):
 class EnvironmentAsset(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     source: EnvironmentSource
-    entities: tuple[EntityDefinition, ...] = Field(min_length=1, max_length=48)
+    entities: tuple[EntityDefinition, ...] = Field(min_length=1, max_length=MAX_ENVIRONMENT_PARTS)
 
 
 class EnvironmentJob(BaseModel):

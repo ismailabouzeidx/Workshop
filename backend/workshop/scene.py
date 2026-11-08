@@ -169,6 +169,12 @@ class MeshGeometry(BaseModel):
         return data
 
 
+# Static parts an imported or generated environment may become (importer.MAX_PARTS), and
+# the entities a project scene may hold: those parts with room for robots and objects.
+MAX_ENVIRONMENT_PARTS = 64
+MAX_SCENE_ENTITIES = MAX_ENVIRONMENT_PARTS + 32
+
+
 class EnvironmentSource(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     job_id: UUID

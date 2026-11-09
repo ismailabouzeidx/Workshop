@@ -362,6 +362,12 @@ Haven's checksums, kept in `artifacts/polyhaven` (or `WORKSHOP_ASSET_CACHE`) and
 credited in the environment's notes. Authoring code places them with
 `use_model("tool_cart", location=(x, y, 0))`, `use_material(obj, id)` and `use_sky(id)`.
 
+Ground need not be flat. `terrain((40, 40), relief=2.0, flat=[(0, 0, 3)])` sculpts
+hills, and any large sculpted or displaced ground in a generated or imported scene
+collides exactly: Workshop turns it into a MuJoCo heightfield that the robot walks, its
+height scan reads and training uses, instead of convex hulls that would fill the
+valleys. `use_model(id, location, on=ground)` stands a model on the slope there.
+
 Try: “Generate a cosy two-room house in Blender — a living room with a sofa, rug, table
 and chairs, and a bedroom, joined by an open doorway — with windows, library textures
 on the floor and walls, and warm afternoon sunlight. Validate it and load it.” The agent

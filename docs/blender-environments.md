@@ -243,6 +243,58 @@ Whatever the authoring code prints comes back as the variant's `output` (its las
 characters), and with a failed job's error, so an author measures a model with
 `bounds_of` and prints the result rather than guessing or raising to see a value.
 
+## Sculpted ground
+
+Ground need not be flat. MuJoCo collides convex shapes, and a hull around hills fills
+their valleys, so the robot would walk on air over every hollow. Before this, a sculpted
+ground of more than 512 faces was visual only, and a closed one went to CoACD, which
+spent over 12 minutes on one 20,000-face hillside without finishing (2026-11-09).
+Workshop now turns sculpted ground into a MuJoCo heightfield (`external/ground.py`): one
+exact collision shape that contacts, rays and the robot's height scan all see, as mjlab's
+own rough terrain is.
+
+- **What counts as ground.** A connected part of a colliding object becomes ground when
+  it spans at least 2 m on each side and 16 m², is not within 2 cm of a plane (flat
+  floors stay exact slabs), and its upward faces cover its footprint once. A cave or an
+  overhang has a second upward layer over more than 2 % of the footprint and stays with
+  the convex shapes. Rocks and trees joined to the ground object are separate parts and
+  keep their own shapes. `workshop_ground = True` on an object (or a parent) makes all of
+  it one ground; `False` keeps it convex.
+- **The grid.** Heights are sampled every 10 cm, or coarser so that a scene's grounds hold
+  at most 1,048,576 samples together (a 100 m square at 10 cm). mujoco_warp keeps at most
+  50 touching prisms (two per cell) per object pair; at 5 cm a 0.4 m crate touched about
+  128 and sank 0.4 m into the hills. A scene with a bigger movable object coarsens its
+  heightfields when it is compiled, to about a fifth of that object's width, so a 0.8 m
+  crate rests on 18 cm cells. Robots touch the ground with their feet and are unaffected.
+- **Parts.** Each ground becomes its own static parts: its heightfield, its own render
+  triangles and a coarse closed proxy drawn if render files are missing. A ground with
+  more than 262,144 triangles or 32 render surfaces is split into tiles that share their
+  middle line of heights. Outside the ground's outline but inside its grid the heights
+  lie at its lowest point; the notes give that share when it is over 5 %.
+- **Authoring.** `terrain(size, relief, feature, roughness, cell, flat, seed, material,
+  scale, variation)` builds a smooth-shaded grid of hills from Blender's fractal noise,
+  `relief` meters from the lowest hollow to the highest top, tagged as ground. `flat`
+  lists `(x, y, radius)` spots levelled to their centre's height and blended back over
+  half the radius again; the ground at the origin, or at the first flat spot, is at
+  height 0. `ground_at(x, y, on=obj)` reads a surface's height by casting a ray onto that
+  object and its parts; without `on` it reads the highest visible mesh, a canopy
+  included. `use_model(..., on=obj)` and `place_copy(..., on=obj)` stand a model on the
+  surface under its location, or on the object's top when the location is beside it.
+- **Checks.** Spawn search reads the heightfield as floor and accepts ground rising about
+  7° (3 cm plus 12 cm per meter over 0.4 m). The validator drops a robot-footprint box,
+  which stands on a slope where a sphere would roll. The layout report judges every
+  object over the ground, trees and rocks included, by the heights under its base:
+  floating when no part of the base reaches the ground, sunk when all of it lies deeper
+  than a fifth of the object's height, since rocks and posts are set into the ground a
+  little. Photo and look cameras stand their eyes on the ground under them.
+
+Measured on 2026-11-09 with a 16 m hillside sampled every 10 cm: the Go2 stands on its
+feet in the editor's physics with four contacts; a 0.4 m mesh stone rolls on the surface
+at its radius; mjlab builds the walking task's training environment with the heightfield,
+its terrain scan sees 1.2 m of relief, and nothing goes unstable. On a 27° spot most
+standing robots with zero actions fell within 6 s; on a 13° spot 12 of 16 did, so keep
+spawns level.
+
 ## Previews and photos
 
 After a job's variants are imported, the worker renders two JPEG previews of each
@@ -275,7 +327,8 @@ bounds (a placed model with all its parts, or one scripted mesh): props floating
 whatever lies under them, sunk into the floor, overlapping another prop by more than
 30 % of the smaller one's box, or standing outside the floor, plus counts of distinct
 models, placements and scripted meshes and the six heaviest assets by triangles. Floors,
-walls, ceilings and trees count as architecture and are not judged. Boxes are a rough
+walls, ceilings and trees count as architecture and are not judged, except over sculpted
+ground (see [Sculpted ground](#sculpted-ground)). Boxes are a rough
 measure, so a chair tucked under a table may show as overlapping it. The first findings
 are repeated in the variant's notes for the Environments tab, and a scene that passes
 the 3 million triangle limit now fails naming its heaviest objects, as one that reaches
@@ -420,7 +473,8 @@ is checked again outside the sandbox.
   up to 64 convex shapes and one render surface per material.
 - **Spawn.** Empties named `workshop_spawn…` (up to four, in name order) are used as
   they are. Otherwise Workshop intersects every convex shape exactly with a grid of
-  vertical lines to find floor with 0.9 m of headroom, prefers spots with room around
+  vertical lines, and reads sculpted ground's heights, to find floor with 0.9 m of
+  headroom that rises no more than about 7°, prefers spots with room around
   them and two meters of open floor ahead (+X, where a spawned robot faces) near the
   middle of the scene, and confirms each spot with the same MuJoCo check that validation
   runs.
@@ -624,9 +678,9 @@ covers photos and imports only, so model-written code never reaches the driver. 
 local resource guards, not a distributed job scheduler.
 
 Collision shapes follow how each part is modelled (see Importing scenes): convex
-hulls for nearly convex parts, `CoACD` decompositions of concave solids, and thin
+hulls for nearly convex parts, `CoACD` decompositions of concave solids, thin
 slabs behind open surfaces, merged across neighbours while that fills less than a
-liter. Visual triangles and convex collision shapes are separate. MuJoCo collides
+liter, and heightfields for sculpted ground (see [Sculpted ground](#sculpted-ground)). Visual triangles and convex collision shapes are separate. MuJoCo collides
 against a mesh's convex hull, so one collider for a concave room would fill its empty
 space. Workshop keeps decomposed colliders
 under the terrain body for shared editor/training contact sensing. The visual
@@ -635,7 +689,8 @@ excluded from viewport and RGB-D rendering.
 
 The physical validator compiles those same colliders in its own bounded CPU
 probe world. At every spawn it checks a 0.7 × 0.36 × 0.36 m root clearance volume,
-then drops a sphere and measures stable support after 2.5 simulated seconds.
+then drops a 0.4 × 0.24 × 0.1 m box, a robot's footprint, and measures stable support
+after 2.5 simulated seconds.
 This verifies floor/support and approximate spawn clearance; it does not certify
 all robot limbs, reachable routes, planning or learned skills. Generated worlds
 have no invisible fallback ground plane. An absent floor fails validation.

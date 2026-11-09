@@ -66,6 +66,7 @@ validated path; agents never receive engine objects.
 | Live Blender scene | `backend/workshop/external/session.py`, `blender_session.py` | One sandboxed Blender per run that keeps the scene: edits, quick Cycles looks, and a replay that ordinary generation builds |
 | MCP server | `backend/workshop/agents/mcp_server.py` | The tool contracts served to outside agents over stdio, or over loopback HTTP from the running editor, as a hosted run of the same runtime |
 | External jobs | `backend/workshop/external/` | Managed isolated Blender authorship, Trimesh/CoACD import, seed/provenance and independent physical probes |
+| Sculpted ground | `backend/workshop/external/ground.py` | Large sculpted surfaces found in imports and sampled into MuJoCo heightfields that editor, validation and training collide with exactly |
 | Learning contracts | `backend/workshop/training/models.py` | Validated budgets, jobs, identities and physical evaluation |
 | Learning owner | `backend/workshop/training/service.py` | Worker launch/reaping, metrics, durable immutable job evidence |
 | Learning tasks | `backend/workshop/training/spec.py`, `catalog.py`, `expressions.py`, `compile.py` | JSON task specs over mjlab's own terms and checked expressions, compiled to mjlab configuration |

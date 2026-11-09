@@ -327,7 +327,7 @@ def test_curricula_train_hurdles_up_levels_and_evaluate_at_full_height():
     )
     assert cfg.curriculum == {} and cfg.scene.terrain is None
     # Without levels the terrain curriculum has nowhere to move robots.
-    with pytest.raises(ValueError, match="it needs terrain with levels"):
+    with pytest.raises(ValueError, match="it needs stairs, rough or hurdles terrain"):
         compile_task(spec, asset_id="unitree_go2", scene=single, num_envs=8, seed=1)
     data = spec.model_dump(mode="json")
     data["curriculum"]["push"] = {"expression": "base.height"}

@@ -52,8 +52,6 @@ def test_levels_raise_the_bars_patch_by_patch():
         tallest[patch] = 2 * model.geom_size[g][2]
     heights = [tallest[patch] for patch in sorted(tallest)]
     assert heights == sorted(heights) and 0.03 <= heights[0] < 0.05 and heights[-1] <= 0.12
-    with pytest.raises(ValueError, match="Only hurdles terrain has difficulty levels"):
-        terrain_generator_cfg(TerrainDefinition(kind="stairs", levels=3))
 
 
 def test_hurdle_measures_read_the_course():

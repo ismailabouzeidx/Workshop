@@ -22,7 +22,7 @@ from ..actions import CancelAction, MoveJoints
 from ..contracts import Command
 from ..training import bodies
 from ..training.models import JobRequest, TrainingRequest
-from ..training.report import report
+from ..training.report import report, variety
 from .models import AskUser, DiscoverRequest, SimulateRequest, Stage, ToolDiscovery, TrainingWait
 from .runtime import EnvironmentChanged, RunCancelled, describe_error
 from .tools import (
@@ -100,6 +100,19 @@ Only PPO is supported. task='stairs' needs stairs terrain and task='hurdles' hur
 for example environment={'kind': 'hurdles', 'hurdle_height': 0.12}; no silent flat substitute.
 For getting over obstacles use task='hurdles': it raises the bars during training by itself.
 Pick hurdle_height for what the user asked: low bars are stepped over, only tall ones jumped.
+Training variety is the user's to choose, never yours: randomize only what the user asked
+for, with the ranges they gave; when they ask for variety without saying how much, ask_user.
+Do not add or widen it to fix an attempt unless the user agrees. It has three places:
+- each episode: events in a custom spec, such as dr.geom_friction, dr.body_mass,
+dr.body_com_offset or dr.pd_gains at startup or reset, mdp.push_by_setting_velocity at an
+interval, or a wider pose_range in mdp.reset_root_state_uniform (list_training_terms
+kind='event' gives their parameters);
+- each terrain patch: environment={'kind': 'stairs', 'patches': 16, 'step_height_range':
+[0.08, 0.18]} spreads robots over 16 patches drawn from the range (also step_width_range,
+roughness_range, hurdle_height_range); evaluation tests one patch at step_height itself, and
+an mdp.randomize_terrain reset event moves robots to another patch each episode;
+- each world: world_variants=N trains across N validated train variants of a generated world.
+A job's 'variety' lists everything its training varies; tell the user what it is.
 A custom spec's 'curriculum' makes training easier at first: mjlab terms (list_training_terms
 kind='curriculum') change settings at fixed training steps, and {'success': ..., 'stages': [...]}
 moves on as the policy earns it. 'success' is an expression true for an episode that
@@ -259,9 +272,11 @@ def job_record(job):
             "spec": True,
             "training_scene": {"entities": {"__all__": {"mesh"}}},
             "evaluation_scene": {"entities": {"__all__": {"mesh"}}},
+            "variant_scenes": True,
         },
     )
     record["spec_id"] = job.spec.id if job.spec else None
+    record["variety"] = variety(job)
     return record
 
 

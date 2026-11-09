@@ -310,11 +310,13 @@ curves, which training reports show.
 
 Evaluation runs without curricula, at the task's own difficulty.
 
-A terrain curriculum needs terrain with levels. A hurdles terrain gets ten for
-training: a row of patches along x, rising from 3 cm bars to its own
-`hurdle_height`. mjlab's terrain entity then owns the terrain and starts every robot
-on the easiest patch. Evaluation and its replay use one patch at the full height.
-Training previews draw the whole row, so each robot shows where it trains.
+A terrain curriculum needs terrain with levels. A stairs, rough or hurdles terrain
+gets ten for training: a row of patches along x. Hurdles rise from 3 cm bars to their
+own `hurdle_height`; stairs and rough patches rise through the range the request
+gives (`step_height_range`, `roughness_range`), and without one every row is alike.
+mjlab's terrain entity then owns the terrain and starts every robot on the easiest
+patch. Evaluation and its replay use one patch at the full height. Training previews
+draw the whole row, so each robot shows where it trains.
 
 ### Preflight
 
@@ -335,6 +337,55 @@ It flags two kinds of problem:
 A spec that cannot even be built or stepped fails with the error itself. A
 preflight takes about 20 seconds. Most of that is importing mjlab and Warp, which
 every training worker also pays. Nothing is trained or saved.
+
+### Training variety
+
+Training can vary three things, and only as the person asks: the agent's guide says
+to randomize only what the user asked for, with their ranges, to ask when they want
+variety without saying how much, and never to add or widen it to fix an attempt
+without their agreement. Every job's report and record carry `variety`, which lists
+all of it, including what its task's template randomizes (the walking tasks' start
+pose and heading).
+
+- **Each episode: events.** A custom spec's `events` take any of mjlab's
+  randomization terms, for example `dr.geom_friction`, `dr.body_mass`,
+  `dr.body_com_offset` or `dr.pd_gains` at startup or reset, and
+  `mdp.push_by_setting_velocity` at an interval. Their ranges are their parameters,
+  so they are exactly what the request says.
+- **Each terrain patch: `patches` and ranges.** A stairs, rough or hurdles
+  terrain may ask for up to 32 `patches` side by side, with robots spread evenly
+  across them. Each patch draws its settings from `step_height_range`,
+  `step_width_range`, `roughness_range` or `hurdle_height_range`; with `levels`, a
+  row of patches rises from low to high instead. A setting without a range keeps
+  the terrain's own value on every patch, so nothing varies that was not asked for.
+  Stairs and rough patches put a 1.2 m flat strip before their terrain, so every
+  robot starts at the foot of its own patch. An `mdp.randomize_terrain` reset event
+  moves robots to another patch each episode. Evaluation tests one patch at the
+  terrain's own settings, so `world.goal` and `world.step_height` mean what they did.
+  Training terms cannot read those, since they differ between patches.
+- **Each world: `world_variants`.** A generated world's training request may ask for
+  up to 8 of its validated train variants at once. Each variant's static parts lie
+  in a column of one training grid, centred in a square patch as wide as the largest,
+  and each column's robots start at that variant's spawn point. Only collision shapes
+  are built, since nothing in training is drawn. Evaluation stays on the held-out
+  variant. Task objects train in one world, since they are placed on the floor under
+  a single start, and training terms cannot read `world.bounds`.
+
+All three use mjlab's own machinery: its event terms, and its terrain generator and
+terrain entity, which lay out the grid, start each robot at its patch's origin and
+move robots between rows for the terrain curriculum.
+
+Verified on an RTX 3060 laptop, holding the default pose for a second on real
+environments:
+
+| Layer | Request | Result |
+|---|---|---|
+| Episode | Foot friction 0.4–1.2, base mass −1 to +2 kg, pushes | 16 distinct frictions, all in range; a 2.7 kg mass spread; pushed bases stayed finite |
+| Patch | 8 stairs patches, rise 6–16 cm | 8 patch origins for 16 robots, each standing at 0.247 m on its own strip |
+| World | The castle hall twice | 4 robots per column, all standing at 0.245 m above their spawn |
+
+A 10-iteration job on four stair patches of 6–12 cm with randomized friction trained,
+was evaluated on one patch, and reported that variety.
 
 ## Robots
 

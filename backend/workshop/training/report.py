@@ -35,6 +35,52 @@ def significant(value, digits=3):
     return float(f"{value:.{digits}g}")
 
 
+# Event terms that draw something at random: physics and robot properties, pushes,
+# start poses and joints, and moving robots to another terrain patch.
+RANDOM_EVENTS = (
+    "dr.",
+    "mdp.push_",
+    "mdp.apply_",
+    "mdp.reset_root_state",
+    "mdp.reset_joints",
+    "mdp.randomize_terrain",
+)
+RANGES = ("step_height_range", "step_width_range", "roughness_range", "hurdle_height_range")
+
+
+def variety(job):
+    """What training varies, each part as the request or its task set it: the terrain's
+    patches and ranges, the generated-world variants, and the events that randomize
+    physics, robots and starts. Evaluation varies none of the terrain or worlds."""
+    found = {}
+    scene = job.training_scene
+    if scene is not None and scene.terrain.gridded:
+        terrain = scene.terrain
+        found["terrain"] = {
+            "kind": terrain.kind,
+            "patches": terrain.patches,
+            "levels": terrain.levels,
+            **{name: list(getattr(terrain, name)) for name in RANGES if getattr(terrain, name)},
+        }
+    if job.variant_scenes and scene is not None and scene.source_environment is not None:
+        found["world_variants"] = {
+            "job_id": str(scene.source_environment.job_id),
+            "seeds": [
+                scene.source_environment.seed,
+                *(v.source_environment.seed for v in job.variant_scenes),
+            ],
+        }
+    if job.spec is not None:
+        events = {
+            name: {"term": event.term, "mode": event.mode, "params": event.params}
+            for name, event in job.spec.events.items()
+            if event.term and event.term.startswith(RANDOM_EVENTS)
+        }
+        if events:
+            found["events"] = events
+    return found
+
+
 def report(job):
     """The job's state, its evaluation if it has one, and its learning curves."""
     learning, seconds = curves(Path(job.directory))
@@ -51,6 +97,7 @@ def report(job):
             if seconds and job.iteration
             else None,
         },
+        "variety": variety(job),
     }
     if isinstance(job.evaluation, TaskEvaluation) and job.spec is not None:
         found |= evaluation(job)

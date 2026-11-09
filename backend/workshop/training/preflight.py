@@ -12,7 +12,7 @@ import math
 from pathlib import Path
 
 from .bodies import plan
-from .compile import compile_task, fitted, measures
+from .compile import compile_task, fitted, held, measures
 from .evaluation import Meter
 from .files import write_json
 from .models import Preflight, PreflightRequest, TermRange
@@ -46,8 +46,9 @@ def preflight(request: PreflightRequest) -> Preflight:
         num_envs=request.environments,
         seed=0,
         scene=request.scene,
+        variants=request.variants,
     )
-    programs, described = measures(spec, request.scene)
+    programs, described = measures(spec, held(request.scene))
     env = ManagerBasedRlEnv(cfg, device=request.device)
     try:
         env.reset()

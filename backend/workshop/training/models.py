@@ -38,6 +38,14 @@ class TrainingRequest(BaseModel):
         "{'extends': '<built-in task>', ...changes} as a JSON merge patch.",
     )
     environment: TerrainDefinition | None = None
+    world_variants: int = Field(
+        default=1,
+        ge=1,
+        le=8,
+        description="Generated worlds only: train across this many of the world's "
+        "training variants at once, robots spread evenly over them; each must be "
+        "validated. 1 trains in the loaded variant; evaluation stays on the held-out one.",
+    )
     algorithm: Literal["ppo"] = "ppo"
     rollout_steps: int = Field(default=24, ge=8, le=64)
     minibatch_size: int | None = Field(default=None, ge=64, le=32768)
@@ -221,6 +229,7 @@ class PreflightRequest(BaseModel):
     spec: TaskSpec
     asset_id: str
     scene: SceneDefinition | None = None
+    variants: tuple[SceneDefinition, ...] = ()
     device: str
     environments: int = Field(default=4, ge=1, le=64)
     seconds: float = Field(default=1.0, gt=0, le=10)
@@ -272,6 +281,8 @@ class TrainingJob(BaseModel):
     spec_sha256: str | None = None
     training_scene: SceneDefinition | None = None
     evaluation_scene: SceneDefinition | None = None
+    # The generated world's other training variants this job also trains in.
+    variant_scenes: tuple[SceneDefinition, ...] = ()
     excluded_entities: tuple[str, ...] = ()
     device: str
     status: Literal["starting", "training", "evaluating", "succeeded", "failed", "cancelled"] = (

@@ -38,6 +38,11 @@ PLACES = {
 # many patches of rising difficulty it trains on.
 TERRAIN_LEVELS = "velocity.terrain_levels_vel"
 LEVELS = 10
+# World fields that differ from one training patch to the next, and between world
+# variants; training terms cannot read them, evaluation (one patch, one world) can.
+PER_PATCH = ("goal", "step_height", "hurdle_height")
+PER_VARIANT = ("bounds",)
+WITHHELD = "_withheld"
 
 
 def world(scene):
@@ -52,17 +57,21 @@ def world(scene):
         described["bounds"] = [[low[0] - x, low[1] - y], [high[0] - x, high[1] - y]]
     elif scene.terrain.kind != "flat":
         half = scene.terrain.size / 2
-        # Difficulty levels lie in a row along x.
+        # Difficulty levels lie in a row along x, patches side by side along y.
         described["bounds"] = [
-            [-half * scene.terrain.levels - x, -half - y],
-            [half * scene.terrain.levels - x, half - y],
+            [-half * scene.terrain.levels - x, -half * scene.terrain.patches - y],
+            [half * scene.terrain.levels - x, half * scene.terrain.patches - y],
         ]
     if scene.terrain.kind == "hurdles" and scene.source_environment is None:
         from ..terrain import last_hurdle
 
         described["hurdle_height"] = scene.terrain.hurdle_height
         described["last_hurdle"] = last_hurdle(scene.terrain)
-    if scene.terrain.kind == "stairs" and scene.source_environment is None:
+    if (
+        scene.terrain.kind == "stairs"
+        and scene.source_environment is None
+        and not scene.terrain.gridded  # Each patch's goal differs; training reads none.
+    ):
         from ..terrain import terrain_goal
 
         goal = terrain_goal(scene.terrain)
@@ -87,6 +96,11 @@ def provided(source, uses, spec, described):
             continue
         if namespace == "world":
             key, needs = PLACES[name]
+            if key in described.get(WITHHELD, ()):
+                raise ValueError(
+                    f"'{source}' reads world.{name}, which differs between the training "
+                    "patches or world variants; only evaluation measures can read it."
+                )
             if key not in described:
                 raise ValueError(f"'{source}' reads world.{name}, which needs {needs}.")
             continue
@@ -397,7 +411,7 @@ def action_scale(spec, plan):
     return scales
 
 
-def robot_entity(spec, plan, scene):
+def robot_entity(spec, plan, scene, relative=False):
     from mjlab.actuator import XmlActuatorCfg
     from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
 
@@ -416,6 +430,10 @@ def robot_entity(spec, plan, scene):
     if scene is not None:
         definition = next(e for e in scene.entities if e.shape == "robot")
         state = {"pos": definition.position, "rot": definition.quaternion}
+        if relative:
+            # Across world variants each robot starts at its own world's spawn point,
+            # its patch's origin; this is the height above it.
+            state["pos"] = (0.0, 0.0, definition.position[2])
     return EntityCfg(
         spec_fn=partial(learning_spec, plan.asset_id),
         init_state=EntityCfg.InitialStateCfg(
@@ -533,8 +551,19 @@ def objects(spec, scene):
     }
 
 
-def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evaluation=False):
-    """mjlab's ManagerBasedRlEnvCfg for `spec` on robot `asset_id` in `scene`."""
+def held(scene):
+    """The world evaluation tests: one patch of the terrain at its own settings."""
+    if scene is None or not scene.terrain.gridded:
+        return scene
+    return scene.model_copy(update={"terrain": scene.terrain.held()})
+
+
+def compile_task(
+    spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evaluation=False, variants=()
+):
+    """mjlab's ManagerBasedRlEnvCfg for `spec` on robot `asset_id` in `scene`. Training
+    may lay out a grid of terrain patches (TerrainDefinition.patches and ranges), or
+    train across generated-world `variants` besides the scene's own, each robot in one."""
     from mjlab.envs import ManagerBasedRlEnvCfg
     from mjlab.envs.mdp.actions import JointPositionActionCfg
     from mjlab.managers.curriculum_manager import CurriculumTermCfg
@@ -554,8 +583,21 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
             f"{', '.join(plan.kinds)}."
         )
     spec = fitted(spec, plan)
-    # Measures are checked before training too, so a bad one cannot waste a run.
-    _, described = measures(spec, scene)
+    gridded = scene is not None and scene.source_environment is None and scene.terrain.gridded
+    if variants and (evaluation or scene is None or scene.source_environment is None):
+        raise ValueError("World variants train across a generated world's train split.")
+    if variants and spec.objects:
+        raise ValueError(
+            "Task objects are placed on the floor under one start, so they train in one "
+            "world; train across world variants without them."
+        )
+    # Measures are checked before training too, in the world evaluation tests, so a bad
+    # one cannot waste a run; training terms cannot read what differs between patches.
+    _, described = measures(spec, held(scene))
+    withheld = (*(PER_PATCH if gridded else ()), *(PER_VARIANT if variants else ()))
+    if withheld:
+        described = {k: v for k, v in world(scene).items() if k not in withheld}
+        described[WITHHELD] = withheld
     roles = plan.roles
     rewards = {}
     for name, reward in spec.rewards.items():
@@ -590,12 +632,12 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
         metrics[name] = MetricsTermCfg(func=func, params=params, reduce=metric.reduce)
     # Evaluation holds the task at its own difficulty, so curricula only train.
     curriculum = {}
-    leveled = scene is not None and scene.source_environment is None and scene.terrain.levels > 1
+    leveled = gridded and scene.terrain.levels > 1
     if not evaluation:
         if terrain_levels(spec) and not leveled:
             raise ValueError(
                 f"{spec.title} moves robots between terrain difficulty levels; it needs "
-                "terrain with levels, which hurdles terrain gets for training."
+                "stairs, rough or hurdles terrain, which gets levels for training."
             )
         for name, item in spec.curriculum.items():
             if item.success is not None:
@@ -608,14 +650,17 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
             curriculum[name] = CurriculumTermCfg(func=func, params=params)
     physics = spec.physics
     timestep, decimation = stepping(spec, plan)
-    if leveled:
-        from ..terrain import terrain_generator_cfg
+    if gridded or variants:
+        from ..terrain import terrain_generator_cfg, variant_generator_cfg
 
-        # mjlab's terrain entity owns leveled terrain: its curriculum moves each robot
-        # to the start of a harder or easier patch. Every robot begins on the easiest.
+        # mjlab's terrain entity owns a grid of patches: it starts each robot at its
+        # patch's origin, and its curriculum moves robots to harder or easier rows.
+        # Every robot begins on the easiest row.
         terrain = TerrainEntityCfg(
             terrain_type="generator",
-            terrain_generator=terrain_generator_cfg(scene.terrain),
+            terrain_generator=terrain_generator_cfg(scene.terrain)
+            if gridded
+            else variant_generator_cfg((scene, *variants), seed),
             max_init_terrain_level=0,
         )
     else:
@@ -624,13 +669,18 @@ def compile_task(spec: TaskSpec, *, asset_id, num_envs, seed, scene=None, evalua
         num_envs=num_envs,
         extent=2.0,
         terrain=terrain,
-        entities={"robot": robot_entity(spec, plan, scene), **objects(spec, scene)},
+        entities={
+            "robot": robot_entity(spec, plan, scene, relative=bool(variants)),
+            **objects(spec, scene),
+        },
         sensors=sensors(spec, plan, scene),
     )
     if scene is not None:
         from ..terrain import add_world_geometry
 
-        scene_cfg.spec_fn = partial(add_world_geometry, scene=scene, terrain=not leveled)
+        scene_cfg.spec_fn = partial(
+            add_world_geometry, scene=scene, terrain=not gridded, entities=not variants
+        )
     return ManagerBasedRlEnvCfg(
         decimation=decimation,
         scene=scene_cfg,

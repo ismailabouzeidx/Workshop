@@ -35,6 +35,76 @@ class TerrainDefinition(BaseModel):
         "settings. Set by training: a task with a terrain curriculum trains on at least "
         "10. Leave it at 1.",
     )
+    # Training variety, only as the person asks for it: the editor shows one patch at
+    # the terrain's own settings, and evaluation tests that patch.
+    patches: int = Field(
+        default=1,
+        ge=1,
+        le=32,
+        description="Training only: patches of this terrain side by side, robots spread "
+        "evenly across them, each patch drawn from the *_range settings. 1 trains on one "
+        "patch at this terrain's own settings.",
+    )
+    step_height_range: tuple[float, float] | None = Field(
+        default=None,
+        description="Training only: [low, high] stair rise in meters the patches draw "
+        "from; with levels, rising from low to high. Evaluation uses step_height.",
+    )
+    step_width_range: tuple[float, float] | None = Field(
+        default=None,
+        description="Training only: [low, high] tread depth in meters; harder patches "
+        "are narrower. Evaluation uses step_width.",
+    )
+    roughness_range: tuple[float, float] | None = Field(
+        default=None,
+        description="Training only: [low, high] bump height in meters for rough "
+        "patches. Evaluation uses roughness.",
+    )
+    hurdle_height_range: tuple[float, float] | None = Field(
+        default=None,
+        description="Training only: [low, high] bar height in meters for hurdle "
+        "patches. Evaluation uses hurdle_height.",
+    )
+
+    @model_validator(mode="after")
+    def variety(self):
+        limits = {
+            "step_height_range": ("stairs", 0.01, 0.25),
+            "step_width_range": ("stairs", 0.2, 1.0),
+            "roughness_range": ("rough", 0.0, 0.15),
+            "hurdle_height_range": ("hurdles", 0.02, 0.4),
+        }
+        for name, (kind, low, high) in limits.items():
+            value = getattr(self, name)
+            if value is None:
+                continue
+            if self.kind != kind:
+                raise ValueError(f"{name} is for {kind} terrain; this terrain is {self.kind}.")
+            if not low <= value[0] <= value[1] <= high:
+                raise ValueError(
+                    f"{name} must be [low, high] with {low} <= low <= high <= {high} meters."
+                )
+        if self.kind == "flat" and self.patches > 1:
+            raise ValueError("Flat terrain has no patches to vary; use stairs, rough or hurdles.")
+        return self
+
+    @property
+    def gridded(self):
+        """Whether training lays this terrain out as a grid of patches."""
+        return self.kind != "flat" and (self.levels > 1 or self.patches > 1)
+
+    def held(self):
+        """This terrain as evaluation tests it: one patch at its own settings."""
+        return self.model_copy(
+            update={
+                "levels": 1,
+                "patches": 1,
+                "step_height_range": None,
+                "step_width_range": None,
+                "roughness_range": None,
+                "hurdle_height_range": None,
+            }
+        )
 
 
 class CameraDefinition(BaseModel):

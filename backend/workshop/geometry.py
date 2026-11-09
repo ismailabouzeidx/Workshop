@@ -23,14 +23,19 @@ def add_geometry(
     assets=None,
     lighting=("classic", (0.3, -0.3, -1.0)),
     ground_spacing=0.0,
+    visual=True,
 ) -> bool:
     """Add an entity's geometry; False when its stored appearance could not be shown.
 
     `lighting` is (renderer, sun direction), which baked surfaces are calibrated to;
     `ground_spacing` the finest heightfield cells the scene allows (heightfield_spacing).
+    Without `visual`, a mesh entity brings only what collides (training, which draws
+    nothing).
     """
     if entity.shape == "mesh":
-        return add_mesh_geometry(spec, body, entity, name, assets, lighting, ground_spacing)
+        return add_mesh_geometry(
+            spec, body, entity, name, assets, lighting, ground_spacing, visual=visual
+        )
     kinds = {
         "box": mujoco.mjtGeom.mjGEOM_BOX,
         "sphere": mujoco.mjtGeom.mjGEOM_SPHERE,
@@ -88,6 +93,7 @@ def add_mesh_geometry(
     assets=None,
     lighting=("classic", (0.3, -0.3, -1.0)),
     ground_spacing=0.0,
+    visual=True,
 ) -> bool:
     if spec is None:
         raise ValueError("Mesh geometry needs the shared world specification.")
@@ -101,7 +107,7 @@ def add_mesh_geometry(
     # A movable mesh spreads its mass over its convex parts by their volume.
     volumes = [volume(mesh) for mesh in entity.mesh.colliders]
     for index, mesh in enumerate((entity.mesh.visual, *entity.mesh.colliders)):
-        if index == 0 and shown:
+        if index == 0 and (shown or not visual):
             continue  # The textured surface replaces the welded proxy on screen.
         box = box_of(mesh) if index else None
         if box is not None:

@@ -162,6 +162,7 @@ def run(job):
         num_envs=job.request.num_envs,
         seed=job.request.seed,
         scene=job.training_scene,
+        variants=job.variant_scenes,
     )
     agent = runner_cfg(job.request.iterations, job.request.seed, request=job.request)
     feet = next(

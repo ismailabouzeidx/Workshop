@@ -182,6 +182,9 @@ TRAINING_CONTRACTS = (
             "Other robots, movable props and cameras are excluded and listed in the job receipt.",
             "Each task trains only in the worlds it declares; task='stairs' requires stairs "
             "terrain. Unsupported algorithms and bad batch sizes fail validation.",
+            "Randomize only what the user asked for: terrain patches and *_range settings in "
+            "environment, world_variants for a generated world, events in a custom spec. The "
+            "job's variety lists all of it.",
             "Run preflight_training on a custom spec and fix its problems first.",
             "One job at a time: starting again while it trains returns it. Once it has "
             "finished, the next attempt may start, within the request's training budget.",

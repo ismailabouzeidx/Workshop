@@ -24,17 +24,113 @@ def last_hurdle(definition: TerrainDefinition):
     )
 
 
+# Where a robot starts on a stairs or rough patch in a training grid: a flat strip this
+# long before the patch's own terrain, as a single patch starts it on the ground before
+# its edge. Every robot then starts at the foot of its own patch.
+APPROACH = 1.2
+
+
+def _ranges(definition: TerrainDefinition):
+    """Each setting's [low, high] for patches: its range when the person gave one, else
+    the terrain's own value. Hurdles in a row of levels rise from 3 cm, as they always
+    have; otherwise nothing varies that was not asked for."""
+    height = definition.hurdle_height
+    hurdles = definition.hurdle_height_range or (
+        (min(0.03, height), height) if definition.levels > 1 else (height, height)
+    )
+    return {
+        "step_height": definition.step_height_range or (definition.step_height,) * 2,
+        "step_width": definition.step_width_range or (definition.step_width,) * 2,
+        "roughness": definition.roughness_range or (definition.roughness,) * 2,
+        "hurdle_height": hurdles,
+    }
+
+
+def _patch(definition: TerrainDefinition):
+    """One patch of a training grid, its settings drawn by the patch's difficulty."""
+    import dataclasses
+
+    import numpy as np
+    from mjlab.terrains import BoxOpenStairsTerrainCfg, HfRandomUniformTerrainCfg
+
+    ranges = _ranges(definition)
+    size = (definition.size, definition.size)
+    if definition.kind == "hurdles":
+        from .hurdles import HurdlesTerrainCfg
+
+        return HurdlesTerrainCfg(height_range=ranges["hurdle_height"], size=size)
+
+    @dataclasses.dataclass(kw_only=True)
+    class ApproachedStairs(BoxOpenStairsTerrainCfg):
+        """mjlab's open stairs behind a flat approach strip along -x."""
+
+        def function(self, difficulty, spec, rng):
+            inner = dataclasses.replace(self, size=(self.size[0] - APPROACH, self.size[1]))
+            output = BoxOpenStairsTerrainCfg.function(inner, difficulty, spec, rng)
+            for item in output.geometries:
+                if item.geom is not None:
+                    item.geom.pos = np.asarray(item.geom.pos) + (APPROACH, 0.0, 0.0)
+            output.origin = np.array([APPROACH / 2, self.size[1] / 2, 0.0])
+            return output
+
+    @dataclasses.dataclass(kw_only=True)
+    class RangedRough(HfRandomUniformTerrainCfg):
+        """mjlab's random-uniform heightfield with bumps drawn from a range; mjlab's own
+        leaves difficulty unused. Robots start near its -x edge."""
+
+        roughness_range: tuple[float, float] = (0.03, 0.03)
+
+        def function(self, difficulty, spec, rng):
+            low, high = self.roughness_range
+            bumps = max(low + difficulty * (high - low), self.noise_step)
+            inner = dataclasses.replace(self, noise_range=(-bumps, bumps))
+            output = HfRandomUniformTerrainCfg.function(inner, difficulty, spec, rng)
+            output.origin = np.array([0.6, self.size[1] / 2, float(output.origin[2])])
+            return output
+
+    if definition.kind == "stairs":
+        return ApproachedStairs(
+            step_height_range=ranges["step_height"],
+            step_width_range=ranges["step_width"],
+            platform_width=1.5,
+            inverted=False,
+            size=size,
+        )
+    return RangedRough(
+        roughness_range=ranges["roughness"],
+        noise_range=(-ranges["roughness"][1], ranges["roughness"][1]),
+        noise_step=0.005,
+        horizontal_scale=0.15,
+        vertical_scale=0.005,
+        size=size,
+    )
+
+
 def terrain_generator_cfg(definition: TerrainDefinition):
-    """mjlab's generator for a terrain. With levels, a row of patches whose difficulty
-    rises to the terrain's own settings, for mjlab's terrain-level curriculum."""
+    """mjlab's generator for a terrain. One patch at the terrain's own settings, or for
+    training a grid: a row of `levels` patches of rising difficulty (mjlab's
+    terrain-level curriculum) across `patches` columns, each drawn from the terrain's
+    ranges, with robots spread evenly over the columns."""
     from mjlab.terrains import BoxOpenStairsTerrainCfg, HfRandomUniformTerrainCfg
     from mjlab.terrains.terrain_generator import TerrainGeneratorCfg
 
-    if definition.levels > 1 and definition.kind != "hurdles":
-        raise ValueError("Only hurdles terrain has difficulty levels so far.")
-    if definition.kind == "hurdles":
-        terrain = hurdle_course(definition)
-    elif definition.kind == "stairs":
+    if definition.kind == "flat":
+        raise ValueError("Flat terrain uses the existing ground plane.")
+    if definition.gridded:
+        # One column per patch: in curriculum mode mjlab gives each sub-terrain a column
+        # and spreads robots evenly over them, and draws each row's difficulty within its
+        # band, so a single row draws every patch at random.
+        patch = _patch(definition)
+        return TerrainGeneratorCfg(
+            seed=definition.seed,
+            size=(definition.size, definition.size),
+            sub_terrains={f"{definition.kind}_{i}": patch for i in range(definition.patches)},
+            curriculum=True,
+            difficulty_range=(0, 1),
+            num_rows=definition.levels,
+            num_cols=definition.patches,
+        )
+    if definition.kind == "stairs":
         terrain = BoxOpenStairsTerrainCfg(
             step_height_range=(definition.step_height, definition.step_height),
             step_width_range=(definition.step_width, definition.step_width),
@@ -49,26 +145,101 @@ def terrain_generator_cfg(definition: TerrainDefinition):
             vertical_scale=0.005,
         )
     else:
-        raise ValueError("Flat terrain uses the existing ground plane.")
+        terrain = hurdle_course(definition)
     return TerrainGeneratorCfg(
         seed=definition.seed,
         size=(definition.size, definition.size),
         sub_terrains={definition.kind: terrain},
-        curriculum=definition.levels > 1,
-        difficulty_range=(0, 1) if definition.levels > 1 else (1, 1),
-        num_rows=definition.levels,
+        curriculum=False,
+        difficulty_range=(1, 1),
+        num_rows=1,
         num_cols=1,
     )
 
 
+# Space kept between generated-world variants laid side by side for training.
+VARIANT_MARGIN = 4.0
+
+
+def variant_generator_cfg(scenes, seed=42):
+    """mjlab's generator for training across generated-world variants: each variant's
+    static parts in a column of their own, centred in a square patch wide enough for
+    the largest, with the patch's spawn origin at that variant's spawn point. Robots
+    are spread evenly over the variants; the robot's own start height comes from the
+    first scene."""
+    import dataclasses
+
+    import numpy as np
+    from mjlab.terrains.terrain_generator import SubTerrainCfg, TerrainGeneratorCfg, TerrainOutput
+
+    from .geometry import add_geometry, heightfield_spacing
+
+    side = VARIANT_MARGIN + max(
+        max(high[0] - low[0], high[1] - low[1])
+        for low, high in (scene.source_environment.bounds for scene in scenes)
+    )
+    start_height = next(e for e in scenes[0].entities if e.shape == "robot").position[2]
+    columns = len(scenes)
+
+    @dataclasses.dataclass(kw_only=True)
+    class WorldVariant(SubTerrainCfg):
+        scene: object = None
+        column: int = 0
+
+        def function(self, difficulty, spec, rng):
+            # The generator offsets only geoms it is handed, and a variant's parts are
+            # rotated bodies of hulls; so the patch places itself, by the generator's own
+            # layout (one row, centred on the world origin).
+            corner = np.array([-side / 2, -columns * side / 2 + self.column * side])
+            low, high = self.scene.source_environment.bounds
+            offset = corner + side / 2 - (np.array(low[:2]) + np.array(high[:2])) / 2
+            terrain = spec.body("terrain")
+            spacing = heightfield_spacing(self.scene.entities)
+            for entity in self.scene.entities:
+                if entity.mass or entity.shape in ("robot", "plane"):
+                    continue
+                placed = entity.model_copy(
+                    update={
+                        "id": f"variant{self.column}_{entity.id}",
+                        "position": (
+                            entity.position[0] + offset[0],
+                            entity.position[1] + offset[1],
+                            entity.position[2],
+                        ),
+                    }
+                )
+                body = terrain.add_body(name=placed.id, pos=placed.position, quat=placed.quaternion)
+                add_geometry(
+                    body, placed, name=placed.id, spec=spec, ground_spacing=spacing, visual=False
+                )
+            x, y, z = next(e for e in self.scene.entities if e.shape == "robot").position
+            origin = (x + offset[0] - corner[0], y + offset[1] - corner[1], z - start_height)
+            return TerrainOutput(origin=np.array(origin), geometries=[])
+
+    return TerrainGeneratorCfg(
+        seed=seed,
+        size=(side, side),
+        sub_terrains={
+            f"variant_{i}": WorldVariant(scene=scene, column=i, size=(side, side))
+            for i, scene in enumerate(scenes)
+        },
+        curriculum=True,
+        difficulty_range=(0, 0),
+        num_rows=1,
+        num_cols=columns,
+        color_scheme="none",
+    )
+
+
 def add_world_geometry(
-    spec, scene: SceneDefinition, assets=None, renderer="classic", terrain=True
+    spec, scene: SceneDefinition, assets=None, renderer="classic", terrain=True, entities=True
 ) -> tuple[str, ...]:
     """Add world geometry; returns IDs of entities shown without their appearance.
 
     `renderer` is the one that will draw this model: the editor's classic OpenGL or
     the robot cameras' mujoco_warp, which light baked surfaces differently. Without
-    `terrain`, mjlab's terrain entity has already added the generated terrain.
+    `terrain`, mjlab's terrain entity has already added the generated terrain; without
+    `entities`, also the scene's own parts (training across world variants).
     """
     import mujoco
 
@@ -103,12 +274,13 @@ def add_world_geometry(
     elif scene.terrain.kind != "flat":
         terrain_body = spec.body("terrain")
     else:
-        terrain_body = spec.worldbody.add_body(name="terrain")
+        # Across world variants mjlab's terrain entity has already made the body.
+        terrain_body = spec.body("terrain") or spec.worldbody.add_body(name="terrain")
     from .geometry import heightfield_spacing
 
     missing = []
     spacing = heightfield_spacing(scene.entities)
-    for entity in scene.entities:
+    for entity in scene.entities if entities else ():
         if not entity.mass:
             body = (
                 terrain_body

@@ -750,7 +750,9 @@ Three things glTF cannot say directly are converted on the way out. `use_materia
 projects textures by world position, which glTF has no form for, so those surfaces get
 real UVs at the same tile size, each face read on the axis and with the mirroring that
 Cycles' box projection picks from its object-space normal (floors read (y, x), so planks
-run as in the photos), and their height maps become normal maps of the same relief; the
+run as in the photos), and their height maps become normal maps of the same relief, one
+per height image and tile for every material that shares them (a castle's 140 wall
+pieces with a 2048² map each ran its bake out of memory); the
 tint becomes the glTF base colour factor, while slow brightness drifts stay Cycles-only.
 With baked lighting a second Cycles bake on the
 same lightmap meshes and UVs stores the light alone (the diffuse pass without the
@@ -772,8 +774,10 @@ log, and then cut short every image the glTF exporter re-encodes through a tempo
 file. Bakes use tiles of at most 2048 (`blender_common.BAKE_TILE`) whatever tile size
 the scene was authored with, since as one tile a 4096² bake holds its 26 floats of passes
 per texel at full size (1.7 GB); photos, at most 3840 wide, render as one tile. The display bake is also checked against the
-physics bake of the same atlas; one left dark over more than a tenth of the texels the
-physics bake lit is dropped with a note, and its surfaces are lit live in the editor.
+physics bake of the same atlas; one left dark over nine tenths of the texels the physics
+bake lit is dropped with a note, and its surfaces are lit live in the editor (metal and
+glass have no diffuse light of their own, so a sound bake of a castle's armour and
+windows is 17% dark).
 
 The host treats the display files as untrusted: one GLB holding its own data, no file
 or network references, known extensions only, every embedded image a PNG or JPEG that

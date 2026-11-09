@@ -24,9 +24,11 @@ BOX_UV = "workshop_box"
 LIGHTMAP_UV = "workshop_lightmap"
 MAX_SKY_BYTES = 256 * 1024 * 1024
 MAX_DISPLAY_LIGHTMAP = 4096
-# Cycles reports a failed tile only in its log; a display bake dark over more than this
-# share of the texels the physics bake lit is not used.
-MAX_DARK_SHARE = 0.1
+# Cycles reports a failed bake only in its log; a display bake dark over more than this
+# share of the texels the physics bake lit is not used. Metal and glass have no diffuse
+# light of their own while the physics bake counts their reflections, so a castle's
+# armour and windows left 17% dark in a sound bake.
+MAX_DARK_SHARE = 0.9
 
 
 def boxed_materials():
@@ -71,15 +73,19 @@ def normal_from_height(height, tile, strength=0.8):
     return image
 
 
-def rebuild(material, tile, images):
+def rebuild(material, tile, images, normals=None):
     """A plain Principled tree the exporter reads: colour, roughness and normal from the
     box-projected images, sampled through BOX_UV, and use_material's tint as a constant
     multiply, which the exporter writes as the base colour factor. Slow brightness drifts
-    are Cycles-only and stay out."""
+    are Cycles-only and stay out. `normals` shares one normal map per height image and
+    tile between materials: the bake's copies of a material are many, and a 2048² map
+    each ran a castle hall out of memory."""
     nodes, links = material.node_tree.nodes, material.node_tree.links
     bsdf = next((n for n in nodes if n.bl_idname == "ShaderNodeBsdfPrincipled"), None)
     if bsdf is None:
         return
+    # Copies made later (the live parts' mesh) keep this, so box_uvs finds them too.
+    material["workshop_box_tile"] = float(tile)
     uv = nodes.new("ShaderNodeUVMap")
     uv.uv_map = BOX_UV
     colour = height = None
@@ -113,7 +119,11 @@ def rebuild(material, tile, images):
         links.remove(link)
     if height is not None:
         mapped = nodes.new("ShaderNodeTexImage")
-        mapped.image = normal_from_height(height.image, tile)
+        cache = {} if normals is None else normals
+        key = (height.image.name, round(float(tile), 6))
+        if key not in cache:
+            cache[key] = normal_from_height(height.image, tile)
+        mapped.image = cache[key]
         links.new(uv.outputs["UV"], mapped.inputs["Vector"])
         normal = nodes.new("ShaderNodeNormalMap")
         normal.uv_map = BOX_UV
@@ -121,15 +131,21 @@ def rebuild(material, tile, images):
         links.new(normal.outputs["Normal"], bsdf.inputs["Normal"])
 
 
-def box_uvs(scene, boxed):
+def box_uvs(scene, only_new=False):
     """Per-face UVs from world position divided by its material's tile, on the axis
     and with the mirroring Cycles' box projection picks from the face's object-space
     normal (svm/image.h: x faces read (y, z), y faces (x, z), z faces (y, x)); other
-    faces keep their own UVs."""
+    faces keep their own UVs. Materials rebuild() made carry their tile; `only_new`
+    leaves meshes that have their box UVs already."""
     count = 0
     for obj in [o for o in scene.objects if o.type == "MESH"]:
-        slots = [s.material.name if s.material else None for s in obj.material_slots]
-        if not any(name in boxed for name in slots) or not obj.data.loops:
+        tiles = [
+            float(s.material.get("workshop_box_tile", 0.0)) if s.material else 0.0
+            for s in obj.material_slots
+        ]
+        if not any(tiles) or not obj.data.loops:
+            continue
+        if only_new and BOX_UV in obj.data.uv_layers:
             continue
         if obj.data.users > 1:
             obj.data = obj.data.copy()  # World-position UVs differ per copy.
@@ -153,7 +169,7 @@ def box_uvs(scene, boxed):
         normals = normals.reshape(-1, 3)[np.repeat(np.arange(faces), totals)]
         uv = old.reshape(-1, 2).copy()
         face = np.repeat(np.arange(faces), totals)
-        tiles = np.array([boxed[n][0] if n in boxed else 0.0 for n in slots] or [0.0])
+        tiles = np.array(tiles or [0.0])
         tile = tiles[np.clip(slot, 0, len(tiles) - 1)][face]
         axis = np.abs(normals).argmax(axis=1)
         point = world[corner, :3]
@@ -434,15 +450,18 @@ def export_display(out, parts, instances, materials, scale, bake=None, atlas=Non
     scene = bpy.context.scene
     notes = [] if notes is None else notes
     boxed = boxed_materials()
+    normals = {}
     for name, (tile, images) in boxed.items():
-        rebuild(bpy.data.materials[name], tile, images)
-    box_uvs(scene, boxed)
+        rebuild(bpy.data.materials[name], tile, images, normals)
+    box_uvs(scene)
     lightmaps = {}
     if bake is not None and atlas is not None:
         lightmaps = bake_light(scene, out, bake, notes)
         split = show_what_the_bake_left(scene, parts, instances, atlas, materials, scale)
         if split:
             notes.append(f"{split} objects are drawn partly from the lightmap and partly live.")
+        # The live parts' mesh is new: its box-projected surfaces need their UVs too.
+        box_uvs(scene, only_new=True)
     bpy.ops.export_scene.gltf(
         filepath=str(out / "display.glb"),
         export_format="GLB",

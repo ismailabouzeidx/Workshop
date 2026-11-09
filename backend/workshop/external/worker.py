@@ -211,6 +211,9 @@ def render_variant_previews(directory, variants, blobs):
 
 PHOTO_SAMPLES = 48
 PHOTO_SECONDS = 900
+# Blender's wall-clock for every seed's authoring, export and lighting bake together. A
+# forest of downloaded models bakes in about 11 minutes, most of it laying out lightmap UVs.
+AUTHORING_SECONDS = 2700
 # Matches render_look.DEFAULT_SUN, the editor's sun when a scene brings none.
 DEFAULT_SUN = (0.3, -0.3, -1.0)
 
@@ -387,7 +390,7 @@ def run(directory, executable):
         run_blender(
             directory,
             BlenderProvider(Path(executable)).command(directory),
-            seconds=900,
+            seconds=AUTHORING_SECONDS,
             files=2048,
             size=4 * 1024**3,
         )

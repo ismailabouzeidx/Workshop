@@ -114,7 +114,7 @@ seams by cross-fading with half-offset copies one axis at a time, re-encodes the
 and maps them like library textures every `material["workshop_scale"]` meters
 (default 2). Baking is deterministic, so identical materials across seeds share one
 file. A bake costs well under a CPU-second; each seed's `scene.json` records the
-runner's CPU-seconds so far against the 1800 CPU-second limit. All textures of a scene
+runner's CPU-seconds so far against its limit (5400 for generation, 1800 for imports). All textures of a scene
 share its budget of 8 million texels: the scene's own images, then the library's photo
 textures, then the swatches baked from procedural materials are downscaled to fit, largest
 first, and only a scene that overflows at their smallest fails. Normal, roughness and other maps are not baked:
@@ -682,9 +682,12 @@ alone does not create a working tool.
 Blender authorship runs inside Bubblewrap with an empty environment, no network,
 no host home, read-only runtime files and one writable job directory. The host
 processor never executes the author's code. Subprocess groups and Bubblewrap's
-parent lifetime stop descendants on cancellation/closure. Jobs have a 30-minute total
-deadline, a 15-minute Blender deadline with 1800 CPU-seconds, data-memory/file limits
-and monitored export/log budgets. Generation never gets the GPU: the opt-in GPU access
+parent lifetime stop descendants on cancellation/closure. A generation job has 90
+minutes in total: Blender has 45 minutes and 5400 CPU-seconds to author, export and bake
+every seed, its photos 15 minutes, and collision shapes and previews the rest. A forest of
+about 120 downloaded models on flat ground spent 3 minutes authoring and 11 baking (10 of
+them laying out lightmap UVs). Imports have 30 minutes, 15 of them in Blender with 1800
+CPU-seconds. Jobs also have data-memory/file limits and monitored export/log budgets. Generation never gets the GPU: the opt-in GPU access
 covers photos and imports only, so model-written code never reaches the driver. The isolated `/tmp` has a 256 MiB limit. These are
 local resource guards, not a distributed job scheduler.
 

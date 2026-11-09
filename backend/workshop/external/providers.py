@@ -73,9 +73,11 @@ def gpu_devices():
 
 
 # Per job kind: trusted runner, CPU-seconds across all threads, and data memory.
-# Generation and imports read whole scenes and may bake their lighting.
+# Generation and imports read whole scenes and may bake their lighting; generation's
+# CPU is twice its 45 minutes of wall-clock (worker.AUTHORING_SECONDS), as Cycles
+# bakes on four threads.
 RUNNERS = {
-    "generate": ("blender_export.py", 1800, 8 * 1024**3),
+    "generate": ("blender_export.py", 5400, 8 * 1024**3),
     "import": ("blender_import.py", 1800, 8 * 1024**3),
     "render": ("blender_render.py", 3600, 8 * 1024**3),
     # A live scene runs for a whole agent run: many edits and quick looks.

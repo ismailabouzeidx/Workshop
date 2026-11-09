@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 
 import mujoco
 import numpy as np
@@ -231,13 +232,32 @@ def hills_field():
     return build_ground(grid_triangles(size=4, cells=16), 0.25).field()
 
 
+def test_import_rejects_movable_tags_it_cannot_place(tmp_path):
+    request = import_request()
+    directory = tmp_path / "00000000-0000-4000-8000-00000000000a"
+    write_props_export(directory, request.source_sha256)
+    path = directory / "import" / "scene.json"
+    scene = json.loads(path.read_text())
+    scene["instances"][2]["mass"] = 5000.0
+    path.write_text(json.dumps(scene))
+    with pytest.raises(ValueError, match="workshop_mass between 0 and 1000 kg"):
+        importer.build(directory, request)
+    many = {
+        "instances": [
+            {"mass": 1.0, "body": f"crate_{i}", "frame": np.eye(4).tolist()} for i in range(17)
+        ]
+    }
+    with pytest.raises(ValueError, match="at most 16 may move"):
+        importer.movable_bodies(many)
+
+
 def test_a_movable_crate_rests_on_sculpted_ground(tmp_path):
     variant, asset, (crate_center, _) = built(tmp_path, on_hills=True)
     assert any("heightfield" in note for note in variant.notes)
     scene = editor_scene(asset)
     crate = next(e for e in asset.entities if e.name == "Crate")
-    # mujoco_warp keeps 50 touching prisms per pair: the crate coarsens the hills' cells.
-    assert heightfield_spacing(scene.entities) == pytest.approx(0.6 / 4.5, abs=1e-3)
+    # mujoco_warp keeps 50 prisms per pair: cells of a quarter of the crate's diagonal.
+    assert heightfield_spacing(scene.entities) == pytest.approx(0.6 * math.sqrt(3) / 4, abs=1e-3)
     poses = settle(scene, 3.0)
     pose, speed = poses[crate.id]
     assert speed < 0.05
@@ -248,3 +268,166 @@ def test_a_movable_crate_rests_on_sculpted_ground(tmp_path):
     gaps = world[:, 2] - hills(world[:, 0], world[:, 1])
     # It touches the hills at some corner and sinks into them at none.
     assert -0.03 < gaps.min() < 0.03, gaps
+
+
+@pytest.mark.skipif(
+    os.getenv("WORKSHOP_TEST_PHYSICS") != "1", reason="Set WORKSHOP_TEST_PHYSICS=1 for real mjlab"
+)
+def test_go2_shoves_an_imported_crate_in_the_editors_physics(tmp_path):
+    import torch
+    from workshop.engine import MjlabEngine
+    from workshop.robots import robot_definition
+
+    _, asset, _ = built(tmp_path)
+    scene = editor_scene(asset)
+    crate = next(e for e in scene.entities if e.name == "Crate")
+    # The Go2 stands facing +x with the crate square ahead of it, 5 cm from its head.
+    x, y = -2.5, -2.0
+    robot = robot_definition("unitree_go2", "go2_1", (x, y, 0.45))
+    crate = crate.model_copy(update={"position": (x + 0.7, y, 0.302), "quaternion": (1, 0, 0, 0)})
+    definition = scene.model_copy(
+        update={
+            "entities": tuple(crate if e.id == crate.id else e for e in scene.entities) + (robot,),
+            "next_robot": 2,
+        }
+    )
+    engine = MjlabEngine(definition, os.getenv("WORKSHOP_DEVICE", "cuda:0"), 1 / 240)
+    try:
+        for _ in range(240):  # The robot settles on its feet; the crate on the floor.
+            engine.step()
+        before = {s.id: s for s in engine.snapshot()}
+        go2 = engine.scene["go2_1"]
+        # A shove forward, as a stumble would give it.
+        go2.write_root_link_velocity_to_sim(
+            torch.tensor([[2.0, 0, 0, 0, 0, 0]], device=engine.device, dtype=torch.float32)
+        )
+        for _ in range(480):
+            engine.step()
+        after = {s.id: s for s in engine.snapshot()}
+    finally:
+        engine.close()
+    still, moved = before[crate.id], after[crate.id]
+    assert still.position[2] == pytest.approx(0.3, abs=0.01)  # It rests on the floor.
+    # The robot ran into it and pushed it along the floor, upright.
+    assert moved.position[0] - still.position[0] > 0.03, (still.position, moved.position)
+    assert moved.position[2] == pytest.approx(0.3, abs=0.02)
+    start, end = before["go2_1"].position, after["go2_1"].position
+    # The robot lunged until the crate stopped it, and stayed on its feet.
+    assert end[0] > start[0] + 0.02 and end[2] > 0.2, (start, end)
+
+
+@pytest.mark.skipif(
+    os.getenv("WORKSHOP_TEST_PHYSICS") != "1", reason="Set WORKSHOP_TEST_PHYSICS=1 for real mjlab"
+)
+def test_an_imported_crate_rests_on_sculpted_ground_in_the_editors_physics(tmp_path):
+    from workshop.engine import MjlabEngine
+
+    _, asset, _ = built(tmp_path, on_hills=True)
+    scene = editor_scene(asset)
+    crate = next(e for e in scene.entities if e.name == "Crate")
+    # mujoco_warp keeps 50 prisms per pair and skips the rest; on 13 cm cells (a fifth of
+    # its width) the crate kept the contacts of one side only and slid 3.5 m over the hills.
+    engine = MjlabEngine(scene, os.getenv("WORKSHOP_DEVICE", "cuda:0"), 1 / 240)
+    try:
+        for _ in range(720):  # Three seconds.
+            engine.step()
+        state = next(s for s in engine.snapshot() if s.id == crate.id)
+    finally:
+        engine.close()
+    corners = np.array([[x, y, -0.302] for x in (-0.3, 0.3) for y in (-0.3, 0.3)])
+    matrix = np.zeros(9)
+    mujoco.mju_quat2Mat(matrix, np.asarray(state.quaternion))
+    world = np.asarray(state.position) + corners @ matrix.reshape(3, 3).T
+    gaps = world[:, 2] - hills(world[:, 0], world[:, 1])
+    # It touches the hills at some corner and sinks into them at none.
+    assert -0.03 < gaps.min() < 0.03, gaps
+    assert np.linalg.norm(state.velocity) < 0.05
+
+
+@pytest.mark.skipif(
+    os.getenv("WORKSHOP_TEST_BLENDER") != "1",
+    reason="Requires installed Blender and Bubblewrap",
+)
+def test_real_blender_tagged_objects_become_movable_bodies(tmp_path):
+    import time
+
+    from workshop.external.models import GenerateEnvironment
+    from workshop.external.service import EnvironmentService
+
+    code = """
+import math
+import os
+import bpy
+from workshop_blender import box, movable
+box('floor', (8, 8, 0.2), (0, 0, -0.1))
+box('wall', (0.2, 8, 1.5), (3.9, 0, 0.75))
+# A crate turned 30 degrees, 0.3 m up, tagged on its parent with a label that only shows.
+crate = bpy.data.objects.new('crate', None)
+bpy.context.scene.collection.objects.link(crate)
+for part in (box('crate_box', (0.6, 0.6, 0.6), (0, 0, 0)),
+             box('crate_label', (0.3, 0.2, 0.004), (0, 0, 0.302), collision=False)):
+    part.parent = crate
+crate.location = (1.5, 1.0, 0.6)
+crate.rotation_euler = (0, 0, math.radians(30))
+movable(crate, 12)
+bpy.ops.mesh.primitive_uv_sphere_add(radius=0.15, location=(-1.5, 1.0, 0.25))
+movable(bpy.context.object, 0.5)
+# Two copies of an instanced stool: each is a body of its own.
+stools = bpy.data.collections.new('stools')
+stool = box('stool', (0.4, 0.4, 0.45), (0, 0, 0.225), mass=3)
+for collection in stool.users_collection:
+    collection.objects.unlink(stool)
+stools.objects.link(stool)
+for x in (-1.0, -2.0):
+    copy = bpy.data.objects.new(f'stools_{x}', None)
+    copy.instance_type = 'COLLECTION'
+    copy.instance_collection = stools
+    copy.location = (x, -2.0, 0.0)
+    bpy.context.scene.collection.objects.link(copy)
+sun = bpy.data.objects.new('sun', bpy.data.lights.new('sun', 'SUN'))
+sun.data.energy = 3.0
+sun.rotation_euler = (0.6, 0.2, 0.0)
+bpy.context.scene.collection.objects.link(sun)
+spawn = bpy.data.objects.new('workshop_spawn', None)
+bpy.context.scene.collection.objects.link(spawn)
+spawn.location = (-1.0, 2.5, 0.55)
+"""
+    service = EnvironmentService(tmp_path / "external")
+    try:
+        job = service.start(GenerateEnvironment(description="Yard", authoring_code=code))
+        while service.get(job.id).active:
+            time.sleep(0.5)
+        job = service.get(job.id)
+        assert job.status == "ready", job.message
+        (variant,) = job.variants
+        assert any("4 objects move when pushed" in note for note in variant.notes), variant.notes
+        assert service.validate(job.id, variant.seed).passed
+        asset = service.asset(job.id, variant.seed)
+    finally:
+        service.close()
+    props = sorted((e for e in asset.entities if e.mass), key=lambda e: (e.name, e.position))
+    assert [(e.name, e.mass) for e in props] == [
+        ("Sphere", 0.5),
+        ("crate", 12.0),
+        ("stool", 3.0),
+        ("stool", 3.0),
+    ]
+    crate, stools = props[1], props[2:]
+    assert [s.position for s in stools] == [
+        pytest.approx((-2.0, -2.0, 0.225), abs=1e-3),
+        pytest.approx((-1.0, -2.0, 0.225), abs=1e-3),
+    ]
+    assert crate.position == pytest.approx((1.5, 1.0, 0.602), abs=1e-3)
+    assert crate.quaternion == pytest.approx((math.cos(YAW / 2), 0, 0, math.sin(YAW / 2)), abs=1e-4)
+    assert crate.size == pytest.approx((0.6, 0.6, 0.604), abs=1e-3)
+    (collider,) = crate.mesh.colliders
+    assert box_of(collider) is not None
+    # Movable objects keep live lighting; the baked floor holds the scene's light.
+    assert all(s.lighting == "live" for e in props for s in e.mesh.surfaces)
+    assert any(s.lighting == "baked" for e in asset.entities if not e.mass for s in e.mesh.surfaces)
+    poses = settle(editor_scene(asset), 2.0)
+    pose, speed = poses[crate.id]
+    assert pose[2] == pytest.approx(0.3, abs=0.01) and speed < 0.01
+    for stool in stools:
+        pose, speed = poses[stool.id]
+        assert pose[2] == pytest.approx(0.225, abs=0.01) and speed < 0.01

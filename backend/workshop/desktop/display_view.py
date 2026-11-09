@@ -137,6 +137,7 @@ class _Bridge(QObject):
 
     @Slot(str)
     def failed(self, message):
+        self._view._failed = True
         self._view.render_failed.emit(message)
 
     @Slot(str)
@@ -196,6 +197,7 @@ class DisplayView(QWebEngineView):
         self._loading_version = None
         self._ready = False
         self._shown_version = None
+        self._failed = False  # The last build or page load failed; Home retries it.
         self._view_scene: ViewScene | None = None
         self.selected_id = "cube"
         self.show_grid = False
@@ -239,7 +241,15 @@ class DisplayView(QWebEngineView):
 
     @property
     def loading(self) -> bool:
-        return self._built.definition.version != self._latest.scene.version
+        """Until the page draws the newest scene; a failed or not yet started page does
+        not hold the editor's controls."""
+        if self._built.definition.version != self._latest.scene.version:
+            return True
+        return (
+            self._ready
+            and not self._failed
+            and self._shown_version != self._built.definition.version
+        )
 
     # --- files the page fetches ------------------------------------------------------
     def _resolve(self, host, path):
@@ -310,6 +320,7 @@ class DisplayView(QWebEngineView):
         if version != self._latest.scene.version:
             return
         if error:
+            self._failed = True
             self.render_failed.emit(error)
             return
         self._built = built
@@ -392,6 +403,7 @@ class DisplayView(QWebEngineView):
 
     def _page_loaded(self, version):
         self._shown_version = version
+        self._failed = False
         self._send_pose()
         self.model_changed.emit()
 
@@ -415,6 +427,12 @@ class DisplayView(QWebEngineView):
         self.camera.distance = 7
         self.camera.azimuth = 120
         self.camera.elevation = -24
+        if self._failed:
+            # As the MuJoCo view does: Home retries a build or page load that failed.
+            self._failed = False
+            self._loading_version = None
+            self._view_scene = None
+            self.apply_snapshot(self._latest)
 
     def frame_selection(self) -> None:
         entity = next((item for item in self.entities if item.id == self.selected_id), None)
@@ -437,6 +455,10 @@ class DisplayView(QWebEngineView):
     def set_shadows(self, enabled: bool) -> None:
         self.show_shadows = enabled
         self._run(f"workshop.shadows({json.dumps(enabled)})")
+
+    def isValid(self) -> bool:  # noqa: N802 - SceneView's QOpenGLWidget name, waited on.
+        """Whether the view can draw: its page is up and has the scene's API."""
+        return self._ready
 
     def release(self) -> None:
         """The window is closing: stop building and let the page go."""

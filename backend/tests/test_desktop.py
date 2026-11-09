@@ -67,8 +67,7 @@ def test_editor_stays_responsive_during_engine_initialization(qt_app):
             if entity.id != "ground":
                 body_id = window.view.model.body(f"{entity.id}/body").id
                 assert window.view.data.xpos[body_id] == pytest.approx(entity.position)
-        assert window.view._renderer is not None
-        assert not window.view._failed
+        assert window.view.isValid() and not window.view._failed
     finally:
         release.set()
         window.close()
@@ -77,7 +76,7 @@ def test_editor_stays_responsive_during_engine_initialization(qt_app):
 
 def test_failed_viewport_rebuild_can_be_retried_without_replacing_physics(qt_app, monkeypatch):
     from test_session import TestEngine
-    from workshop.desktop import viewport
+    from workshop.desktop import display_view, viewport
     from workshop.desktop.window import WorkshopWindow
     from workshop.session import SimulationSession
 
@@ -92,6 +91,7 @@ def test_failed_viewport_rebuild_can_be_retried_without_replacing_physics(qt_app
         return compile_model(definition, assets)
 
     monkeypatch.setattr(viewport, "compile_render_model", transient_failure)
+    monkeypatch.setattr(display_view, "compile_render_model", transient_failure)
     session = SimulationSession(engine_factory=TestEngine)
     window = WorkshopWindow(session, remember_layout=False)
     try:
@@ -107,7 +107,7 @@ def test_failed_viewport_rebuild_can_be_retried_without_replacing_physics(qt_app
         assert session.snapshot() == before
         assert window.actions["play"].isEnabled()
         assert "unavailable" not in window.viewport_message.text()
-        assert window.view._renderer is not None
+        assert window.view.isValid() and not window.view.loading
     finally:
         window.close()
 

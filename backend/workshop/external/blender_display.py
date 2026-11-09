@@ -170,15 +170,51 @@ def dark_share(image, physics):
     return float((was & ~lit).sum() / max(int(was.sum()), 1))
 
 
+def save_denoised(image, path):
+    """Write a baked float image through Open Image Denoise (the compositor's Denoise
+    node, in HDR) to `path` as half-float EXR: Cycles leaves bakes noisy, which the
+    editor shows as speckle over every lightmapped surface."""
+    from blender_common import one_tile
+
+    width, height = image.size
+    scene = bpy.data.scenes.new("workshop_denoise")
+    tree = bpy.data.node_groups.new("workshop_denoise", "CompositorNodeTree")
+    try:
+        render = scene.render
+        render.engine = "CYCLES"  # Nothing to render: the compositor alone runs.
+        scene.cycles.device, scene.cycles.samples = "CPU", 1
+        render.resolution_x, render.resolution_y = width, height
+        render.resolution_percentage = 100
+        one_tile(scene, width, height)
+        render.use_compositing, render.use_sequencer = True, False
+        settings = render.image_settings
+        settings.file_format, settings.color_depth, settings.exr_codec = "OPEN_EXR", "16", "ZIP"
+        settings.color_mode = "RGBA"
+        render.filepath = str(path)
+        scene.compositing_node_group = tree
+        tree.interface.new_socket(name="Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+        source = tree.nodes.new("CompositorNodeImage")
+        source.image = image
+        denoise = tree.nodes.new("CompositorNodeDenoise")
+        denoise.inputs["HDR"].default_value = True
+        output = tree.nodes.new("NodeGroupOutput")
+        tree.links.new(source.outputs["Image"], denoise.inputs["Image"])
+        tree.links.new(denoise.outputs["Image"], output.inputs[0])
+        bpy.ops.render.render(scene=scene.name, write_still=True)
+    finally:
+        bpy.data.scenes.remove(scene)
+        bpy.data.node_groups.remove(tree)
+    if not path.is_file():
+        raise RuntimeError(f"The denoised lightmap {path.name} was not written.")
+
+
 def bake_light(scene, out, bake, notes):
-    """Cycles' light without the surface colour on each lightmap mesh, as linear EXR;
-    the lightmap layout, device and samples are the main bake's."""
+    """Cycles' light without the surface colour on each lightmap mesh, denoised, as linear
+    EXR; the lightmap layout, device and samples are the main bake's."""
     from blender_bake import select_only
     from blender_common import one_tile
 
     entries = {}
-    settings = scene.render.image_settings
-    settings.file_format, settings.color_depth, settings.exr_codec = "OPEN_EXR", "16", "ZIP"
     for index, atlas in enumerate(bake["atlases"]):
         target = scene.objects.get(f"workshop_bake_{index}")
         if target is None:
@@ -209,7 +245,7 @@ def bake_light(scene, out, bake, notes):
         name = f"display-light-{index:03}.exr"
         dark = dark_share(image, bpy.data.images.get(f"workshop_lightmap_{index}"))
         if dark <= MAX_DARK_SHARE:
-            image.save_render(str(out / name), scene=scene)
+            save_denoised(image, out / name)
         else:
             notes.append(
                 f"The editor's lightmap {index} baked dark over {dark:.0%} of the surfaces the "

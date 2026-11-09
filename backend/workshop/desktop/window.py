@@ -36,7 +36,7 @@ from .icons import icon
 from .panels import Outliner, Properties
 from .project_sidebar import ProjectSidebar
 from .recent import RecentProjects
-from .viewport import SceneView
+from .viewport import create_scene_view
 
 NAVIGATION_HINT = "MMB orbit · Shift+MMB pan · Wheel zoom · F frame"
 
@@ -74,7 +74,7 @@ class WorkshopWindow(QMainWindow):
         self.snapshot = session.snapshot()
         self.selected_id = self._initial_selection()
         self.bridge = SessionBridge(session, self)
-        self.view = SceneView(self.snapshot, session.assets)
+        self.view = create_scene_view(self.snapshot, session.assets)
         self.photos = None
         self.actions: dict[str, QAction] = {}
         self._create_actions()

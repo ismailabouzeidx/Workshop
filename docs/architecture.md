@@ -57,7 +57,8 @@ validated path; agents never receive engine objects.
 | Session | `backend/workshop/session.py` | One owner thread, serialized commands, fixed timestep, publication |
 | Transport | `backend/workshop/app.py` | HTTP validation and WebSocket delivery |
 | Native client | `backend/workshop/desktop/bridge.py` | Nonblocking commands, latest snapshot, session activity |
-| Rendering | `backend/workshop/desktop/viewport.py` | MuJoCo OpenGL rendering, camera, selection |
+| Editor view | `backend/workshop/desktop/display_view.py`, `resources/viewer/` | three.js through Qt WebEngine: PBR, image-based light, lightmaps, camera, selection |
+| Rendering | `backend/workshop/desktop/viewport.py` | MuJoCo OpenGL rendering, the fallback view and replays |
 | Desktop shell | `backend/workshop/desktop/window.py` | Scene workspace, compact entities, on-demand inspector |
 | Agent port | `backend/workshop/agents/environment.py` | Observations, capabilities, accepted typed tools |
 | Agent lifecycle | `backend/workshop/agents/runtime.py` | Shared run ownership, identity validation, cancellation, reference graph |
@@ -189,6 +190,44 @@ the renderer/model without changing the physical world. The editor camera is
 not a robot sensor camera.
 
 ![Go2 with a sun shadow in the editor viewport](images/workshop-viewport-shadows.png)
+
+### The editor's view (three.js)
+
+The editor draws the scene with three.js r187 (MIT), vendored in `resources/viewer/`
+with only the files it imports, inside a `QWebEngineView` (Qt WebEngine is part of
+PySide6, LGPLv3). `WORKSHOP_VIEWER=classic` keeps the MuJoCo view above; replays and
+training views use it too. Each scene version compiles the same render model as the
+MuJoCo view, and `desktop/display_scene.py` turns it into the page's payload: every
+visible geom with its pose, material, mesh (indexed where MuJoCo keeps one normal and
+texture coordinate per vertex) and texture, so robots, props and primitives look and
+move as physics has them. Each snapshot sends the poses of the geoms that move. The page
+fetches files through a private `workshop://` scheme on its own off-the-record profile:
+the viewer, this scene's meshes and textures, and display files from the project's
+asset store by content hash; nothing else resolves. It reports clicks (its own raycast
+against MuJoCo geoms), camera moves (MuJoCo's lookat, distance, azimuth and elevation,
+so the window's camera code is unchanged) and errors through a Qt WebChannel, and draws
+only when something changes.
+
+An environment with a display scene (`EnvironmentSource.display`) is drawn from it
+instead of its static parts, whose collision hulls stay as invisible click targets:
+Blender's glTF export with every PBR texture at its authored resolution, the sky that
+lit it as image-based light and background, its lights in Cycles' units (the exporter's
+683 lm/W divided back out), and light-only lightmaps on the bake meshes (Cycles' diffuse
+light pass without the surface colour, multiplied by the textures at full resolution;
+baked surfaces skip live lights and the sky's diffuse so nothing is counted twice).
+Tone mapping is AgX, as Blender's photos use; ambient occlusion is GTAO; the sun's
+shadow map follows the camera's focus, as the MuJoCo view's does. Environments without
+a display scene, and every scene made before it, are drawn from their render files.
+
+Why three.js: the decision measured the renderers that fit a PySide6 app on this
+hardware. Qt Quick 3D has the features but is licensed only as commercial or GPLv3,
+which would force the AppImage to GPLv3. pygfx (BSD) has PBR materials but no tone
+mapping, ambient occlusion or soft or cascaded shadows. MuJoCo's own Filament renderer
+needs the physics stack upgraded together (MuJoCo 3.8.1 to 4.0, mujoco-warp and mjlab).
+three.js is the most established real-time PBR renderer, robotics viewers already use
+it (Drake's Meshcat), and in Qt WebEngine on the RTX 3060 a million-triangle cafe with
+full textures, GTAO and shadows draws in 6 to 8 ms per 960x540 frame. Qt WebEngine must
+be bundled with releases (QtWebEngineProcess and its resources).
 
 The existing HTTP/WebSocket adapter remains optional for headless clients. Its
 standalone launcher creates a separate session. Before an external agent controls

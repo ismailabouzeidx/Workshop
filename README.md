@@ -226,6 +226,13 @@ read-only properties and direct Joint Control. During an agent run, playback,
 reset, scene editing, and manual joint controls are disabled; **Stop** cancels
 its movement and pauses physics.
 
+The viewport draws with three.js in Qt WebEngine (both ship with the pinned PySide6):
+physically based materials, the sky that lit a generated scene, its baked light, ambient
+occlusion and sun shadows, with every texture at the resolution it was authored at.
+Environments generated or imported before 2026-11-09 are drawn from their older render
+files until they are generated again. Set `WORKSHOP_VIEWER=classic` to use MuJoCo's own
+OpenGL view instead, for example on a machine without WebGL2.
+
 ## Spawn a robot
 
 Select **Unitree Go2** below Entities and click **Spawn** while paused. Then

@@ -441,3 +441,15 @@ class SceneView(QOpenGLWidget):
             self._renderer.free()
             self._renderer = None
             self.doneCurrent()
+
+
+def create_scene_view(snapshot: Snapshot, assets=None):
+    """The editor's view: three.js through Qt WebEngine, or MuJoCo's own OpenGL view when
+    WORKSHOP_VIEWER=classic."""
+    import os
+
+    if os.environ.get("WORKSHOP_VIEWER", "").strip().lower() == "classic":
+        return SceneView(snapshot, assets)
+    from .display_view import DisplayView
+
+    return DisplayView(snapshot, assets)

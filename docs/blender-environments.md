@@ -615,6 +615,16 @@ cart's props) do too. The bake took 106 s on the CPU, 16 s of it unwrapping.
 
 ![Editor view of the cafe with dense models live-lit, and with their own UV layouts in the lightmap](images/workshop-cafe-own-uv.jpg)
 
+Measured on the hilly forest of 2026-11-09 (543 objects, 2.96 M triangles on 80 m of
+sculpted ground): its first bake asked one 2048² atlas for 23 M texels, three quarters of
+them for the ground, so its islands got 11% of their texels, about 16 texels per meter, and
+a quarter of the baked triangles came out black. Three causes, three fixes: the ground
+(6,532 m²) now keeps live lighting and the trunks, logs and rocks get 40 texels per meter;
+needle, leaf and moss cards cut out by their texture's alpha stay live instead of baking
+as black cards; and the bake mesh carries the firs' color attributes, without which Cycles
+drew every fir trunk black. The bake fell from 938 s to 58 s, since the cards no longer
+go through the lightmap layout, and the whole job from 28 to 14 minutes.
+
 MuJoCo's two renderers light surfaces differently, so baked surfaces are calibrated per
 renderer when the scene compiles (`render_look.baked_finish`), from the direction each
 surface group faces:

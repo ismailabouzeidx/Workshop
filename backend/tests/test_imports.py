@@ -641,6 +641,7 @@ def test_real_blender_imports_blend_and_glb_scenes(tmp_path):
         side = json.loads((blobs / f"{display.side.sha256}.json").read_bytes())
         (node,) = side["lightmaps"]
         assert node in {n.get("name") for n in document["nodes"]}
+        assert side["lightmaps"][node]["sun"]  # The studio's sun is in the lightmap's alpha.
         lightmap = (blobs / f"{display.lightmaps[0].sha256}.exr").read_bytes()
         assert lightmap[:4] == b"\x76\x2f\x31\x01"  # OpenEXR.
     finally:

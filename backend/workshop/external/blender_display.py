@@ -222,9 +222,64 @@ def save_denoised(image, path):
         raise RuntimeError(f"The denoised lightmap {path.name} was not written.")
 
 
+def bake_sun(scene, image, nodes, margin):
+    """The suns' own direct light on each texel, as irradiance / pi in `image`'s alpha:
+    Cycles' diffuse direct pass with only the suns lit and the sky dark. The editor shades
+    the sun's glints on baked surfaces with it (a floor's specular sheen where light
+    comes through a window) and takes exactly the sun's share away under live shadows.
+    False, with alpha 0, when no sun lights the scene."""
+    width, height = image.size
+    pixels = np.empty(width * height * 4, np.float32)
+    image.pixels.foreach_get(pixels)
+    pixels = pixels.reshape(-1, 4)
+    lights = [o for o in scene.objects if o.type == "LIGHT" and not o.hide_render]
+    suns = [o for o in lights if o.data.type == "SUN" and o.data.energy > 0]
+    if not suns:
+        pixels[:, 3] = 0.0
+        image.pixels.foreach_set(pixels.ravel())
+        return False
+    lit = bpy.data.images.new("workshop_sun", width, height, float_buffer=True)
+    dark = bpy.data.worlds.new("workshop_dark")
+    dark.color = (0.0, 0.0, 0.0)
+    if dark.node_tree is not None:
+        for node in dark.node_tree.nodes:
+            if node.bl_idname == "ShaderNodeBackground":
+                node.inputs["Strength"].default_value = 0.0
+    world, bounces = scene.world, scene.cycles.max_bounces
+    others = [o for o in lights if o not in suns]
+    try:
+        for obj in others:
+            obj.hide_render = True
+        for _, node in nodes:
+            node.image = lit
+        scene.world, scene.cycles.max_bounces = dark, 0
+        bpy.ops.object.bake(
+            type="DIFFUSE",
+            pass_filter={"DIRECT"},
+            uv_layer=LIGHTMAP_UV,
+            margin=margin,
+            margin_type="EXTEND",
+            use_clear=True,
+        )
+    finally:
+        for obj in others:
+            obj.hide_render = False
+        for _, node in nodes:
+            node.image = image
+        scene.world, scene.cycles.max_bounces = world, bounces
+        bpy.data.worlds.remove(dark)
+    sun = np.empty(width * height * 4, np.float32)
+    lit.pixels.foreach_get(sun)
+    bpy.data.images.remove(lit)
+    pixels[:, 3] = sun.reshape(-1, 4)[:, :3].mean(axis=1)
+    image.pixels.foreach_set(pixels.ravel())
+    return True
+
+
 def bake_light(scene, out, bake, notes):
     """Cycles' light without the surface colour on each lightmap mesh, denoised, as linear
-    EXR; the lightmap layout, device and samples are the main bake's."""
+    EXR, with the suns' own share in its alpha (bake_sun); the lightmap layout, device and
+    samples are the main bake's."""
     from blender_bake import select_only
     from blender_common import one_tile
 
@@ -256,6 +311,7 @@ def bake_light(scene, out, bake, notes):
             margin_type="EXTEND",
             use_clear=True,
         )
+        sun = bake_sun(scene, image, added, size // 128)
         name = f"display-light-{index:03}.exr"
         dark = dark_share(image, bpy.data.images.get(f"workshop_lightmap_{index}"))
         if dark <= MAX_DARK_SHARE:
@@ -280,7 +336,7 @@ def bake_light(scene, out, bake, notes):
                     material.node_tree.nodes.remove(node)
         if dark <= MAX_DARK_SHARE:
             layers = [layer.name for layer in target.data.uv_layers]
-            entries[target.name] = {"uv": layers.index(LIGHTMAP_UV), "file": name}
+            entries[target.name] = {"uv": layers.index(LIGHTMAP_UV), "file": name, "sun": sun}
     return entries
 
 

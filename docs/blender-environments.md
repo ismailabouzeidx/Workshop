@@ -756,7 +756,8 @@ With baked lighting a second Cycles bake on the
 same lightmap meshes and UVs stores the light alone (the diffuse pass without the
 surface colour), denoised with Open Image Denoise (Apache-2.0, bundled with Blender and
 run through its compositor's Denoise node, since Cycles leaves bakes noisy and 128
-samples showed as speckle on every lightmapped surface), as linear half-float EXR, so
+samples showed as speckle on every lightmapped surface), as linear half-float EXR, with
+the suns' own direct light (a third, sun-only bake with the sky dark) in its alpha, so
 the editor multiplies light by full-resolution textures instead of showing one blurred
 atlas; objects wholly in the lightmap give way to the lightmap meshes, wholly live ones are exported as they are, and
 the live triangles of objects in between are gathered into one mesh. `display.json`

@@ -215,8 +215,13 @@ lit it as image-based light and background, its lights in Cycles' units (the exp
 683 lm/W divided back out), and light-only lightmaps on the bake meshes (Cycles' diffuse
 light pass without the surface colour, multiplied by the textures at full resolution;
 baked surfaces skip live lights and the sky's diffuse so nothing is counted twice).
-Tone mapping is AgX, as Blender's photos use; ambient occlusion is GTAO; the sun's
-shadow map follows the camera's focus, as the MuJoCo view's does. Environments without
+The lightmap's alpha holds the suns' own light, so baked surfaces still show the sun's
+specular glint where it comes through a window, and something live shading them takes
+away exactly the sun's share. What surfaces reflect is captured once per load from a
+meter above the first spawn point (a cube map of the loaded scene), so a room reflects
+itself instead of the sky outside. Tone mapping is AgX, as Blender's photos use;
+ambient occlusion is GTAO; the sun's shadow map follows the camera's focus, as the
+MuJoCo view's does. Environments without
 a display scene, and every scene made before it, are drawn from their render files.
 
 Why three.js: the decision measured the renderers that fit a PySide6 app on this

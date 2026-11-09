@@ -58,6 +58,8 @@ class _Lightmap(BaseModel):
     model_config = ConfigDict(extra="forbid")
     uv: int = Field(ge=0, le=7)
     file: str = Field(pattern=r"^display-light-[0-9]{3}\.exr$")
+    # The alpha holds the suns' own light (blender_display.bake_sun); older bakes' is 1.
+    sun: bool = False
 
 
 class _Side(BaseModel):
@@ -178,7 +180,7 @@ def store_display(directory, blobs) -> EnvironmentDisplay:
         check_exr(data)
         stored = _store(blobs, data, "image/x-exr")
         lightmaps.append(stored)
-        entries[node] = {"uv": entry.uv, "sha256": stored.sha256}
+        entries[node] = {"uv": entry.uv, "sha256": stored.sha256, "sun": entry.sun}
     sky, sky_entry = None, None
     if side.sky is not None:
         data = _read(directory, side.sky.file, MAX_SKY_BYTES)

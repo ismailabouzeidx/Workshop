@@ -16,6 +16,7 @@ import numpy as np
 # Collision proxies (3) and imported collision hulls (5) are not drawn.
 HIDDEN_GROUPS = (3, 5)
 HULL_GROUP = 5
+PROBE_HEIGHT = 1.0  # Meters above the spawn point.
 
 
 @dataclass
@@ -214,11 +215,18 @@ def build_view_scene(built, data, display=None, base="workshop://scene") -> View
                 {"id": camera.id, "fovy": camera.fovy, "aspect": camera.width / camera.height}
             )
     source = definition.source_environment
+    # Where the view's reflections are captured: a meter above the first spawn point,
+    # which the environment keeps clear, so a room reflects itself rather than the sky.
+    probe = None
+    if display is not None and source is not None:
+        x, y, z = source.spawn_points[0]
+        probe = [float(x), float(y), float(z) + PROBE_HEIGHT]
     payload = {
         "version": version,
         "look": "environment" if source is not None else "studio",
         "sun": list(source.sun_direction) if source is not None and source.sun_direction else None,
         "environment": display,
+        "probe": probe,
         "textures": textures,
         "materials": materials,
         "meshes": meshes,

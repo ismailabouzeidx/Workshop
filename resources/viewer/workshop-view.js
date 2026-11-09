@@ -95,6 +95,7 @@ overlays.matrix.copy(Z_UP);
 scene.add(mj, overlays);
 let environment = null;                // The display glTF root, already Y-up.
 let extraLights = [];
+let reflections = null;                // The environment as the probe saw it (PMREM).
 let current = null;                    // { version, geoms: [Object3D], dynamic: [index], ... }
 let selectedId = null;
 let showShadows = true;
@@ -320,29 +321,61 @@ async function buildMuJoCo(payload) {
 
 // --- the environment's display glTF -------------------------------------------------
 // The baked light, less the sun's share where something live shades the surface (the
-// dark sun's map, index 1), at most 85% of it so a shadow keeps the sky's light.
+// dark sun's map, index 1). A lightmap that carries the suns' own light in its alpha
+// (blender_display.bake_sun) gives that share exactly; older ones guess it from the
+// sun's angle, at most 85% of the light so a shadow keeps the sky's.
 const LIVE_SHADOW = `
   #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 1
     DirectionalLightShadow liveShadow = directionalLightShadows[ 1 ];
     float lit = getShadow( directionalShadowMap[ 1 ], liveShadow.shadowMapSize, liveShadow.shadowIntensity,
       liveShadow.shadowBias, liveShadow.shadowRadius, vDirectionalShadowCoord[ 1 ] );
-    vec3 sunIrradiance = directionalLights[ 0 ].color * saturate( dot( geometryNormal, directionalLights[ 0 ].direction ) );
-    lightMapIrradiance -= ( 1.0 - lit ) * min( sunIrradiance, 0.85 * lightMapIrradiance );
+    #ifdef BAKED_SUN
+      vec3 sunIrradiance = bakedSun * bakedSunScale * directionalLights[ 0 ].color;
+      lightMapIrradiance -= ( 1.0 - lit ) * min( sunIrradiance, lightMapIrradiance );
+    #else
+      vec3 sunIrradiance = directionalLights[ 0 ].color * saturate( dot( geometryNormal, directionalLights[ 0 ].direction ) );
+      lightMapIrradiance -= ( 1.0 - lit ) * min( sunIrradiance, 0.85 * lightMapIrradiance );
+    #endif
   #endif
 `;
+// The sun's glint on a baked surface: the specular half of three's direct light, with
+// the baked sun irradiance (visibility and angle included) in place of its own.
+const SUN_GLINT = `reflectedLight.directSpecular += bakedSun * bakedSunScale * directLight.color
+      * BRDF_GGX( directLight.direction, geometryViewDir, geometryNormal, material ) * material.multiScatteringCompensation;`;
+const bakedSunScale = { value: 0 };  // 1 / the sun's strength in its mean colour.
+
+function bakedLights(sun) {
+  // Without a baked sun, every direct light is already in the lightmap: none are added.
+  if (!sun) return '#undef RE_Direct\n#undef RE_Direct_RectArea\n#include <lights_fragment_begin>';
+  const begin = THREE.ShaderChunk.lights_fragment_begin;
+  const gate = '#if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )';
+  const start = begin.indexOf(gate), end = begin.indexOf('#if ( NUM_RECT_AREA_LIGHTS > 0 )');
+  const call = 'RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );';
+  if (start < 0 || end < start || !begin.slice(start, end).includes(call)) {
+    throw new Error('three.js lights changed: the baked sun cannot be shaded');
+  }
+  const directional = begin.slice(start, end).replace(gate, '#if ( NUM_DIR_LIGHTS > 0 )').replace(call, SUN_GLINT);
+  return '#undef RE_Direct\n#undef RE_Direct_RectArea\n'
+    + 'float bakedSun = texture2D( lightMap, vLightMapUv ).a * PI;\n'
+    + begin.slice(0, start) + directional + begin.slice(end);
+}
+
 function bakeInto(material, lightmap) {
   // Cycles' diffuse light pass is irradiance / pi; three.js multiplies by albedo / pi.
   material.lightMap = lightmap;
   material.lightMapIntensity = Math.PI;
+  const sun = !!lightmap.userData.sun;
   const maps = THREE.ShaderChunk.lights_fragment_maps
     .replace('iblIrradiance += getIBLIrradiance( geometryNormal );', '')
     .replace('irradiance += lightMapIrradiance;', LIVE_SHADOW + 'irradiance += lightMapIrradiance;');
+  const lights = bakedLights(sun);
   material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <lights_fragment_begin>', '#undef RE_Direct\n#undef RE_Direct_RectArea\n#include <lights_fragment_begin>')
+    shader.uniforms.bakedSunScale = bakedSunScale;
+    shader.fragmentShader = (sun ? '#define BAKED_SUN\nuniform float bakedSunScale;\n' : '') + shader.fragmentShader
+      .replace('#include <lights_fragment_begin>', lights)
       .replace('#include <lights_fragment_maps>', maps);
   };
-  material.customProgramCacheKey = () => 'workshop-baked';
+  material.customProgramCacheKey = () => (sun ? 'workshop-baked-sun' : 'workshop-baked');
   material.needsUpdate = true;
 }
 
@@ -356,6 +389,7 @@ async function buildEnvironment(display) {
     // EXRLoader stores rows bottom-up while glTF counts v from the top: mirror v.
     texture.repeat.set(1, -1);
     texture.offset.set(0, 1);
+    texture.userData.sun = !!entry.sun;
     texture.needsUpdate = true;
     lightmaps[node] = texture;
   }
@@ -380,6 +414,12 @@ async function buildEnvironment(display) {
     let lightmap = null;
     for (let n = o; n && !lightmap; n = n.parent) lightmap = lightmaps[n.name] || null;
     const list = Array.isArray(o.material) ? o.material : [o.material];
+    // Floors and walls seen at a slant keep their grain, as Cycles' filtering does.
+    for (const m of list) {
+      for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap']) {
+        if (m[key]) m[key].anisotropy = renderer.capabilities.getMaxAnisotropy();
+      }
+    }
     const clear = list.some((m) => (m.transmission || 0) > 0 || (m.transparent && m.opacity < 0.5));
     for (const m of list) if (lightmap) bakeInto(m, lightmap);
     // Glass lets the sun through, as the scene's own authoring asks of Cycles.
@@ -396,6 +436,8 @@ async function buildEnvironment(display) {
     sun.intensity = light.intensity;
     light.parent.remove(light);
   }
+  const strength = sun.intensity * (sun.color.r + sun.color.g + sun.color.b) / 3;
+  bakedSunScale.value = strength > 0 ? 1 / strength : 0;
   for (const a of side.area_lights || []) {
     // A one-sided Lambertian emitter of power P over area A has radiance P / (pi A).
     const [w, h] = a.size;
@@ -408,12 +450,31 @@ async function buildEnvironment(display) {
   return root;
 }
 
+// The scene as seen from `position`, once, as what every surface reflects: indoors the
+// room and its baked light, not the sky outside, which made floors and tables pale.
+function captureReflections(position) {
+  const target = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType });
+  const probe = new THREE.CubeCamera(0.05, 2000, target);
+  probe.position.copy(position);
+  // Robots, props and overlays move; the environment stays.
+  const shown = [mj.visible, overlays.visible];
+  mj.visible = overlays.visible = false;
+  probe.update(renderer, scene);
+  [mj.visible, overlays.visible] = shown;
+  reflections = pmrem.fromCubemap(target.texture).texture;
+  target.dispose();
+  scene.environment = reflections;
+  scene.environmentIntensity = 1;  // The capture already holds the sky's strength.
+  scene.environmentRotation.set(0, 0, 0);
+}
+
 function clear() {
   for (const object of [...mj.children]) {
     mj.remove(object);
     object.geometry?.dispose?.();
   }
   if (environment) { scene.remove(environment); environment = null; }
+  if (reflections) { reflections.dispose(); reflections = null; }
   for (const light of extraLights) scene.remove(light);
   extraLights = [];
 }
@@ -432,6 +493,7 @@ async function load(payload) {
   if (payload.environment) {
     environment = await buildEnvironment(payload.environment);
     scene.add(environment);
+    if (payload.probe) captureReflections(yUp(payload.probe));
   }
   current = { version: payload.version, geoms, dynamic: payload.geoms.map((g, i) => (g.dynamic ? i : -1)).filter((i) => i >= 0),
               cameras: payload.cameras, entities: payload.entities };

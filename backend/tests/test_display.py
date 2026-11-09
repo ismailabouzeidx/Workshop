@@ -152,7 +152,7 @@ def write_display(folder, data=None, side=None, exr=b"\x76\x2f\x31\x01" + bytes(
         "exposure": 0.0,
         "view_transform": "AgX",
         "area_lights": [],
-        "lightmaps": {"workshop_bake_0": {"uv": 1, "file": "display-light-000.exr"}},
+        "lightmaps": {"workshop_bake_0": {"uv": 1, "file": "display-light-000.exr", "sun": True}},
     }
     (folder / "display.json").write_text(json.dumps(side))
 
@@ -165,7 +165,12 @@ def test_display_files_are_checked_and_named_by_their_hashes(tmp_path):
     assert display.glb.media_type == "model/gltf-binary" and len(display.lightmaps) == 1
     assert display.sky.media_type == "image/vnd.radiance"
     side = json.loads((blobs / f"{display.side.sha256}.json").read_bytes())
-    assert side["lightmaps"]["workshop_bake_0"] == {"uv": 1, "sha256": display.lightmaps[0].sha256}
+    # The lightmap's alpha holds the sun's own light, which the view shades glints with.
+    assert side["lightmaps"]["workshop_bake_0"] == {
+        "uv": 1,
+        "sha256": display.lightmaps[0].sha256,
+        "sun": True,
+    }
     assert side["sky"]["sha256"] == display.sky.sha256 and side["sky"]["strength"] == 0.8
     # The project's store reads them back hash-checked, like render files.
     store = AssetStore(tmp_path / "assets")

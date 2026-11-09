@@ -748,9 +748,11 @@ surfaces) applies to it, since they exist for MuJoCo's renderer and the robot ca
 
 Three things glTF cannot say directly are converted on the way out. `use_material`
 projects textures by world position, which glTF has no form for, so those surfaces get
-real UVs at the same tile size (each face from its dominant axis, as box projection
-samples it) and their height maps become normal maps of the same relief; tints and
-brightness drifts stay Cycles-only. With baked lighting a second Cycles bake on the
+real UVs at the same tile size, each face read on the axis and with the mirroring that
+Cycles' box projection picks from its object-space normal (floors read (y, x), so planks
+run as in the photos), and their height maps become normal maps of the same relief; the
+tint becomes the glTF base colour factor, while slow brightness drifts stay Cycles-only.
+With baked lighting a second Cycles bake on the
 same lightmap meshes and UVs stores the light alone (the diffuse pass without the
 surface colour), denoised with Open Image Denoise (Apache-2.0, bundled with Blender and
 run through its compositor's Denoise node, since Cycles leaves bakes noisy and 128

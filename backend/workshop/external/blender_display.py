@@ -73,8 +73,9 @@ def normal_from_height(height, tile, strength=0.8):
 
 def rebuild(material, tile, images):
     """A plain Principled tree the exporter reads: colour, roughness and normal from the
-    box-projected images, sampled through BOX_UV. Tints and slow brightness drifts are
-    Cycles-only and stay out."""
+    box-projected images, sampled through BOX_UV, and use_material's tint as a constant
+    multiply, which the exporter writes as the base colour factor. Slow brightness drifts
+    are Cycles-only and stay out."""
     nodes, links = material.node_tree.nodes, material.node_tree.links
     bsdf = next((n for n in nodes if n.bl_idname == "ShaderNodeBsdfPrincipled"), None)
     if bsdf is None:
@@ -97,7 +98,17 @@ def rebuild(material, tile, images):
     if colour is not None:
         for link in list(bsdf.inputs["Base Color"].links):
             links.remove(link)
-        links.new(colour.outputs["Color"], bsdf.inputs["Base Color"])
+        tint = [float(v) for v in material.get("workshop_tint", (1.0, 1.0, 1.0))][:3]
+        if len(tint) == 3 and any(abs(v - 1) > 1e-6 for v in tint):
+            mix = nodes.new("ShaderNodeMix")
+            mix.data_type, mix.blend_type = "RGBA", "MULTIPLY"
+            mix.inputs[0].default_value = 1.0
+            # As use_material mixes it: the editor's sRGB tint, in Blender's linear light.
+            mix.inputs[7].default_value = (*(max(0.0, v) ** 2.2 for v in tint), 1.0)
+            links.new(colour.outputs["Color"], mix.inputs[6])
+            links.new(mix.outputs[2], bsdf.inputs["Base Color"])
+        else:
+            links.new(colour.outputs["Color"], bsdf.inputs["Base Color"])
     for link in list(bsdf.inputs["Normal"].links):
         links.remove(link)
     if height is not None:
@@ -111,8 +122,10 @@ def rebuild(material, tile, images):
 
 
 def box_uvs(scene, boxed):
-    """Per-face UVs from world position on the face's dominant axis, divided by its
-    material's tile, as box projection samples it; other faces keep their own UVs."""
+    """Per-face UVs from world position divided by its material's tile, on the axis
+    and with the mirroring Cycles' box projection picks from the face's object-space
+    normal (svm/image.h: x faces read (y, z), y faces (x, z), z faces (y, x)); other
+    faces keep their own UVs."""
     count = 0
     for obj in [o for o in scene.objects if o.type == "MESH"]:
         slots = [s.material.name if s.material else None for s in obj.material_slots]
@@ -136,19 +149,20 @@ def box_uvs(scene, boxed):
         slot = np.empty(faces, np.int32)
         mesh.polygons.foreach_get("material_index", slot)
         normals = np.empty(faces * 3, np.float32)
-        mesh.polygons.foreach_get("normal", normals)
-        normals = (
-            normals.reshape(-1, 3) @ np.array(obj.matrix_world.to_3x3().inverted().transposed()).T
-        )
+        mesh.polygons.foreach_get("normal", normals)  # Object space, as Cycles reads it.
+        normals = normals.reshape(-1, 3)[np.repeat(np.arange(faces), totals)]
         uv = old.reshape(-1, 2).copy()
         face = np.repeat(np.arange(faces), totals)
         tiles = np.array([boxed[n][0] if n in boxed else 0.0 for n in slots] or [0.0])
         tile = tiles[np.clip(slot, 0, len(tiles) - 1)][face]
-        axis = np.abs(normals).argmax(axis=1)[face]
+        axis = np.abs(normals).argmax(axis=1)
         point = world[corner, :3]
-        for dominant, (i, j) in {0: (1, 2), 1: (0, 2), 2: (0, 1)}.items():
+        # (u axis, v axis, the normal's sign that mirrors u) per dominant axis.
+        for dominant, (i, j, mirrored) in {0: (1, 2, -1), 1: (0, 2, 1), 2: (1, 0, 1)}.items():
             chosen = (tile > 0) & (axis == dominant)
-            uv[chosen, 0] = point[chosen, i] / tile[chosen]
+            u = point[chosen, i] / tile[chosen]
+            flip = np.sign(normals[chosen, dominant]) == mirrored
+            uv[chosen, 0] = np.where(flip, 1.0 - u, u)
             uv[chosen, 1] = point[chosen, j] / tile[chosen]
         layer.uv.foreach_set("vector", uv.ravel())
         count += 1

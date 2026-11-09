@@ -548,6 +548,8 @@ def build_bodies(scene, geometry, request, bodies, deadline, merge_seconds=MERGE
     built = []
     for name, (mass, frame, members) in bodies.items():
         rows = np.flatnonzero(np.isin(geometry["instances"], members))
+        if not len(rows):
+            continue
         quaternion, rotation = body_rotation(frame)
         corners = (geometry["positions"][rows] - frame[:3, 3]) @ rotation
         low, high = corners.reshape(-1, 3).min(axis=0), corners.reshape(-1, 3).max(axis=0)

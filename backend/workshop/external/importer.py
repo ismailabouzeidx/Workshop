@@ -22,6 +22,7 @@ from ..meshes import validate_geometry
 from ..projects import MAX_TEXELS
 from ..scene import (
     MAX_ENVIRONMENT_PARTS,
+    MAX_ENVIRONMENT_PROPS,
     EntityDefinition,
     EnvironmentSource,
     MeshAppearance,
@@ -32,10 +33,12 @@ from ..training.files import write_json
 from .colliders import (
     fit_budget,
     hull_mesh,
+    hull_of,
     merge_hulls,
     part_hulls,
     pick_spawns,
     spawn_candidates,
+    thin,
 )
 from .ground import build_ground, find_grounds, spacing_for
 from .models import EnvironmentAsset, EnvironmentVariant, ImportEnvironment, LayoutReport
@@ -63,6 +66,11 @@ MAX_SURFACE_TRIANGLES = 65536
 MAX_SURFACES = 32  # Render surfaces a part may carry (scene.MeshGeometry.surfaces).
 # Separate pieces of sculpted ground a scene may have, each its own heightfield.
 MAX_GROUNDS = 8
+# Movable objects (workshop_mass) a scene may hold, how heavy one may be in kilograms, and
+# the convex shapes one keeps before it collides as its hull.
+MAX_BODIES = MAX_ENVIRONMENT_PROPS
+MAX_MASS = 1000.0
+MAX_BODY_HULLS = 32
 MAX_IMAGE_SIDE = 1024
 MAX_COORDINATE = 1000.0
 UNPAINTED = (0.55, 0.6, 0.65)
@@ -425,17 +433,18 @@ def surface_obj(positions, normals, uvs):
     return ("\n".join(lines) + "\n").encode()
 
 
-def build_hulls(scene, geometry, request, deadline, merge_seconds=MERGE_SECONDS):
-    """Collision shapes for every object that collides: ground as heightfields
-    (ground.py), everything else convex shapes merged within objects and across slabs.
-    The biggest objects are decomposed first, so the time budget goes to what a robot can
-    bump into rather than to clutter. Returns the hulls, how many objects collide, how
-    many were simplified to fit the budget, and the grounds as (Ground, triangle rows)."""
+def build_hulls(scene, geometry, request, deadline, merge_seconds=MERGE_SECONDS, moving=()):
+    """Collision shapes for every static object that collides (all but the objects in
+    `moving`): ground as heightfields (ground.py), everything else convex shapes merged
+    within objects and across slabs. The biggest objects are decomposed first, so the
+    time budget goes to what a robot can bump into rather than to clutter. Returns the
+    hulls, how many objects collide, how many were simplified to fit the budget, and the
+    grounds as (Ground, triangle rows)."""
     order = np.argsort(geometry["instances"], kind="stable")
     starts = np.searchsorted(geometry["instances"][order], np.arange(len(scene["instances"]) + 1))
     pieces = []
     for index, instance in enumerate(scene["instances"]):
-        if instance.get("collision") is False:
+        if instance.get("collision") is False or index in moving:
             continue
         rows = order[starts[index] : starts[index + 1]]
         if not len(rows):
@@ -483,6 +492,108 @@ def build_hulls(scene, geometry, request, deadline, merge_seconds=MERGE_SECONDS)
     )
     built = [(build_ground(geometry["positions"][rows], spacing), rows) for rows in grounds]
     return [(points, volume) for points, volume, _ in fitted], len(pieces), len(simplified), built
+
+
+def movable_bodies(scene):
+    """Objects tagged with workshop_mass, checked and grouped into the bodies they belong
+    to: {name: (kilograms, the tagged object's world matrix, [instance indices])}."""
+    bodies = {}
+    for index, instance in enumerate(scene["instances"]):
+        mass, name = instance.get("mass"), instance.get("body")
+        if mass is None:
+            continue
+        try:
+            frame = np.asarray(instance.get("frame"), dtype=np.float64)
+        except (TypeError, ValueError):
+            frame = np.empty(0)
+        if (
+            not isinstance(name, str)
+            or not 1 <= len(name) <= 240
+            or not isinstance(mass, (int, float))
+            or not 0 < mass <= MAX_MASS
+            or frame.shape != (4, 4)
+            or not np.isfinite(frame).all()
+            or np.abs(frame[:3, 3]).max() > MAX_COORDINATE
+        ):
+            raise ValueError(
+                f"A movable object needs workshop_mass between 0 and {MAX_MASS:.0f} kg and a "
+                "place within the scene."
+            )
+        bodies.setdefault(name, (float(mass), frame, []))[2].append(index)
+    if len(bodies) > MAX_BODIES:
+        raise ValueError(
+            f"The scene tags {len(bodies)} movable objects with workshop_mass; at most "
+            f"{MAX_BODIES} may move, so leave the rest static."
+        )
+    return bodies
+
+
+def body_rotation(frame):
+    """The rotation nearest a tagged object's world matrix, without its scale or shear,
+    as a wxyz quaternion and a matrix."""
+    from scipy.spatial.transform import Rotation
+
+    u, _, vt = np.linalg.svd(frame[:3, :3])
+    if np.linalg.det(u @ vt) < 0:
+        u[:, -1] *= -1  # A mirrored object still turns as a proper rotation.
+    quaternion = Rotation.from_matrix(u @ vt).as_quat(scalar_first=True)
+    quaternion = np.round(quaternion * np.sign(quaternion[0] or 1), 6)
+    return quaternion, Rotation.from_quat(quaternion, scalar_first=True).as_matrix()
+
+
+def build_bodies(scene, geometry, request, bodies, deadline, merge_seconds=MERGE_SECONDS):
+    """Each movable object's triangles and convex shapes in a frame of its own: turned as
+    its tagged object is and centred on its bounds there. Parts tagged
+    workshop_collision = False ride along without colliding."""
+    built = []
+    for name, (mass, frame, members) in bodies.items():
+        rows = np.flatnonzero(np.isin(geometry["instances"], members))
+        if not len(rows):
+            continue
+        quaternion, rotation = body_rotation(frame)
+        corners = (geometry["positions"][rows] - frame[:3, 3]) @ rotation
+        low, high = corners.reshape(-1, 3).min(axis=0), corners.reshape(-1, 3).max(axis=0)
+        position = np.round(frame[:3, 3] + rotation @ ((low + high) / 2), 6)
+        local = (geometry["positions"][rows] - position) @ rotation
+        solid = np.array(
+            [scene["instances"][i].get("collision") is not False for i in members], dtype=bool
+        )
+        colliding = solid[np.searchsorted(members, geometry["instances"][rows])]
+        points = local[colliding].reshape(-1, 3)
+        hulls = (
+            part_hulls(
+                points,
+                np.arange(len(points)).reshape(-1, 3),
+                threshold=request.collision_threshold,
+                seed=members[0],
+                deadline=deadline,
+            )
+            if len(points)
+            else []
+        )
+        merged = merge_hulls(hulls, deadline=time.monotonic() + merge_seconds) if hulls else []
+        if not merged or len(merged) > MAX_BODY_HULLS:
+            # Too fine for its own shapes (or every part under 4 cm): its hull.
+            whole = hull_of(points) if len(points) else None
+            if whole is None:
+                raise ValueError(
+                    f"{name} is tagged workshop_mass but has nothing solid to collide with; "
+                    "untag workshop_collision = False on its parts or leave it static."
+                )
+            merged = [(*thin(*whole), 0)]
+        built.append(
+            {
+                "name": name.split("@")[0][:60],
+                "mass": round(mass, 6),
+                "rows": rows,
+                "position": position,
+                "quaternion": quaternion,
+                "rotation": rotation,
+                "size": np.maximum(high - low, 0.01),
+                "hulls": [hull for hull, _, _ in merged],
+            }
+        )
+    return built
 
 
 def balanced_percentiles(centroids, objects, percents):
@@ -850,9 +961,102 @@ def box_proxy(points):
     return TriangleMesh(vertices=box.vertices.tolist(), faces=box.faces.tolist())
 
 
-def build_entities(request, geometry, looks, hull_points, blobs, atlases=(), grounds=()):
+def material_surfaces(geometry, looks, rows, blobs, counts, offset, rotation=None):
+    """Render surfaces for the triangles `rows`, one per material and full batch, in the
+    frame at `offset` turned by `rotation`; adds each material's triangles to `counts`
+    under its color."""
+    material_ids = geometry["materials"]
+    surfaces = []
+    for material in np.unique(material_ids[rows]):
+        look = looks[material]
+        chosen = rows[material_ids[rows] == material]
+        counts[look["color"]] = counts.get(look["color"], 0) + len(chosen)
+        for start in range(0, len(chosen), MAX_SURFACE_TRIANGLES):
+            batch = chosen[start : start + MAX_SURFACE_TRIANGLES]
+            world = geometry["positions"][batch]
+            uvs = None
+            if look["uv"] == "box":
+                uvs = box_uvs(world, look["scale"])
+            elif look["uv"] == "own":
+                uvs = geometry["uvs"][batch].astype(np.float64)
+                missing = ~np.isfinite(uvs).all(axis=(1, 2))
+                uvs[missing] = box_uvs(world[missing], 1.0)
+            positions, normals = world - offset, geometry["normals"][batch]
+            if rotation is not None:
+                positions, normals = positions @ rotation, normals @ rotation
+            data = surface_obj(positions, normals, uvs)
+            surfaces.append(
+                MeshAppearance(
+                    mesh=store_blob(blobs, data, "model/obj"),
+                    triangles=len(batch),
+                    texture=look["texture"],
+                    tint=look["tint"],
+                    specular=look["specular"],
+                    shininess=look["shininess"],
+                    emission=look["emission"],
+                )
+            )
+    return surfaces
+
+
+def body_entities(geometry, looks, bodies, blobs):
+    """Each movable object as an entity of its own, placed and turned as it was authored:
+    its kilograms, convex shapes and render surfaces in its own frame. Returns the
+    entities, their content signatures and their triangle count."""
+    entities, signatures, triangles = [], [], 0
+    for number, body in enumerate(bodies):
+        meshes = [m for m in (hull_mesh(points) for points in body["hulls"]) if m.is_volume]
+        if not meshes:
+            raise ValueError(f"{body['name']} is too thin to move as a solid.")
+        if len(body["rows"]) > MAX_PART_TRIANGLES:
+            raise ValueError(
+                f"{body['name']} has {len(body['rows']):,} triangles; a movable object may "
+                f"have {MAX_PART_TRIANGLES:,}. Lighten it with use_model's triangles=."
+            )
+        counts = {}
+        surfaces = material_surfaces(
+            geometry, looks, body["rows"], blobs, counts, body["position"], body["rotation"]
+        )
+        if len(surfaces) > MAX_SURFACES:
+            raise ValueError(f"{body['name']} mixes more than {MAX_SURFACES} materials.")
+        triangles += len(body["rows"])
+        mesh = validate_geometry(
+            MeshGeometry(
+                visual=proxy_mesh(meshes),
+                colliders=tuple(
+                    TriangleMesh(vertices=m.vertices.tolist(), faces=m.faces.tolist())
+                    for m in meshes
+                ),
+                surfaces=tuple(surfaces),
+            )
+        )
+        entities.append(
+            EntityDefinition(
+                id=f"prop_{number}",
+                name=body["name"],
+                shape="mesh",
+                size=tuple(float(v) for v in body["size"]),
+                position=tuple(float(v) for v in body["position"]),
+                quaternion=tuple(float(v) for v in body["quaternion"]),
+                color=max(counts, key=counts.get),
+                mass=body["mass"],
+                mesh=mesh,
+            )
+        )
+        signatures.append(
+            [
+                sorted(np.round(p, 5).tolist() for p in body["hulls"]),
+                sorted(s.mesh.sha256 for s in surfaces),
+                [body["mass"], *body["position"].tolist(), *body["quaternion"].tolist()],
+            ]
+        )
+    return entities, signatures, triangles
+
+
+def build_entities(request, geometry, looks, hull_points, blobs, atlases=(), grounds=(), moving=()):
     """The scene's static parts: convex shapes with the triangles around them, and each
-    ground's tiles with their heightfields and their own triangles."""
+    ground's tiles with their heightfields and their own triangles. The triangles in
+    `moving` belong to movable objects (body_entities)."""
     centroids = geometry["positions"].mean(axis=1)
     material_ids = geometry["materials"]
     # The render surface each triangle will join: its material, or for lightmapped
@@ -862,7 +1066,7 @@ def build_entities(request, geometry, looks, hull_points, blobs, atlases=(), gro
         baked = np.flatnonzero(geometry["atlas"] >= 0)
         atlas = geometry["atlas"][baked].astype(np.int64)
         keys[baked] = int(keys.max()) + 1 + atlas * 6 + facing_of(geometry, baked)[1]
-    taken = np.concatenate([rows for _, rows in grounds]) if grounds else np.empty(0, np.int64)
+    taken = np.concatenate([np.asarray(moving, np.int64), *(rows for _, rows in grounds)])
     others = np.setdiff1d(np.arange(len(centroids)), taken)
     leaves = [
         (hulls, others[triangles], None)
@@ -917,33 +1121,8 @@ def build_entities(request, geometry, looks, hull_points, blobs, atlases=(), gro
                 count = int((material_ids[baked] == material).sum())
                 counts[looks[material]["color"]] = counts.get(looks[material]["color"], 0) + count
             rows = rows[geometry["atlas"][rows] < 0]
-        for material in np.unique(material_ids[rows]):
-            look = looks[material]
-            chosen = rows[material_ids[rows] == material]
-            counts[look["color"]] = counts.get(look["color"], 0) + len(chosen)
-            for start in range(0, len(chosen), MAX_SURFACE_TRIANGLES):
-                batch = chosen[start : start + MAX_SURFACE_TRIANGLES]
-                world = geometry["positions"][batch]
-                uvs = None
-                if look["uv"] == "box":
-                    uvs = box_uvs(world, look["scale"])
-                elif look["uv"] == "own":
-                    uvs = geometry["uvs"][batch].astype(np.float64)
-                    missing = ~np.isfinite(uvs).all(axis=(1, 2))
-                    uvs[missing] = box_uvs(world[missing], 1.0)
-                data = surface_obj(world - center, geometry["normals"][batch], uvs)
-                surfaces.append(
-                    MeshAppearance(
-                        mesh=store_blob(blobs, data, "model/obj"),
-                        triangles=len(batch),
-                        texture=look["texture"],
-                        tint=look["tint"],
-                        specular=look["specular"],
-                        shininess=look["shininess"],
-                        emission=look["emission"],
-                    )
-                )
-                triangles += len(batch)
+        surfaces += material_surfaces(geometry, looks, rows, blobs, counts, center)
+        triangles += len(rows)
         if len(surfaces) > 32:
             raise ValueError("A part of the scene mixes more than 32 materials.")
         field = ground.field(center) if ground is not None else None
@@ -1116,6 +1295,11 @@ def build_variant(directory, request, seed, exported, blobs):
             "train",
         )
     scene, geometry = load_export(exported, request, source_sha256)
+    tagged = movable_bodies(scene)
+    moving = {index for _, _, members in tagged.values() for index in members}
+    movers = np.flatnonzero(np.isin(geometry["instances"], sorted(moving)))
+    if "atlas" in geometry:
+        geometry["atlas"][movers] = -1  # Movable objects keep live lighting.
     atlases = (
         atlas_textures(exported, label.removeprefix("import/"), scene, blobs)
         if request.look == "baked"
@@ -1137,10 +1321,15 @@ def build_variant(directory, request, seed, exported, blobs):
     )
     draft = bool(getattr(request, "draft", False))
     deadline = time.monotonic() + (DRAFT_DECOMPOSITION_SECONDS if draft else DECOMPOSITION_SECONDS)
+    merge_seconds = DRAFT_MERGE_SECONDS if draft else MERGE_SECONDS
+    # Movable objects first: they are few, and what a robot pushes.
+    bodies = build_bodies(scene, geometry, request, tagged, deadline, merge_seconds)
     hulls, colliding, simplified, grounds = build_hulls(
-        scene, geometry, request, deadline, DRAFT_MERGE_SECONDS if draft else MERGE_SECONDS
+        scene, geometry, request, deadline, merge_seconds, moving
     )
     hull_points = [points for points, _ in hulls]
+    colliding += sum(scene["instances"][i].get("collision") is not False for i in moving)
+    shapes = len(hulls) + sum(len(body["hulls"]) for body in bodies)
     centroids = geometry["positions"].mean(axis=1)
     low, high = robust_bounds(centroids, geometry["instances"])
     fields = [ground for ground, _ in grounds]
@@ -1151,7 +1340,13 @@ def build_variant(directory, request, seed, exported, blobs):
         {int(geometry["instances"][rows[0]]) for _, rows in grounds},
     )
     entities, signatures, triangles = build_entities(
-        request, geometry, looks, hull_points, blobs, atlases, grounds
+        request, geometry, looks, hull_points, blobs, atlases, grounds, movers
+    )
+    props, prop_signatures, prop_triangles = body_entities(geometry, looks, bodies, blobs)
+    entities, signatures, triangles = (
+        entities + props,
+        signatures + prop_signatures,
+        triangles + prop_triangles,
     )
     spawns = request.spawn_points or tuple(
         tuple(round(float(v), 4) for v in point) for point in scene.get("spawns", [])[:4]
@@ -1166,7 +1361,16 @@ def build_variant(directory, request, seed, exported, blobs):
     )
     if not spawns:
         candidates = spawn_candidates(
-            hulls, np.median(centroids, axis=0), (tuple(low), tuple(high)), fields
+            hulls,
+            np.median(centroids, axis=0),
+            (tuple(low), tuple(high)),
+            fields,
+            # A robot never starts on or beside something that moves.
+            obstacles=[
+                (points @ body["rotation"].T + body["position"], 0.0)
+                for body in bodies
+                for points in body["hulls"]
+            ],
         )
         if len(candidates):
             # Confirm each spot with the same MuJoCo check that validation runs.
@@ -1220,8 +1424,20 @@ def build_variant(directory, request, seed, exported, blobs):
     notes.insert(
         0,
         f"{colliding} of {len(scene['instances'])} objects collide "
-        f"({len(hulls)} convex shapes); the rest are visual only.",
+        f"({shapes} convex shapes); the rest are visual only.",
     )
+    if bodies:
+        notes.insert(
+            1,
+            f"{len(bodies)} object{'s' if len(bodies) > 1 else ''} move when pushed, each a "
+            "body of its own: "
+            + ", ".join(
+                f"{b['name']} {b['mass']:g} kg ({len(b['hulls'])} convex "
+                f"shape{'s' if len(b['hulls']) > 1 else ''})"
+                for b in bodies[:6]
+            )
+            + ("…" if len(bodies) > 6 else "."),
+        )
     if fields:
         spacing = min(min(f.spacing_x, f.spacing_y) for f in fields)
         outside = max(f.outside for f in fields)
@@ -1260,7 +1476,7 @@ def build_variant(directory, request, seed, exported, blobs):
         manifest_sha256=manifest_hash,
         bounds=source.bounds,
         objects=len(entities),
-        collision_hulls=len(hulls),
+        collision_hulls=shapes,
         textures=tuple(sorted(libraries)),
         spawn_points=spawns,
         triangles=triangles,

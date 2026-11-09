@@ -70,9 +70,15 @@ class ProjectDocument(BaseModel):
                 if entity.asset_id or entity.initial_joints or entity.controller != "passive":
                     raise ValueError("Primitive entities cannot reference robot assets or joints.")
                 if entity.shape == "mesh":
-                    if entity.mass or entity.mesh is None:
+                    if entity.mesh is None:
+                        raise ValueError("Mesh entities need their mesh geometry.")
+                    # A movable one (workshop_mass in Blender) collides with its own
+                    # convex shapes; sculpted ground stays where it is.
+                    if entity.mass and (
+                        not entity.mesh.colliders or entity.mesh.heightfield is not None
+                    ):
                         raise ValueError(
-                            "Imported mesh geometry must be static and carry colliders."
+                            "Movable mesh entities need convex colliders and no heightfield."
                         )
                     from .meshes import validate_geometry
 

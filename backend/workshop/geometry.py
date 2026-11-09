@@ -4,6 +4,7 @@ This module builds model descriptions only. It never advances physical state.
 """
 
 import logging
+import math
 
 import mujoco
 import numpy as np
@@ -145,19 +146,30 @@ def add_mesh_geometry(
 HEIGHTFIELD_BASE = 1.0
 
 
-# mujoco_warp keeps at most 50 touching heightfield prisms per object (two per cell): an
-# object as wide as this many cells rests on fewer.
-CELLS_PER_OBJECT = 4.5
+# mujoco_warp tests a shape against every heightfield prism (two per cell) in its bounding
+# box that reaches above the shape's lowest point, keeps the first 50 in row order and
+# skips the rest, so a crate on finer cells kept the contacts of its uphill side only and
+# slid away. A box D wide spans fewer than D / s + 2 cells of side s along each axis.
+CELLS_ACROSS_SHAPE = 4
 
 
 def heightfield_spacing(entities):
-    """The finest heightfield spacing the scene's movable objects allow: a 1 m crate
-    needs cells of 22 cm or it sinks into the ground. Robots touch it with their feet."""
-    widest = max(
-        (max(e.size[0], e.size[1]) for e in entities if e.mass and e.shape != "robot"),
-        default=0.0,
-    )
-    return widest / CELLS_PER_OBJECT
+    """The finest heightfield spacing the scene's movable objects allow: a quarter of the
+    diagonal of their widest collision shape, which no pose makes wider, so it meets at
+    most 5 x 5 cells. A 0.6 m crate needs 26 cm cells, a 5 m log 1.3 m. Robots touch the
+    ground with their feet."""
+    widest = 0.0
+    for entity in entities:
+        if not entity.mass or entity.shape == "robot":
+            continue
+        if entity.shape == "sphere":
+            widest = max(widest, 2 * entity.size[0])
+        elif entity.shape == "mesh" and entity.mesh is not None and entity.mesh.colliders:
+            for collider in entity.mesh.colliders:
+                widest = max(widest, float(np.linalg.norm(np.ptp(collider.vertices, axis=0))))
+        else:
+            widest = max(widest, math.hypot(*entity.size))
+    return widest / CELLS_ACROSS_SHAPE
 
 
 def add_heightfield(spec, body, entity, name, color, spacing=0.0):

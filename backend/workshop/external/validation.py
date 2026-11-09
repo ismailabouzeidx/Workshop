@@ -14,8 +14,10 @@ FOOTPRINT = (0.2, 0.12, 0.05)
 
 
 def probe_spec(entities, source):
+    # Movable objects stand where they start, as obstacles a spawn must keep clear of.
     scene = SceneDefinition(
-        entities=(drop_scene().entities[0], *entities), source_environment=source
+        entities=(drop_scene().entities[0], *(e.model_copy(update={"mass": 0}) for e in entities)),
+        source_environment=source,
     )
     spec = mujoco.MjSpec()
     spec.option.timestep = 1 / 240

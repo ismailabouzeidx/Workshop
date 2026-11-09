@@ -6,13 +6,14 @@
                  floor_material="concrete_floor_worn_001", wall_material=("red_brick", 1.2))
     bench = use_model("workbench", location=(-3.0, -2.0, 0.0), rotation=1.57)
     use_model("metal_toolbox", location=(-3.0, -2.2, 0.0), on=bench)  # Stands on the bench.
+    use_model("plastic_crate_01", location=(1.5, 0.5, 0.0), mass=2.0)  # Robots can push it.
     use_material(crate, "weathered_brown_planks", scale=1.0, tint=(1.0, 0.9, 0.8))
     use_sky("kloofendal_48d_partly_cloudy")
     firs = model_parts("fir_tree_01", triangles=400000)  # Three firs in one file.
     place_copy(firs["fir_tree_01_a"], location=(6.0, 4.0, 0.0), rotation=2.1, scale=0.9)
     hills = terrain((40, 40), relief=2.0, flat=[(0, 0, 3)], material="forrest_ground_01")
     use_model("boulder_01", location=(5.0, -3.0, 0.0), on=hills)  # Rests on the slope there.
-    log = box("log", (5.0, 0.4, 0.4), (8.0, 2.0, 3.0))
+    log = box("log", (5.0, 0.4, 0.4), (8.0, 2.0, 3.0), mass=25)  # Robots can shove it.
     rest_on(log, hills)  # Lowers it until its base meets the hills.
     print(ground_at(5.0, -3.0, on=hills))  # The hills' height at that spot.
 
@@ -163,11 +164,13 @@ def use_model(
     collision=True,
     on=None,
     triangles=None,
+    mass=None,
 ):
     """Place a Poly Haven model downloaded with fetch_asset; returns its root object.
 
     Models are real-world size in meters with their base at z=0. `rotation` turns the
     model about Z in radians. collision=False makes it visual only, for small decoration.
+    `mass` in kilograms makes it a body a robot can push (movable): a crate, ball or chair.
     `on` is an object (or a placed model's root) to stand this one on: the location's z
     is replaced by that object's surface under the location (the hills there, or a
     table's top), or by its top beside it. Models denser than `triangles` (default
@@ -207,7 +210,7 @@ def use_model(
         root.pop("workshop_collision", None)
     else:
         root["workshop_collision"] = False
-    return root
+    return movable(root, mass)
 
 
 def model_parts(asset_id, triangles=None, leaves_collide=False):
@@ -269,10 +272,12 @@ def model_parts(asset_id, triangles=None, leaves_collide=False):
     return roots
 
 
-def place_copy(model, location=(0.0, 0.0, 0.0), rotation=0.0, scale=1.0, collision=True, on=None):
+def place_copy(
+    model, location=(0.0, 0.0, 0.0), rotation=0.0, scale=1.0, collision=True, on=None, mass=None
+):
     """A linked copy of a placed model or part (sharing its meshes, materials and
     textures), moved, turned about Z and scaled like use_model places one; `on` stands
-    it on an object's surface as use_model does."""
+    it on an object's surface and `mass` makes it movable, as use_model does."""
     clone = copy_tree(model, None)
     if on is not None:
         location = (location[0], location[1], surface_of(on, location))
@@ -285,7 +290,7 @@ def place_copy(model, location=(0.0, 0.0, 0.0), rotation=0.0, scale=1.0, collisi
         clone.pop("workshop_collision", None)
     else:
         clone["workshop_collision"] = False
-    return clone
+    return movable(clone, mass)
 
 
 def fit_catalog_size(root, manifest):
@@ -667,8 +672,9 @@ def terrain(
     return obj
 
 
-def box(name, size, center, collision=True):
-    """A box mesh of full `size` (x, y, z) meters at `center`; walls, floors, slabs."""
+def box(name, size, center, collision=True, mass=None):
+    """A box mesh of full `size` (x, y, z) meters at `center`; walls, floors, slabs, or
+    with `mass` in kilograms a crate a robot can push (movable)."""
     bpy.ops.mesh.primitive_cube_add(size=1, location=center)
     obj = bpy.context.object
     obj.name = name
@@ -676,6 +682,21 @@ def box(name, size, center, collision=True):
     bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
     if not collision:
         obj["workshop_collision"] = False
+    return movable(obj, mass)
+
+
+def movable(obj, mass):
+    """Make `obj` (a placed model's root, or any object) and everything under it one body
+    of `mass` kilograms that falls, slides and is pushed in the editor's physics: a
+    crate, ball, chair or log. Workshop collides it with its own convex shapes, keeps it
+    out of the lighting bake and places it as authored; None or 0 leaves it static.
+    Returns `obj`. The same as setting obj["workshop_mass"] = mass."""
+    if mass:
+        if not 0 < float(mass) <= 1000:
+            raise ValueError("mass is in kilograms, more than 0 and at most 1000.")
+        obj["workshop_mass"] = float(mass)
+    else:
+        obj.pop("workshop_mass", None)
     return obj
 
 

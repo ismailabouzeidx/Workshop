@@ -315,13 +315,14 @@ def hull_mesh(points):
     return trimesh.Trimesh(vertices=points, process=True).convex_hull
 
 
-def column_floors(hulls, xs, ys, clearance, grounds=()):
+def column_floors(hulls, xs, ys, clearance, grounds=(), obstacles=()):
     """Lowest walkable top with `clearance` free space above it, per grid column.
 
     Each convex hull meets a vertical line in one height interval, found exactly
     from its half-spaces, so floors under walls or furniture are never mistaken
     for open space; sculpted ground (ground.Ground) is solid up to its height there.
-    Tops must face up (normal z > 0.9). NaN where there is none.
+    Tops must face up (normal z > 0.9). `obstacles` are hulls that block like the
+    others but are never floor: things that move. NaN where there is none.
     """
     grid_x, grid_y = np.meshgrid(xs, ys, indexing="ij")
     spans = {}
@@ -331,7 +332,7 @@ def column_floors(hulls, xs, ys, clearance, grounds=()):
         heights, level = column_heights(grounds, xs, ys)
         for cell in np.flatnonzero(np.isfinite(heights)):
             spans[int(cell)] = [(-np.inf, float(heights.flat[cell]), float(level.flat[cell]))]
-    for points, _ in hulls:
+    for (points, _), floor in [(h, True) for h in hulls] + [(h, False) for h in obstacles]:
         hull = ConvexHull(points)
         low, high = points.min(axis=0), points.max(axis=0)
         i0, i1 = np.searchsorted(xs, low[0]), np.searchsorted(xs, high[0], side="right")
@@ -347,7 +348,7 @@ def column_floors(hulls, xs, ys, clearance, grounds=()):
         tops = np.where(up, bound, np.inf)
         upper = tops.min(axis=1)
         lower = np.where(down, bound, -np.inf).max(axis=1)
-        steep = c[tops.argmin(axis=1)]
+        steep = c[tops.argmin(axis=1)] if floor else np.zeros(len(tops))
         inside = (upper > lower + 1e-6) & ~(rest[:, side] > 1e-9).any(axis=1)
         cells = (np.arange(i0, i1)[:, None] * len(ys) + np.arange(j0, j1)[None, :]).ravel()
         for cell, bottom, top, facing in zip(
@@ -371,19 +372,22 @@ def column_floors(hulls, xs, ys, clearance, grounds=()):
 SPAWN_SLOPE = 0.12
 
 
-def spawn_candidates(hulls, focus, bounds, grounds=(), clearance=0.9, standing=0.55, limit=256):
+def spawn_candidates(
+    hulls, focus, bounds, grounds=(), clearance=0.9, standing=0.55, limit=256, obstacles=()
+):
     """Robot root positions on open floor, best first.
 
     A spot needs floor within 0.4 m around it at its height, or rising as gently as
-    SPAWN_SLOPE. Spawned robots face +X, so spots with room around them and two meters
-    of floor ahead come first; within each group the ones closest to `focus` win.
+    SPAWN_SLOPE, and none of `obstacles` (column_floors) there. Spawned robots face +X,
+    so spots with room around them and two meters of floor ahead come first; within
+    each group the ones closest to `focus` win.
     """
     from scipy.ndimage import distance_transform_edt
 
     (x0, y0, _), (x1, y1, _) = bounds
     step = max(0.1, max(x1 - x0, y1 - y0) / 200)
     xs, ys = np.arange(x0, x1 + 1e-9, step), np.arange(y0, y1 + 1e-9, step)
-    floor = column_floors(hulls, xs, ys, clearance, grounds)
+    floor = column_floors(hulls, xs, ys, clearance, grounds, obstacles)
     reach = int(np.ceil(0.4 / step))
     good = np.isfinite(floor)
     padded = np.pad(floor, reach, constant_values=np.nan)

@@ -176,7 +176,11 @@ that the robot walks exactly as they look (any large sculpted or displaced groun
 the same way); level a flat spot under the spawn, keep the robot's way under about 25°,
 and stand models on the slope with use_model(..., on=ground) or place_copy(..., on=ground);
 ground_at(x, y, on=ground) reads its height and rest_on(obj, ground) lowers anything until its
-base meets the ground. room(size, height, openings=[(wall,
+base meets the ground. Everything is static unless given a mass: the things a robot should
+push or knock over (crates, balls, chairs, stools, logs) take mass=<kilograms> in use_model,
+place_copy or box, or movable(obj, kg) on anything else, and become bodies of their own that
+fall, slide and are pushed in the editor; keep them light enough to move (a Go2 weighs 15
+kg) and at most 16. room(size, height, openings=[(wall,
 offset, width, height, sill)], floor_material=..., wall_material=...) builds a rectangular
 room with doorways and windows as solid wall pieces; box(name, size, center) makes any slab
 or block; bounds_of(obj) measures anything. Print measurements instead of guessing: each
@@ -195,12 +199,12 @@ against the request, 1-10, and lists fixes. Fix them in the live scene and draft
 per run) until the critic accepts (8 or more) or two drafts stop improving.
 6. Finish. build_blender_scene(draft=false, look='baked') (Cycles bakes the lights into the
 surfaces; minutes per seed), validate_environment each seed, then load_environment with the
-current scene_version. Loading replaces static props/terrain and keeps robots at the validated
-spawn points.
+current scene_version. Loading replaces props/terrain (movable objects start where they were
+built) and keeps robots at the validated spawn points.
 generate_environment builds one whole authoring_code script as a job instead of a live scene;
 each of its revisions resends the whole script.
 All helpers come from `from workshop_blender import room, box, bounds_of, use_material,
-use_model, model_parts, place_copy, use_sky, terrain, ground_at, rest_on`.
+use_model, model_parts, place_copy, use_sky, terrain, ground_at, rest_on, movable`.
 Edits and authoring code ONLY build the Blender scene: Workshop tools are separate JSON tool
 calls, not Python functions inside Blender, and Blender has no shell, network or host files.
 A failed job's message holds the Blender error: fix the scene and build again.

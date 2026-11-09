@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .actions import CancelAction, MoveJoints
 from .scene import (
-    MAX_ENVIRONMENT_PARTS,
+    MAX_ENVIRONMENT_ENTITIES,
     CameraDefinition,
     EntityDefinition,
     EntityState,
@@ -77,7 +77,9 @@ class RemoveCamera(SceneOperation):
 
 class LoadEnvironment(SceneOperation):
     source: EnvironmentSource
-    entities: tuple[EntityDefinition, ...] = Field(min_length=1, max_length=MAX_ENVIRONMENT_PARTS)
+    entities: tuple[EntityDefinition, ...] = Field(
+        min_length=1, max_length=MAX_ENVIRONMENT_ENTITIES
+    )
 
 
 class CaptureCamera(SceneOperation):

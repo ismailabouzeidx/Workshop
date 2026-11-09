@@ -538,9 +538,10 @@ def test_an_environment_of_as_many_parts_as_the_importer_makes_can_be_recorded_a
             for m in model.model_fields["entities"].metadata
             if hasattr(m, "max_length")
         )
-        assert limit == importer.MAX_PARTS
+        # Static parts and the movable objects tagged with workshop_mass.
+        assert limit == importer.MAX_PARTS + importer.MAX_BODIES
     # A full environment still leaves the project room for robots and objects.
-    assert MAX_SCENE_ENTITIES >= importer.MAX_PARTS + 16
+    assert MAX_SCENE_ENTITIES >= importer.MAX_PARTS + importer.MAX_BODIES + 16
 
 
 @pytest.mark.skipif(not BLENDER, reason="Requires installed Blender and Bubblewrap")

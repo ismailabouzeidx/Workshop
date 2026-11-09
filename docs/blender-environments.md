@@ -261,11 +261,15 @@ own rough terrain is.
   keep their own shapes. `workshop_ground = True` on an object (or a parent) makes all of
   it one ground; `False` keeps it convex.
 - **The grid.** Heights are sampled every 10 cm, or coarser so that a scene's grounds hold
-  at most 1,048,576 samples together (a 100 m square at 10 cm). mujoco_warp keeps at most
-  50 touching prisms (two per cell) per object pair; at 5 cm a 0.4 m crate touched about
-  128 and sank 0.4 m into the hills. A scene with a bigger movable object coarsens its
-  heightfields when it is compiled, to about a fifth of that object's width, so a 0.8 m
-  crate rests on 18 cm cells. Robots touch the ground with their feet and are unaffected.
+  at most 1,048,576 samples together (a 100 m square at 10 cm). mujoco_warp tests a shape
+  against every prism (two per cell) in its bounding box that reaches above the shape's
+  lowest point, separated or not, keeps the first 50 in row order and skips the rest; at
+  5 cm a 0.4 m crate met about 128 and sank 0.4 m into the hills, and on 13 cm cells a
+  0.6 m crate kept the contacts of one side only and slid 3.5 m over them. A scene with
+  movable objects coarsens its heightfields when it is compiled to a quarter of the
+  diagonal of their widest collision shape, which no pose exceeds, so a shape spans at
+  most 5 x 5 cells: a 0.6 m crate rests on 26 cm cells, a 0.8 m one on 35 cm. Robots
+  touch the ground with their feet and are unaffected.
 - **Parts.** Each ground becomes its own static parts: its heightfield, its own render
   triangles and a coarse closed proxy drawn if render files are missing. A ground with
   more than 262,144 triangles or 32 render surfaces is split into tiles that share their
@@ -332,18 +336,26 @@ is pushed by robots in the editor's physics.
   never floor, so a robot never starts on a crate or within 0.4 m of one; the validator's
   clearance and drop probes see them standing where they start.
 - **Sculpted ground.** Movable objects coarsen the heightfields when the scene is
-  compiled to about a fifth of the widest one's width (see [Sculpted
-  ground](#sculpted-ground)): a 0.6 m crate covers about 41 prisms of 13 cm cells, where
-  10 cm cells would give it 72 of mujoco_warp's 50. A long log coarsens the whole ground,
-  so keep large movable things few.
+  compiled to a quarter of their widest collision shape's diagonal (see [Sculpted
+  ground](#sculpted-ground)): a 0.6 m crate rests on 26 cm cells. A 5 m log coarsens the
+  whole ground to 1.3 m cells, so on sculpted ground keep movable things under about a
+  meter and leave long logs static.
 - **Loading and training.** Loading places them where they were built, beside the
   static parts, and keeps robots at the spawn points. Training copies only static
   geometry, as before: movable objects are left out and listed in the job's receipt.
 
 The importer's notes name each movable object with its mass and convex shapes, and the
-live scene's edit summary lists the tagged objects. Measured on 2026-11-09 with a
-synthetic yard: a 12 kg crate turned 30° and 0.3 m above the floor fell and rested at
-its half height within 1 cm, still turned 30°; a ball of 64 hull vertices rolled on.
+live scene's edit summary lists the tagged objects. Measured on 2026-11-09:
+
+- A synthetic yard: a 12 kg crate turned 30° and 0.3 m above the floor fell and rested
+  at its half height within 1 cm, still turned 30°; a ball of 64 hull vertices rolled on.
+- Real Blender (5.2.1, baked): a crate tagged on its parent Empty with a label that only
+  shows, a UV sphere and two copies of an instanced stool became four bodies with live
+  lighting beside the baked floor; the build took 49 s, and after 2 s the crate lay on
+  the floor and the stools stood, all at rest.
+- mjlab: a Go2 standing 5 cm behind the imported 12 kg crate, shoved forward at 2 m/s,
+  pushed it 4.8 cm straight ahead and stayed on its feet; on hills of 26 cm cells the
+  crate came to rest on the slope where it landed, with no heightfield overflow.
 
 ## Previews and photos
 

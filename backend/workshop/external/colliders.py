@@ -315,15 +315,22 @@ def hull_mesh(points):
     return trimesh.Trimesh(vertices=points, process=True).convex_hull
 
 
-def column_floors(hulls, xs, ys, clearance):
+def column_floors(hulls, xs, ys, clearance, grounds=()):
     """Lowest walkable top with `clearance` free space above it, per grid column.
 
     Each convex hull meets a vertical line in one height interval, found exactly
     from its half-spaces, so floors under walls or furniture are never mistaken
-    for open space. Tops must face up (normal z > 0.9). NaN where there is none.
+    for open space; sculpted ground (ground.Ground) is solid up to its height there.
+    Tops must face up (normal z > 0.9). NaN where there is none.
     """
     grid_x, grid_y = np.meshgrid(xs, ys, indexing="ij")
     spans = {}
+    if grounds:
+        from .ground import column_heights
+
+        heights, level = column_heights(grounds, xs, ys)
+        for cell in np.flatnonzero(np.isfinite(heights)):
+            spans[int(cell)] = [(-np.inf, float(heights.flat[cell]), float(level.flat[cell]))]
     for points, _ in hulls:
         hull = ConvexHull(points)
         low, high = points.min(axis=0), points.max(axis=0)
@@ -359,26 +366,31 @@ def column_floors(hulls, xs, ys, clearance):
     return floors.reshape(len(xs), len(ys))
 
 
-def spawn_candidates(hulls, focus, bounds, clearance=0.9, standing=0.55, limit=256):
+# Spawns may lie on ground this steep (about 7°): the floor 0.4 m away may differ by
+# 3 cm plus this much per meter.
+SPAWN_SLOPE = 0.12
+
+
+def spawn_candidates(hulls, focus, bounds, grounds=(), clearance=0.9, standing=0.55, limit=256):
     """Robot root positions on open floor, best first.
 
-    A spot needs floor at the same height within 0.4 m around it. Spawned robots
-    face +X, so spots with room around them and two meters of floor ahead come
-    first; within each group the ones closest to `focus` win.
+    A spot needs floor within 0.4 m around it at its height, or rising as gently as
+    SPAWN_SLOPE. Spawned robots face +X, so spots with room around them and two meters
+    of floor ahead come first; within each group the ones closest to `focus` win.
     """
     from scipy.ndimage import distance_transform_edt
 
     (x0, y0, _), (x1, y1, _) = bounds
     step = max(0.1, max(x1 - x0, y1 - y0) / 200)
     xs, ys = np.arange(x0, x1 + 1e-9, step), np.arange(y0, y1 + 1e-9, step)
-    floor = column_floors(hulls, xs, ys, clearance)
+    floor = column_floors(hulls, xs, ys, clearance, grounds)
     reach = int(np.ceil(0.4 / step))
     good = np.isfinite(floor)
     padded = np.pad(floor, reach, constant_values=np.nan)
     for dx in range(-reach, reach + 1):
         for dy in range(-reach, reach + 1):
             shifted = padded[reach + dx : reach + dx + len(xs), reach + dy : reach + dy + len(ys)]
-            good &= np.abs(shifted - floor) < 0.03
+            good &= np.abs(shifted - floor) < 0.03 + SPAWN_SLOPE * step * np.hypot(dx, dy)
     if not good.any():
         return np.empty((0, 3))
     room = distance_transform_edt(np.pad(good, 1))[1:-1, 1:-1] * step

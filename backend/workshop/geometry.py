@@ -21,13 +21,15 @@ def add_geometry(
     spec=None,
     assets=None,
     lighting=("classic", (0.3, -0.3, -1.0)),
+    ground_spacing=0.0,
 ) -> bool:
     """Add an entity's geometry; False when its stored appearance could not be shown.
 
-    `lighting` is (renderer, sun direction), which baked surfaces are calibrated to.
+    `lighting` is (renderer, sun direction), which baked surfaces are calibrated to;
+    `ground_spacing` the finest heightfield cells the scene allows (heightfield_spacing).
     """
     if entity.shape == "mesh":
-        return add_mesh_geometry(spec, body, entity, name, assets, lighting)
+        return add_mesh_geometry(spec, body, entity, name, assets, lighting, ground_spacing)
     kinds = {
         "box": mujoco.mjtGeom.mjGEOM_BOX,
         "sphere": mujoco.mjtGeom.mjGEOM_SPHERE,
@@ -78,7 +80,13 @@ def box_of(mesh):
 
 
 def add_mesh_geometry(
-    spec, body, entity, name, assets=None, lighting=("classic", (0.3, -0.3, -1.0))
+    spec,
+    body,
+    entity,
+    name,
+    assets=None,
+    lighting=("classic", (0.3, -0.3, -1.0)),
+    ground_spacing=0.0,
 ) -> bool:
     if spec is None:
         raise ValueError("Mesh geometry needs the shared world specification.")
@@ -87,6 +95,8 @@ def add_mesh_geometry(
     if shown:
         shown = add_surfaces(spec, body, entity, name, assets, lighting)
     color = [int(entity.color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    if entity.mesh.heightfield is not None:
+        add_heightfield(spec, body, entity, name, color, ground_spacing)
     # A movable mesh spreads its mass over its convex parts by their volume.
     volumes = [volume(mesh) for mesh in entity.mesh.colliders]
     for index, mesh in enumerate((entity.mesh.visual, *entity.mesh.colliders)):
@@ -129,6 +139,54 @@ def add_mesh_geometry(
     # Only a requested-but-unavailable appearance is incomplete; physics-only
     # compiles (training, validation) never request one.
     return not surfaces or assets is None or shown
+
+
+# Depth of solid under a heightfield's lowest point, so nothing tunnels through a hollow.
+HEIGHTFIELD_BASE = 1.0
+
+
+# mujoco_warp keeps at most 50 touching heightfield prisms per object (two per cell): an
+# object as wide as this many cells rests on fewer.
+CELLS_PER_OBJECT = 4.5
+
+
+def heightfield_spacing(entities):
+    """The finest heightfield spacing the scene's movable objects allow: a 1 m crate
+    needs cells of 22 cm or it sinks into the ground. Robots touch it with their feet."""
+    widest = max(
+        (max(e.size[0], e.size[1]) for e in entities if e.mass and e.shape != "robot"),
+        default=0.0,
+    )
+    return widest / CELLS_PER_OBJECT
+
+
+def add_heightfield(spec, body, entity, name, color, spacing=0.0):
+    """The entity's sculpted ground as a MuJoCo heightfield in the hidden collision group,
+    seen by contacts and rays like the convex shapes; no finer than `spacing`."""
+    from .meshes import coarser_heights
+
+    field = entity.mesh.heightfield
+    heights = coarser_heights(field, spacing)
+    low, high = float(heights.min()), float(heights.max())
+    spec.add_hfield(
+        name=f"{entity.id}_ground",
+        size=[*field.half_size, max(high - low, 1e-6), HEIGHTFIELD_BASE],
+        nrow=heights.shape[0],
+        ncol=heights.shape[1],
+        # MuJoCo rescales the samples to run from 0 to 1 itself.
+        userdata=((heights.ravel() - low) / max(high - low, 1e-6)).tolist(),
+    )
+    body.add_geom(
+        name=f"{name}_ground",
+        type=mujoco.mjtGeom.mjGEOM_HFIELD,
+        hfieldname=f"{entity.id}_ground",
+        pos=[field.center[0], field.center[1], field.center[2] + low],
+        group=5,
+        contype=1,
+        conaffinity=1,
+        rgba=[*color, 1],
+        friction=[0.8, 0.005, 0.0001],
+    )
 
 
 def add_surfaces(spec, body, entity, name, assets, lighting) -> bool:

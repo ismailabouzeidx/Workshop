@@ -43,16 +43,26 @@ def flag(value):
     return bool(value)
 
 
-def collision_tag(*objects):
-    """`workshop_collision` (or an MJCF-derived `mjcf_collision`) on the object,
-    its parents or its instancer; None lets Workshop decide."""
+def tag(keys, *objects):
+    """The first of `keys` set on the object, its parents or its instancer, as a flag;
+    None lets Workshop decide."""
     for obj in objects:
         while obj is not None:
-            for key in ("workshop_collision", "mjcf_collision"):
+            for key in keys:
                 if key in obj.keys():
                     return flag(obj[key])
             obj = obj.parent
     return None
+
+
+def collision_tag(*objects):
+    """`workshop_collision` (or an MJCF-derived `mjcf_collision`)."""
+    return tag(("workshop_collision", "mjcf_collision"), *objects)
+
+
+def ground_tag(*objects):
+    """`workshop_ground`: whether the object is ground for a heightfield (ground.py)."""
+    return tag(("workshop_ground",), *objects)
 
 
 def lineage(*objects):
@@ -416,6 +426,7 @@ class SceneReader:
                     "root": root,
                     "asset": asset,
                     "collision": collision_tag(original, owner),
+                    "ground": ground_tag(original, owner),
                     "visible": not original.is_shadow_catcher,
                     "triangles": count,
                 }

@@ -37,6 +37,7 @@ from .colliders import (
     pick_spawns,
     spawn_candidates,
 )
+from .ground import build_ground, find_grounds, spacing_for
 from .models import EnvironmentAsset, EnvironmentVariant, ImportEnvironment, LayoutReport
 from .providers import BlenderProvider
 from .validation import clearance_check
@@ -60,6 +61,8 @@ HULL_BUDGET = 36 * MAX_PART_HULLS
 MAX_PART_TRIANGLES = 262144
 MAX_SURFACE_TRIANGLES = 65536
 MAX_SURFACES = 32  # Render surfaces a part may carry (scene.MeshGeometry.surfaces).
+# Separate pieces of sculpted ground a scene may have, each its own heightfield.
+MAX_GROUNDS = 8
 MAX_IMAGE_SIDE = 1024
 MAX_COORDINATE = 1000.0
 UNPAINTED = (0.55, 0.6, 0.65)
@@ -408,9 +411,11 @@ def surface_obj(positions, normals, uvs):
 
 
 def build_hulls(scene, geometry, request, deadline, merge_seconds=MERGE_SECONDS):
-    """Collision shapes for every object that collides, merged within objects and
-    across slabs. The biggest objects are decomposed first, so the time budget goes
-    to what a robot can bump into rather than to clutter."""
+    """Collision shapes for every object that collides: ground as heightfields
+    (ground.py), everything else convex shapes merged within objects and across slabs.
+    The biggest objects are decomposed first, so the time budget goes to what a robot can
+    bump into rather than to clutter. Returns the hulls, how many objects collide, how
+    many were simplified to fit the budget, and the grounds as (Ground, triangle rows)."""
     order = np.argsort(geometry["instances"], kind="stable")
     starts = np.searchsorted(geometry["instances"][order], np.arange(len(scene["instances"]) + 1))
     pieces = []
@@ -422,10 +427,15 @@ def build_hulls(scene, geometry, request, deadline, merge_seconds=MERGE_SECONDS)
             continue
         corners = geometry["positions"][rows].reshape(-1, 3)
         pieces.append((float(np.linalg.norm(corners.max(axis=0) - corners.min(axis=0))), index))
-    hulls, owners = [], []
+    hulls, owners, grounds = [], [], []
     for _, index in sorted(pieces, key=lambda piece: -piece[0]):
         rows = order[starts[index] : starts[index + 1]]
-        corners = geometry["positions"][rows].reshape(-1, 3)
+        triangles = geometry["positions"][rows]
+        found, rest = find_grounds(triangles, scene["instances"][index].get("ground"))
+        grounds += [rows[part] for part in found]
+        if not len(rest):
+            continue
+        corners = triangles[rest].reshape(-1, 3)
         found = part_hulls(
             corners,
             np.arange(len(corners)).reshape(-1, 3),
@@ -435,13 +445,29 @@ def build_hulls(scene, geometry, request, deadline, merge_seconds=MERGE_SECONDS)
         )
         hulls += found
         owners += [index] * len(found)
-    if not hulls:
+    if not hulls and not grounds:
         raise ValueError(
             "Nothing in the scene can collide; untag `workshop_collision` on floors and walls."
         )
-    merged = merge_hulls(hulls, owners=owners, deadline=time.monotonic() + merge_seconds)
+    if len(grounds) > MAX_GROUNDS:
+        raise ValueError(
+            f"The scene has {len(grounds)} separate pieces of sculpted ground; join them into "
+            f"at most {MAX_GROUNDS} objects."
+        )
+    merged = (
+        merge_hulls(hulls, owners=owners, deadline=time.monotonic() + merge_seconds)
+        if hulls
+        else []
+    )
     fitted, simplified = fit_budget(merged, {i: d for d, i in pieces}, HULL_BUDGET)
-    return [(points, volume) for points, volume, _ in fitted], len(pieces), len(simplified)
+    spacing = spacing_for(
+        [
+            np.prod(np.ptp(geometry["positions"][rows].reshape(-1, 3)[:, :2], axis=0))
+            for rows in grounds
+        ]
+    )
+    built = [(build_ground(geometry["positions"][rows], spacing), rows) for rows in grounds]
+    return [(points, volume) for points, volume, _ in fitted], len(pieces), len(simplified), built
 
 
 def balanced_percentiles(centroids, objects, percents):
@@ -474,9 +500,10 @@ TOUCH = 0.03
 MAX_FINDINGS = 12
 
 
-def group_bounds(scene, geometry):
-    """World bounds, triangle counts and asset of each top-level object: a placed
-    model with all its parts, or one scripted mesh."""
+def group_bounds(scene, geometry, ground_objects=()):
+    """World bounds, triangle counts, rows and asset of each top-level object: a placed
+    model with all its parts, or one scripted mesh; `ground` when it holds sculpted
+    ground (one of `ground_objects`)."""
     owner = geometry["instances"]
     order = np.argsort(owner, kind="stable")
     starts = np.searchsorted(owner[order], np.arange(len(scene["instances"]) + 1))
@@ -497,32 +524,79 @@ def group_bounds(scene, geometry):
                 "high": high,
                 "triangles": len(rows),
                 "asset": str(asset)[:80] if asset else None,
+                "rows": [rows],
+                "ground": index in ground_objects,
             }
         else:
             group["low"] = np.minimum(group["low"], low)
             group["high"] = np.maximum(group["high"], high)
             group["triangles"] += len(rows)
+            group["rows"].append(rows)
+            group["ground"] |= index in ground_objects
     return groups
 
 
-def layout_report(scene, geometry):
-    """Floating, sunk, overlapping and stray objects, counts and the heaviest assets."""
-    groups = group_bounds(scene, geometry)
+# Vertices this close above an object's lowest point are its base, where it meets what
+# it stands on.
+BASE = 0.03
+
+
+def ground_under(grounds, x, y):
+    """The highest ground at world points; NaN where there is none."""
+    heights = np.full(np.shape(x), np.nan)
+    for ground in grounds:
+        z = ground.at(x, y)
+        heights = np.where(np.isfinite(z) & ~(z <= heights), z, heights)
+    return heights
+
+
+def layout_report(scene, geometry, grounds=(), ground_objects=()):
+    """Floating, sunk, overlapping and stray objects, counts and the heaviest assets.
+    Objects over sculpted ground (`grounds`, from the objects `ground_objects`) are
+    judged against its heights under their base rather than its bounding box."""
+    groups = group_bounds(scene, geometry, ground_objects)
     names = list(groups)
     low = np.array([groups[n]["low"] for n in names]).reshape(-1, 3)
     high = np.array([groups[n]["high"] for n in names]).reshape(-1, 3)
+    terrain = np.array([groups[n]["ground"] for n in names], dtype=bool)
     size = high - low
     area = size[:, 0] * size[:, 1]
-    flat = (area >= 1.0) & (size[:, 2] <= 0.6)
-    architecture = flat | (area >= 3.0) | (size[:, 2] >= 1.8) | (size.max(axis=1) >= 4.0)
+    flat = (area >= 1.0) & (size[:, 2] <= 0.6) & ~terrain
+    architecture = flat | terrain | (area >= 3.0) | (size[:, 2] >= 1.8) | (size.max(axis=1) >= 4.0)
     floor = int(np.argmax(np.where(flat, area, -1))) if flat.any() else None
     floor_z = float(high[floor, 2]) if floor is not None else None
     ground = (low[flat].min(axis=0)[:2], high[flat].max(axis=0)[:2]) if flat.any() else None
     floating, sunk, overlapping, outside = [], [], [], []
     props = np.flatnonzero(~architecture)
-    # Anything but floors can hold something fixed to its side: walls hold frames and
-    # lintels, pegboards hold tools, a bench's legs hold its rail.
-    holders = np.flatnonzero(~flat)
+
+    def on_ground(i, beside=""):
+        """Judge object i against the sculpted ground under its base; False when its
+        base is not over ground. Floating when no part of the base reaches the ground,
+        sunk when all of it lies deeper than a fifth of the object's height: rocks and
+        posts are set into the ground a little, as they are outdoors."""
+        if not grounds:
+            return False
+        corners = geometry["positions"][np.concatenate(groups[names[i]]["rows"])]
+        corners = corners.reshape(-1, 3)
+        base = corners[corners[:, 2] <= low[i, 2] + BASE]
+        heights = ground_under(grounds, base[:, 0], base[:, 1])
+        known = np.isfinite(heights)
+        if not known.any():
+            return False
+        gaps = base[known, 2] - heights[known]
+        if gaps.min() > FLOAT_GAP:
+            floating.append(f"{names[i]} floats {gaps.min():.2f} m above the ground{beside}")
+        elif gaps.max() < -max(SINK_DEPTH, 0.2 * size[i, 2]):
+            sunk.append(f"{names[i]} is sunk {-gaps.max():.2f} m into the ground")
+        return True
+
+    # Trees, rocks and buildings standing on sculpted ground are judged by it too.
+    if grounds:
+        for i in np.flatnonzero(architecture & ~flat & ~terrain):
+            on_ground(i)
+    # Anything but floors and ground can hold something fixed to its side: walls hold
+    # frames and lintels, pegboards hold tools, a bench's legs hold its rail.
+    holders = np.flatnonzero(~flat & ~terrain)
     for i in props:
         # Whatever lies under at least half of the prop's footprint can support it.
         span = np.maximum(
@@ -532,6 +606,7 @@ def layout_report(scene, geometry):
             high[:, 2] <= low[i, 2] + TOUCH
         )
         under[i] = False
+        under &= ~terrain  # Ground is judged by its heights below.
         # Things fixed to something (frames and lintels on walls, tools on a pegboard)
         # touch it from the side at their own height; they are held, not floating.
         others = holders[holders != i]
@@ -567,6 +642,8 @@ def layout_report(scene, geometry):
             nearest = int(np.argmin(distance))
             if TOUCH < distance[nearest] <= 0.25:
                 beside = f", {distance[nearest]:.2f} m off {names[others[nearest]]}"
+        if not under.any() and on_ground(i, beside):
+            continue
         if under.any():
             support = int(np.argmax(np.where(under, high[:, 2], -np.inf)))
             gap, name = float(low[i, 2] - high[support, 2]), names[support]
@@ -718,7 +795,49 @@ def baked_surfaces(geometry, rows, atlases, center):
     return surfaces
 
 
-def build_entities(request, geometry, looks, hull_points, blobs, atlases=()):
+def surface_count(keys, triangles):
+    """Render surfaces a part needs for these triangles: one per key and full batch."""
+    counts = np.unique(keys[triangles], return_counts=True)[1]
+    return int(np.ceil(counts / MAX_SURFACE_TRIANGLES).sum())
+
+
+def ground_tiles(ground, rows, centroids, keys):
+    """A ground and its triangles in tiles that each fit a part: halves of the grid that
+    share their middle line of heights, each with the triangles centred over it."""
+    tiles = []
+
+    def split(piece, triangles):
+        height, width = piece.shape
+        fits = (
+            len(triangles) <= MAX_PART_TRIANGLES and surface_count(keys, triangles) <= MAX_SURFACES
+        )
+        if fits or max(height, width) < 3:
+            tiles.append((piece, triangles))
+            return
+        axis = 0 if (width - 1) * piece.spacing_x >= (height - 1) * piece.spacing_y else 1
+        first, second = piece.split(axis)
+        line = second.x0 if axis == 0 else second.y0
+        before = centroids[triangles, axis] < line
+        split(first, triangles[before])
+        split(second, triangles[~before])
+
+    split(ground, rows)
+    return tiles
+
+
+def box_proxy(points):
+    """The box around a part's triangles, drawn if its render files are missing."""
+    import trimesh
+
+    low, high = points.min(axis=0), points.max(axis=0)
+    size = np.maximum(high - low, 0.01)
+    box = trimesh.creation.box(size).apply_translation((low + high) / 2)
+    return TriangleMesh(vertices=box.vertices.tolist(), faces=box.faces.tolist())
+
+
+def build_entities(request, geometry, looks, hull_points, blobs, atlases=(), grounds=()):
+    """The scene's static parts: convex shapes with the triangles around them, and each
+    ground's tiles with their heightfields and their own triangles."""
     centroids = geometry["positions"].mean(axis=1)
     material_ids = geometry["materials"]
     # The render surface each triangle will join: its material, or for lightmapped
@@ -728,17 +847,40 @@ def build_entities(request, geometry, looks, hull_points, blobs, atlases=()):
         baked = np.flatnonzero(geometry["atlas"] >= 0)
         atlas = geometry["atlas"][baked].astype(np.int64)
         keys[baked] = int(keys.max()) + 1 + atlas * 6 + facing_of(geometry, baked)[1]
-    leaves = partition(hull_points, centroids, keys)
+    taken = np.concatenate([rows for _, rows in grounds]) if grounds else np.empty(0, np.int64)
+    others = np.setdiff1d(np.arange(len(centroids)), taken)
+    leaves = [
+        (hulls, others[triangles], None)
+        for hulls, triangles in partition(hull_points, centroids[others], keys[others])
+        if len(hulls) or len(triangles)
+    ]
+    for ground, rows in grounds:
+        leaves += [
+            (np.empty(0, np.int64), triangles, tile)
+            for tile, triangles in ground_tiles(ground, rows, centroids, keys)
+        ]
+    if len(leaves) > MAX_PARTS:
+        raise ValueError(
+            f"The scene needs more than {MAX_PARTS} parts; simplify collision detail or tag "
+            "small decoration with workshop_collision = False."
+        )
     entities, signatures, triangles = [], [], 0
-    for number, (hulls, rows) in enumerate(leaves):
+    for number, (hulls, rows, ground) in enumerate(leaves):
         points = [hull_points[i] for i in hulls]
-        extent = np.vstack([*points, geometry["positions"][rows].reshape(-1, 3)])
+        extent = [*points, geometry["positions"][rows].reshape(-1, 3)]
+        if ground is not None:
+            (x0, y0), (x1, y1) = ground.bounds
+            extent.append(
+                np.array([[x0, y0, ground.heights.min()], [x1, y1, ground.heights.max()]])
+            )
+        extent = np.vstack(extent)
         center = (extent.min(axis=0) + extent.max(axis=0)) / 2
         # A decomposition can leave a sliver whose hull is no closed solid; such a
         # shape is dropped rather than failing the whole scene.
         meshes = [m for m in (hull_mesh(p - center) for p in points) if m.is_volume]
-        if not meshes:
+        if not meshes and ground is None and not len(rows):
             continue
+        shown = geometry["positions"][rows].reshape(-1, 3) - center
         surfaces = []
         counts = {}
         if atlases:
@@ -789,20 +931,30 @@ def build_entities(request, geometry, looks, hull_points, blobs, atlases=()):
                 triangles += len(batch)
         if len(surfaces) > 32:
             raise ValueError("A part of the scene mixes more than 32 materials.")
+        field = ground.field(center) if ground is not None else None
         mesh = validate_geometry(
             MeshGeometry(
-                visual=proxy_mesh(meshes),
+                visual=(
+                    proxy_mesh(meshes)
+                    if meshes
+                    else ground.proxy(center)
+                    if ground is not None
+                    else box_proxy(shown)
+                ),
                 colliders=tuple(
                     TriangleMesh(vertices=m.vertices.tolist(), faces=m.faces.tolist())
                     for m in meshes
                 ),
+                heightfield=field,
                 surfaces=tuple(surfaces),
             )
         )
         entities.append(
             EntityDefinition(
                 id=f"asset_{number}",
-                name=f"{request.description[:60]} · part {number + 1}",
+                name=f"{request.description[:60]} · "
+                + ("ground" if ground is not None else "part")
+                + f" {number + 1}",
                 shape="mesh",
                 size=tuple(np.maximum(extent.max(axis=0) - extent.min(axis=0), 0.01)),
                 position=tuple(center),
@@ -815,6 +967,7 @@ def build_entities(request, geometry, looks, hull_points, blobs, atlases=()):
                 sorted(np.round(p, 5).tolist() for p in points),
                 sorted(s.mesh.sha256 for s in surfaces),
             ]
+            + ([hashlib.sha256(field.model_dump_json().encode()).hexdigest()] if field else [])
         )
     return entities, signatures, triangles
 
@@ -969,15 +1122,21 @@ def build_variant(directory, request, seed, exported, blobs):
     )
     draft = bool(getattr(request, "draft", False))
     deadline = time.monotonic() + (DRAFT_DECOMPOSITION_SECONDS if draft else DECOMPOSITION_SECONDS)
-    hulls, colliding, simplified = build_hulls(
+    hulls, colliding, simplified, grounds = build_hulls(
         scene, geometry, request, deadline, DRAFT_MERGE_SECONDS if draft else MERGE_SECONDS
     )
     hull_points = [points for points, _ in hulls]
     centroids = geometry["positions"].mean(axis=1)
     low, high = robust_bounds(centroids, geometry["instances"])
-    layout = layout_report(scene, geometry)
+    fields = [ground for ground, _ in grounds]
+    layout = layout_report(
+        scene,
+        geometry,
+        fields,
+        {int(geometry["instances"][rows[0]]) for _, rows in grounds},
+    )
     entities, signatures, triangles = build_entities(
-        request, geometry, looks, hull_points, blobs, atlases
+        request, geometry, looks, hull_points, blobs, atlases, grounds
     )
     spawns = request.spawn_points or tuple(
         tuple(round(float(v), 4) for v in point) for point in scene.get("spawns", [])[:4]
@@ -992,7 +1151,7 @@ def build_variant(directory, request, seed, exported, blobs):
     )
     if not spawns:
         candidates = spawn_candidates(
-            hulls, np.median(centroids, axis=0), (tuple(low), tuple(high))
+            hulls, np.median(centroids, axis=0), (tuple(low), tuple(high)), fields
         )
         if len(candidates):
             # Confirm each spot with the same MuJoCo check that validation runs.
@@ -1048,6 +1207,20 @@ def build_variant(directory, request, seed, exported, blobs):
         f"{colliding} of {len(scene['instances'])} objects collide "
         f"({len(hulls)} convex shapes); the rest are visual only.",
     )
+    if fields:
+        spacing = min(min(f.spacing_x, f.spacing_y) for f in fields)
+        outside = max(f.outside for f in fields)
+        notes.insert(
+            1,
+            f"Sculpted ground collides exactly as {len(fields)} heightfield"
+            f"{'s' if len(fields) > 1 else ''} with heights every {spacing * 100:.0f} cm"
+            + (
+                f"; {outside:.0%} of its grid lies beyond the ground's outline, at its lowest "
+                "height."
+                if outside > 0.05
+                else "."
+            ),
+        )
     if simplified:
         notes.insert(
             1,

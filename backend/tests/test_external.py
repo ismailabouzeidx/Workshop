@@ -103,8 +103,9 @@ def test_physical_gate_portable_mesh_and_owner_load(tmp_path):
         with pytest.raises(ValueError, match="Validate physical"):
             service.load_command(job.id, 42, 0)
         report = service.validate(job.id, 42)
-        assert report.passed and report.probes[0].contacts == 1
-        assert report.probes[0].settled_position[2] == pytest.approx(0.08, abs=0.001)
+        # The robot-sized footprint rests flat on the floor on its four corners.
+        assert report.passed and report.probes[0].contacts == 4
+        assert report.probes[0].settled_position[2] == pytest.approx(0.05, abs=0.001)
         changed = session.submit(service.load_command(job.id, 42, 0)).result(5)
         assert changed.scene.source_environment == asset.source
         assert changed.scene.version == 1 and changed.episode == 1 and changed.steps == 0

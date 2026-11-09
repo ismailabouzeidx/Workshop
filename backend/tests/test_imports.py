@@ -631,6 +631,18 @@ def test_real_blender_imports_blend_and_glb_scenes(tmp_path):
         )
         assert any("Lighting baked" in note for note in job.variants[0].notes)
         assert job.variants[0].previews and service.validate(job.id, 0).passed
+        # The editor's display scene: glTF with a light-only lightmap on the bake mesh.
+        display = asset.source.display
+        assert display is not None and len(display.lightmaps) == 1, job.variants[0].notes
+        blobs = service.root / str(job.id) / "blobs"
+        from workshop.external.display import check_glb
+
+        document = check_glb((blobs / f"{display.glb.sha256}.glb").read_bytes())
+        side = json.loads((blobs / f"{display.side.sha256}.json").read_bytes())
+        (node,) = side["lightmaps"]
+        assert node in {n.get("name") for n in document["nodes"]}
+        lightmap = (blobs / f"{display.lightmaps[0].sha256}.exr").read_bytes()
+        assert lightmap[:4] == b"\x76\x2f\x31\x01"  # OpenEXR.
     finally:
         service.close()
 

@@ -1,0 +1,172 @@
+"""Checks and stores the sandbox's display files (blender_display.py) for the editor.
+
+The glTF comes from sandboxed authoring code, so it is treated as untrusted: one GLB with
+its own buffer, no file or network references, known extensions only; lightmaps and the
+sky are checked by their headers; and the sidecar is rebuilt from validated fields with
+every file named by its content hash.
+"""
+
+import hashlib
+import json
+import math
+import struct
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from ..assets import SUFFIXES
+from ..scene import MAX_DISPLAY_BYTES, DisplayFile, EnvironmentDisplay
+
+MAX_SIDE_BYTES = 256 * 1024
+MAX_LIGHTMAP_BYTES = 256 * 1024 * 1024
+MAX_SKY_BYTES = 256 * 1024 * 1024
+EXR_MAGIC = b"\x76\x2f\x31\x01"
+# What Blender's exporter writes for Workshop's scenes; anything else is refused.
+EXTENSIONS = {
+    "KHR_lights_punctual",
+    "KHR_materials_emissive_strength",
+    "KHR_materials_transmission",
+    "KHR_materials_ior",
+    "KHR_materials_volume",
+    "KHR_materials_specular",
+    "KHR_materials_clearcoat",
+    "KHR_materials_sheen",
+    "KHR_materials_unlit",
+    "KHR_texture_transform",
+    "KHR_mesh_quantization",
+    "EXT_mesh_gpu_instancing",
+}
+
+
+class _Sky(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    file: str = Field(pattern=r"^display-sky\.(hdr|exr)$")
+    strength: float = Field(ge=0, le=100)
+    rotation_z: float = Field(ge=-100, le=100)
+
+
+class _AreaLight(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    power: float = Field(ge=0, le=1e6)
+    color: tuple[float, float, float]
+    size: tuple[float, float]
+    matrix: tuple[tuple[float, float, float, float], ...] = Field(min_length=4, max_length=4)
+
+
+class _Lightmap(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    uv: int = Field(ge=0, le=7)
+    file: str = Field(pattern=r"^display-light-[0-9]{3}\.exr$")
+
+
+class _Side(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    sky: _Sky | None = None
+    exposure: float = Field(default=0.0, ge=-10, le=10)
+    view_transform: str = Field(default="AgX", max_length=40)
+    area_lights: tuple[_AreaLight, ...] = Field(default=(), max_length=16)
+    lightmaps: dict[str, _Lightmap] = Field(default_factory=dict, max_length=4)
+
+
+def _read(directory, name, limit):
+    path = directory / name
+    if (
+        path.is_symlink()
+        or path.parent != directory
+        or not path.is_file()
+        or path.stat().st_size > limit
+    ):
+        raise ValueError(f"Invalid or oversized display file {name}.")
+    return path.read_bytes()
+
+
+def check_glb(data: bytes) -> dict:
+    """The GLB's JSON after checking its framing and that it refers to nothing outside."""
+    if len(data) < 20:
+        raise ValueError("The display glTF is truncated.")
+    magic, version, length = struct.unpack_from("<4sII", data, 0)
+    if magic != b"glTF" or version != 2 or length != len(data):
+        raise ValueError("The display file is not a glTF 2.0 binary.")
+    size, kind = struct.unpack_from("<I4s", data, 12)
+    if kind != b"JSON" or 20 + size > len(data):
+        raise ValueError("The display glTF's JSON chunk is malformed.")
+    document = json.loads(data[20 : 20 + size])
+    if document.get("asset", {}).get("version") != "2.0":
+        raise ValueError("The display glTF is not version 2.0.")
+    if (
+        any("uri" in buffer for buffer in document.get("buffers", []))
+        or len(document.get("buffers", [])) > 1
+    ):
+        raise ValueError("The display glTF must keep its data in its own binary chunk.")
+    if any("uri" in image for image in document.get("images", [])):
+        raise ValueError("The display glTF's images must be embedded.")
+    unknown = set(document.get("extensionsUsed", [])) - EXTENSIONS
+    if unknown:
+        raise ValueError(
+            f"The display glTF uses unsupported extensions: {', '.join(sorted(unknown))}."
+        )
+    return document
+
+
+def check_exr(data: bytes) -> None:
+    if data[:4] != EXR_MAGIC:
+        raise ValueError("A display lightmap is not an OpenEXR image.")
+
+
+def check_hdr(data: bytes) -> None:
+    if not (data.startswith(b"#?RADIANCE") or data.startswith(b"#?RGBE")):
+        raise ValueError("The display sky is not a Radiance HDR image.")
+
+
+def _store(blobs, data, media_type) -> DisplayFile:
+    if not 0 < len(data) <= MAX_DISPLAY_BYTES:
+        raise ValueError("A display file is empty or too large.")
+    sha = hashlib.sha256(data).hexdigest()
+    path = blobs / f"{sha}{SUFFIXES[media_type]}"
+    if not path.exists():
+        path.write_bytes(data)
+    return DisplayFile(sha256=sha, size=len(data), media_type=media_type)
+
+
+def store_display(directory, blobs) -> EnvironmentDisplay:
+    """Check the sandbox's display.glb, display.json and the files it names, and store
+    them in `blobs`; the stored sidecar names each file by its content hash."""
+    glb = _read(directory, "display.glb", MAX_DISPLAY_BYTES)
+    document = check_glb(glb)
+    side = _Side.model_validate_json(_read(directory, "display.json", MAX_SIDE_BYTES))
+    nodes = {node.get("name") for node in document.get("nodes", [])}
+    lightmaps, entries = [], {}
+    for node, entry in side.lightmaps.items():
+        if node not in nodes:
+            raise ValueError(f"A display lightmap names a mesh the glTF lacks: {node[:64]}.")
+        data = _read(directory, entry.file, MAX_LIGHTMAP_BYTES)
+        check_exr(data)
+        stored = _store(blobs, data, "image/x-exr")
+        lightmaps.append(stored)
+        entries[node] = {"uv": entry.uv, "sha256": stored.sha256}
+    sky, sky_entry = None, None
+    if side.sky is not None:
+        data = _read(directory, side.sky.file, MAX_SKY_BYTES)
+        hdr = side.sky.file.endswith(".hdr")
+        (check_hdr if hdr else check_exr)(data)
+        sky = _store(blobs, data, "image/vnd.radiance" if hdr else "image/x-exr")
+        sky_entry = {
+            "strength": side.sky.strength,
+            "rotation_z": side.sky.rotation_z,
+            "sha256": sky.sha256,
+        }
+    for light in side.area_lights:
+        if not all(math.isfinite(v) for row in light.matrix for v in row):
+            raise ValueError("A display area light is not placed.")
+    stored_side = {
+        "sky": sky_entry,
+        "exposure": side.exposure,
+        "view_transform": side.view_transform,
+        "area_lights": [light.model_dump(mode="json") for light in side.area_lights],
+        "lightmaps": entries,
+    }
+    return EnvironmentDisplay(
+        glb=_store(blobs, glb, "model/gltf-binary"),
+        side=_store(blobs, json.dumps(stored_side, sort_keys=True).encode(), "application/json"),
+        sky=sky,
+        lightmaps=tuple(lightmaps),
+    )

@@ -201,7 +201,11 @@ anything. A model denser than 200,000 triangles is lightened at import to about 
 and twigs are thinned whole, the survivors enlarged to keep their cover, because
 collapsing them turns a canopy into confetti. It happens once, is printed into the
 variant's output, and later copies share the lightened meshes (so a park of ten trees
-costs one tree's memory). A model whose file is grossly larger or smaller in every
+costs one tree's memory). The lightened meshes are what physics, the MuJoCo render
+files and the robot cameras read; each keeps its full mesh beside it, and right after
+physics has read the scene the export puts the full meshes back (thinned leaves
+hidden), so the Cycles photos and the editor's display scene draw every model whole.
+A model whose file is grossly larger or smaller in every
 direction than the size the catalog lists (one shelf's file is ten times its catalog
 size) is scaled to the listed size, and the scaling is printed into the variant's output;
 a single long axis is left alone, since a tree's listing spans the LOD copies in its .blend. Later copies of a model share the
@@ -704,6 +708,35 @@ scene's `source_environment.sky`, a checked texture copied into the project on l
 like any other. The editor's fog takes the sky's eye-level color and starts far beyond
 the scene, since fog is drawn over the skybox too. The sky is a render-only texture: it
 is not part of the 8 million texel budget, physics or robot cameras.
+
+## The editor's display scene
+
+Since 2026-11-09 the editor draws a loaded environment with three.js from a display
+scene the export writes beside the physics files (`blender_display.py`, run right after
+the lighting bake; drafts skip it, since they are never loaded). It is the authored
+scene as Blender's glTF exporter writes it, so every texture keeps the resolution it was
+authored at and copies keep sharing their meshes; none of the editor's old budgets
+(8 million texels, one 2048² atlas holding colour and light together, 64 parts of 32
+surfaces) applies to it, since they exist for MuJoCo's renderer and the robot cameras.
+
+Three things glTF cannot say directly are converted on the way out. `use_material`
+projects textures by world position, which glTF has no form for, so those surfaces get
+real UVs at the same tile size (each face from its dominant axis, as box projection
+samples it) and their height maps become normal maps of the same relief; tints and
+brightness drifts stay Cycles-only. With baked lighting a second Cycles bake on the
+same lightmap meshes and UVs stores the light alone (the diffuse pass without the
+surface colour) as linear half-float EXR, so the editor multiplies light by
+full-resolution textures instead of showing one blurred atlas; objects wholly in the
+lightmap give way to the lightmap meshes, wholly live ones are exported as they are, and
+the live triangles of objects in between are gathered into one mesh. `display.json`
+keeps the sky's strength and turn, area lights, the exposure and which mesh carries
+which lightmap; the sky itself is the world's environment image.
+
+The host treats the display files as untrusted: one GLB holding its own data, no file
+or network references, known extensions only; EXR and HDR headers checked; and the
+sidecar rebuilt from validated fields with every file named by its content hash. A
+refused display file leaves a note and the editor draws the render files instead.
+Physics, validation, training and robot cameras never read it.
 
 ## Contracts and ownership
 

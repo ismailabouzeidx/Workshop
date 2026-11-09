@@ -41,4 +41,6 @@ for seed in (*request["train_seeds"], *request["evaluation_seeds"]):
         variant / "import",
         look=request.get("look", "baked"),
         source_sha256=code_sha256,
+        # Drafts are looked at, never loaded.
+        display=not request.get("draft", False),
     )

@@ -351,6 +351,11 @@ def lighten(root, asset_id, budget):
     factor = min(3.0, ratio**-0.5)
     seed = zlib.crc32(str(asset_id).encode())
     scattered = kept = 0
+    # Physics and its render files get the lightened meshes; the photos and the editor's
+    # display scene get these back (blender_scene.full_detail). Copies share them too.
+    full = {obj.name: obj.data.copy() for obj in meshes}
+    for mesh in full.values():
+        mesh.use_fake_user = True
     for obj in meshes:
         positions, loop_vertices, starts, totals = mesh_arrays(obj.data)
         labels = mesh_pieces.pieces(positions, loop_vertices, starts, totals)
@@ -369,11 +374,14 @@ def lighten(root, asset_id, budget):
             twin.matrix_basis = obj.matrix_basis.copy()
             for key in obj.keys():
                 twin[key] = obj[key]
+            # The full mesh already holds every piece these thinned ones stand in for.
+            twin["workshop_scatter"] = True
             replace_mesh(obj, subset_mesh(obj.data, ~loose, positions))
             scattered += int(scatter.sum())
             kept += int(len(np.unique(labels[keep & loose])))
         if triangle_count(obj.data):
             collapse(obj, ratio)
+        obj["workshop_full"] = full[obj.name]
     pieces = f", {kept:,} of {scattered:,} scattered pieces kept" if scattered else ""
     print(f"{asset_id}: lightened from {total:,} to about {budget:,} triangles{pieces}.")
 

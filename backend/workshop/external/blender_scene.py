@@ -523,9 +523,24 @@ class SceneReader:
         return sun, camera, spawns
 
 
-def extract(out, *, look, source_sha256, notes=None):
+def full_detail(scene):
+    """Lightened models (workshop_blender.lighten) back on their full meshes, their thinned
+    leaves hidden: what physics needed lightened, renders draw whole."""
+    restored = 0
+    for obj in scene.objects:
+        full = obj.get("workshop_full")
+        if obj.type == "MESH" and isinstance(full, bpy.types.Mesh):
+            obj.data = full
+            restored += 1
+        if obj.get("workshop_scatter"):
+            obj.hide_render = True
+    return restored
+
+
+def extract(out, *, look, source_sha256, notes=None, display=False):
     """Write the current scene into `out`: arrays, images, lightmaps or swatches,
-    a packed render copy and `scene.json`."""
+    a packed render copy and `scene.json`; with `display`, also the editor's glTF
+    (blender_display)."""
     out.mkdir(parents=True)
     notes = [] if notes is None else notes
     reader = SceneReader(out, notes)
@@ -565,6 +580,9 @@ def extract(out, *, look, source_sha256, notes=None):
         | ({str(world["workshop_sky"])[:80]} if world and "workshop_sky" in world else set())
     )[:64]
 
+    # Physics has read the lightened models; the photos and the editor's display scene
+    # draw them at full detail.
+    full_detail(reader.scene)
     # A self-contained copy for later photoreal renders, saved before baking
     # changes render settings.
     try:
@@ -580,6 +598,23 @@ def extract(out, *, look, source_sha256, notes=None):
         bake, arrays["lightmap"], arrays["atlas"] = bake_lighting(
             parts, reader.materials, descriptions, instances, out, reader.scale, notes
         )
+    shown = None
+    if display:
+        from blender_display import export_display
+
+        try:
+            shown = export_display(
+                out,
+                parts,
+                instances,
+                reader.materials,
+                reader.scale,
+                bake,
+                arrays.get("atlas"),
+                notes,
+            )
+        except Exception as error:  # The physics export stands without it.
+            notes.append(f"The editor's display file could not be written: {error}"[:300])
     del parts
     # Surfaces too fine to bake keep live lighting, so their materials still need colors.
     live = (
@@ -621,6 +656,7 @@ def extract(out, *, look, source_sha256, notes=None):
                 "camera": camera,
                 "spawns": spawns,
                 "sky": sky,
+                "display": shown is not None,
                 "assets": assets,
                 "notes": notes[:20],
                 "cpu_seconds": round(usage.ru_utime + usage.ru_stime, 2),

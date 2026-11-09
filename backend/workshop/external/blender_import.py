@@ -32,4 +32,5 @@ extract(
     Path("/workspace/import"),
     look=request.get("look", "materials"),
     source_sha256=digest.hexdigest(),
+    display=True,
 )

@@ -525,6 +525,56 @@ def test_room_stacking_and_decimation_helpers_build_a_judged_draft(haven, tmp_pa
         service.close()
 
 
+def glb_triangles(path):
+    """Triangles a GLB draws: each node's mesh counted once per node that uses it."""
+    import json
+    import struct
+
+    data = path.read_bytes()
+    size = struct.unpack_from("<I", data, 12)[0]
+    document = json.loads(data[20 : 20 + size])
+    accessors = document["accessors"]
+    per_mesh = [
+        sum(accessors[p["indices"]]["count"] // 3 for p in mesh["primitives"])
+        for mesh in document["meshes"]
+    ]
+    return sum(per_mesh[node["mesh"]] for node in document["nodes"] if "mesh" in node), document
+
+
+@pytest.mark.skipif(not BLENDER, reason="Requires installed Blender and Bubblewrap")
+def test_the_display_scene_draws_lightened_models_whole(haven, tmp_path):
+    from test_external import wait_job
+    from workshop.external.models import GenerateEnvironment
+    from workshop.external.service import EnvironmentService
+
+    for asset_id in (
+        "fake_concrete",
+        "fake_crate",
+        "fake_cart",
+        "fake_giant",
+        "fake_lods",
+        "fake_pendant",
+        "fake_sky",
+    ):
+        polyhaven.fetch(asset_id)
+    service = EnvironmentService(tmp_path / "external")
+    try:
+        request = GenerateEnvironment(description="Room", authoring_code=ROOM, look="materials")
+        job = wait_job(service, service.start(request))
+        assert job.status == "ready", job.message
+        (variant,) = job.variants
+        export = service.root / str(job.id) / "variants" / str(variant.seed) / "import"
+        drawn, document = glb_triangles(export / "display.glb")
+        # Physics keeps the cart lightened to 6 triangles; the display draws all 12.
+        assert drawn >= variant.triangles + 6, (drawn, variant.triangles)
+        # The box-projected concrete floor reached glTF with texture coordinates of its own.
+        floor = next(m for m in document["materials"] if m["name"].startswith("fake_concrete"))
+        assert "baseColorTexture" in floor["pbrMetallicRoughness"]
+        assert "metallicRoughnessTexture" in floor["pbrMetallicRoughness"]  # Its roughness map.
+    finally:
+        service.close()
+
+
 def test_a_texture_cached_before_height_maps_is_topped_up_once(haven):
     import json
 

@@ -509,12 +509,14 @@ ASSET_CONTRACTS = (
             "Seed labels alone do not create unseen worlds.",
             "A draft takes about a minute plus its photos; a baked seed takes minutes (a "
             "forest of 120 models about 15), and Blender has 45 minutes for all seeds "
-            "together, so give a large baked scene few evaluation seeds. Normal "
-            "and roughness maps are not used by the editor. No animation or Blender physics: "
-            "only objects tagged workshop_mass move, in Workshop's own physics, and they keep "
-            "live lighting while the rest is baked. Models denser than 200,000 triangles are "
-            "lightened "
-            "(solid surfaces collapsed, scattered leaves thinned); triangles= sets the budget.",
+            "together, so give a large baked scene few evaluation seeds. The editor draws "
+            "the scene's own PBR materials (colour, normal and roughness maps) at full "
+            "resolution with its baked light; robot cameras see a simpler baked colour. No "
+            "animation or Blender physics: only objects tagged workshop_mass move, in "
+            "Workshop's own physics, and they keep live lighting while the rest is baked. "
+            "Models denser than 200,000 triangles are lightened for physics and robot "
+            "cameras (solid surfaces collapsed, scattered leaves thinned; triangles= sets "
+            "the budget); photos and the editor draw them whole.",
         ),
         EnvironmentJob,
     ),

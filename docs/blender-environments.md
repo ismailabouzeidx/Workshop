@@ -577,7 +577,17 @@ black in the editor while its Cycles photos looked fine. A layout that still col
 fails the job, and the importer rejects an all-black atlas. The middle of the scene gets
 an atlas sized for about 2 cm texels (up to 2048²); far-reaching grounds and backdrops
 share a coarse one (about 10 cm, up to 1024²), so an 80 m ground does not crowd out the
-house. Since the packer shrinks every island to fit, the atlas side then grows until the
+house. A scene's textures share 8 million texels, so those two are the most a scene gets,
+and each is fitted to what it can hold before anything is unwrapped. Every island is
+counted with its packing margin (a model's own layout by its islands, an unwrapped part
+as at most one island per triangle), which gives the density that fills the atlas. When
+even half the full density cannot hold the surfaces' area, the largest surfaces keep
+live lighting, one at a time: a sculpted ground under a forest would otherwise take
+three quarters of the atlas and leave everything else a third of its density. Then
+whatever gets fewer than four texels per island at the density left keeps live lighting
+too, so the four-texel rule is judged at the density the bake can give, not the
+nominal one, and each atlas records that density. Notes name both kinds of surfaces.
+Since the packer shrinks every island to fit, the atlas side then grows until the
 islands keep at least 80% of the texels their surface asks for, up to those limits: a
 floor baked at half its texel density shows its lighting as soft blotches in the editor.
 Black texels, the gaps between islands and the floor under objects where no light

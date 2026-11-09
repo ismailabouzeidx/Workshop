@@ -376,3 +376,79 @@ def test_go2_stands_on_hills_in_the_editors_physics():
         half = 0.4 if name == "crate" else 0.2
         assert half - 0.05 < sz - float(ground.at(sx, sy)) < 1.8 * half, (name, sz)
 
+
+@pytest.mark.skipif(
+    __import__("os").getenv("WORKSHOP_TEST_BLENDER") != "1",
+    reason="Requires installed Blender and Bubblewrap",
+)
+def test_real_blender_hills_become_ground_a_go2_stands_on(tmp_path):
+    import os
+    import time
+
+    from workshop.external.models import GenerateEnvironment
+    from workshop.external.service import EnvironmentService
+
+    service = EnvironmentService(tmp_path / "external")
+    opened = service.open_session()
+    try:
+        built = opened.edit(
+            "import bpy\nfrom workshop_blender import box, ground_at, terrain\n"
+            "hills = terrain((30, 30), relief=2.5, feature=8, flat=[(0, 0, 2.5)], seed=seed)\n"
+            "for x, y in ((6, 4), (-5, 7), (8, -6)):\n"
+            "    box(f'block_{x}', (1, 1, 1), (x, y, ground_at(x, y, on=hills) + 0.5))\n"
+            "print('top', round(ground_at(6, 4), 3), 'ground',\n"
+            "      round(ground_at(6, 4, on=hills), 3))\n"
+            "print('spawn ground', round(ground_at(0, 0, on=hills), 3))\n"
+            "spawn = bpy.data.objects.new('workshop_spawn', None)\n"
+            "bpy.context.scene.collection.objects.link(spawn)\n"
+            "spawn.location = (0, 0, 0.55)\n"
+        )
+        assert built["ok"], built["error"]
+        lines = dict(line.split(" ", 1) for line in built["output"].splitlines() if line)
+        top, ground = (float(v) for v in lines["top"].split()[::2])
+        assert top == pytest.approx(ground + 1.0, abs=0.01)  # The block stands on the hills.
+        assert float(lines["spawn"].split()[1]) == pytest.approx(0.0, abs=0.01)  # Levelled.
+        answer, images = opened.look(("robot", "corner"), (), "quick")
+        assert len(images) == 2
+        job = service.start(
+            GenerateEnvironment(
+                description="Hills", authoring_code=opened.replay(), look="materials"
+            )
+        )
+        while service.get(job.id).active:
+            time.sleep(0.5)
+        job = service.get(job.id)
+        assert job.status == "ready", job.message
+        (variant,) = job.variants
+        assert any("heightfield" in note for note in variant.notes), variant.notes
+        assert not variant.layout.floating and not variant.layout.sunk, variant.layout
+        report = service.validate(job.id, variant.seed)
+        assert report.passed, report
+        asset = service.asset(job.id, variant.seed)
+        assert sum(e.mesh.heightfield is not None for e in asset.entities) == 1
+    finally:
+        opened.close()
+        service.close()
+    if os.getenv("WORKSHOP_TEST_PHYSICS") != "1":
+        return
+    from workshop.engine import MjlabEngine
+    from workshop.robots import robot_definition
+    from workshop.scene import drop_scene
+
+    spawn = asset.source.spawn_points[0]
+    robot = robot_definition("unitree_go2", "go2_1", spawn)
+    definition = drop_scene().model_copy(
+        update={
+            "entities": (drop_scene().entities[0], *asset.entities, robot),
+            "source_environment": asset.source,
+        }
+    )
+    engine = MjlabEngine(definition, os.getenv("WORKSHOP_DEVICE", "cuda:0"), 1 / 240)
+    try:
+        for _ in range(480):
+            engine.step()
+        (state,) = [s for s in engine.snapshot() if s.id == "go2_1"]
+        contacts = engine.contacts()
+    finally:
+        engine.close()
+    assert 0.2 < state.position[2] - (spawn[2] - 0.55) < 0.4 and contacts >= 4

@@ -163,6 +163,22 @@ def robot_collection():
     return collection
 
 
+def floor_under(x, y, default):
+    """The lowest upward-facing surface under (x, y), as previews.ground_of reads sculpted
+    ground: the ground beneath canopies, roofs and tables, so eyes stand on the hills."""
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    origin, down = Vector((x, y, 10_000.0)), Vector((0.0, 0.0, -1.0))
+    lowest = None
+    for _ in range(64):
+        hit, location, normal, _, obj, _ = bpy.context.scene.ray_cast(depsgraph, origin, down)
+        if not hit:
+            break
+        if normal.z > 0.3 and visible(obj):
+            lowest = location.z
+        origin = location + down * 1e-3
+    return default if lowest is None else lowest
+
+
 def default_cameras(info, names):
     """The photos' cameras (previews.photo_views): the robot's eye at the first spawn, a
     person's eye in the far corner, and a layout view, a cutaway from above under a roof
@@ -170,6 +186,10 @@ def default_cameras(info, names):
     bounds = info["bounds"] or [[-5, -5, 0], [5, 5, 3]]
     (x0, y0, z0), (x1, y1, z1) = bounds
     floor = 0.0 if z0 <= 0 <= z1 else z0
+
+    def ground(x, y):
+        return floor_under(x, y, floor)
+
     sx, sy, _ = (info["spawn_points"] or [[0.0, 0.0, SPAWN_HEIGHT]])[0]
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     span = max(x1 - x0, y1 - y0, 2.0)
@@ -188,14 +208,20 @@ def default_cameras(info, names):
     diagonal = math.hypot(cx - corner[0], cy - corner[1])
     inward = max(1.2, 0.25 * diagonal) / max(diagonal, 1e-6)
     eyes = {
-        "robot": ((sx + 0.3, sy, floor + 0.45), (sx + 4.0, sy, floor + 0.2), 70.0, None),
+        "robot": (
+            (sx + 0.3, sy, ground(sx + 0.3, sy) + 0.45),
+            (sx + 4.0, sy, ground(sx + 4.0, sy) + 0.2),
+            70.0,
+            None,
+        ),
         "corner": (
             (
                 corner[0] + inward * (cx - corner[0]),
                 corner[1] + inward * (cy - corner[1]),
-                floor + 1.6,
+                ground(corner[0] + inward * (cx - corner[0]), corner[1] + inward * (cy - corner[1]))
+                + 1.6,
             ),
-            (cx, cy, floor + 0.7),
+            (cx, cy, ground(cx, cy) + 0.7),
             80.0,
             None,
         ),
@@ -217,9 +243,11 @@ def default_cameras(info, names):
         eye = eyes["corner"][0]
         dx, dy = eye[0] - sx, eye[1] - sy
         scale = min(1.0, CORNER_REACH / max(math.hypot(dx, dy), 1e-6))
+        ex, ey = sx + dx * scale, sy + dy * scale
+        tx, ty = sx + 0.15 * dx * scale, sy + 0.15 * dy * scale
         eyes["corner"] = (
-            (sx + dx * scale, sy + dy * scale, floor + 1.6),
-            (sx + 0.15 * dx * scale, sy + 0.15 * dy * scale, floor + 0.5),
+            (ex, ey, ground(ex, ey) + 1.6),
+            (tx, ty, ground(tx, ty) + 0.5),
             80.0,
             None,
         )

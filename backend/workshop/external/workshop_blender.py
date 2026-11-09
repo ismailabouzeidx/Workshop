@@ -10,6 +10,9 @@
     use_sky("kloofendal_48d_partly_cloudy")
     firs = model_parts("fir_tree_01", triangles=400000)  # Three firs in one file.
     place_copy(firs["fir_tree_01_a"], location=(6.0, 4.0, 0.0), rotation=2.1, scale=0.9)
+    hills = terrain((40, 40), relief=2.0, flat=[(0, 0, 3)], material="forrest_ground_01")
+    use_model("boulder_01", location=(5.0, -3.0, 0.0), on=hills)  # Rests on the slope there.
+    print(ground_at(5.0, -3.0, on=hills))  # The hills' height at that spot.
 
 use_model, use_sky and use_material with a downloaded texture need the asset fetched
 first with the fetch_asset tool; MATERIALS lists the pinned texture library.
@@ -164,7 +167,8 @@ def use_model(
     Models are real-world size in meters with their base at z=0. `rotation` turns the
     model about Z in radians. collision=False makes it visual only, for small decoration.
     `on` is an object (or a placed model's root) to stand this one on: the location's z
-    is replaced by the top of that object. Models denser than `triangles` (default
+    is replaced by that object's surface under the location (the hills there, or a
+    table's top), or by its top beside it. Models denser than `triangles` (default
     MODEL_TRIANGLES) are lightened to fit: solid surfaces collapse, scattered leaves
     and twigs are thinned.
     """
@@ -190,7 +194,7 @@ def use_model(
         ground_base(root, asset_id)
         lighten(root, asset_id, triangles or MODEL_TRIANGLES)
     if on is not None:
-        location = (location[0], location[1], top_of(on))
+        location = (location[0], location[1], surface_of(on, location))
     root.location = location
     root.rotation_euler = (0.0, 0.0, float(rotation))
     root.scale = (float(scale),) * 3
@@ -259,10 +263,13 @@ def model_parts(asset_id, triangles=None, leaves_collide=False):
     return roots
 
 
-def place_copy(model, location=(0.0, 0.0, 0.0), rotation=0.0, scale=1.0, collision=True):
+def place_copy(model, location=(0.0, 0.0, 0.0), rotation=0.0, scale=1.0, collision=True, on=None):
     """A linked copy of a placed model or part (sharing its meshes, materials and
-    textures), moved, turned about Z and scaled like use_model places one."""
+    textures), moved, turned about Z and scaled like use_model places one; `on` stands
+    it on an object's surface as use_model does."""
     clone = copy_tree(model, None)
+    if on is not None:
+        location = (location[0], location[1], surface_of(on, location))
     clone.location = location
     clone.rotation_euler = (0.0, 0.0, float(rotation))
     clone.scale = (float(scale),) * 3
@@ -501,6 +508,123 @@ def top_of(obj):
     """Height of the top of an object, where something stood on it rests."""
     bpy.context.view_layer.update()
     return bounds_of(obj)[1][2]
+
+
+def ground_at(x, y, on=None):
+    """Height of the surface under (x, y): of `on` (an object, or a placed model's root
+    with its parts) when given, else of the highest visible mesh there, a canopy
+    included. None when nothing lies under the point."""
+    import mathutils
+
+    bpy.context.view_layer.update()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    origin = mathutils.Vector((float(x), float(y), 10_000.0))
+    down = mathutils.Vector((0.0, 0.0, -1.0))
+    if on is None:
+        hit, location, *_ = bpy.context.scene.ray_cast(depsgraph, origin, down)
+        return location.z if hit else None
+    best = None
+    for obj in descendants(on):
+        if obj.type != "MESH":
+            continue
+        inverse = obj.matrix_world.inverted()
+        direction = (inverse.to_3x3() @ down).normalized()
+        hit, location, *_ = obj.ray_cast(inverse @ origin, direction, depsgraph=depsgraph)
+        if hit:
+            height = (obj.matrix_world @ location).z
+            best = height if best is None else max(best, height)
+    return best
+
+
+def surface_of(obj, location):
+    """Where something placed at `location` stands on `obj`: its surface there, or its
+    top when the location is beside it."""
+    height = ground_at(location[0], location[1], on=obj)
+    return top_of(obj) if height is None else height
+
+
+# Ground cells: no finer than this, and no more than TERRAIN_CELLS of them.
+TERRAIN_CELL = 0.1
+TERRAIN_CELLS = 250_000
+
+
+def terrain(
+    size=(40.0, 40.0),
+    relief=1.5,
+    feature=10.0,
+    roughness=0.5,
+    cell=0.25,
+    flat=(),
+    seed=0,
+    material=None,
+    scale=None,
+    variation=0.3,
+    name="ground",
+):
+    """Sculpted ground centred on the origin: `size` meters of hills `relief` meters
+    from the lowest hollow to the highest top, with features about `feature` meters
+    across and finer bumps by `roughness` (0 smooth to 1 rugged), in square cells of
+    `cell` meters. `flat` lists (x, y, radius) spots levelled to their centre's height
+    and blended into the hills over half the radius again: the spawn, a clearing, a
+    building's footprint. The ground at the origin, or at the first flat spot, is at
+    height 0. `seed` changes the hills; `material` (with `scale` and `variation`) is
+    applied with use_material. Workshop collides it exactly as a heightfield; stand
+    models on it with use_model(..., on=<the ground>). Returns the object."""
+    from mathutils import Vector, noise
+
+    width, depth = float(size[0]), float(size[1])
+    cell = max(float(cell), TERRAIN_CELL, (width * depth / TERRAIN_CELLS) ** 0.5)
+    columns, rows = max(2, round(width / cell)) + 1, max(2, round(depth / cell)) + 1
+    xs = np.linspace(-width / 2, width / 2, columns)
+    ys = np.linspace(-depth / 2, depth / 2, rows)
+    gx, gy = np.meshgrid(xs, ys)
+    smooth = 1.2 - 0.8 * min(max(float(roughness), 0.0), 1.0)
+    offset = Vector((17.3 * seed, -29.1 * seed, 3.7 * seed))
+    heights = np.array(
+        [
+            noise.fractal(Vector((x / feature, y / feature, 0.0)) + offset, smooth, 2.0, 6)
+            for x, y in zip(gx.ravel(), gy.ravel(), strict=True)
+        ]
+    ).reshape(gx.shape)
+    span = float(np.ptp(heights)) or 1.0
+    heights = (heights - heights.min()) / span * float(relief)
+
+    def at(x, y):
+        column = np.interp(x, xs, np.arange(columns))
+        row = np.interp(y, ys, np.arange(rows))
+        return float(heights[int(round(row)), int(round(column))])
+
+    for fx, fy, radius in flat:
+        level = at(fx, fy)
+        distance = np.hypot(gx - fx, gy - fy)
+        blend = np.clip((1.5 * radius - distance) / (0.5 * radius), 0.0, 1.0)
+        blend = blend * blend * (3 - 2 * blend)
+        heights = heights * (1 - blend) + level * blend
+    anchor = flat[0][:2] if flat else (0.0, 0.0)
+    heights -= at(*anchor)
+    vertices = np.column_stack([gx.ravel(), gy.ravel(), heights.ravel()])
+    index = np.arange(rows * columns).reshape(rows, columns)
+    quads = np.column_stack(
+        [
+            index[:-1, :-1].ravel(),
+            index[:-1, 1:].ravel(),
+            index[1:, 1:].ravel(),
+            index[1:, :-1].ravel(),
+        ]
+    )
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(vertices.tolist(), [], quads.tolist())
+    mesh.shade_smooth()
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    obj["workshop_ground"] = True
+    if material is not None:
+        use_material(obj, material, scale=scale, variation=variation)
+    print(
+        f"{name}: {width:g} x {depth:g} m in {cell:.2f} m cells, heights "
+        f"{heights.min():.2f} to {heights.max():.2f} m."
+    )
+    return obj
 
 
 def box(name, size, center, collision=True):

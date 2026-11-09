@@ -8,6 +8,13 @@
     use_model("metal_toolbox", location=(-3.0, -2.2, 0.0), on=bench)  # Stands on the bench.
     use_material(crate, "weathered_brown_planks", scale=1.0, tint=(1.0, 0.9, 0.8))
     use_sky("kloofendal_48d_partly_cloudy")
+    firs = model_parts("fir_tree_01", triangles=400000)  # Three firs in one file.
+    place_copy(firs["fir_tree_01_a"], location=(6.0, 4.0, 0.0), rotation=2.1, scale=0.9)
+    hills = terrain((40, 40), relief=2.0, flat=[(0, 0, 3)], material="forrest_ground_01")
+    use_model("boulder_01", location=(5.0, -3.0, 0.0), on=hills)  # Rests on the slope there.
+    log = box("log", (5.0, 0.4, 0.4), (8.0, 2.0, 3.0))
+    rest_on(log, hills)  # Lowers it until its base meets the hills.
+    print(ground_at(5.0, -3.0, on=hills))  # The hills' height at that spot.
 
 use_model, use_sky and use_material with a downloaded texture need the asset fetched
 first with the fetch_asset tool; MATERIALS lists the pinned texture library.
@@ -18,6 +25,7 @@ Cycles sees the same texture when it bakes lighting or renders photos.
 """
 
 import json
+import re
 import zlib
 from pathlib import Path
 
@@ -47,10 +55,12 @@ def downloaded(kind, asset_id):
     return folder, json.loads(manifest.read_text())
 
 
-def use_material(obj, material_id, scale=None, tint=(1.0, 1.0, 1.0)):
+def use_material(obj, material_id, scale=None, tint=(1.0, 1.0, 1.0), variation=0.0):
     """Cover `obj` with a CC0 texture, tiled every `scale` meters: one of MATERIALS or a
-    Poly Haven texture downloaded with fetch_asset."""
-    rough = None
+    Poly Haven texture downloaded with fetch_asset. `variation` (0-0.6) darkens and
+    lightens it in slow drifts about four tiles across, so a large ground stops showing
+    its repeats; Cycles and baked lighting show it, a live-lit editor surface does not."""
+    rough = height = None
     if material_id in MATERIALS:
         tile = float(scale or MATERIALS[material_id]["tile_m"])
         color = LIBRARY / f"{material_id}.jpg"
@@ -67,6 +77,7 @@ def use_material(obj, material_id, scale=None, tint=(1.0, 1.0, 1.0)):
         tile = float(scale or min(20.0, max(0.2, size)))
         color = folder / f"{material_id}_diff_1k.jpg"
         rough = folder / f"{material_id}_rough_1k.jpg"
+        height = folder / f"{material_id}_disp_1k.jpg"
     material = bpy.data.materials.new(name=material_id)
     material.use_nodes = True
     nodes, links = material.node_tree.nodes, material.node_tree.links
@@ -88,6 +99,19 @@ def use_material(obj, material_id, scale=None, tint=(1.0, 1.0, 1.0)):
         roughness.projection, roughness.projection_blend = "BOX", 0.15
         links.new(size.outputs["Vector"], roughness.inputs["Vector"])
         links.new(roughness.outputs["Color"], nodes["Principled BSDF"].inputs["Roughness"])
+    if height is not None and height.is_file():
+        # The surface's relief as a bump, about 2 cm per meter of tile: grazing light
+        # then picks out the litter, stones and grain the photo shows flat.
+        relief = nodes.new("ShaderNodeTexImage")
+        relief.image = bpy.data.images.load(str(height), check_existing=True)
+        relief.image.colorspace_settings.name = "Non-Color"
+        relief.projection, relief.projection_blend = "BOX", 0.15
+        links.new(size.outputs["Vector"], relief.inputs["Vector"])
+        bump = nodes.new("ShaderNodeBump")
+        bump.inputs["Strength"].default_value = 0.8
+        bump.inputs["Distance"].default_value = 0.02 * tile
+        links.new(relief.outputs["Color"], bump.inputs["Height"])
+        links.new(bump.outputs["Normal"], nodes["Principled BSDF"].inputs["Normal"])
     color = image.outputs["Color"]
     if any(abs(value - 1) > 1e-6 for value in tint):
         mix = nodes.new("ShaderNodeMix")
@@ -97,6 +121,24 @@ def use_material(obj, material_id, scale=None, tint=(1.0, 1.0, 1.0)):
         mix.inputs[7].default_value = (*(max(0.0, value) ** 2.2 for value in tint), 1.0)
         links.new(color, mix.inputs[6])
         color = mix.outputs[2]
+    variation = min(0.6, max(0.0, float(variation)))
+    if variation > 0:
+        drift = nodes.new("ShaderNodeTexNoise")
+        drift.inputs["Scale"].default_value = 1.0 / (4.0 * tile)
+        drift.inputs["Detail"].default_value = 2.0
+        links.new(position.outputs["Position"], drift.inputs["Vector"])
+        spread = nodes.new("ShaderNodeMapRange")
+        spread.inputs["To Min"].default_value = 1.0 - variation
+        spread.inputs["To Max"].default_value = 1.0 + variation
+        spread.inputs["From Min"].default_value = 0.3
+        spread.inputs["From Max"].default_value = 0.7
+        links.new(drift.outputs["Fac"], spread.inputs["Value"])
+        shade = nodes.new("ShaderNodeMix")
+        shade.data_type, shade.blend_type = "RGBA", "MULTIPLY"
+        shade.inputs[0].default_value = 1.0
+        links.new(color, shade.inputs[6])
+        links.new(spread.outputs["Result"], shade.inputs[7])
+        color = shade.outputs[2]
     links.new(color, nodes["Principled BSDF"].inputs["Base Color"])
     material["workshop_material"] = material_id
     material["workshop_scale"] = tile
@@ -127,7 +169,8 @@ def use_model(
     Models are real-world size in meters with their base at z=0. `rotation` turns the
     model about Z in radians. collision=False makes it visual only, for small decoration.
     `on` is an object (or a placed model's root) to stand this one on: the location's z
-    is replaced by the top of that object. Models denser than `triangles` (default
+    is replaced by that object's surface under the location (the hills there, or a
+    table's top), or by its top beside it. Models denser than `triangles` (default
     MODEL_TRIANGLES) are lightened to fit: solid surfaces collapse, scattered leaves
     and twigs are thinned.
     """
@@ -153,16 +196,96 @@ def use_model(
         ground_base(root, asset_id)
         lighten(root, asset_id, triangles or MODEL_TRIANGLES)
     if on is not None:
-        location = (location[0], location[1], top_of(on))
+        location = (location[0], location[1], surface_of(on, location))
     root.location = location
     root.rotation_euler = (0.0, 0.0, float(rotation))
     root.scale = (float(scale),) * 3
+    if on is not None:
+        rest_on(root, on)
     root["workshop_asset"] = str(asset_id)
     if collision:
         root.pop("workshop_collision", None)
     else:
         root["workshop_collision"] = False
     return root
+
+
+def model_parts(asset_id, triangles=None, leaves_collide=False):
+    """Split a model whose file holds several plants or rocks side by side into one root
+    per part, each standing at its own foot at the origin: fir_tree_01 is three firs in
+    a row, so placing it whole always shows the same row of three. The catalog's width
+    tells such files apart. Returns {part name: root}; move each root, and place more of
+    it with place_copy. Thinned needles, leaves and twigs are visual only unless
+    `leaves_collide`, so the trunks collide and a robot passes under the branches."""
+    import mathutils
+
+    whole = use_model(asset_id, triangles=triangles)
+    bpy.context.view_layer.update()
+    # Files often wrap their parts in one empty node (a glTF scene root); look inside.
+    wrappers, top = [], whole
+    while len(top.children) == 1 and top.children[0].type == "EMPTY" and top.children[0].children:
+        top = top.children[0]
+        wrappers.append(top)
+    groups = {}
+    for child in list(top.children):
+        stem = re.sub(r"(_LOD\d+)?(\.scatter)?(\.\d+)?$", "", child.name)
+        groups.setdefault(stem, []).append(child)
+    roots = {}
+    for stem, parts in groups.items():
+        meshes = [o for part in parts for o in descendants(part) if o.type == "MESH" and o.data]
+        if not meshes:
+            continue
+        feet = []
+        lowest = min(bounds_of(o)[0][2] for o in meshes)
+        for obj in meshes:
+            points = np.empty(len(obj.data.vertices) * 3)
+            obj.data.vertices.foreach_get("co", points)
+            matrix = np.array(obj.matrix_world)
+            world = points.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3]
+            feet.append(world[world[:, 2] < lowest + 0.3][:, :2])
+        foot = np.concatenate(feet).mean(axis=0)
+        root = bpy.data.objects.new(stem, None)
+        bpy.context.scene.collection.objects.link(root)
+        root["workshop_asset"] = str(asset_id)
+        # At the part's own base: a plant standing higher in the file than its
+        # neighbours would otherwise float by the difference wherever it is placed.
+        root.location = (float(foot[0]), float(foot[1]), float(lowest))
+        bpy.context.view_layer.update()
+        inverse = root.matrix_world.inverted()
+        for part in parts:
+            placed = part.matrix_world.copy()
+            part.parent = root
+            # The offset lives in the part's own transform, so linked copies keep it.
+            part.matrix_parent_inverse = mathutils.Matrix.Identity(4)
+            part.matrix_basis = inverse @ placed
+            if part.name.endswith(".scatter") and not leaves_collide:
+                part["workshop_collision"] = False
+        root.location = (0.0, 0.0, 0.0)
+        roots[stem] = root
+    for wrapper in reversed(wrappers):
+        bpy.data.objects.remove(wrapper)
+    bpy.data.objects.remove(whole)
+    print(f"{asset_id}: {len(roots)} parts: {', '.join(sorted(roots))}.")
+    return roots
+
+
+def place_copy(model, location=(0.0, 0.0, 0.0), rotation=0.0, scale=1.0, collision=True, on=None):
+    """A linked copy of a placed model or part (sharing its meshes, materials and
+    textures), moved, turned about Z and scaled like use_model places one; `on` stands
+    it on an object's surface as use_model does."""
+    clone = copy_tree(model, None)
+    if on is not None:
+        location = (location[0], location[1], surface_of(on, location))
+    clone.location = location
+    clone.rotation_euler = (0.0, 0.0, float(rotation))
+    clone.scale = (float(scale),) * 3
+    if on is not None:
+        rest_on(clone, on)
+    if collision:
+        clone.pop("workshop_collision", None)
+    else:
+        clone["workshop_collision"] = False
+    return clone
 
 
 def fit_catalog_size(root, manifest):
@@ -275,8 +398,10 @@ def mesh_arrays(mesh):
 
 
 def subset_mesh(mesh, keep, positions):
-    """A new mesh of the kept polygons at `positions`, with their UV layers, custom
-    normals, materials and smoothing."""
+    """A new mesh of the kept polygons at `positions`, with their UV layers, color
+    attributes, custom normals, materials and smoothing. Poly Haven's conifers color
+    their bark and cut their needles out with vertex colors, so a copy without them
+    renders black trunks and no needles at all."""
     _, loop_vertices, starts, totals = mesh_arrays(mesh)
     polygon_of_loop = np.repeat(np.arange(len(starts)), totals)
     kept_loops = keep[polygon_of_loop]
@@ -306,6 +431,7 @@ def subset_mesh(mesh, keep, positions):
         made.uv_layers.new(name=layer.name).uv.foreach_set(
             "vector", values.reshape(-1, 2)[kept_loops].ravel()
         )
+    copy_colors(mesh, made, used, kept_loops, keep)
     for material in mesh.materials:
         made.materials.append(material)
     made.update(calc_edges=True)
@@ -318,6 +444,25 @@ def subset_mesh(mesh, keep, positions):
         except Exception:  # Shading falls back to the faces' own normals.
             pass
     return made
+
+
+def copy_colors(mesh, made, used, kept_loops, kept_polygons):
+    """`mesh`'s color attributes onto `made`, for the kept vertices, corners or faces,
+    keeping which one renders and which one is active."""
+    kept = {"POINT": used, "CORNER": kept_loops, "FACE": kept_polygons}
+    names = [attribute.name for attribute in mesh.color_attributes]
+    for attribute in mesh.color_attributes:
+        if attribute.domain not in kept:
+            continue
+        values = np.empty(len(attribute.data) * 4, np.float32)
+        attribute.data.foreach_get("color", values)
+        values = values.reshape(-1, 4)[kept[attribute.domain]]
+        target = made.color_attributes.new(attribute.name, attribute.data_type, attribute.domain)
+        target.data.foreach_set("color", values.ravel())
+    for index_name in ("render_color_index", "active_color_index"):
+        index = getattr(mesh.color_attributes, index_name)
+        if 0 <= index < len(names) and names[index] in made.color_attributes:
+            setattr(made.color_attributes, index_name, made.color_attributes.find(names[index]))
 
 
 def replace_mesh(obj, mesh):
@@ -371,6 +516,155 @@ def top_of(obj):
     """Height of the top of an object, where something stood on it rests."""
     bpy.context.view_layer.update()
     return bounds_of(obj)[1][2]
+
+
+def ground_at(x, y, on=None):
+    """Height of the surface under (x, y): of `on` (an object, or a placed model's root
+    with its parts) when given, else of the highest visible mesh there, a canopy
+    included. None when nothing lies under the point."""
+    import mathutils
+
+    bpy.context.view_layer.update()
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    origin = mathutils.Vector((float(x), float(y), 10_000.0))
+    down = mathutils.Vector((0.0, 0.0, -1.0))
+    if on is None:
+        hit, location, *_ = bpy.context.scene.ray_cast(depsgraph, origin, down)
+        return location.z if hit else None
+    best = None
+    for obj in descendants(on):
+        if obj.type != "MESH":
+            continue
+        inverse = obj.matrix_world.inverted()
+        direction = (inverse.to_3x3() @ down).normalized()
+        hit, location, *_ = obj.ray_cast(inverse @ origin, direction, depsgraph=depsgraph)
+        if hit:
+            height = (obj.matrix_world @ location).z
+            best = height if best is None else max(best, height)
+    return best
+
+
+def surface_of(obj, location):
+    """Where something placed at `location` stands on `obj`: its surface there, or its
+    top when the location is beside it."""
+    height = ground_at(location[0], location[1], on=obj)
+    return top_of(obj) if height is None else height
+
+
+# Vertices this close above an object's lowest point are its base, as the layout report
+# reads it; at most BASE_POINTS of them are checked against the ground.
+BASE = 0.03
+BASE_POINTS = 64
+
+
+def rest_on(obj, on):
+    """Lower `obj` (a placed model's root, or any object) until the part of its base
+    nearest the surface of `on` touches it, so a log or a rock never hangs over a hollow;
+    use_model(..., on=) and place_copy(..., on=) do this themselves. Returns the drop in
+    meters (0 when some of the base already reaches the surface)."""
+    bpy.context.view_layer.update()
+    points = []
+    for each in descendants(obj):
+        if each.type == "MESH" and each.data and len(each.data.vertices):
+            local = np.empty(len(each.data.vertices) * 3)
+            each.data.vertices.foreach_get("co", local)
+            matrix = np.array(each.matrix_world)
+            points.append(local.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3])
+    if not points:
+        return 0.0
+    points = np.concatenate(points)
+    base = points[points[:, 2] <= points[:, 2].min() + BASE]
+    base = base[:: max(1, len(base) // BASE_POINTS)]
+    heights = [ground_at(x, y, on=on) for x, y, _ in base]
+    gaps = [z - h for (_, _, z), h in zip(base, heights, strict=True) if h is not None]
+    if not gaps or min(gaps) <= 0.005:
+        return 0.0
+    obj.location.z -= min(gaps)
+    return float(min(gaps))
+
+
+# Ground cells: no finer than this, and no more than TERRAIN_CELLS of them.
+TERRAIN_CELL = 0.1
+TERRAIN_CELLS = 250_000
+
+
+def terrain(
+    size=(40.0, 40.0),
+    relief=1.5,
+    feature=10.0,
+    roughness=0.5,
+    cell=0.25,
+    flat=(),
+    seed=0,
+    material=None,
+    scale=None,
+    variation=0.3,
+    name="ground",
+):
+    """Sculpted ground centred on the origin: `size` meters of hills `relief` meters
+    from the lowest hollow to the highest top, with features about `feature` meters
+    across and finer bumps by `roughness` (0 smooth to 1 rugged), in square cells of
+    `cell` meters. `flat` lists (x, y, radius) spots levelled to their centre's height
+    and blended into the hills over half the radius again: the spawn, a clearing, a
+    building's footprint. The ground at the origin, or at the first flat spot, is at
+    height 0. `seed` changes the hills; `material` (with `scale` and `variation`) is
+    applied with use_material. Workshop collides it exactly as a heightfield; stand
+    models on it with use_model(..., on=<the ground>). Returns the object."""
+    from mathutils import Vector, noise
+
+    width, depth = float(size[0]), float(size[1])
+    cell = max(float(cell), TERRAIN_CELL, (width * depth / TERRAIN_CELLS) ** 0.5)
+    columns, rows = max(2, round(width / cell)) + 1, max(2, round(depth / cell)) + 1
+    xs = np.linspace(-width / 2, width / 2, columns)
+    ys = np.linspace(-depth / 2, depth / 2, rows)
+    gx, gy = np.meshgrid(xs, ys)
+    smooth = 1.2 - 0.8 * min(max(float(roughness), 0.0), 1.0)
+    offset = Vector((17.3 * seed, -29.1 * seed, 3.7 * seed))
+    heights = np.array(
+        [
+            noise.fractal(Vector((x / feature, y / feature, 0.0)) + offset, smooth, 2.0, 6)
+            for x, y in zip(gx.ravel(), gy.ravel(), strict=True)
+        ]
+    ).reshape(gx.shape)
+    span = float(np.ptp(heights)) or 1.0
+    heights = (heights - heights.min()) / span * float(relief)
+
+    def at(x, y):
+        column = np.interp(x, xs, np.arange(columns))
+        row = np.interp(y, ys, np.arange(rows))
+        return float(heights[int(round(row)), int(round(column))])
+
+    for fx, fy, radius in flat:
+        level = at(fx, fy)
+        distance = np.hypot(gx - fx, gy - fy)
+        blend = np.clip((1.5 * radius - distance) / (0.5 * radius), 0.0, 1.0)
+        blend = blend * blend * (3 - 2 * blend)
+        heights = heights * (1 - blend) + level * blend
+    anchor = flat[0][:2] if flat else (0.0, 0.0)
+    heights -= at(*anchor)
+    vertices = np.column_stack([gx.ravel(), gy.ravel(), heights.ravel()])
+    index = np.arange(rows * columns).reshape(rows, columns)
+    quads = np.column_stack(
+        [
+            index[:-1, :-1].ravel(),
+            index[:-1, 1:].ravel(),
+            index[1:, 1:].ravel(),
+            index[1:, :-1].ravel(),
+        ]
+    )
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata(vertices.tolist(), [], quads.tolist())
+    mesh.shade_smooth()
+    obj = bpy.data.objects.new(name, mesh)
+    bpy.context.scene.collection.objects.link(obj)
+    obj["workshop_ground"] = True
+    if material is not None:
+        use_material(obj, material, scale=scale, variation=variation)
+    print(
+        f"{name}: {width:g} x {depth:g} m in {cell:.2f} m cells, heights "
+        f"{heights.min():.2f} to {heights.max():.2f} m."
+    )
+    return obj
 
 
 def box(name, size, center, collision=True):
@@ -466,11 +760,18 @@ def room(
 
 
 def copy_tree(obj, parent):
-    """A linked duplicate of `obj` and everything parented to it."""
+    """A linked duplicate of `obj` and everything parented to it, each part where it
+    sits relative to its parent (assigning a parent drops its parent-inverse matrix, so
+    that offset moves into the copy's own transform)."""
     clone = obj.copy()
     for collection in obj.users_collection:
         collection.objects.link(clone)
+    import mathutils
+
+    local = obj.matrix_parent_inverse @ obj.matrix_basis
     clone.parent = parent
+    clone.matrix_parent_inverse = mathutils.Matrix.Identity(4)
+    clone.matrix_basis = local
     for child in obj.children:
         copy_tree(child, clone)
     return clone

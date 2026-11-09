@@ -408,5 +408,10 @@ def test_lookups_may_run_side_by_side_but_not_world_changes(tmp_path, haven):  #
 def test_each_generation_allows_more_calls():
     from workshop.agents.language import CALLS_PER_GENERATION, MODEL_CALLS, CapabilityGate
 
-    gate = CapabilityGate(SimpleNamespace(runtime=SimpleNamespace(_trained={}, _generations=3)))
-    assert gate.allowance(MODEL_CALLS) == MODEL_CALLS + 3 * CALLS_PER_GENERATION
+    runtime = SimpleNamespace(_trained={}, _generations=3, _looks=2)
+    gate = CapabilityGate(SimpleNamespace(runtime=runtime))
+    from workshop.agents.language import CALLS_PER_LOOK
+
+    assert gate.allowance(MODEL_CALLS) == (
+        MODEL_CALLS + 3 * CALLS_PER_GENERATION + 2 * CALLS_PER_LOOK
+    )

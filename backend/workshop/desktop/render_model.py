@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
+from ..assets import MissingAsset
 from ..geometry import entity_spec
 from ..render_look import FLOOR, apply_look
 from ..scene import SceneDefinition
@@ -55,7 +56,14 @@ def compile_render_model(definition: SceneDefinition, assets=None) -> RenderMode
                 fovy=camera.fovy,
             )
     missing = add_world_geometry(spec, definition, assets)
-    apply_look(spec, outdoor=definition.source_environment is not None)
+    source = definition.source_environment
+    sky = None
+    if source is not None and source.sky is not None and assets is not None:
+        try:
+            sky = assets.read(source.sky)
+        except MissingAsset:
+            sky = None  # The gradient stands in for a sky file that went missing.
+    apply_look(spec, outdoor=source is not None, sky=sky)
     model = spec.compile()
     # MuJoCo scales the near clipping plane with the model's extent; imported
     # grounds reach tens of meters, which would clip the floor in front of a robot.

@@ -104,7 +104,10 @@ def add_world_geometry(
         terrain_body = spec.body("terrain")
     else:
         terrain_body = spec.worldbody.add_body(name="terrain")
+    from .geometry import heightfield_spacing
+
     missing = []
+    spacing = heightfield_spacing(scene.entities)
     for entity in scene.entities:
         if not entity.mass:
             body = (
@@ -115,7 +118,13 @@ def add_world_geometry(
                 )
             )
             if not add_geometry(
-                body, entity, name=entity.id, spec=spec, assets=assets, lighting=(renderer, sun)
+                body,
+                entity,
+                name=entity.id,
+                spec=spec,
+                assets=assets,
+                lighting=(renderer, sun),
+                ground_spacing=spacing,
             ):
                 missing.append(entity.id)
             if entity.shape == "plane" and scene.source_environment:

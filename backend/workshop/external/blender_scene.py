@@ -22,6 +22,17 @@ MAX_MATERIALS = 256
 MAX_IMAGES = 128
 MAX_IMAGE_BYTES = 64 * 1024 * 1024
 MAX_SWATCHES = 64
+SKY_FACE = 512
+# Each face of the editor's skybox: the direction it shows and the camera's up. MuJoCo
+# shows every face mirrored left to right from inside, so the host flips each render.
+SKY_FACES = {
+    "R": ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+    "B": ((0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+    "L": ((-1.0, 0.0, 0.0), (0.0, 0.0, 1.0)),
+    "F": ((0.0, -1.0, 0.0), (0.0, 0.0, 1.0)),
+    "U": ((0.0, 0.0, 1.0), (0.0, 1.0, 0.0)),
+    "D": ((0.0, 0.0, -1.0), (0.0, -1.0, 0.0)),
+}
 PNG, JPEG = b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff"
 IDENTITY = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
 
@@ -32,16 +43,26 @@ def flag(value):
     return bool(value)
 
 
-def collision_tag(*objects):
-    """`workshop_collision` (or an MJCF-derived `mjcf_collision`) on the object,
-    its parents or its instancer; None lets Workshop decide."""
+def tag(keys, *objects):
+    """The first of `keys` set on the object, its parents or its instancer, as a flag;
+    None lets Workshop decide."""
     for obj in objects:
         while obj is not None:
-            for key in ("workshop_collision", "mjcf_collision"):
+            for key in keys:
                 if key in obj.keys():
                     return flag(obj[key])
             obj = obj.parent
     return None
+
+
+def collision_tag(*objects):
+    """`workshop_collision` (or an MJCF-derived `mjcf_collision`)."""
+    return tag(("workshop_collision", "mjcf_collision"), *objects)
+
+
+def ground_tag(*objects):
+    """`workshop_ground`: whether the object is ground for a heightfield (ground.py)."""
+    return tag(("workshop_ground",), *objects)
 
 
 def lineage(*objects):
@@ -138,12 +159,24 @@ def image_source(socket):
             node.blend_type != "MULTIPLY"
             or factor.is_linked
             or abs(factor.default_value - 1) > 1e-4
-            or a.is_linked == b.is_linked
         ):
+            return None
+        painted = [vertex_colors(side) for side in (a, b)]
+        if a.is_linked and b.is_linked and painted[0] != painted[1]:
+            # An image times vertex colors (Poly Haven's bark and twigs): the renderers
+            # have no vertex colors, so the image shows as it is.
+            socket = b if painted[0] else a
+            continue
+        if a.is_linked == b.is_linked:
             return None
         constant, socket = (b, a) if a.is_linked else (a, b)
         tint = tint * np.array(constant.default_value[:3])
     return None
+
+
+def vertex_colors(socket):
+    """Whether a socket reads the mesh's color attribute."""
+    return socket.is_linked and socket.links[0].from_node.type in ("VERTEX_COLOR", "ATTRIBUTE")
 
 
 class SceneReader:
@@ -393,6 +426,7 @@ class SceneReader:
                     "root": root,
                     "asset": asset,
                     "collision": collision_tag(original, owner),
+                    "ground": ground_tag(original, owner),
                     "visible": not original.is_shadow_catcher,
                     "triangles": count,
                 }
@@ -498,15 +532,21 @@ def extract(out, *, look, source_sha256, notes=None):
             parts, reader.materials, descriptions, instances, out, reader.scale, notes
         )
     del parts
+    # Surfaces too fine to bake keep live lighting, so their materials still need colors.
+    live = (
+        {int(m) for m in np.unique(arrays["materials"][arrays["atlas"] < 0]) if m >= 0}
+        if bake is not None
+        else None
+    )
     np.savez(out / "geometry.npz", **arrays)
     del arrays
 
     swatches = 0
-    for material, entry in zip(reader.materials, descriptions, strict=True):
+    for index, (material, entry) in enumerate(zip(reader.materials, descriptions, strict=True)):
         if entry["kind"] != "procedural":
             continue
         entry["kind"] = "color"  # A lighting bake carries the color; else unless baked below.
-        if bake is not None or swatches >= MAX_SWATCHES:
+        if (live is not None and index not in live) or swatches >= MAX_SWATCHES:
             continue
         name = f"bake-{swatches:016x}.png"
         try:
@@ -517,6 +557,7 @@ def extract(out, *, look, source_sha256, notes=None):
         entry.update(kind="swatch", swatch=name, scale=float(material.get("workshop_scale", 1.0)))
         swatches += 1
 
+    sky = sky_faces(out, notes)
     usage = resource.getrusage(resource.RUSAGE_SELF)
     (out / "scene.json").write_text(
         json.dumps(
@@ -530,9 +571,64 @@ def extract(out, *, look, source_sha256, notes=None):
                 "sun": sun,
                 "camera": camera,
                 "spawns": spawns,
+                "sky": sky,
                 "assets": assets,
                 "notes": notes[:20],
                 "cpu_seconds": round(usage.ru_utime + usage.ru_stime, 2),
             }
         )
     )
+
+
+def sky_faces(out, notes):
+    """The scene's world as six square Cycles renders of the background alone, one per
+    cube face, with the photos' view transform, so the editor's sky is the one that lit
+    the scene. Runs last: the objects it hides and the settings it changes stay so only
+    in this seed's discarded scene. None without an authored world."""
+    from mathutils import Matrix, Vector
+
+    scene = bpy.context.scene
+    world = scene.world
+    if world is None:
+        return None
+    for obj in scene.objects:
+        obj.hide_render = True
+    lens = bpy.data.cameras.new("workshop_sky_lens")
+    lens.sensor_fit = "AUTO"
+    lens.angle = math.pi / 2
+    lens.clip_start, lens.clip_end = 0.01, 10.0
+    camera = bpy.data.objects.new("workshop_sky_camera", lens)
+    scene.collection.objects.link(camera)
+    scene.camera = camera
+    render = scene.render
+    render.engine = "CYCLES"
+    render.resolution_x = render.resolution_y = SKY_FACE
+    render.resolution_percentage = 100
+    render.film_transparent = False
+    render.image_settings.file_format = "PNG"
+    render.image_settings.color_mode = "RGB"
+    render.image_settings.color_depth = "8"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 4
+    scene.cycles.use_adaptive_sampling = False
+    scene.cycles.use_denoising = False
+    scene.view_settings.view_transform = "AgX"
+    faces = {}
+    try:
+        for face, (forward, up) in SKY_FACES.items():
+            f, w = Vector(forward), Vector(up)
+            camera.matrix_world = Matrix((f.cross(w), w, -f)).transposed().to_4x4()
+            name = f"sky-{face}.png"
+            render.filepath = str(out / name)
+            bpy.ops.render.render(write_still=True)
+            faces[face] = name
+    except RuntimeError as error:
+        notes.append(f"The sky could not be rendered for the editor: {error}"[:300])
+        return None
+    label = str(world["workshop_sky"]) if "workshop_sky" in world else world.name
+    return {
+        "faces": faces,
+        "size": SKY_FACE,
+        "name": label[:120],
+        "poly_haven": "workshop_sky" in world,
+    }

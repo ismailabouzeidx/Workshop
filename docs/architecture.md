@@ -63,8 +63,10 @@ validated path; agents never receive engine objects.
 | Agent lifecycle | `backend/workshop/agents/runtime.py` | Shared run ownership, identity validation, cancellation, reference graph |
 | Language policy | `backend/workshop/agents/language.py` | LangChain agent, discovered tools, bounded physical feedback |
 | Model provider | `backend/workshop/agents/provider.py` | Native Ollama/OpenRouter adapters, outside the environment port |
+| Live Blender scene | `backend/workshop/external/session.py`, `blender_session.py` | One sandboxed Blender per run that keeps the scene: edits, quick Cycles looks, and a replay that ordinary generation builds |
 | MCP server | `backend/workshop/agents/mcp_server.py` | The tool contracts served to outside agents over stdio, or over loopback HTTP from the running editor, as a hosted run of the same runtime |
 | External jobs | `backend/workshop/external/` | Managed isolated Blender authorship, Trimesh/CoACD import, seed/provenance and independent physical probes |
+| Sculpted ground | `backend/workshop/external/ground.py` | Large sculpted surfaces found in imports and sampled into MuJoCo heightfields that editor, validation and training collide with exactly |
 | Learning contracts | `backend/workshop/training/models.py` | Validated budgets, jobs, identities and physical evaluation |
 | Learning owner | `backend/workshop/training/service.py` | Worker launch/reaping, metrics, durable immutable job evidence |
 | Learning tasks | `backend/workshop/training/spec.py`, `catalog.py`, `expressions.py`, `compile.py` | JSON task specs over mjlab's own terms and checked expressions, compiled to mjlab configuration |
@@ -312,6 +314,18 @@ live, say who is connected and keep the user's prompt and the playback controls 
 project's dirty state follows the scene as for any edit. On a hosted run,
 `critique_environment` returns a note instead of failing when no model connection has a key,
 since the connected agent sees the photos itself.
+
+`backend/workshop/agents/mcp_clients.py` knows the user's own command-line agents, Claude
+Code and Codex: where their executables are, the line that registers Workshop for good, the
+command that opens one in a terminal with the server registered for that run only
+(`--mcp-config` for Claude Code, a `-c mcp_servers.workshop.url=` override for Codex), and
+the notes it reads from the folder it starts in (the project's `.workshop/agent/`). The
+notes and the server's `instructions` are one guide: the built-in prompt in `language.py` is
+split into the loop's own rules and a shared `DOMAIN_GUIDE`, so an outside agent is told the
+scene-building rounds, the training attempts and the robot rules in the loop's words, under
+Codex's 32 KiB limit for project notes. `ModelConnection` treats these agents as providers
+that host themselves (`hosts_agent`): nothing to build, and the Agent panel's Send opens the
+agent with the message instead of starting a run of its own.
 
 The model initially receives only `discover_tools`. It returns a typed catalog,
 source joint limits, units, world identity and the available discovery groups.

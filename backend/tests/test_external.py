@@ -103,8 +103,9 @@ def test_physical_gate_portable_mesh_and_owner_load(tmp_path):
         with pytest.raises(ValueError, match="Validate physical"):
             service.load_command(job.id, 42, 0)
         report = service.validate(job.id, 42)
-        assert report.passed and report.probes[0].contacts == 1
-        assert report.probes[0].settled_position[2] == pytest.approx(0.08, abs=0.001)
+        # The robot-sized footprint rests flat on the floor on its four corners.
+        assert report.passed and report.probes[0].contacts == 4
+        assert report.probes[0].settled_position[2] == pytest.approx(0.05, abs=0.001)
         changed = session.submit(service.load_command(job.id, 42, 0)).result(5)
         assert changed.scene.source_environment == asset.source
         assert changed.scene.version == 1 and changed.episode == 1 and changed.steps == 0
@@ -520,5 +521,92 @@ def test_drafts_are_unbaked_quick_looks_that_cannot_be_loaded(tmp_path):
             service.validate(draft.id, 42)
         with pytest.raises(ValueError, match="draft=false"):
             service.load_command(draft.id, 42, 0)
+    finally:
+        service.close()
+
+
+def test_an_environment_of_as_many_parts_as_the_importer_makes_can_be_recorded_and_loaded():
+    from workshop.contracts import LoadEnvironment
+    from workshop.external import importer
+    from workshop.external.models import EnvironmentAsset
+    from workshop.scene import MAX_SCENE_ENTITIES
+
+    # One limit: a 52-part forest built for 22 minutes, then failed on a stale cap of 48.
+    for model in (EnvironmentAsset, LoadEnvironment):
+        limit = next(
+            m.max_length
+            for m in model.model_fields["entities"].metadata
+            if hasattr(m, "max_length")
+        )
+        assert limit == importer.MAX_PARTS
+    # A full environment still leaves the project room for robots and objects.
+    assert MAX_SCENE_ENTITIES >= importer.MAX_PARTS + 16
+
+
+@pytest.mark.skipif(not BLENDER, reason="Requires installed Blender and Bubblewrap")
+def test_real_blender_keeps_colors_of_live_lit_and_vertex_painted_surfaces(tmp_path):
+    """A baked scene's surfaces too fine to bake keep their procedural color, and an image
+    multiplied by vertex colors (Poly Haven's bark and twigs) shows its image."""
+    import json
+
+    code = """
+import bpy
+from workshop_blender import box
+box('ground', (6, 6, 0.2), (0, 0, -0.1))
+# Thousands of small blades all reusing one UV square, as grass does: too fine to bake.
+vertices, faces = [], []
+for i in range(3000):
+    x, y = 1.0 + (i % 60) * 0.02, -0.5 + (i // 60) * 0.02
+    base = len(vertices)
+    vertices += [(x, y, 0.0), (x + 0.004, y, 0.0), (x + 0.004, y, 0.1), (x, y, 0.1)]
+    faces.append((base, base + 1, base + 2, base + 3))
+mesh = bpy.data.meshes.new('grass')
+mesh.from_pydata(vertices, [], faces)
+layer = mesh.uv_layers.new(name='UVMap')
+layer.uv.foreach_set('vector', [0, 0, 1, 0, 1, 1, 0, 1] * 3000)
+grass = bpy.data.objects.new('grass', mesh)
+bpy.context.scene.collection.objects.link(grass)
+material = bpy.data.materials.new('blades')
+nodes, links = material.node_tree.nodes, material.node_tree.links
+ramp = nodes.new('ShaderNodeValToRGB')
+ramp.color_ramp.elements[0].color = (0.05, 0.2, 0.02, 1)
+ramp.color_ramp.elements[1].color = (0.1, 0.4, 0.05, 1)
+links.new(nodes.new('ShaderNodeTexCoord').outputs['UV'], ramp.inputs['Fac'])
+links.new(ramp.outputs['Color'], nodes['Principled BSDF'].inputs['Base Color'])
+grass.data.materials.append(material)
+bpy.ops.mesh.primitive_plane_add(size=1.0, location=(-1.5, 0, 0.5), rotation=(1.57, 0, 0))
+bark = bpy.context.object
+bark.name = 'bark'
+bark.data.color_attributes.new('Col', 'BYTE_COLOR', 'CORNER')
+image = bpy.data.images.new('bark_diff', 16, 16)
+image.pixels.foreach_set([0.3, 0.2, 0.1, 1.0] * 256)
+painted = bpy.data.materials.new('bark')
+nodes, links = painted.node_tree.nodes, painted.node_tree.links
+texture = nodes.new('ShaderNodeTexImage')
+texture.image = image
+mix = nodes.new('ShaderNodeMix')
+mix.data_type, mix.blend_type = 'RGBA', 'MULTIPLY'
+mix.inputs[0].default_value = 1.0
+links.new(texture.outputs['Color'], mix.inputs[6])
+links.new(nodes.new('ShaderNodeVertexColor').outputs['Color'], mix.inputs[7])
+links.new(mix.outputs[2], nodes['Principled BSDF'].inputs['Base Color'])
+bark.data.materials.append(painted)
+spawn = bpy.data.objects.new('workshop_spawn', None)
+bpy.context.scene.collection.objects.link(spawn)
+spawn.location = (0, 1.5, 0.55)
+"""
+    service = EnvironmentService(tmp_path / "external")
+    try:
+        request = GenerateEnvironment(
+            description="Grass and bark", authoring_code=code, look="baked"
+        )
+        job = wait_job(service, service.start(request))
+        assert job.status == "ready", job.message
+        scene = json.loads(
+            (service.root / str(job.id) / "variants" / "42" / "import" / "scene.json").read_text()
+        )
+        kinds = {entry["name"]: entry["kind"] for entry in scene["materials"]}
+        assert kinds["blades"] == "swatch"  # Not the default white of an unbaked color.
+        assert kinds["bark"] == "image"
     finally:
         service.close()

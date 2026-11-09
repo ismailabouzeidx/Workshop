@@ -78,6 +78,8 @@ RUNNERS = {
     "generate": ("blender_export.py", 1800, 8 * 1024**3),
     "import": ("blender_import.py", 1800, 8 * 1024**3),
     "render": ("blender_render.py", 3600, 8 * 1024**3),
+    # A live scene runs for a whole agent run: many edits and quick looks.
+    "session": ("blender_session.py", 4 * 3600, 8 * 1024**3),
 }
 
 
@@ -141,7 +143,7 @@ class BlenderProvider:
         # Assets an agent downloaded, for its generated scenes; never the network itself.
         assets = (
             ["--ro-bind", str(cache_root().resolve()), "/assets"]
-            if kind == "generate" and cache_root().is_dir()
+            if kind in ("generate", "session") and cache_root().is_dir()
             else []
         )
         # Imported files and environments to render are read-only in the workspace.

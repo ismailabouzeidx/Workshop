@@ -197,6 +197,32 @@ def test_photo_cameras_look_from_the_robot_a_far_corner_and_a_cutaway_above(tmp_
     assert wide[1] == CUTAWAY_HEIGHT  # The roof comes off for the layout view.
 
 
+def test_a_big_open_scene_is_photographed_around_its_spawn(tmp_path):
+    import math
+
+    from workshop.external.models import EnvironmentAsset
+    from workshop.external.previews import CORNER_REACH, OPEN_SPAN, photo_views
+
+    asset = red_ahead_blue_behind(tmp_path)
+    forest = EnvironmentAsset(
+        source=asset.source.model_copy(
+            update={
+                "bounds": ((-40.0, -40.0, 0.0), (40.0, 40.0, 20.0)),
+                "spawn_points": ((0, 0, 0.55),),
+            }
+        ),
+        entities=asset.entities,
+    )
+    views = dict((view, camera) for view, camera, _ in photo_views(forest))
+    corner, wide = views["corner"], views["wide"]
+    # Not the bare far corner 30 m out: a person's walk from the spawn, looking back at it.
+    assert math.hypot(*corner["position"][:2]) == pytest.approx(CORNER_REACH)
+    assert corner["position"][2] == pytest.approx(1.6)
+    to_spawn = [-v for v in corner["position"][:2]]
+    assert sum(a * b for a, b in zip(to_spawn, corner["forward"][:2])) > 0
+    assert math.hypot(*wide["position"][:2]) == pytest.approx(0.6 * OPEN_SPAN * math.sqrt(2))
+
+
 def test_photos_of_the_first_training_seed_are_rendered_recorded_and_served(tmp_path, monkeypatch):
     from test_external import managed_asset as fixture_asset
 

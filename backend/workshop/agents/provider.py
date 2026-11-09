@@ -4,6 +4,8 @@ import os
 from dataclasses import dataclass, field
 from urllib.parse import quote, urlparse
 
+from . import mcp_clients
+
 # A request with a top-level cache_control caches the transcript so far on Claude models;
 # OpenRouter moves the breakpoint to the last block itself. An hour-long entry outlives a
 # long build between two turns, where the five-minute default would expire.
@@ -19,7 +21,15 @@ class ModelConnection:
 
     @property
     def label(self):
+        if self.hosts_agent:
+            return mcp_clients.CLIENTS[self.provider].label
         return "OpenRouter" if self.provider == "openrouter" else "Ollama"
+
+    @property
+    def hosts_agent(self):
+        """A command-line agent on the user's own plan (Claude Code, Codex) drives the tools
+        over MCP; Workshop has no model of its own to call."""
+        return self.provider in mcp_clients.CLIENTS
 
     @classmethod
     def from_environment(cls):
@@ -31,6 +41,14 @@ class ModelConnection:
         )
 
     def validate(self):
+        if self.hosts_agent:
+            client = mcp_clients.CLIENTS[self.provider]
+            if mcp_clients.find(self.provider) is None:
+                raise ValueError(
+                    f"{client.label} is not installed: {client.executable} is not on PATH. "
+                    f"Install it ({client.install}) or choose another provider."
+                )
+            return
         if self.provider not in ("ollama", "openrouter"):
             raise ValueError("Choose Ollama or OpenRouter as the model provider.")
         if not self.model:
@@ -62,6 +80,8 @@ class ModelConnection:
 
     def build(self):
         self.validate()
+        if self.hosts_agent:
+            raise ValueError(f"{self.label} is its own agent; Workshop has no model to call.")
         if self.provider == "openrouter":
             from langchain_openrouter import ChatOpenRouter
             from openrouter import OpenRouter

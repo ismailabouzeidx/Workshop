@@ -9,6 +9,8 @@ from .models import EnvironmentValidation, SpawnProbe
 
 # Half extents of the free space a spawned robot needs around its root.
 CLEARANCE = (0.35, 0.18, 0.18)
+# Half extents of the body dropped at each spawn to find its support.
+FOOTPRINT = (0.2, 0.12, 0.05)
 
 
 def probe_spec(entities, source):
@@ -42,10 +44,12 @@ def clearance_check(entities, source):
 def validate_asset(asset):
     clear = clearance_check(asset.entities, asset.source)
     spec, probe = probe_spec(asset.entities, asset.source)
+    # A robot-sized footprint: it settles on sloped ground where a robot stands, which a
+    # sphere would roll down.
     probe.add_geom(
-        name="probe_sphere",
-        type=mujoco.mjtGeom.mjGEOM_SPHERE,
-        size=(0.08, 0, 0),
+        name="probe_footprint",
+        type=mujoco.mjtGeom.mjGEOM_BOX,
+        size=FOOTPRINT,
         mass=1,
         friction=(0.8, 0.005, 0.0001),
     )

@@ -150,10 +150,59 @@ class MeshAppearance(BaseModel):
         return self
 
 
+# Samples one heightfield may hold, and a scene's heightfields together (about 2 MiB of
+# heights each in the project file).
+MAX_HEIGHTFIELD_SAMPLES = 1 << 20
+HEIGHTFIELD_LEVELS = 65535
+
+
+class HeightField(BaseModel):
+    """Sculpted ground as heights on a regular grid: MuJoCo's heightfield, one exact
+    collision shape for hills and hollows that convex hulls would fill in."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    # The grid's middle at its lowest height, in the entity's frame.
+    center: Vector3
+    # Meters from the middle to the grid's edges along x and y.
+    half_size: tuple[float, float]
+    rows: int = Field(ge=2, le=4096)  # Along y.
+    columns: int = Field(ge=2, le=4096)  # Along x.
+    # Meters from the lowest sample to the highest.
+    rise: float = Field(gt=0, le=256)
+    # rows x columns little-endian uint16 heights, row by row from -y and each row from
+    # -x, in base64: 0 is the lowest sample and HEIGHTFIELD_LEVELS the highest.
+    heights: str = Field(min_length=8)
+
+    @model_validator(mode="after")
+    def grid(self):
+        import base64
+
+        import numpy as np
+
+        if not all(0 < h <= 256 for h in self.half_size):
+            raise ValueError("A heightfield spans at most 512 m on a side.")
+        if self.rows * self.columns > MAX_HEIGHTFIELD_SAMPLES:
+            raise ValueError(f"A heightfield holds at most {MAX_HEIGHTFIELD_SAMPLES:,} samples.")
+        try:
+            data = base64.b64decode(self.heights, validate=True)
+        except ValueError as error:
+            raise ValueError("Heightfield heights must be base64.") from error
+        if len(data) != 2 * self.rows * self.columns:
+            raise ValueError("Heightfield heights must hold rows x columns samples.")
+        values = np.frombuffer(data, dtype="<u2")
+        # MuJoCo rescales heights between their lowest and highest, so both must be there.
+        if values.min() != 0 or values.max() != HEIGHTFIELD_LEVELS:
+            raise ValueError("Heightfield heights must run from 0 to their highest level.")
+        return self
+
+
 class MeshGeometry(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     visual: TriangleMesh
-    colliders: tuple[TriangleMesh, ...] = Field(min_length=1, max_length=128)
+    # Convex collision shapes; a part that only shows the scene may have none.
+    colliders: tuple[TriangleMesh, ...] = Field(default=(), max_length=128)
+    # Ground the part's robots walk on, colliding exactly; see HeightField.
+    heightfield: HeightField | None = None
     # One render surface per material; imported scenes mix several per entity.
     surfaces: tuple[MeshAppearance, ...] = Field(default=(), max_length=32)
 
@@ -167,6 +216,12 @@ class MeshGeometry(BaseModel):
             if appearance is not None and "surfaces" not in data:
                 data["surfaces"] = (appearance,)
         return data
+
+
+# Static parts an imported or generated environment may become (importer.MAX_PARTS), and
+# the entities a project scene may hold: those parts with room for robots and objects.
+MAX_ENVIRONMENT_PARTS = 64
+MAX_SCENE_ENTITIES = MAX_ENVIRONMENT_PARTS + 32
 
 
 class EnvironmentSource(BaseModel):
@@ -184,6 +239,9 @@ class EnvironmentSource(BaseModel):
     source_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     # Direction the authored sun's light travels; the editor's sun follows it.
     sun_direction: Vector3 | None = None
+    # The world that lit the scene as the editor's skybox: MuJoCo's cube cross
+    # ".U..LFRB.D.." in a 4x3 grid of square faces.
+    sky: TextureRef | None = None
 
     @model_validator(mode="after")
     def region(self):

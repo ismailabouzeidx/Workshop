@@ -30,10 +30,9 @@ KINDS = ("models", "textures", "hdris")
 ASSET_ID = re.compile(r"[A-Za-z0-9_]{1,80}")
 SAFE_PATH = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*")
 CATALOG_SECONDS = 7 * 24 * 3600
-# Largest download per asset: a 1K model with its textures, three texture maps, a sky.
-MAX_BYTES = {"models": 96 * 2**20, "textures": 32 * 2**20, "hdris": 16 * 2**20}
-# The texture maps Workshop keeps: color for every renderer, roughness for Cycles.
-TEXTURE_MAPS = {"Diffuse": "diff", "Rough": "rough"}
+# The texture maps Workshop keeps: color for every renderer, roughness and height for
+# Cycles (photos, looks and baked lighting show the surface's relief as a bump).
+TEXTURE_MAPS = {"Diffuse": "diff", "Rough": "rough", "Displacement": "disp"}
 
 _lock = threading.Lock()
 _catalogs = threading.RLock()
@@ -240,10 +239,8 @@ def _plan(kind, asset_id, files):
         if not SAFE_PATH.fullmatch(relative) or ".." in relative.split("/"):
             raise ValueError("Poly Haven listed an unexpected file path.")
         checked.append((relative, listed["url"], md5, size))
-    if sum(size for *_, size in checked) > MAX_BYTES[kind]:
-        raise ValueError(
-            f"This asset is larger than {MAX_BYTES[kind] // 2**20} MiB at 1K; choose another."
-        )
+    # No size cap: the dense scanned trees are hundreds of MiB at 1K, and use_model
+    # lightens any model to its triangle budget inside Blender's memory limit.
     return checked
 
 
@@ -256,7 +253,7 @@ def fetch(asset_id, http=None):
         raise ValueError(f"Poly Haven has no asset {asset_id!r}; call search_assets first.")
     folder = cache_root() / kind / asset_id
     with _lock:
-        if (folder / "manifest.json").is_file():
+        if (folder / "manifest.json").is_file() and not stale(folder, kind):
             return summary(verified(kind, asset_id))
         info = catalog(kind, http)[asset_id]
         with client() if http is None else _borrow(http) as session:
@@ -285,11 +282,31 @@ def fetch(asset_id, http=None):
                     "dimensions_m": meters(info),
                     "polycount": info.get("polycount"),
                 }
+                if kind == "textures":
+                    manifest["maps"] = sorted(TEXTURE_MAPS.values())
                 (staging / "manifest.json").write_text(json.dumps(manifest, indent=1))
+                old = None
+                if folder.exists():  # A texture cached before Workshop kept its height.
+                    old = folder.with_name(f".old-{asset_id}-{os.getpid()}")
+                    os.replace(folder, old)
                 os.replace(staging, folder)
+                if old is not None:
+                    shutil.rmtree(old, ignore_errors=True)
+                    _verified.pop(folder, None)
             finally:
                 shutil.rmtree(staging, ignore_errors=True)
     return summary(manifest)
+
+
+def stale(folder, kind):
+    """Whether a cached texture predates a map Workshop now keeps."""
+    if kind != "textures":
+        return False
+    try:
+        maps = json.loads((folder / "manifest.json").read_text()).get("maps", ["diff", "rough"])
+    except (OSError, ValueError):
+        return False
+    return bool(set(TEXTURE_MAPS.values()) - set(maps))
 
 
 def verified(kind, asset_id):

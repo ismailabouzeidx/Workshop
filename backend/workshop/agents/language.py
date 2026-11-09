@@ -35,7 +35,9 @@ from .tools import (
     TRAINING_CONTRACTS,
 )
 
-SYSTEM_PROMPT = """You operate a robotics simulation through Workshop's harness.
+# The built-in loop's own rules: discovery groups, ask_user, "Rejected:" results.
+LOOP_RULES = """\
+You operate a robotics simulation through Workshop's harness.
 Earlier conversation is context, not evidence of the current world. Discover and inspect
 the current scene before acting; never replay past tool calls or assume old IDs are current.
 Do only what the user asks. For a greeting, small talk, or a question you can answer without
@@ -53,6 +55,9 @@ Before using other tools, call discover_tools. Observe before interactive moveme
 Use only discovered capabilities.
 A tool result starting with "Rejected:" changed nothing. Read its reason, then correct the
 arguments and retry, or explain why the request cannot be done. Do not repeat a rejected call.
+"""
+# What any agent driving these tools should know, as the loop is told it.
+ROBOTS_GUIDE = """\
 The harness already binds the selected entity instance. An instance such as go2_1 is
 not a spawnable asset name. To answer which robots can be spawned, call list_robots
 in the robots group and use its returned asset IDs and titles. Discovery describes
@@ -65,14 +70,21 @@ Use its installed asset_id for spawn_robot only if the user requested spawning.
 A catalog entry is not proof of compatibility. Unsupported controllers/fixed bases are
 rejected. A download adds no controller or trained policy; a downloaded quadruped can train
 the quadruped tasks (list_training_tasks lists trainable robots and what each task needs).
+"""
+# How the loop loads and reads its tool groups.
+DISCOVERY_RULES = """\
 observe and list_training_runs take exactly {}: never add robot or entity_id arguments.
 discover_tools({}) loads core tools. Use discover_tools with group='world', 'robots',
 'cameras', 'training' or 'assets' to load a focused group. Only that group is bound at once.
 Discovery can be repeated. Inspect its schemas before acting. Do not invent tools or fields.
+"""
+WORLD_GUIDE = """\
 World edits require the returned scene_version. They reset all objects to saved poses.
 add_object needs a new id that no existing entity uses; observe lists the existing IDs.
 Use returned version/episode for the next operation. spawn_robot selects the new robot.
 select_robot can bind an existing entity_id; select 'world' before removing your selected robot.
+"""
+TRAINING_GUIDE = """\
 start_training accepts task or spec, environment, algorithm, rollout_steps, minibatch_size,
 learning_rate, iterations, num_envs and seed. The robot is bound by selection, not an argument.
 Use list_training_tasks and validate_training before a new robot/environment/task combination.
@@ -98,6 +110,8 @@ stage trains. After the last stage the task's own settings train, and evaluation
 To inspect previous training, call list_training_runs({}) first to obtain actual job UUIDs.
 training_status and cancel_training require a UUID returned by start_training or
 list_training_runs. Never invent job IDs. observe reads the editor, not saved training evidence.
+"""
+CONDUCT_GUIDE = """\
 Translate the user's task into tool calls; do not substitute a fixed workflow.
 Read named joints, held targets, source limits, units and scene/episode identity from tools.
 Use simulate when settling or advancing dynamics is needed. Physics pauses between tool calls.
@@ -107,6 +121,8 @@ Make one tool call per turn, except lookups that change nothing in the scene (di
 observe, browse_assets, search_assets, fetch_asset, list_* and the like), which may run side
 by side. Never invent
 tools, contacts, motions, or task success.
+"""
+ATTEMPTS_GUIDE = """\
 If discovered, start_training trains the selected robot with mjlab/RSL-RL PPO.
 It copies scene terrain and static obstacles; other robots/movable props/cameras are excluded
 in the receipt. Teaching a skill is done only when its evaluation passes, so work in attempts:
@@ -133,58 +149,101 @@ The budget limits the GPU time of all attempts; each training result shows what 
 last report's seconds_per_iteration sizes the next attempt. Use other defaults unless asked.
 observe and simulate inspect the editor, not training; the Training tab also shows each job.
 Never claim a task learned until evaluation.passed is true. Finished jobs can still fail that gate.
-The assets group builds environments in Blender the way a set designer works, in rounds:
+"""
+SCENES_GUIDE = """\
+The assets group builds environments in Blender the way a set designer works:
 1. Brief. From the request decide the place: footprint in meters, style, time of day, the zones
 it needs, and a shopping list of 25-60 objects in layers: architecture (floor, walls with real
 openings, ceiling or sky), large pieces (furniture, vehicles, machines, trees), what sits on
 every surface (tables, shelves, benches), floor clutter, wall items, light fixtures, plants.
-The brief goes into generate_environment's description.
+The brief goes into the build's description.
 2. Shop. browse_assets({}) lists the catalog's sections; browse_assets(category) lists every
 model filed there with its real size; search_assets with queries searches the whole list at
 once. Choose a real model for every object that is not architecture; fetch_asset them all in
 one call. Choose a sky (hdris) and textures for floors and walls (list_materials, or textures).
-3. Draft. Write authoring_code and generate with draft=true (no bake, coarse collisions,
-about a minute plus photos): build the
-architecture yourself with bpy, place every model with use_model(id, location, rotation) at
-its real size (on=<object> stands it on top of that object), apply use_material to floors and
-walls, add real lights (a SUN plus AREA or POINT fixtures indoors) and use_sky, and an Empty
-named workshop_spawn about 0.55 m above open floor with 2 m clear along +X. room(size,
-height, openings=[(wall, offset, width, height, sill)], floor_material=..., wall_material=...)
-builds a rectangular room with doorways and windows as solid wall pieces; box(name, size,
-center) makes any slab or block; bounds_of(obj) measures anything, and whatever the code
-prints comes back in the variant's output, so measure and print instead of guessing. Use
-seed and random only to vary positions between seeds.
-4. Look. A ready job returns a layout report (floating, sunk, overlapping and stray objects,
-the heaviest assets) and, for a model that accepts images, Cycles photos of the first training
-seed: the robot's eye, a corner at a person's height and a cutaway from above. Then call
-critique_environment: a blind critic scores the photos against the request, 1-10, and lists
-fixes. Judge yourself too: missing requested things, bare surfaces and walls, flat colors
-where a texture belongs, wrong scale, objects through walls, a blocked path.
-5. Revise. Fix what the report, the critic and your own look found, then generate_environment
-again (8 jobs per run) until the critic accepts (8 or more) or two revisions stop improving.
-Each revision resends the whole authoring_code; keep the parts that work.
-6. Finish. Generate the accepted scene once more with draft=false and look='baked' (Cycles
-bakes its lights into the surfaces; minutes per seed), validate_environment each seed, then
-load_environment
-with the current scene_version. Loading replaces static props/terrain and keeps robots at
-the validated spawn points.
+3. Build live. edit_blender_scene runs Blender Python in a live scene that stays open for the
+run; each edit keeps what the earlier ones built. Work in steps: first the ground or the
+architecture with its textures (use_material(..., variation=0.3) on a large ground hides its
+repeats), real lights (a SUN plus AREA or POINT fixtures indoors),
+use_sky, and an Empty named workshop_spawn about 0.55 m above open floor with 2 m clear along
++X; then the models in groups with use_model(id, location, rotation) at their real size
+(on=<object> stands one on another). A model whose catalog width spans several plants or
+rocks holds them side by side in one file: model_parts(id) splits it into one root per part
+at the origin (needles and leaves visual only), and place_copy(part, location, rotation,
+scale) places more copies that share its meshes. Outdoor ground need not be flat:
+terrain(size, relief, feature, roughness, flat=[(x, y, radius)], material=...) sculpts hills
+that the robot walks exactly as they look (any large sculpted or displaced ground is read
+the same way); level a flat spot under the spawn, keep the robot's way under about 25°,
+and stand models on the slope with use_model(..., on=ground) or place_copy(..., on=ground);
+ground_at(x, y, on=ground) reads its height and rest_on(obj, ground) lowers anything until its
+base meets the ground. room(size, height, openings=[(wall,
+offset, width, height, sill)], floor_material=..., wall_material=...) builds a rectangular
+room with doorways and windows as solid wall pieces; box(name, size, center) makes any slab
+or block; bounds_of(obj) measures anything. Print measurements instead of guessing: each
+edit returns what it printed and the scene's objects, triangles, bounds and placed models.
+Use seed and random only to vary positions between seeds.
+4. Look. look_at_blender_scene renders quick Cycles views with the scene's own light and a Go2
+for scale, from the robot's eye, a corner, a wide view or cameras you place, in seconds. Judge
+each as a photograph of a real place: missing requested things, bare surfaces and walls, flat
+colors where a texture belongs, wrong scale, floating or buried objects, sparse, evenly spaced
+or clumped placement, a blocked path, the scene's edge or empty space in view. Fix it with
+small edits and look again; looks are cheap, so look after every few edits and from new angles.
+5. Draft. build_blender_scene(draft=true) builds the live scene as a job in about a minute: a
+layout report (floating, sunk, overlapping and stray objects, the heaviest assets) and Cycles
+photos of the first seed. Then call critique_environment: a blind critic scores the photos
+against the request, 1-10, and lists fixes. Fix them in the live scene and draft again (8 jobs
+per run) until the critic accepts (8 or more) or two drafts stop improving.
+6. Finish. build_blender_scene(draft=false, look='baked') (Cycles bakes the lights into the
+surfaces; minutes per seed), validate_environment each seed, then load_environment with the
+current scene_version. Loading replaces static props/terrain and keeps robots at the validated
+spawn points.
+generate_environment builds one whole authoring_code script as a job instead of a live scene;
+each of its revisions resends the whole script.
 All helpers come from `from workshop_blender import room, box, bounds_of, use_material,
-use_model, use_sky`.
-authoring_code ONLY builds the Blender scene: Workshop tools are separate JSON tool calls, not
-Python functions inside Blender, and authoring code has no shell, network or host files.
-A failed job's message holds the Blender error: fix authoring_code and generate again.
+use_model, model_parts, place_copy, use_sky, terrain, ground_at, rest_on`.
+Edits and authoring code ONLY build the Blender scene: Workshop tools are separate JSON tool
+calls, not Python functions inside Blender, and Blender has no shell, network or host files.
+A failed job's message holds the Blender error: fix the scene and build again.
 train_seeds and evaluation_seeds must not share any value; leave evaluation_seeds empty unless
 the user asks for held-out evaluation or training. Generation is an external job, never a
 physics action, and a failed generation is not a created world. Do not claim collision-aware
 planning.
+"""
+CAMERAS_GUIDE = """\
 RGB-D cameras can be created/captured using the cameras group; a text-only model cannot
 see their pixels. An image-capable model is shown each capture: confirm the camera sees what
 the user asked for, and move it if not. Continuous demonstration recording, grasping, IK and
 motion planning are not implemented. Camera and scene tools do not imply those capabilities.
 If the task needs an unavailable capability, explain that limitation and stop.
+"""
+# How the loop ends a turn.
+CLOSING_RULES = """\
 End with a concise result grounded in tool observations. Your statement is a model response,
 not an independent certification that the user's entire task succeeded.
 """
+SYSTEM_PROMPT = (
+    LOOP_RULES
+    + ROBOTS_GUIDE
+    + DISCOVERY_RULES
+    + WORLD_GUIDE
+    + TRAINING_GUIDE
+    + CONDUCT_GUIDE
+    + ATTEMPTS_GUIDE
+    + SCENES_GUIDE
+    + CAMERAS_GUIDE
+    + CLOSING_RULES
+)
+# The shared method for an outside agent that drives the same tools over MCP, in the
+# loop's own words; its mechanics (groups, ask_user, "Rejected:" results) are left out.
+DOMAIN_GUIDE = (
+    ROBOTS_GUIDE,
+    WORLD_GUIDE,
+    TRAINING_GUIDE,
+    CONDUCT_GUIDE,
+    ATTEMPTS_GUIDE,
+    SCENES_GUIDE,
+    CAMERAS_GUIDE,
+)
 
 
 def job_record(job):
@@ -253,6 +312,16 @@ MODEL_CALLS = 48
 TOOL_CALLS = 64
 CALLS_PER_ATTEMPT = 24
 CALLS_PER_GENERATION = 6
+# A look at the live Blender scene earns the edits that answer it.
+CALLS_PER_LOOK = 6
+# Tools that need Blender, and the ones that only make sense for a model that sees images.
+BLENDER_TOOLS = (
+    "generate_environment",
+    "edit_blender_scene",
+    "look_at_blender_scene",
+    "build_blender_scene",
+)
+SEEING_TOOLS = ("preview_environment", "critique_environment", "look_at_blender_scene")
 # Lookups that change nothing may run side by side; physical and world-changing
 # tools run one at a time.
 READ_ONLY = frozenset(
@@ -394,13 +463,9 @@ class LanguageTools:
             if self.runtime.environments is None:
                 return ()
             if not self.runtime._vision:
-                contracts = tuple(
-                    t
-                    for t in contracts
-                    if t.name not in ("preview_environment", "critique_environment")
-                )
+                contracts = tuple(t for t in contracts if t.name not in SEEING_TOOLS)
             if not self.runtime.environments.available()[0]:
-                return tuple(t for t in contracts if t.name != "generate_environment")
+                return tuple(t for t in contracts if t.name not in BLENDER_TOOLS)
         if self.group == "cameras" and not snapshot.device.startswith("cuda:"):
             return tuple(t for t in contracts if t.name == "list_cameras")
         if self.group == "training":
@@ -462,9 +527,15 @@ class LanguageTools:
             action = result.get("action") if name == "move_joints" else None
             status = action["status"] if action else "succeeded"
             changes = {}
-            if name == "generate_environment" and result["status"] != "ready":
+            if name in ("generate_environment", "build_blender_scene") and (
+                result["status"] != "ready"
+            ):
                 # Returned to the model, which may submit corrected authoring code.
                 status, changes = "failed", {"message": result["message"]}
+            elif name == "edit_blender_scene" and not result["ok"]:
+                # The edit raised in the scene; the model reads the error and fixes it.
+                error = (result["error"] or "").strip().splitlines()
+                status, changes = "failed", {"message": (error[-1] if error else "Edit failed")}
             self.runtime._stage(key, status=status, result=result, **changes)
             return result
         except Exception as error:
@@ -520,7 +591,9 @@ class LanguageTools:
     def queue_previews(self, name, result):
         """Show ready variants to an image-capable model on its next call: Cycles photos
         when the job has them, else the editor's previews."""
-        if name == "generate_environment" and result.get("status") == "ready":
+        if name in ("generate_environment", "build_blender_scene") and (
+            result.get("status") == "ready"
+        ):
             job_id, seed, look = result["id"], result["request"]["train_seeds"][0], "photo"
         elif name == "preview_environment":
             job_id, seed, look = result["job_id"], result["seed"], result["look"]
@@ -634,7 +707,11 @@ class LanguageTools:
             from .asset_tools import invoke_assets
 
             result = invoke_assets(self.runtime, name, arguments)
-            if self.runtime._vision:
+            looked = result.pop("_images", None) if isinstance(result, dict) else None
+            if looked is not None:
+                if self.runtime._vision:
+                    self.pending_message = (look_message(looked), None)
+            elif self.runtime._vision:
                 self.queue_previews(name, result)
             return result
         if name in {t.name for t in EXTENSION_CONTRACTS}:
@@ -780,6 +857,31 @@ def preview_message(job_id, seed, look, images):
     return HumanMessage(content=blocks)
 
 
+def look_message(images):
+    """Views of the live Blender scene, for the model that asked for them."""
+    import base64
+
+    names = ", ".join(LOOK_CAPTIONS.get(view, f"your {view}") for view, _ in images)
+    blocks = [
+        {
+            "type": "text",
+            "text": "Cycles renders of the live Blender scene with its own lights, a Go2 "
+            f"standing at the first spawn for scale: {names}.",
+        }
+    ]
+    for _, data in images:
+        url = "data:image/jpeg;base64," + base64.b64encode(data).decode()
+        blocks.append({"type": "image_url", "image_url": {"url": url}})
+    return HumanMessage(content=blocks)
+
+
+LOOK_CAPTIONS = {
+    "robot": "the robot's eye at the first spawn, looking along +X",
+    "corner": "a person's eye from the far corner",
+    "wide": "a wide view of the whole scene",
+}
+
+
 def capture_message(metadata, data):
     import base64
 
@@ -868,6 +970,7 @@ class CapabilityGate(AgentMiddleware):
             base
             + CALLS_PER_ATTEMPT * len(runtime._trained)
             + CALLS_PER_GENERATION * runtime._generations
+            + CALLS_PER_LOOK * runtime._looks
         )
 
     async def awrap_model_call(self, request, handler):

@@ -78,6 +78,22 @@ class EnvironmentService:
         self._jobs[job.id] = job
         write_json(self.root / str(job.id) / "job.json", job.model_dump(mode="json"))
 
+    def open_session(self, seed=42):
+        """A live Blender scene for one agent run (session.BlenderSession); Blender starts
+        on its first edit."""
+        from .session import BlenderSession, robot_glb
+
+        available, reason = self.available()
+        if not available:
+            raise ValueError(reason)
+        try:
+            robot = robot_glb()
+        except Exception:  # Scale is a courtesy; a session works without the Go2.
+            robot = None
+        return BlenderSession(
+            self.root / "sessions", self.registry.get("blender"), seed=seed, robot=robot
+        )
+
     def start(self, request: GenerateEnvironment):
         request = GenerateEnvironment.model_validate(request.model_dump())
         return self._start(
@@ -338,7 +354,7 @@ class EnvironmentService:
             for surface in entity.mesh.surfaces
             for ref in (surface.mesh, surface.texture)
             if ref is not None
-        ]
+        ] + ([asset.source.sky] if asset.source.sky is not None else [])
         blobs = AssetStore(self.root / str(job.id) / "blobs")
         try:
             for ref in refs:

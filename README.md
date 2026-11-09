@@ -362,6 +362,12 @@ Haven's checksums, kept in `artifacts/polyhaven` (or `WORKSHOP_ASSET_CACHE`) and
 credited in the environment's notes. Authoring code places them with
 `use_model("tool_cart", location=(x, y, 0))`, `use_material(obj, id)` and `use_sky(id)`.
 
+Ground need not be flat. `terrain((40, 40), relief=2.0, flat=[(0, 0, 3)])` sculpts
+hills, and any large sculpted or displaced ground in a generated or imported scene
+collides exactly: Workshop turns it into a MuJoCo heightfield that the robot walks, its
+height scan reads and training uses, instead of convex hulls that would fill the
+valleys. `use_model(id, location, on=ground)` stands a model on the slope there.
+
 Try: “Generate a cosy two-room house in Blender — a living room with a sofa, rug, table
 and chairs, and a bedroom, joined by an open doorway — with windows, library textures
 on the floor and walls, and warm afternoon sunlight. Validate it and load it.” The agent
@@ -572,6 +578,23 @@ origin are refused, and turning the switch off, or closing the project, disconne
 agent and closes the port. `critique_environment` asks the model connected in Model setup;
 when no connection has a key, it tells the agent so and asks it to judge the photos it was
 shown itself.
+
+Scenes are built in a live Blender scene that stays open for the agent's run:
+`edit_blender_scene` runs a small piece of Blender Python against it, `look_at_blender_scene`
+renders Cycles views of it in seconds from any camera, and `build_blender_scene` replays the
+edits through ordinary generation, so the agent can look and correct dozens of times instead
+of waiting minutes per round. An agent that goes quiet and comes back keeps its live scene.
+See [the live Blender scene](docs/blender-environments.md#the-live-blender-scene).
+
+The shortest path is to pick **Claude Code** or **Codex** as the provider in Model setup.
+Workshop checks that the command is installed, and Send in the Agent panel then opens that
+agent in a terminal beside the scene with your message as its first prompt, this project
+served to it over MCP for that run only, and its notes written to the project's
+`.workshop/agent/` folder as `CLAUDE.md` and `AGENTS.md`: what the project is, the scene at
+that moment, what this computer can do, and the method the built-in agent follows, in the
+same words. The same method is the MCP server's instructions, so an agent registered by hand
+gets it too. The agent runs on its own plan, signed in on your computer; Workshop never sees
+that login.
 
 ### Headless, over stdio
 

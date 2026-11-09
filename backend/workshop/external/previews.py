@@ -90,6 +90,10 @@ PHOTO_VIEWS = ("robot", "corner", "wide")
 # Meshes whose lowest point is above this height over the floor are left out of the
 # cutaway: ceilings, roofs and joists, not walls or trees.
 CUTAWAY_HEIGHT = 2.2
+# An open scene wider than this is framed around its first spawn, where it was built:
+# the corner eye stands within CORNER_REACH of it and the overlook frames OPEN_SPAN.
+OPEN_SPAN = 36.0
+CORNER_REACH = 12.0
 
 
 def roofed(asset, point, floor):
@@ -124,6 +128,35 @@ def roofed(asset, point, floor):
     return False
 
 
+def ground_of(asset, floor):
+    """The height of the asset's sculpted ground at (x, y), or `floor` off it: eyes stand
+    over the hills rather than inside them."""
+    import numpy as np
+
+    from ..meshes import field_heights, grid_heights
+
+    fields = [
+        (entity.position, entity.mesh.heightfield)
+        for entity in asset.entities
+        if entity.mesh is not None and entity.mesh.heightfield is not None
+    ]
+
+    def height(x, y):
+        best = None
+        for position, field in fields:
+            left = position[0] + field.center[0] - field.half_size[0]
+            front = position[1] + field.center[1] - field.half_size[1]
+            u = (x - left) / (2 * field.half_size[0]) * (field.columns - 1)
+            v = (y - front) / (2 * field.half_size[1]) * (field.rows - 1)
+            if 0 <= u <= field.columns - 1 and 0 <= v <= field.rows - 1:
+                z = float(grid_heights(field_heights(field), np.array(u), np.array(v)))
+                z += position[2] + field.center[2]
+                best = z if best is None else max(best, z)
+        return floor if best is None else best
+
+    return height
+
+
 def photo_views(asset):
     """Cameras for a variant's Cycles photos: the robot's eye at the first spawn, a
     person's eye in the corner across from it, and a layout view: a cutaway from above
@@ -132,6 +165,7 @@ def photo_views(asset):
     showing a patch floating in space. Returns (view, camera, cutaway height)."""
     (x0, y0, z0), (x1, y1, z1) = asset.source.bounds
     floor = 0.0 if z0 <= 0 <= z1 else z0
+    ground = ground_of(asset, floor)
     sx, sy, _ = asset.source.spawn_points[0]
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     span = max(x1 - x0, y1 - y0, 2.0)
@@ -142,14 +176,20 @@ def photo_views(asset):
     diagonal = math.hypot(cx - corner[0], cy - corner[1])
     inward = max(1.2, 0.25 * diagonal) / max(diagonal, 1e-6)
     eyes = {
-        "robot": ((sx + 0.3, sy, floor + 0.45), (sx + 4.0, sy, floor + 0.2), 70.0, None),
+        "robot": (
+            (sx + 0.3, sy, ground(sx + 0.3, sy) + 0.45),
+            (sx + 4.0, sy, ground(sx + 4.0, sy) + 0.2),
+            70.0,
+            None,
+        ),
         "corner": (
             (
                 corner[0] + inward * (cx - corner[0]),
                 corner[1] + inward * (cy - corner[1]),
-                floor + 1.6,
+                ground(corner[0] + inward * (cx - corner[0]), corner[1] + inward * (cy - corner[1]))
+                + 1.6,
             ),
-            (cx, cy, floor + 0.7),
+            (cx, cy, ground(cx, cy) + 0.7),
             80.0,
             None,
         ),
@@ -167,6 +207,26 @@ def photo_views(asset):
             None,
         ),
     }
+    if not covered and span > OPEN_SPAN:
+        # A far corner of a big open scene is usually bare ground: look from a person's
+        # walk away from the spawn, back at it, and overlook the ground around it.
+        eye = eyes["corner"][0]
+        dx, dy = eye[0] - sx, eye[1] - sy
+        scale = min(1.0, CORNER_REACH / max(math.hypot(dx, dy), 1e-6))
+        ex, ey = sx + dx * scale, sy + dy * scale
+        tx, ty = sx + 0.15 * dx * scale, sy + 0.15 * dy * scale
+        eyes["corner"] = (
+            (ex, ey, ground(ex, ey) + 1.6),
+            (tx, ty, ground(tx, ty) + 0.5),
+            80.0,
+            None,
+        )
+        eyes["wide"] = (
+            (sx - 0.6 * OPEN_SPAN, sy - 0.6 * OPEN_SPAN, floor + 0.25 * OPEN_SPAN),
+            (sx, sy, floor + 0.05 * OPEN_SPAN),
+            50.0,
+            None,
+        )
     views = []
     for view in PHOTO_VIEWS:
         eye, target, fovy, cutaway = eyes[view]

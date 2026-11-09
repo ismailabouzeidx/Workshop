@@ -138,9 +138,14 @@ finds a bookshelf). `fetch_asset` downloads up to 24 assets per call, 64 per run
 whole scene's props cost one or two tool calls; a model Poly Haven publishes without a
 glTF file is listed under `failed` with the reason instead of ending the run (64 per run):
 
-- models as Poly Haven's 1K glTF with its textures (at most 96 MiB);
-- textures as their 1K color and roughness maps (32 MiB);
-- skies as a 1K HDR (16 MiB).
+- models as Poly Haven's 1K glTF with its textures;
+- textures as their 1K color, roughness and height maps (a texture cached before
+  Workshop kept height maps is topped up once on its next fetch);
+- skies as a 1K HDR.
+
+Downloads have no size cap: Poly Haven's mature scanned trees are hundreds of MiB at 1K
+(`pine_tree_01` is 17 million triangles), and `use_model` lightens any model to its
+`triangles=` budget inside Blender's 8 GiB.
 
 Only `api.polyhaven.com` and `dl.polyhaven.org` are contacted, from the host process,
 with Workshop's User-Agent, and never with redirects. File paths are checked and every
@@ -161,6 +166,29 @@ use_model("hand_truck", location=(0.5, 3.0, 0.0), collision=False)  # decoration
 use_material(floor, "concrete_floor_worn_001")          # a downloaded texture
 use_sky("kloofendal_48d_partly_cloudy")                 # lights bakes and photos
 ```
+
+`use_material(..., variation=0.3)` shades a texture within 30% in slow noise about four
+tiles across, so an 80 m ground stops showing its repeats from above; Cycles and baked
+lighting show it, a live-lit surface in the editor does not. `use_material` also turns a
+downloaded texture's height map into a Cycles bump about 2 cm
+deep per meter of tile, so photos, looks and baked lighting show the relief of litter,
+stones and grain that the photo texture alone shows flat at grazing light. The editor
+draws the color map as before; a baked surface carries the bump in its lightmap.
+
+Many Poly Haven vegetation and rock files hold several plants or stones side by side:
+`fir_tree_01` is three firs in a row, and the saplings come in threes, which is why a
+catalog width of 20 m or more on a single tree is a tell. Placed whole, such a file always
+shows the same row. `model_parts(id, triangles=...)` splits it into one root per part,
+each standing at its own foot at the origin, with the thinned needles and leaves visual
+only (`leaves_collide=True` keeps them solid) so trunks collide and a robot passes under
+the branches; `place_copy(part, location, rotation, scale)` places more copies sharing
+its meshes. Lightening keeps a model's vertex colors: Poly Haven's firs take both their
+bark color and their needle cut-out from them, and until 2026-11-08 every thinned copy
+rendered as black poles without needles. Neither editor renderer has vertex colors, so
+an image multiplied by vertex colors exports as its image (bark and needles show their
+textures in the editor), and in a baked scene a procedural material on surfaces too fine to
+bake (grass blades sharing one UV square) still gets its swatch instead of the default
+white of an unbaked color.
 
 Models arrive at their real size with their base at z = 0 (a file whose origin sits
 elsewhere, as a hanging lamp's does at its mount, is moved so, and the variant's output
@@ -215,6 +243,62 @@ Whatever the authoring code prints comes back as the variant's `output` (its las
 characters), and with a failed job's error, so an author measures a model with
 `bounds_of` and prints the result rather than guessing or raising to see a value.
 
+## Sculpted ground
+
+Ground need not be flat. MuJoCo collides convex shapes, and a hull around hills fills
+their valleys, so the robot would walk on air over every hollow. Before this, a sculpted
+ground of more than 512 faces was visual only, and a closed one went to CoACD, which
+spent over 12 minutes on one 20,000-face hillside without finishing (2026-11-09).
+Workshop now turns sculpted ground into a MuJoCo heightfield (`external/ground.py`): one
+exact collision shape that contacts, rays and the robot's height scan all see, as mjlab's
+own rough terrain is.
+
+- **What counts as ground.** A connected part of a colliding object becomes ground when
+  it spans at least 2 m on each side and 16 m², is not within 2 cm of a plane (flat
+  floors stay exact slabs), and its upward faces cover its footprint once. A cave or an
+  overhang has a second upward layer over more than 2 % of the footprint and stays with
+  the convex shapes. Rocks and trees joined to the ground object are separate parts and
+  keep their own shapes. `workshop_ground = True` on an object (or a parent) makes all of
+  it one ground; `False` keeps it convex.
+- **The grid.** Heights are sampled every 10 cm, or coarser so that a scene's grounds hold
+  at most 1,048,576 samples together (a 100 m square at 10 cm). mujoco_warp keeps at most
+  50 touching prisms (two per cell) per object pair; at 5 cm a 0.4 m crate touched about
+  128 and sank 0.4 m into the hills. A scene with a bigger movable object coarsens its
+  heightfields when it is compiled, to about a fifth of that object's width, so a 0.8 m
+  crate rests on 18 cm cells. Robots touch the ground with their feet and are unaffected.
+- **Parts.** Each ground becomes its own static parts: its heightfield, its own render
+  triangles and a coarse closed proxy drawn if render files are missing. A ground with
+  more than 262,144 triangles or 32 render surfaces is split into tiles that share their
+  middle line of heights. Outside the ground's outline but inside its grid the heights
+  lie at its lowest point; the notes give that share when it is over 5 %.
+- **Authoring.** `terrain(size, relief, feature, roughness, cell, flat, seed, material,
+  scale, variation)` builds a smooth-shaded grid of hills from Blender's fractal noise,
+  `relief` meters from the lowest hollow to the highest top, tagged as ground. `flat`
+  lists `(x, y, radius)` spots levelled to their centre's height and blended back over
+  half the radius again; the ground at the origin, or at the first flat spot, is at
+  height 0. `ground_at(x, y, on=obj)` reads a surface's height by casting a ray onto that
+  object and its parts; without `on` it reads the highest visible mesh, a canopy
+  included. `use_model(..., on=obj)` and `place_copy(..., on=obj)` stand a model on the
+  surface under its location, or on the object's top when the location is beside it,
+  then lower it until the part of its base nearest the surface touches, so a fallen
+  trunk never hangs over a hollow; `rest_on(obj, on)` does that to anything. Parts split
+  by `model_parts` are rooted at their own base, so a fir standing higher in its file
+  than its neighbours no longer floats by the difference.
+- **Checks.** Spawn search reads the heightfield as floor and accepts ground rising about
+  7° (3 cm plus 12 cm per meter over 0.4 m). The validator drops a robot-footprint box,
+  which stands on a slope where a sphere would roll. The layout report judges every
+  object over the ground, trees and rocks included, by the heights under its base:
+  floating when no part of the base reaches the ground, sunk when all of it lies deeper
+  than a fifth of the object's height, since rocks and posts are set into the ground a
+  little. Photo and look cameras stand their eyes on the ground under them.
+
+Measured on 2026-11-09 with a 16 m hillside sampled every 10 cm: the Go2 stands on its
+feet in the editor's physics with four contacts; a 0.4 m mesh stone rolls on the surface
+at its radius; mjlab builds the walking task's training environment with the heightfield,
+its terrain scan sees 1.2 m of relief, and nothing goes unstable. On a 27° spot most
+standing robots with zero actions fell within 6 s; on a 13° spot 12 of 16 did, so keep
+spawns level.
+
 ## Previews and photos
 
 After a job's variants are imported, the worker renders two JPEG previews of each
@@ -247,7 +331,8 @@ bounds (a placed model with all its parts, or one scripted mesh): props floating
 whatever lies under them, sunk into the floor, overlapping another prop by more than
 30 % of the smaller one's box, or standing outside the floor, plus counts of distinct
 models, placements and scripted meshes and the six heaviest assets by triangles. Floors,
-walls, ceilings and trees count as architecture and are not judged. Boxes are a rough
+walls, ceilings and trees count as architecture and are not judged, except over sculpted
+ground (see [Sculpted ground](#sculpted-ground)). Boxes are a rough
 measure, so a chair tucked under a table may show as overlapping it. The first findings
 are repeated in the variant's notes for the Environments tab, and a scene that passes
 the 3 million triangle limit now fails naming its heaviest objects, as one that reaches
@@ -256,7 +341,9 @@ beyond 64 m of the origin fails naming the object, before any bake.
 ## Building in rounds
 
 A scene is built the way a set designer works, not in one shot. The system prompt lays
-out the rounds and the tools make each one cheap:
+out the rounds and the tools make each one cheap. Since 2026-11-08 the agent builds in a
+live Blender scene (next section) and drafts from it; `generate_environment` still builds
+a whole script in one job, and the rounds below describe both:
 
 1. **Brief.** The agent decides the footprint, style, time of day, zones and a shopping
    list of 25-60 objects in layers (architecture, large pieces, what sits on every
@@ -391,7 +478,8 @@ is checked again outside the sandbox.
   up to 64 convex shapes and one render surface per material.
 - **Spawn.** Empties named `workshop_spawn…` (up to four, in name order) are used as
   they are. Otherwise Workshop intersects every convex shape exactly with a grid of
-  vertical lines to find floor with 0.9 m of headroom, prefers spots with room around
+  vertical lines, and reads sculpted ground's heights, to find floor with 0.9 m of
+  headroom that rises no more than about 7°, prefers spots with room around
   them and two meters of open floor ahead (+X, where a spawned robot faces) near the
   middle of the scene, and confirms each spot with the same MuJoCo check that validation
   runs.
@@ -506,6 +594,55 @@ on four CPU threads.
 
 ![Cycles photo of a Go2 in the imported house](images/workshop-photo.jpg)
 
+## The live Blender scene
+
+Every look used to cost a whole generation: Blender started, the agent's full script ran,
+the scene was exported and decomposed and three Cycles photos rendered in separate Blender
+processes, about five minutes per round. Realism comes from many small corrections, so
+that loop capped quality. A live session keeps one sandboxed Blender running for the run
+instead (`backend/workshop/external/session.py`, runner `blender_session.py`), with the
+same isolation as generation: Bubblewrap with no network, read-only helpers, models and
+textures, 8 GiB of memory, no GPU (the agent's code runs there), and four CPU-hours.
+
+- `edit_blender_scene(code)` runs Blender Python against the scene in memory, in one
+  namespace prepared exactly as generation prepares authoring code (an empty scene,
+  `bpy`, `seed`, and `random` seeded with it). It returns what the code printed, its
+  error with the edit's own frames, and the scene: object counts, triangles before
+  modifiers, bounds, placed models, spawn points, lights and sky. Edits that place no
+  new model return in well under a second; a 66k-triangle boulder takes about 1.5 s.
+- `look_at_blender_scene(views, cameras, quality)` renders Cycles views with the scene's
+  own lights and sky and a Go2 standing at the first spawn for scale: the photos' robot,
+  corner and wide cameras, or up to four cameras the agent places. Quick quality is
+  640 × 360 at 16 samples with denoising, about 2-3 s per view on a small scene; Cycles
+  keeps its data between looks. A look restores every setting it changes and removes
+  what it adds, and the Go2 lives in its own collection with prefixed names, so the scene
+  an edit sees is never altered by looking.
+- `build_blender_scene(description, draft, look)` replays the edits in order as authoring
+  code (an edit that raised in the session raises at the same point in the replay and is
+  passed over) and builds it through ordinary generation, with every check, report,
+  photo and limit `generate_environment` has. The session stays open for more edits.
+
+Every edit is kept on the host. When Blender crashes, an edit runs past 10 minutes or the
+session idles for 30 minutes, the process stops and the next call starts a fresh Blender
+and replays the edits first, so only the edit that broke it is lost. The live scene
+belongs to the agent that built it: an outside agent that goes quiet and comes back
+keeps it, while a different agent or the built-in agent's next run starts empty.
+
+## The editor's sky
+
+The editor used to draw every generated scene under a blue gradient, so an outdoor scene
+looked like a tile floating in a studio even when its Cycles photos showed a forest. At
+the end of each seed's export, Blender now renders the world alone (every object hidden)
+as six 512 × 512 cube faces with Cycles and the photos' AgX view transform, so the
+editor's sky is the world that lit the scene, rotation and strength included, whether a
+Poly Haven sky or any authored world shader. The host checks the faces, mirrors each
+left to right (MuJoCo shows skybox faces mirrored from inside; measured with a marked
+test cube) and stores them as MuJoCo's 2048 × 1536 cube cross `.U..LFRB.D..` on the
+scene's `source_environment.sky`, a checked texture copied into the project on load
+like any other. The editor's fog takes the sky's eye-level color and starts far beyond
+the scene, since fog is drawn over the skybox too. The sky is a render-only texture: it
+is not part of the 8 million texel budget, physics or robot cameras.
+
 ## Contracts and ownership
 
 | Tool | Result |
@@ -518,13 +655,16 @@ on four CPU threads.
 | `preview_environment` | For image-capable models: a ready variant's Cycles photos (robot, corner, cutaway) or editor previews, sent as images on the next call. |
 | `critique_environment` | For image-capable models: a blind critic's score, missing items, problems and fixes for a ready variant, judged from its photos against the request. |
 | `generate_environment` | Managed job UUID, variants with their layout reports, hashes and library versions. Drafts skip the bake. Waits off the GUI thread; Stop cancels its owned job. |
+| `edit_blender_scene` | Runs code in the live Blender scene; returns its output, its error and the scene's counts, triangles, bounds, placed models, spawns, lights and sky. |
+| `look_at_blender_scene` | For image-capable models: quick Cycles views of the live scene, sent as images on the next call. |
+| `build_blender_scene` | The live scene's edits replayed and built as a managed job, exactly as `generate_environment` builds authoring code. |
 | `environment_status`, `list_environments` | Actual job status, variant inventory and validation evidence. |
 | `cancel_environment` | Terminates and reaps the generation process, retaining partial artifacts. |
 | `validate_environment` | Headless MuJoCo spawn-volume, drop/contact and settling probes. |
 | `load_environment` | Same-owner scene transaction, using job UUID, seed and current scene version. |
 
-`GenerateEnvironment` accepts a description, `authoring_code` (up to 60,000
-characters), distinct `train_seeds`/`evaluation_seeds`, optional `spawn_points`, a CoACD
+`GenerateEnvironment` accepts a description, `authoring_code` (up to 400,000
+characters, room for a live session's replayed edits), distinct `train_seeds`/`evaluation_seeds`, optional `spawn_points`, a CoACD
 collision tolerance and a `look` (`baked`, the default, or `materials` for quick live-lit
 drafts). Blender runs the code once per seed on an empty scene with `bpy`, `seed` and
 seeded `random`, in meters and Z-up; each seed's scene is then read exactly like an
@@ -549,9 +689,9 @@ covers photos and imports only, so model-written code never reaches the driver. 
 local resource guards, not a distributed job scheduler.
 
 Collision shapes follow how each part is modelled (see Importing scenes): convex
-hulls for nearly convex parts, `CoACD` decompositions of concave solids, and thin
+hulls for nearly convex parts, `CoACD` decompositions of concave solids, thin
 slabs behind open surfaces, merged across neighbours while that fills less than a
-liter. Visual triangles and convex collision shapes are separate. MuJoCo collides
+liter, and heightfields for sculpted ground (see [Sculpted ground](#sculpted-ground)). Visual triangles and convex collision shapes are separate. MuJoCo collides
 against a mesh's convex hull, so one collider for a concave room would fill its empty
 space. Workshop keeps decomposed colliders
 under the terrain body for shared editor/training contact sensing. The visual
@@ -560,7 +700,8 @@ excluded from viewport and RGB-D rendering.
 
 The physical validator compiles those same colliders in its own bounded CPU
 probe world. At every spawn it checks a 0.7 × 0.36 × 0.36 m root clearance volume,
-then drops a sphere and measures stable support after 2.5 simulated seconds.
+then drops a 0.4 × 0.24 × 0.1 m box, a robot's footprint, and measures stable support
+after 2.5 simulated seconds.
 This verifies floor/support and approximate spawn clearance; it does not certify
 all robot limbs, reachable routes, planning or learned skills. Generated worlds
 have no invisible fallback ground plane. An absent floor fails validation.

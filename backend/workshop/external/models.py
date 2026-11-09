@@ -15,7 +15,7 @@ from pydantic import (
 )
 from pydantic.json_schema import SkipJsonSchema
 
-from ..scene import EntityDefinition, EnvironmentSource, Vector3
+from ..scene import MAX_ENVIRONMENT_PARTS, EntityDefinition, EnvironmentSource, Vector3
 
 # Scene files people bring in; the copy lives inside the job folder.
 MAX_IMPORT_BYTES = 1024 * 1024 * 1024
@@ -28,7 +28,8 @@ class GenerateEnvironment(BaseModel):
     description: str = Field(min_length=1, max_length=2000)
     authoring_code: str = Field(
         min_length=1,
-        max_length=60000,
+        # A live session's replayed edits can be longer than one written script.
+        max_length=400000,
         description="Blender Python that builds the scene with bpy, seed and random.",
     )
     train_seeds: tuple[int, ...] = Field(
@@ -147,6 +148,68 @@ EnvironmentRequestModel = Annotated[
     Annotated[GenerateEnvironment, Tag("generate")] | Annotated[ImportEnvironment, Tag("import")],
     Discriminator(request_kind),
 ]
+
+
+class EditScene(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    code: str = Field(
+        min_length=1,
+        max_length=60000,
+        description="Blender Python run in the live scene, which keeps everything earlier "
+        "edits made: bpy, seed, random and `from workshop_blender import ...` as in "
+        "authoring_code.",
+    )
+
+
+class LookCamera(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    position: Vector3 = Field(description="Where the camera stands, [x, y, z] in meters.")
+    look_at: Vector3 = Field(description="The point it looks at, [x, y, z] in meters.")
+    fov: float = Field(default=60.0, ge=10, le=120, description="Vertical field of view, degrees.")
+
+
+class LookAtScene(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    views: tuple[Literal["robot", "corner", "wide"], ...] = Field(
+        default=("robot", "corner", "wide"),
+        max_length=3,
+        description="robot: the Go2's eye at the first spawn along +X; corner: a person's "
+        "eye from the far corner; wide: an overlook of an open scene, or a cutaway from "
+        "above under a roof.",
+    )
+    cameras: tuple[LookCamera, ...] = Field(
+        default=(),
+        max_length=4,
+        description="Your own cameras, e.g. a close look at one corner or along a path.",
+    )
+    quality: Literal["quick", "fine"] = Field(
+        default="quick",
+        description="quick: 640x360 in seconds per view; fine: 960x540 with more samples.",
+    )
+
+    @model_validator(mode="after")
+    def some_views(self):
+        if not 1 <= len(self.views) + len(self.cameras) <= 4:
+            raise ValueError("Ask for one to four views and cameras in all.")
+        return self
+
+
+class BuildScene(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    description: str = Field(min_length=1, max_length=2000)
+    evaluation_seeds: tuple[int, ...] = Field(
+        default=(),
+        max_length=8,
+        description="Optional held-out seeds: the edits replay with them, so only what "
+        "they place with random differs.",
+    )
+    spawn_points: tuple[Vector3, ...] = Field(default=(), max_length=4)
+    look: Literal["baked", "materials"] = "baked"
+    draft: bool = Field(
+        default=False,
+        description="True for the layout report and photos in about a minute, without a "
+        "bake or fine collision; build again with draft=false to validate and load.",
+    )
 
 
 class SearchAssets(BaseModel):
@@ -343,7 +406,7 @@ class EnvironmentVariant(BaseModel):
 class EnvironmentAsset(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     source: EnvironmentSource
-    entities: tuple[EntityDefinition, ...] = Field(min_length=1, max_length=48)
+    entities: tuple[EntityDefinition, ...] = Field(min_length=1, max_length=MAX_ENVIRONMENT_PARTS)
 
 
 class EnvironmentJob(BaseModel):

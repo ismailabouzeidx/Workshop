@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .scene import SceneDefinition, drop_scene
+from .scene import MAX_SCENE_ENTITIES, SceneDefinition, drop_scene
 
 PROJECT_FILENAME = "project.workshop"
 # Version 2 adds content-addressed render assets; version 1 files open unchanged.
@@ -36,8 +36,11 @@ class ProjectDocument(BaseModel):
     @field_validator("scene")
     @classmethod
     def supported_scene(cls, scene: SceneDefinition) -> SceneDefinition:
-        if scene.version < 0 or not 1 <= len(scene.entities) <= 64:
-            raise ValueError("The project needs a scene with 1–64 entities and a valid version.")
+        if scene.version < 0 or not 1 <= len(scene.entities) <= MAX_SCENE_ENTITIES:
+            raise ValueError(
+                f"The project needs a scene with 1–{MAX_SCENE_ENTITIES} entities and a valid "
+                "version."
+            )
         ids = [entity.id for entity in scene.entities]
         if len(ids) != len(set(ids)):
             raise ValueError("Scene entity IDs must be unique.")

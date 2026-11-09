@@ -23,6 +23,13 @@ class MjlabEngine:
         self.device = device
         self.timestep = timestep
         robot_count = sum(entity.shape == "robot" for entity in entities)
+        # Contacts movable objects add: mujoco_warp writes up to four per convex shape
+        # against a heightfield or a neighbour, and a box on a box makes eight.
+        props = sum(
+            8 * max(1, len(entity.mesh.colliders) if entity.mesh else 1)
+            for entity in entities
+            if entity.mass and entity.shape != "robot"
+        )
         configs = {}
         for entity in entities:
             if not entity.mass:
@@ -69,8 +76,8 @@ class MjlabEngine:
             device=device,
             model=self.scene.compile(),
             cfg=SimulationCfg(
-                njmax=64 + 256 * robot_count,
-                nconmax=32 + 64 * robot_count,
+                njmax=64 + 256 * robot_count + 4 * props,
+                nconmax=32 + 64 * robot_count + props,
                 mujoco=MujocoCfg(
                     timestep=timestep,
                     integrator="implicitfast",

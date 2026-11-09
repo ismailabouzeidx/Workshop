@@ -473,7 +473,11 @@ ASSET_CONTRACTS = (
         "wall pieces or booleans), furniture and props, any number of objects. Everything "
         "collides: closed parts become convex hulls, concave ones are decomposed and open "
         "surfaces become thin slabs; set obj['workshop_collision'] = False on pure "
-        "decoration. Doors stay as placed, so leave doorways open for robots. Add lights: a "
+        "decoration. Everything is static unless it has a mass: obj['workshop_mass'] = "
+        "kilograms (or mass= in box, use_model and place_copy) makes an object and its "
+        "children one body that falls and that robots push, with its own convex shapes; use "
+        "it for crates, balls, chairs and logs, at most 16. Doors stay as placed, so leave "
+        "doorways open for robots. Add lights: a "
         "SUN for daylight (bpy.data.lights.new(name, 'SUN'), energy 3-5, tilted), optionally "
         "AREA or POINT lights indoors and a world color; with look='baked' Cycles bakes them "
         "and their bounce light into the surfaces. Materials belong to obj.data: Principled "
@@ -504,8 +508,10 @@ ASSET_CONTRACTS = (
             "Identical train/evaluation geometry is rejected. "
             "Seed labels alone do not create unseen worlds.",
             "A draft takes about a minute plus its photos; a baked seed takes minutes. Normal "
-            "and roughness maps are not used by the editor. The scene is static: no animation "
-            "or simulated Blender objects. Models denser than 200,000 triangles are lightened "
+            "and roughness maps are not used by the editor. No animation or Blender physics: "
+            "only objects tagged workshop_mass move, in Workshop's own physics, and they keep "
+            "live lighting while the rest is baked. Models denser than 200,000 triangles are "
+            "lightened "
             "(solid surfaces collapsed, scattered leaves thinned); triangles= sets the budget.",
         ),
         EnvironmentJob,
@@ -519,12 +525,12 @@ ASSET_CONTRACTS = (
         "bounds_of and print, and fix what you see. The same environment as authoring_code: "
         "bpy, seed, random, the workshop_blender helpers (room, box, bounds_of, "
         "use_material, use_model, model_parts, place_copy, use_sky, terrain, ground_at, "
-        "rest_on) and "
+        "rest_on, movable) and "
         "models fetched with "
         "fetch_asset; no host "
         "files, network or packages. Returns what the edit printed, its error if it raised "
         "(what it did up to that point stays), and the scene now: objects, triangles, "
-        "bounds, placed models, spawn points, lights and sky.",
+        "bounds, placed models, movable objects, spawn points, lights and sky.",
         EditScene,
         (
             "Every edit is kept in order and replayed by build_blender_scene, so never depend "

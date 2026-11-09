@@ -299,6 +299,52 @@ its terrain scan sees 1.2 m of relief, and nothing goes unstable. On a 27° spot
 standing robots with zero actions fell within 6 s; on a 13° spot 12 of 16 did, so keep
 spawns level.
 
+## Movable objects
+
+Everything a Blender scene holds becomes static scenery unless it is tagged movable.
+Before this, crates, balls and chairs authored in Blender were welded into the static
+parts with the walls, and only editor primitives and training task objects could move.
+A `workshop_mass` custom property in kilograms, on an object or on a parent, now makes
+the nearest tagged object and everything under it one body: it falls, slides, tips and
+is pushed by robots in the editor's physics.
+
+- **Authoring.** `box(..., mass=12)`, `use_model(id, ..., mass=2)` and
+  `place_copy(model, ..., mass=2)` take kilograms; `movable(obj, kg)` tags anything else,
+  and is the same as `obj["workshop_mass"] = kg`, which an imported `.blend` can carry
+  too. A copy made with `use_model` or `place_copy` is movable only when given its own
+  `mass`. Parts tagged `workshop_collision = False` under a movable parent (a label, a
+  handle) ride along without colliding. A scene may hold 16 movable objects of up to
+  1,000 kg each; a Go2 weighs 15 kg, so what it should push must be lighter than that.
+  An object inside an instanced collection or a scatter is a body per copy.
+- **Frame.** The body is turned as the tagged object is (its nearest rotation, without
+  scale or shear) and centred on its own bounds in that frame, so a crate turned 30°
+  collides as an axis-aligned box, which MuJoCo contacts exactly, and the editor shows
+  its true size. Its collision shapes come from its own triangles as for any object
+  (convex hulls, CoACD, slabs, merging), decomposed before the static scene so the time
+  budget goes to them first; more than 32 shapes become one hull. Its mass is spread
+  over its shapes by their volume.
+- **Look.** A movable object keeps its own render surfaces and textures and stays out of
+  the lighting bake, so its light follows it when it moves or tips. Its shadow on the
+  floor is baked where it was authored and stays there. Robot cameras draw it as a plain
+  stand-in, its largest convex shape in its main color, as they draw training task
+  objects.
+- **Spawns and validation.** Spawn search treats movable objects as obstacles that are
+  never floor, so a robot never starts on a crate or within 0.4 m of one; the validator's
+  clearance and drop probes see them standing where they start.
+- **Sculpted ground.** Movable objects coarsen the heightfields when the scene is
+  compiled to about a fifth of the widest one's width (see [Sculpted
+  ground](#sculpted-ground)): a 0.6 m crate covers about 41 prisms of 13 cm cells, where
+  10 cm cells would give it 72 of mujoco_warp's 50. A long log coarsens the whole ground,
+  so keep large movable things few.
+- **Loading and training.** Loading places them where they were built, beside the
+  static parts, and keeps robots at the spawn points. Training copies only static
+  geometry, as before: movable objects are left out and listed in the job's receipt.
+
+The importer's notes name each movable object with its mass and convex shapes, and the
+live scene's edit summary lists the tagged objects. Measured on 2026-11-09 with a
+synthetic yard: a 12 kg crate turned 30° and 0.3 m above the floor fell and rested at
+its half height within 1 cm, still turned 30°; a ball of 64 hull vertices rolled on.
+
 ## Previews and photos
 
 After a job's variants are imported, the worker renders two JPEG previews of each
@@ -453,9 +499,11 @@ is checked again outside the sandbox.
   8 million texel budget. The strongest sun light sets the editor's sun direction.
 - **Collisions.** Objects collide unless tagged with a `workshop_collision = False`
   custom property (on the object, a parent or its instancer; an MJCF-derived
-  `mjcf_collision` property is read the same way). Closed parts that are nearly convex
-  become their convex hull and clearly concave ones are decomposed by CoACD, the biggest
-  objects first so the five minutes of decomposition go to what a robot can bump into;
+  `mjcf_collision` property is read the same way). They are static unless tagged with
+  `workshop_mass` in kilograms (see [Movable objects](#movable-objects)). Closed parts
+  that are nearly convex become their convex hull and clearly concave ones are
+  decomposed by CoACD, the biggest objects first so the five minutes of decomposition go
+  to what a robot can bump into;
   parts under 0.4 m across keep their hull, since a can's concavity is nothing to a
   robot. An object in more than 32 small pieces (a plant's leaves, pebbles, a shelf of
   books) collides as clumps, one hull per meter-sized cell, rather than as a shape per
@@ -655,7 +703,7 @@ is not part of the 8 million texel budget, physics or robot cameras.
 | `preview_environment` | For image-capable models: a ready variant's Cycles photos (robot, corner, cutaway) or editor previews, sent as images on the next call. |
 | `critique_environment` | For image-capable models: a blind critic's score, missing items, problems and fixes for a ready variant, judged from its photos against the request. |
 | `generate_environment` | Managed job UUID, variants with their layout reports, hashes and library versions. Drafts skip the bake. Waits off the GUI thread; Stop cancels its owned job. |
-| `edit_blender_scene` | Runs code in the live Blender scene; returns its output, its error and the scene's counts, triangles, bounds, placed models, spawns, lights and sky. |
+| `edit_blender_scene` | Runs code in the live Blender scene; returns its output, its error and the scene's counts, triangles, bounds, placed models, movable objects, spawns, lights and sky. |
 | `look_at_blender_scene` | For image-capable models: quick Cycles views of the live scene, sent as images on the next call. |
 | `build_blender_scene` | The live scene's edits replayed and built as a managed job, exactly as `generate_environment` builds authoring code. |
 | `environment_status`, `list_environments` | Actual job status, variant inventory and validation evidence. |
@@ -669,8 +717,9 @@ collision tolerance and a `look` (`baked`, the default, or `materials` for quick
 drafts). Blender runs the code once per seed on an empty scene with `bpy`, `seed` and
 seeded `random`, in meters and Z-up; each seed's scene is then read exactly like an
 imported file (see [Importing scenes](#importing-scenes)): any number of objects,
-evaluated modifiers and instances, materials, lights, `workshop_collision` tags and
-`workshop_spawn` empties. Animation and simulated Blender objects are not imported.
+evaluated modifiers and instances, materials, lights, `workshop_collision`,
+`workshop_ground` and `workshop_mass` tags and `workshop_spawn` empties. Animation and
+Blender's own physics are not imported; tagged objects move in Workshop's physics.
 
 The durable `EnvironmentService` owns a background worker separately from the
 agent turn, Qt and the interactive physics clock. `ProviderRegistry` resolves
@@ -707,7 +756,8 @@ all robot limbs, reachable routes, planning or learned skills. Generated worlds
 have no invisible fallback ground plane. An absent floor fails validation.
 
 Loading requires successful physical validation and unchanged managed geometry
-checksums. It replaces props/terrain, retains robots and cameras, moves retained
+checksums. It replaces props/terrain (movable objects start where they were built),
+retains robots and cameras, moves retained
 robots to validated spawn points and rebuilds/warmups the existing owner before
 swapping. Failure retains the old world. Default later robot spawning uses those
 spawn points. Save the project to preserve its portable mesh arrays; reopening

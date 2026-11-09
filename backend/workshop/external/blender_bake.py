@@ -14,7 +14,15 @@ from collections import Counter
 import bpy
 import numpy as np
 from mathutils import Vector
-from uv_layouts import LOST_SHARE, grown_size, own_layout, snap_uvs, tile_offset, weld_corners
+from uv_layouts import (
+    LOST_SHARE,
+    black_triangles,
+    grown_size,
+    own_layout,
+    snap_uvs,
+    tile_offset,
+    weld_corners,
+)
 
 # Matches render_look.DEFAULT_SUN, the editor's sun when a scene brings none.
 DEFAULT_SUN = (0.3, -0.3, -1.0)
@@ -458,6 +466,7 @@ def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
     scene.render.image_settings.color_depth = "8"
     atlases, uvs = [], np.full((len(centroids), 3, 2), np.nan, np.float32)
     flat = np.concatenate(groups)
+    unlit = 0
     for (atlas, size, target, copies, count, _), covered in zip(targets, coverage, strict=True):
         image = bpy.data.images.new(f"workshop_lightmap_{atlas}", size, size, float_buffer=True)
         for material in copies:
@@ -478,7 +487,17 @@ def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
         values = np.empty(3 * count * 2, np.float32)
         # Leaving edit mode rebuilt the mesh; look the layer up again.
         target.data.uv_layers["workshop_lightmap"].uv.foreach_get("vector", values)
-        uvs[flat == atlas] = values.reshape(count, 3, 2)
+        uv = values.reshape(count, 3, 2)
+        # A triangle whose texel holds no light (an island thinner than a texel, or a
+        # face nothing lights) would show black; it keeps live lighting instead.
+        pixels = np.empty(size * size * 4, np.float32)
+        image.pixels.foreach_get(pixels)
+        lit = pixels.reshape(size, size, 4)[..., :3].max(axis=2) > 0
+        black = black_triangles(lit, uv, size)
+        rows = np.flatnonzero(flat == atlas)
+        uvs[rows[~black]] = uv[~black]
+        flat[rows[black]] = -1
+        unlit += int(black.sum())
         # `coverage`: the share of the texels the islands asked for that they got, after
         # the packer fit their margins in.
         atlases.append({"file": name, "size": size, "triangles": count, "coverage": covered})
@@ -487,6 +506,11 @@ def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
         f"Lighting baked on the {device} with {scene.cycles.samples} samples into "
         + " and ".join(f"{a['size']}²" for a in atlases)
         + f" atlases in {finished - started:.0f} s (unwrap {unwrapped - started:.0f} s)."
+        + (
+            f" {unlit:,} triangles whose texels baked black keep live lighting instead."
+            if unlit
+            else ""
+        )
     )
     return (
         {

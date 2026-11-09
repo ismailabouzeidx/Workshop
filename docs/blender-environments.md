@@ -582,7 +582,9 @@ islands keep at least 80% of the texels their surface asks for, up to those limi
 floor baked at half its texel density shows its lighting as soft blotches in the editor.
 Black texels, the gaps between islands and the floor under objects where no light
 arrives, take the nearest lit texel's colour when the importer stores the atlas, so the
-renderer's filtering has no darkness to blend into the visible surface beside them. The
+renderer's filtering has no darkness to blend into the visible surface beside them. After
+the bake, any triangle whose texel holds no light, such as a trunk strip packed thinner
+than a texel, is lit live rather than drawn black, and the bake's note counts them. The
 atlases are saved through the file's own color management (for example AgX),
 and `scene.json` records how many layouts were reused and the share of the texels each
 atlas's islands asked for that the packer could give them.

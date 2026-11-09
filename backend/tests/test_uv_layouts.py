@@ -100,6 +100,19 @@ def test_atlas_grows_until_islands_keep_their_texel_density():
     assert uv_layouts.grown_size(200_000, 1_000_000, 256, 2048) == 1024
 
 
+def test_triangles_whose_texel_baked_black_are_found():
+    lit = np.zeros((8, 8), bool)
+    lit[4:, :] = True  # Only the top half of the image (rows from the bottom) holds light.
+    uv = np.array(
+        [
+            [[0.1, 0.8], [0.3, 0.8], [0.2, 0.9]],  # Centroid in the lit half.
+            [[0.1, 0.1], [0.3, 0.1], [0.2, 0.2]],  # Centroid in the black half.
+            [[0.9, 0.45], [1.0, 0.45], [0.95, 0.55]],  # Straddles the boundary: lit row 3.
+        ]
+    )
+    assert uv_layouts.black_triangles(lit, uv, 8).tolist() == [False, True, True]
+
+
 def test_tile_offsets_are_distinct_cells_clear_of_the_unit_square():
     offsets = np.array([uv_layouts.tile_offset(i) for i in range(200)])
     assert len(np.unique(offsets, axis=0)) == 200

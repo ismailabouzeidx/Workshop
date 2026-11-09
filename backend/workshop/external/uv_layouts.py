@@ -163,6 +163,18 @@ def grown_size(filled, wanted, size, largest, keep=KEEP_DENSITY):
     return int(min(largest, 2 ** math.ceil(math.log2(side))))
 
 
+def black_triangles(lit, uv, size):
+    """Mask of triangles whose texel at their UV centroid holds no light in a baked
+    `size`² image, read as `lit[row, column]` with rows from the bottom as Blender
+    stores pixels. An island thinner than a texel covers no texel centre, so Cycles
+    leaves it black; such triangles keep live lighting instead."""
+    uv = np.asarray(uv, dtype=np.float64).reshape(-1, 3, 2)
+    centre = uv.mean(axis=1)
+    column = np.clip((centre[:, 0] * size).astype(int), 0, size - 1)
+    row = np.clip((centre[:, 1] * size).astype(int), 0, size - 1)
+    return ~np.asarray(lit, dtype=bool)[row, column]
+
+
 def tile_offset(index):
     """Where layout `index` sits before packing: its own cell of a grid two units apart,
     clear of the unit square where Blender's unwrap puts the other islands."""

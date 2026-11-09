@@ -279,7 +279,11 @@ own rough terrain is.
   height 0. `ground_at(x, y, on=obj)` reads a surface's height by casting a ray onto that
   object and its parts; without `on` it reads the highest visible mesh, a canopy
   included. `use_model(..., on=obj)` and `place_copy(..., on=obj)` stand a model on the
-  surface under its location, or on the object's top when the location is beside it.
+  surface under its location, or on the object's top when the location is beside it,
+  then lower it until the part of its base nearest the surface touches, so a fallen
+  trunk never hangs over a hollow; `rest_on(obj, on)` does that to anything. Parts split
+  by `model_parts` are rooted at their own base, so a fir standing higher in its file
+  than its neighbours no longer floats by the difference.
 - **Checks.** Spawn search reads the heightfield as floor and accepts ground rising about
   7° (3 cm plus 12 cm per meter over 0.4 m). The validator drops a robot-footprint box,
   which stands on a slope where a sphere would roll. The layout report judges every

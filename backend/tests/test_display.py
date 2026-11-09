@@ -9,6 +9,7 @@ import mujoco
 import numpy as np
 import pytest
 import trimesh
+from PIL import Image
 from workshop.assets import SUFFIXES, AssetStore
 from workshop.desktop.display_scene import build_view_scene, outline_box, poses
 from workshop.desktop.render_model import compile_render_model
@@ -96,29 +97,46 @@ def test_environment_parts_drawn_from_display_answer_clicks_by_their_hulls():
             assert g["type"] == mujoco.mjtGeom.mjGEOM_BOX
 
 
-def glb(document_extra=None, image_uri=False, buffer_uri=False):
+def png(size=(16, 16)):
+    buffer = io.BytesIO()
+    Image.fromarray(np.random.default_rng(0).integers(0, 255, (*size, 3), np.uint8)).save(
+        buffer, "PNG"
+    )
+    return buffer.getvalue()
+
+
+def glb(document_extra=None, image_uri=False, buffer_uri=False, image=None):
     mesh = trimesh.creation.box((1, 1, 1))
     scene = trimesh.Scene()
     scene.add_geometry(mesh, node_name="workshop_bake_0", geom_name="box")
     data = scene.export(file_type="glb")
-    if not (document_extra or image_uri or buffer_uri):
+    if not (document_extra or image_uri or buffer_uri or image):
         return data
     size = struct.unpack_from("<I", data, 12)[0]
     document = json.loads(data[20 : 20 + size])
     document.update(document_extra or {})
+    binary = data[28 + size : 28 + size + struct.unpack_from("<I", data, 20 + size)[0]]
+    if image is not None:  # Embedded as Blender's exporter embeds images.
+        document["bufferViews"].append(
+            {"buffer": 0, "byteOffset": len(binary), "byteLength": len(image)}
+        )
+        view = len(document["bufferViews"]) - 1
+        document["images"] = [{"name": "leaves", "bufferView": view, "mimeType": "image/png"}]
+        binary += image + bytes(-len(image) % 4)
+        document["buffers"][0]["byteLength"] = len(binary)
     if image_uri:
         document["images"] = [{"uri": "../../etc/passwd"}]
     if buffer_uri:
         document["buffers"][0]["uri"] = "https://example.com/x.bin"
     body = json.dumps(document).encode()
     body += b" " * (-len(body) % 4)
-    rest = data[20 + size :]
-    total = 12 + 8 + len(body) + len(rest)
+    total = 12 + 8 + len(body) + 8 + len(binary)
     return (
         struct.pack("<4sII", b"glTF", 2, total)
         + struct.pack("<I4s", len(body), b"JSON")
         + body
-        + rest
+        + struct.pack("<I4s", len(binary), b"BIN\x00")
+        + binary
     )
 
 
@@ -162,6 +180,8 @@ def test_display_files_are_checked_and_named_by_their_hashes(tmp_path):
         ({"data": glb(image_uri=True)}, "embedded"),
         ({"data": glb(buffer_uri=True)}, "own binary chunk"),
         ({"data": glb({"extensionsUsed": ["MSFT_lod"]})}, "unsupported extensions"),
+        # Cut short when the sandbox's /tmp filled up under the exporter.
+        ({"data": glb(image=png()[:-40])}, "leaves is cut short"),
         ({"data": b"PK\x03\x04" + bytes(40)}, "not a glTF"),
         ({"exr": b"\x89PNG" + bytes(60)}, "not an OpenEXR"),
         (
@@ -185,6 +205,8 @@ def test_untrusted_display_files_are_refused(tmp_path, change, reason):
 def test_a_glb_from_trimesh_passes_the_check():
     document = check_glb(glb())
     assert any(node.get("name") == "workshop_bake_0" for node in document["nodes"])
+    # Whole embedded images pass too.
+    assert check_glb(glb(image=png()))["images"][0]["name"] == "leaves"
 
 
 DESKTOP = os.getenv("WORKSHOP_TEST_DESKTOP") == "1"

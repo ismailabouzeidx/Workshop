@@ -15,6 +15,9 @@ from pathlib import Path
 import bpy
 from mathutils import Vector
 
+sys.path.insert(0, "/opt/workshop")
+from blender_common import one_tile  # noqa: E402
+
 request = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text())
 workspace = Path("/workspace")
 environment = workspace / "source" / "environment.blend"
@@ -76,6 +79,7 @@ render = scene.render
 render.engine = "CYCLES"
 render.resolution_x, render.resolution_y = request["width"], request["height"]
 render.resolution_percentage = 100
+one_tile(scene, request["width"], request["height"])
 render.film_transparent = False
 render.image_settings.file_format = "PNG"
 render.filepath = str(workspace / "photo.png")

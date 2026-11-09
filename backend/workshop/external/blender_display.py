@@ -24,6 +24,9 @@ BOX_UV = "workshop_box"
 LIGHTMAP_UV = "workshop_lightmap"
 MAX_SKY_BYTES = 256 * 1024 * 1024
 MAX_DISPLAY_LIGHTMAP = 4096
+# Cycles reports a failed tile only in its log; a display bake dark over more than this
+# share of the texels the physics bake lit is not used.
+MAX_DARK_SHARE = 0.1
 
 
 def boxed_materials():
@@ -152,10 +155,26 @@ def box_uvs(scene, boxed):
     return count
 
 
-def bake_light(scene, out, bake):
+def dark_share(image, physics):
+    """The share of the texels the physics bake lit that `image` left black."""
+    size, base = image.size[0], physics.size[0] if physics is not None else 0
+    if not base or size % base:
+        return 0.0
+    step = size // base
+    pixels = np.empty(size * size * 4, np.float32)
+    image.pixels.foreach_get(pixels)
+    lit = pixels.reshape(base, step, base, step, 4)[..., :3].max(axis=(1, 3, 4)) > 0
+    pixels = np.empty(base * base * 4, np.float32)
+    physics.pixels.foreach_get(pixels)
+    was = pixels.reshape(base, base, 4)[..., :3].max(axis=2) > 0
+    return float((was & ~lit).sum() / max(int(was.sum()), 1))
+
+
+def bake_light(scene, out, bake, notes):
     """Cycles' light without the surface colour on each lightmap mesh, as linear EXR;
     the lightmap layout, device and samples are the main bake's."""
     from blender_bake import select_only
+    from blender_common import one_tile
 
     entries = {}
     settings = scene.render.image_settings
@@ -178,6 +197,7 @@ def bake_light(scene, out, bake):
             material.node_tree.nodes.active = node
             added.append((material, node))
         select_only(target)
+        one_tile(scene, size)
         bpy.ops.object.bake(
             type="DIFFUSE",
             pass_filter={"DIRECT", "INDIRECT"},
@@ -187,7 +207,14 @@ def bake_light(scene, out, bake):
             use_clear=True,
         )
         name = f"display-light-{index:03}.exr"
-        image.save_render(str(out / name), scene=scene)
+        dark = dark_share(image, bpy.data.images.get(f"workshop_lightmap_{index}"))
+        if dark <= MAX_DARK_SHARE:
+            image.save_render(str(out / name), scene=scene)
+        else:
+            notes.append(
+                f"The editor's lightmap {index} baked dark over {dark:.0%} of the surfaces the "
+                "physics bake lit (see the Blender log); they are lit live in the editor."
+            )
         for material, node in added:
             material.node_tree.nodes.remove(node)
         for material in target.data.materials:
@@ -201,8 +228,9 @@ def bake_light(scene, out, bake):
                     and n.image.name.startswith("workshop_lightmap")
                 ]:
                     material.node_tree.nodes.remove(node)
-        layers = [layer.name for layer in target.data.uv_layers]
-        entries[target.name] = {"uv": layers.index(LIGHTMAP_UV), "file": name}
+        if dark <= MAX_DARK_SHARE:
+            layers = [layer.name for layer in target.data.uv_layers]
+            entries[target.name] = {"uv": layers.index(LIGHTMAP_UV), "file": name}
     return entries
 
 
@@ -305,7 +333,7 @@ def export_display(out, parts, instances, materials, scale, bake=None, atlas=Non
     box_uvs(scene, boxed)
     lightmaps = {}
     if bake is not None and atlas is not None:
-        lightmaps = bake_light(scene, out, bake)
+        lightmaps = bake_light(scene, out, bake, notes)
         split = show_what_the_bake_left(scene, parts, instances, atlas, materials, scale)
         if split:
             notes.append(f"{split} objects are drawn partly from the lightmap and partly live.")

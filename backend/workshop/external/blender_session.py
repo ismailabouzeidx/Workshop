@@ -25,6 +25,7 @@ import numpy as np
 from mathutils import Vector
 
 sys.path.insert(0, "/opt/workshop")
+from blender_common import one_tile  # noqa: E402
 
 request = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text())
 workspace = Path("/workspace")
@@ -330,12 +331,14 @@ def look(command):
             (cycles, "use_adaptive_sampling"),
             (cycles, "use_denoising"),
             (cycles, "denoiser"),
+            (cycles, "tile_size"),
             (scene.view_settings, "view_transform"),
             (scene, "camera"),
         ):
             render.engine = "CYCLES"
             render.resolution_x, render.resolution_y = width, height
             render.resolution_percentage = 100
+            one_tile(scene, width, height)
             render.film_transparent = False
             render.image_settings.file_format = "PNG"
             # Kept between looks: Cycles then updates only what an edit changed.

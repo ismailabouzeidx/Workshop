@@ -735,8 +735,17 @@ the live triangles of objects in between are gathered into one mesh. `display.js
 keeps the sky's strength and turn, area lights, the exposure and which mesh carries
 which lightmap; the sky itself is the world's environment image.
 
+Every Cycles bake and photo in the sandbox renders as one tile. Cycles caches the tiles
+of an image wider than its tile (2048 by default) on disk in Blender's temp folder, and
+the sandbox's `/tmp` is a 256 MiB tmpfs: a 4096² light bake filled it, failed a tile
+with only a line in the log, and then cut short every image the glTF exporter
+re-encodes through a temporary file. The display bake is also checked against the
+physics bake of the same atlas; one left dark over more than a tenth of the texels the
+physics bake lit is dropped with a note, and its surfaces are lit live in the editor.
+
 The host treats the display files as untrusted: one GLB holding its own data, no file
-or network references, known extensions only; EXR and HDR headers checked; and the
+or network references, known extensions only, every embedded image a PNG or JPEG that
+runs to its end marker; EXR and HDR headers checked; and the
 sidecar rebuilt from validated fields with every file named by its content hash. A
 refused display file leaves a note and the editor draws the render files instead.
 Physics, validation, training and robot cameras never read it.

@@ -3,6 +3,14 @@
 import bpy
 
 BAKE_SIZE = 512
+# Cycles' largest tile. It caches the tiles of larger images on disk, in Blender's temp
+# folder, which in the sandbox is a small in-memory /tmp: a 4096² bake fills it.
+MAX_TILE = 8192
+
+
+def one_tile(scene, width, height=0):
+    """Render or bake the whole image as one Cycles tile, kept in memory."""
+    scene.cycles.tile_size = min(MAX_TILE, max(int(width), int(height), 8))
 
 
 def srgb(linear):

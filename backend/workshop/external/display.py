@@ -20,6 +20,8 @@ MAX_SIDE_BYTES = 256 * 1024
 MAX_LIGHTMAP_BYTES = 256 * 1024 * 1024
 MAX_SKY_BYTES = 256 * 1024 * 1024
 EXR_MAGIC = b"\x76\x2f\x31\x01"
+PNG, PNG_END = b"\x89PNG\r\n\x1a\n", b"IEND\xaeB`\x82"
+JPEG, JPEG_END = b"\xff\xd8\xff", b"\xff\xd9"
 # What Blender's exporter writes for Workshop's scenes; anything else is refused.
 EXTENSIONS = {
     "KHR_lights_punctual",
@@ -79,8 +81,41 @@ def _read(directory, name, limit):
     return path.read_bytes()
 
 
+def _whole_image(data: bytes) -> bool:
+    """A PNG or JPEG that runs to its end marker: the exporter writes what it re-encodes
+    through a temporary file, and a full disk cuts that file short without an error."""
+    if data.startswith(PNG):
+        return data.endswith(PNG_END)
+    return data.startswith(JPEG) and data.rstrip(b"\x00").endswith(JPEG_END)
+
+
+def _check_images(data: bytes, document: dict, offset: int) -> None:
+    images = document.get("images", [])
+    if not images:
+        return
+    if offset + 8 > len(data):
+        raise ValueError("The display glTF has images but no binary chunk.")
+    size, kind = struct.unpack_from("<I4s", data, offset)
+    binary = data[offset + 8 : offset + 8 + size]
+    if kind != b"BIN\x00" or len(binary) != size:
+        raise ValueError("The display glTF's binary chunk is malformed.")
+    views = document.get("bufferViews", [])
+    for index, image in enumerate(images):
+        view = image.get("bufferView")
+        if not isinstance(view, int) or not 0 <= view < len(views):
+            raise ValueError(f"The display glTF's image {index} has no data.")
+        start = views[view].get("byteOffset", 0)
+        length = views[view].get("byteLength", 0)
+        if not (isinstance(start, int) and isinstance(length, int) and 0 <= start <= size - length):
+            raise ValueError(f"The display glTF's image {index} lies outside its data.")
+        if not _whole_image(binary[start : start + length]):
+            name = str(image.get("name", index))[:64]
+            raise ValueError(f"The display glTF's image {name} is cut short or not a PNG or JPEG.")
+
+
 def check_glb(data: bytes) -> dict:
-    """The GLB's JSON after checking its framing and that it refers to nothing outside."""
+    """The GLB's JSON after checking its framing, that it refers to nothing outside and
+    that its images are whole."""
     if len(data) < 20:
         raise ValueError("The display glTF is truncated.")
     magic, version, length = struct.unpack_from("<4sII", data, 0)
@@ -104,6 +139,7 @@ def check_glb(data: bytes) -> dict:
         raise ValueError(
             f"The display glTF uses unsupported extensions: {', '.join(sorted(unknown))}."
         )
+    _check_images(data, document, 20 + size)
     return document
 
 

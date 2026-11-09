@@ -327,6 +327,10 @@ class SceneReader:
             entry["roughness"] = float(inputs["Roughness"].default_value)
             if not inputs["Alpha"].is_linked:
                 entry["alpha"] = float(inputs["Alpha"].default_value)
+            else:
+                # Cut out by a texture (needles, leaves, moss). A lightmap has no alpha,
+                # so a bake would draw the clear texels as dark opaque cards.
+                entry["cutout"] = True
             if inputs["Transmission Weight"].default_value > 0.5:
                 entry["alpha"] = min(entry["alpha"], 0.35)  # Glass stays see-through.
             strength = float(inputs["Emission Strength"].default_value)

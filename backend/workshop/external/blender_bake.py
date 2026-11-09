@@ -430,8 +430,13 @@ def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
     started = time.monotonic()
     scene = bpy.context.scene
     light_scene(scene, notes)
-    # Glass and other see-through surfaces keep their own look and let light pass.
-    excluded = [i for i, entry in enumerate(descriptions) if entry.get("alpha", 1) < 0.5]
+    # Glass and other see-through surfaces keep their own look and let light pass, as do
+    # surfaces cut out by their texture's alpha, which a lightmap could not cut.
+    excluded = [
+        i
+        for i, entry in enumerate(descriptions)
+        if entry.get("alpha", 1) < 0.5 or entry.get("cutout")
+    ]
     # Most texels go where most geometry is; far-reaching grounds and backdrops
     # share a coarser atlas instead of crowding the scene out of the first one.
     centroids = np.concatenate([part["positions"].mean(axis=1) for part in parts])

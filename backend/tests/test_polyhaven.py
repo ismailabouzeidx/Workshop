@@ -134,18 +134,24 @@ class FakeHaven:
                 "gltf": {"1k": {"gltf": {**entry(urls[main], files[main]), "include": included}}}
             }
         elif kind == "textures":
-            listing = {
-                key: {"1k": {"jpg": entry(urls[name], files[name])}}
-                for key, name in (
-                    ("Diffuse", f"{asset_id}_diff_1k.jpg"),
-                    ("Rough", f"{asset_id}_rough_1k.jpg"),
-                    ("Displacement", f"{asset_id}_disp_1k.jpg"),
-                )
-                if name in files
-            }
+            listing = {}
+            for key, short in (("Diffuse", "diff"), ("Rough", "rough"), ("Displacement", "disp")):
+                for size in ("1k", "2k"):
+                    name = f"{asset_id}_{short}_{size}.jpg"
+                    if name in files:
+                        listing.setdefault(key, {})[size] = {"jpg": entry(urls[name], files[name])}
         else:
-            name = f"{asset_id}_1k.hdr"
-            listing = {"hdri": {"1k": {"hdr": entry(urls[name], files[name])}}}
+            listing = {
+                "hdri": {
+                    size: {
+                        "hdr": entry(
+                            urls[f"{asset_id}_{size}.hdr"], files[f"{asset_id}_{size}.hdr"]
+                        )
+                    }
+                    for size in ("1k", "4k")
+                    if f"{asset_id}_{size}.hdr" in files
+                }
+            }
         self.listings[asset_id] = listing
         return listing
 
@@ -573,6 +579,48 @@ def test_the_display_scene_draws_lightened_models_whole(haven, tmp_path):
         assert "metallicRoughnessTexture" in floor["pbrMetallicRoughness"]  # Its roughness map.
     finally:
         service.close()
+
+
+def test_sharper_textures_and_skies_come_down_where_poly_haven_has_them(haven):
+    import json
+
+    haven.add(
+        "textures",
+        "fake_tiles",
+        {"name": "Tiles", "tags": ["floor"], "dimensions": [2000, 2000]},
+        {
+            "fake_tiles_diff_1k.jpg": jpeg((150, 120, 100)),
+            "fake_tiles_diff_2k.jpg": jpeg((150, 120, 100), size=2048),
+            "fake_tiles_rough_1k.jpg": jpeg((180, 180, 180)),
+        },
+    )
+    haven.add(
+        "hdris",
+        "fake_dusk",
+        {"name": "Dusk", "tags": ["sunset"]},
+        {"fake_dusk_1k.hdr": hdr(), "fake_dusk_4k.hdr": hdr()},
+    )
+    polyhaven.fetch("fake_tiles")
+    polyhaven.fetch("fake_dusk")
+    tiles = polyhaven.cache_root() / "textures" / "fake_tiles"
+    dusk = polyhaven.cache_root() / "hdris" / "fake_dusk"
+    assert (tiles / "fake_tiles_diff_2k.jpg").is_file() and (
+        tiles / "fake_tiles_diff_1k.jpg"
+    ).is_file()
+    assert not (tiles / "fake_tiles_rough_2k.jpg").exists()  # Not published at 2K: kept at 1K.
+    assert (dusk / "fake_dusk_4k.hdr").is_file()
+    # Fetched again, nothing changes; a cache from before sharp copies is topped up once.
+    downloads = len(haven.requests)
+    polyhaven.fetch("fake_tiles")
+    assert len(haven.requests) == downloads
+    manifest = json.loads((dusk / "manifest.json").read_text())
+    del manifest["sharp"]
+    (dusk / "manifest.json").write_text(json.dumps(manifest))
+    polyhaven.fetch("fake_dusk")
+    assert (
+        len(haven.requests) > downloads
+        and json.loads((dusk / "manifest.json").read_text())["sharp"] == "4k"
+    )
 
 
 def test_a_texture_cached_before_height_maps_is_topped_up_once(haven):

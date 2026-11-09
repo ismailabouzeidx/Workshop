@@ -139,9 +139,12 @@ whole scene's props cost one or two tool calls; a model Poly Haven publishes wit
 glTF file is listed under `failed` with the reason instead of ending the run (64 per run):
 
 - models as Poly Haven's 1K glTF with its textures;
-- textures as their 1K color, roughness and height maps (a texture cached before
-  Workshop kept height maps is topped up once on its next fetch);
-- skies as a 1K HDR.
+- textures as their 1K color, roughness and height maps, and their 2K copies where Poly
+  Haven has them, for Cycles and the editor's display scene (MuJoCo and the robot
+  cameras keep the 1K files; a texture cached before Workshop kept height maps or 2K
+  copies is topped up once on its next fetch);
+- skies as a 1K HDR, and the 4K copy where there is one: Cycles lights and photographs
+  with it, and the editor shows it behind every window.
 
 Downloads have no size cap: Poly Haven's mature scanned trees are hundreds of MiB at 1K
 (`pine_tree_01` is 17 million triangles), and `use_model` lightens any model to its

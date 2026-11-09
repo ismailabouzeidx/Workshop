@@ -56,6 +56,12 @@ def downloaded(kind, asset_id):
     return folder, json.loads(manifest.read_text())
 
 
+def sharpest(folder, stem):
+    """A texture map's 2K copy if downloaded, else its 1K file."""
+    sharp = folder / f"{stem}_2k.jpg"
+    return sharp if sharp.is_file() else folder / f"{stem}_1k.jpg"
+
+
 def use_material(obj, material_id, scale=None, tint=(1.0, 1.0, 1.0), variation=0.0):
     """Cover `obj` with a CC0 texture, tiled every `scale` meters: one of MATERIALS or a
     Poly Haven texture downloaded with fetch_asset. `variation` (0-0.6) darkens and
@@ -76,9 +82,10 @@ def use_material(obj, material_id, scale=None, tint=(1.0, 1.0, 1.0), variation=0
             ) from None
         size = (manifest.get("dimensions_m") or [2.0])[0]
         tile = float(scale or min(20.0, max(0.2, size)))
-        color = folder / f"{material_id}_diff_1k.jpg"
-        rough = folder / f"{material_id}_rough_1k.jpg"
-        height = folder / f"{material_id}_disp_1k.jpg"
+        # The sharper copies where Poly Haven had them (polyhaven.SHARP).
+        color, rough, height = (
+            sharpest(folder, f"{material_id}_{short}") for short in ("diff", "rough", "disp")
+        )
     material = bpy.data.materials.new(name=material_id)
     material.use_nodes = True
     nodes, links = material.node_tree.nodes, material.node_tree.links
@@ -821,7 +828,9 @@ def use_sky(asset_id, strength=1.0, rotation=0.0):
     turn = nodes.new("ShaderNodeMapping")
     turn.inputs["Rotation"].default_value = (0.0, 0.0, float(rotation))
     sky = nodes.new("ShaderNodeTexEnvironment")
-    sky.image = bpy.data.images.load(str(folder / f"{asset_id}_1k.hdr"), check_existing=True)
+    path = folder / f"{asset_id}_4k.hdr"
+    path = path if path.is_file() else folder / f"{asset_id}_1k.hdr"
+    sky.image = bpy.data.images.load(str(path), check_existing=True)
     background = nodes.new("ShaderNodeBackground")
     background.inputs["Strength"].default_value = float(strength)
     output = nodes.new("ShaderNodeOutputWorld")

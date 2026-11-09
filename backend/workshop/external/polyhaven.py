@@ -33,6 +33,10 @@ CATALOG_SECONDS = 7 * 24 * 3600
 # The texture maps Workshop keeps: color for every renderer, roughness and height for
 # Cycles (photos, looks and baked lighting show the surface's relief as a bump).
 TEXTURE_MAPS = {"Diffuse": "diff", "Rough": "rough", "Displacement": "disp"}
+# Sharper copies for Cycles and the editor's display scene, where Poly Haven has them:
+# floors and walls fill the view, and a sky is seen behind every window. MuJoCo and the
+# robot cameras keep the 1K files.
+SHARP = {"textures": "2k", "hdris": "4k"}
 
 _lock = threading.Lock()
 _catalogs = threading.RLock()
@@ -222,11 +226,19 @@ def _plan(kind, asset_id, files):
                 plan.append((f"{asset_id}_{short}_1k.jpg", listed))
         if not plan or not plan[0][0].endswith("_diff_1k.jpg"):
             raise ValueError("This texture has no color map at 1K.")
+        sharp = SHARP["textures"]
+        for key, short in TEXTURE_MAPS.items():
+            listed = files.get(key, {}).get(sharp, {}).get("jpg")
+            if listed:
+                plan.append((f"{asset_id}_{short}_{sharp}.jpg", listed))
     else:
         listed = files.get("hdri", {}).get("1k", {}).get("hdr")
         if not isinstance(listed, dict):
             raise ValueError("This sky has no 1K HDR file on Poly Haven; choose another.")
         plan.append((f"{asset_id}_1k.hdr", listed))
+        sharp = files.get("hdri", {}).get(SHARP["hdris"], {}).get("hdr")
+        if isinstance(sharp, dict):
+            plan.append((f"{asset_id}_{SHARP['hdris']}.hdr", sharp))
     checked = []
     for relative, listed in plan:
         try:
@@ -284,6 +296,9 @@ def fetch(asset_id, http=None):
                 }
                 if kind == "textures":
                     manifest["maps"] = sorted(TEXTURE_MAPS.values())
+                if kind in SHARP:
+                    # Asked for, whether or not Poly Haven publishes it for this asset.
+                    manifest["sharp"] = SHARP[kind]
                 (staging / "manifest.json").write_text(json.dumps(manifest, indent=1))
                 old = None
                 if folder.exists():  # A texture cached before Workshop kept its height.
@@ -299,14 +314,17 @@ def fetch(asset_id, http=None):
 
 
 def stale(folder, kind):
-    """Whether a cached texture predates a map Workshop now keeps."""
-    if kind != "textures":
+    """Whether a cached texture or sky predates a map or resolution Workshop now keeps."""
+    if kind not in SHARP:
         return False
     try:
-        maps = json.loads((folder / "manifest.json").read_text()).get("maps", ["diff", "rough"])
+        manifest = json.loads((folder / "manifest.json").read_text())
     except (OSError, ValueError):
         return False
-    return bool(set(TEXTURE_MAPS.values()) - set(maps))
+    if manifest.get("sharp") != SHARP[kind]:
+        return True
+    maps = manifest.get("maps", ["diff", "rough"]) if kind == "textures" else []
+    return bool(set(TEXTURE_MAPS.values()) - set(maps)) if kind == "textures" else False
 
 
 def verified(kind, asset_id):

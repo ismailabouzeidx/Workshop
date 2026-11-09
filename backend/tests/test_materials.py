@@ -113,7 +113,7 @@ def test_sandbox_mounts_the_library_only_when_verified(tmp_path, monkeypatch):
     monkeypatch.setattr(materials, "library_status", lambda *args: (True, "verified"))
     command = provider.command(tmp_path)
     mount = command.index("/materials")
-    assert command[mount - 2] == "--ro-bind" and "--cpu=1800" in command
+    assert command[mount - 2] == "--ro-bind" and "--cpu=5400" in command
 
 
 def fake_export(directory, materials, source_sha256):

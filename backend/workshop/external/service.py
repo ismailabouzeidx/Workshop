@@ -25,10 +25,11 @@ from .models import (
 )
 from .providers import BlenderProvider, ProviderRegistry
 from .validation import validate_asset
-from .worker import digest
+from .worker import AUTHORING_SECONDS, PHOTO_SECONDS, digest
 
 # Wall-clock budgets per job kind, including Blender, collision shapes and previews.
-DEADLINES = {"generate": 1800, "import": 1800}
+# Generation adds half an hour of shapes and previews to Blender's authoring and photos.
+DEADLINES = {"generate": AUTHORING_SECONDS + PHOTO_SECONDS + 1800, "import": 1800}
 WORKERS = {"generate": "workshop.external.worker", "import": "workshop.external.importer"}
 
 

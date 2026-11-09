@@ -507,7 +507,9 @@ ASSET_CONTRACTS = (
             "Stop terminates the owned job.",
             "Identical train/evaluation geometry is rejected. "
             "Seed labels alone do not create unseen worlds.",
-            "A draft takes about a minute plus its photos; a baked seed takes minutes. Normal "
+            "A draft takes about a minute plus its photos; a baked seed takes minutes (a "
+            "forest of 120 models about 15), and Blender has 45 minutes for all seeds "
+            "together, so give a large baked scene few evaluation seeds. Normal "
             "and roughness maps are not used by the editor. No animation or Blender physics: "
             "only objects tagged workshop_mass move, in Workshop's own physics, and they keep "
             "live lighting while the rest is baked. Models denser than 200,000 triangles are "

@@ -77,7 +77,14 @@ def blender_failure(log, returncode):
 # Render files are indexed OBJ text at about 130 bytes a triangle, so this holds a scene
 # at the 3 million triangle cap; MuJoCo reads it in well under a minute.
 MAX_BLOB_BYTES = 512 * 1024 * 1024
+# AssetRef's files; the editor's display files (glTF, EXR, HDR, JSON) have their own limit.
+RENDER_SUFFIXES = (".obj", ".png", ".jpg")
 BAKED_FILE = re.compile(r"bake-[0-9a-f]{16}\.png")
+
+
+def render_bytes(blobs):
+    """What the render files in `blobs` weigh together."""
+    return sum(p.stat().st_size for p in blobs.iterdir() if p.suffix in RENDER_SUFFIXES)
 
 
 def store_blob(blobs, data, media_type, **texture):
@@ -409,7 +416,7 @@ def run(directory, executable):
         exported = directory / "variants" / str(seed) / "import"
         variant, blender = build_variant(directory, request, seed, exported, blobs)
         variants.append(variant.model_copy(update={"output": script_output(directory, seed)}))
-    if sum(p.stat().st_size for p in blobs.iterdir()) > MAX_BLOB_BYTES:
+    if render_bytes(blobs) > MAX_BLOB_BYTES:
         raise ValueError(
             f"Render data exceeds {MAX_BLOB_BYTES >> 20} MiB; use fewer seeds, fewer copies "
             "of dense models or a lower triangles= budget in use_model."

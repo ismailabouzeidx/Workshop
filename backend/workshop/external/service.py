@@ -29,7 +29,8 @@ from .worker import AUTHORING_SECONDS, PHOTO_SECONDS, digest
 
 # Wall-clock budgets per job kind, including Blender, collision shapes and previews.
 # Generation adds half an hour of shapes and previews to Blender's authoring and photos.
-DEADLINES = {"generate": AUTHORING_SECONDS + PHOTO_SECONDS + 1800, "import": 1800}
+# An import: Blender's hour (importer.run) and the host's collision shapes after it.
+DEADLINES = {"generate": AUTHORING_SECONDS + PHOTO_SECONDS + 1800, "import": 5400}
 WORKERS = {"generate": "workshop.external.worker", "import": "workshop.external.importer"}
 
 

@@ -543,7 +543,8 @@ ASSET_CONTRACTS = (
             "Blender restarts by itself after a crash, an edit over 10 minutes or 30 idle "
             "minutes, replaying the edits.",
             "Triangles count as in generate_environment: models are lightened to their "
-            "triangles= budget when placed, and a build fails above 3,000,000.",
+            "triangles= budget when placed, and a scene above 3,000,000 is lightened further, "
+            "heaviest objects first, for physics and the robots' cameras.",
         ),
         None,
     ),

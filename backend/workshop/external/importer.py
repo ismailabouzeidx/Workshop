@@ -50,6 +50,7 @@ from .worker import (
     digest,
     library_license,
     library_surface,
+    render_bytes,
     render_variant_previews,
     run_blender,
     safe_file,
@@ -1175,7 +1176,7 @@ SANDBOX_CODE = (
     "blender_display.py",
 )
 RUNNER_FILES = {
-    "import": ("blender_import.py", *SANDBOX_CODE),
+    "import": ("blender_import.py", "workshop_blender.py", "mesh_pieces.py", *SANDBOX_CODE),
     "generate": ("blender_export.py", "workshop_blender.py", "mesh_pieces.py", *SANDBOX_CODE),
 }
 
@@ -1237,9 +1238,10 @@ def run(directory, executable):
     run_blender(
         directory,
         BlenderProvider(Path(executable)).command(directory, kind="import"),
-        seconds=900,
+        seconds=3600,
         files=512,
-        size=2 * 1024**3 + request.source_bytes,
+        # The packed render copy and the display scene can each outweigh the source.
+        size=4 * 1024**3 + 2 * request.source_bytes,
         activity="import",
     )
     build(directory, request)
@@ -1262,7 +1264,7 @@ def build(directory, request):
     )
     blobs = blobs_folder(directory)
     variant, blender = build_variant(directory, request, 0, directory / "import", blobs)
-    if sum(p.stat().st_size for p in blobs.iterdir()) > MAX_BLOB_BYTES:
+    if render_bytes(blobs) > MAX_BLOB_BYTES:
         raise ValueError(
             f"Render data exceeds {MAX_BLOB_BYTES >> 20} MiB; decimate the scene and import again."
         )

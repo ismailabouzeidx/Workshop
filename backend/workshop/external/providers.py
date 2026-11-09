@@ -75,14 +75,28 @@ def gpu_devices():
 # Per job kind: trusted runner, CPU-seconds across all threads, and data memory.
 # Generation and imports read whole scenes and may bake their lighting; generation's
 # CPU is twice its 45 minutes of wall-clock (worker.AUTHORING_SECONDS), as Cycles
-# bakes on four threads.
+# bakes on four threads. An import may open a scene of several gigabytes and lighten
+# tens of millions of triangles (blender_scene.fit), so it gets more of both; memory is
+# capped at half the machine's either way (one heavy job runs at a time).
 RUNNERS = {
     "generate": ("blender_export.py", 5400, 8 * 1024**3),
-    "import": ("blender_import.py", 1800, 8 * 1024**3),
+    "import": ("blender_import.py", 7200, 16 * 1024**3),
     "render": ("blender_render.py", 3600, 8 * 1024**3),
     # A live scene runs for a whole agent run: many edits and quick looks.
     "session": ("blender_session.py", 4 * 3600, 8 * 1024**3),
 }
+
+
+# The largest file the sandbox may write: a heavy import's packed render copy. The job's
+# whole folder has its own budget (worker.run_blender).
+MAX_SANDBOX_FILE = 8 * 1024**3
+
+
+def physical_memory():
+    try:
+        return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    except (AttributeError, ValueError, OSError):
+        return 16 * 1024**3
 
 
 @dataclass(frozen=True)
@@ -126,6 +140,7 @@ class BlenderProvider:
         from .materials import MANIFEST, library_root, library_status
 
         runner, cpu, data = RUNNERS[kind]
+        data = max(8 * 1024**3, min(data, physical_memory() // 2))
         exporter = Path(__file__).with_name(runner).resolve()
         helper = Path(__file__).with_name("workshop_blender.py").resolve()
         pieces = Path(__file__).with_name("mesh_pieces.py").resolve()
@@ -164,7 +179,7 @@ class BlenderProvider:
         return [
             shutil.which("prlimit"),
             f"--data={data}",
-            "--fsize=1073741824",
+            f"--fsize={MAX_SANDBOX_FILE}",
             # CPU-seconds across all threads and seeds, including texture baking.
             f"--cpu={cpu}",
             "--",

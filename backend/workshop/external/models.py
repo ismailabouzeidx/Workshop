@@ -18,7 +18,7 @@ from pydantic.json_schema import SkipJsonSchema
 from ..scene import MAX_ENVIRONMENT_ENTITIES, EntityDefinition, EnvironmentSource, Vector3
 
 # Scene files people bring in; the copy lives inside the job folder.
-MAX_IMPORT_BYTES = 1024 * 1024 * 1024
+MAX_IMPORT_BYTES = 8 * 1024 * 1024 * 1024
 
 
 class GenerateEnvironment(BaseModel):

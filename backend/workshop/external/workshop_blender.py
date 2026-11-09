@@ -354,16 +354,30 @@ def lighten(root, asset_id, budget):
     total = sum(triangle_count(o.data) for o in meshes)
     if budget <= 0 or total <= budget:
         return
-    ratio = max(0.02, budget / total)
+    scattered, kept, _ = lighten_meshes(meshes, asset_id, max(0.02, budget / total))
+    pieces = f", {kept:,} of {scattered:,} scattered pieces kept" if scattered else ""
+    print(f"{asset_id}: lightened from {total:,} to about {budget:,} triangles{pieces}.")
+
+
+def lighten_meshes(meshes, label, ratio, keep_full=True):
+    """Each object's mesh at about `ratio` of its triangles: scattered pieces thinned
+    into a twin object, solid surfaces collapsed. With `keep_full`, physics and its render
+    files get the lightened meshes while photos and the editor's display scene get the
+    full ones back (blender_scene.full_detail); without it, the lighter mesh is all there
+    is. Returns how many scattered pieces there were, how many were kept, and the twin
+    each object got."""
     factor = min(3.0, ratio**-0.5)
-    seed = zlib.crc32(str(asset_id).encode())
+    seed = zlib.crc32(str(label).encode())
     scattered = kept = 0
-    # Physics and its render files get the lightened meshes; the photos and the editor's
-    # display scene get these back (blender_scene.full_detail). Copies share them too.
-    full = {obj.name: obj.data.copy() for obj in meshes}
-    for mesh in full.values():
-        mesh.use_fake_user = True
+    twins = {}
     for obj in meshes:
+        full = None
+        if keep_full:
+            # A model lightened once already keeps its first, whole mesh.
+            full = obj.get("workshop_full")
+            if not isinstance(full, bpy.types.Mesh):
+                full = obj.data.copy()
+            full.use_fake_user = True
         positions, loop_vertices, starts, totals = mesh_arrays(obj.data)
         labels = mesh_pieces.pieces(positions, loop_vertices, starts, totals)
         keep, scatter = mesh_pieces.thin(labels, totals - 2, ratio, seed)
@@ -380,17 +394,20 @@ def lighten(root, asset_id, budget):
             twin.matrix_parent_inverse = obj.matrix_parent_inverse.copy()
             twin.matrix_basis = obj.matrix_basis.copy()
             for key in obj.keys():
-                twin[key] = obj[key]
-            # The full mesh already holds every piece these thinned ones stand in for.
-            twin["workshop_scatter"] = True
+                if key != "workshop_full":
+                    twin[key] = obj[key]
+            if keep_full:
+                # The full mesh already holds every piece these thinned ones stand in for.
+                twin["workshop_scatter"] = True
+            twins[obj] = twin
             replace_mesh(obj, subset_mesh(obj.data, ~loose, positions))
             scattered += int(scatter.sum())
             kept += int(len(np.unique(labels[keep & loose])))
         if triangle_count(obj.data):
             collapse(obj, ratio)
-        obj["workshop_full"] = full[obj.name]
-    pieces = f", {kept:,} of {scattered:,} scattered pieces kept" if scattered else ""
-    print(f"{asset_id}: lightened from {total:,} to about {budget:,} triangles{pieces}.")
+        if full is not None:
+            obj["workshop_full"] = full
+    return scattered, kept, twins
 
 
 def triangle_count(mesh):

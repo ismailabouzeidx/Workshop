@@ -17,7 +17,14 @@ import numpy as np
 from blender_common import BAKE_SIZE, bake_swatch, srgb
 
 MESHLIKE = {"MESH", "CURVE", "SURFACE", "META", "FONT"}
+# Physics, its render files and the lighting bake read at most this many triangles; a
+# heavier scene is lightened to it (fit), keeping whole meshes for photos and the display.
 MAX_TRIANGLES = 3_000_000
+# The editor's display scene and the photos draw at most this many, lightened for good.
+DISPLAY_TRIANGLES = 10_000_000
+# How far lightening may go: a share of an object's triangles, and a few per copy.
+MIN_RATIO = 0.02
+MIN_COPY_TRIANGLES = 12
 MAX_REACH = 64.0  # Meters from the origin a scene may reach; workshop.meshes checks it too.
 MAX_MATERIALS = 256
 MAX_IMAGES = 128
@@ -365,10 +372,9 @@ class SceneReader:
             self.materials.append(material)
         return self.material_index[material]
 
-    def geometry(self):
-        """Pass 1: evaluated triangles per instance; bpy.data stays unchanged meanwhile."""
-        depsgraph = bpy.context.evaluated_depsgraph_get()
-        parts, instances, total, weights = [], [], 0, {}
+    def drawn(self, depsgraph):
+        """Each drawn instance of a mesh-like object: the evaluated object, its original,
+        the object instancing it (or None) and its world matrix."""
         for instance in depsgraph.object_instances:
             obj = instance.object
             if obj.type not in MESHLIKE or not instance.show_self:
@@ -389,6 +395,52 @@ class SceneReader:
                     f"{original.name} reaches {reach:.0f} m from the origin; a scene must stay "
                     f"within {MAX_REACH:.0f} m of it, so shrink far-reaching grounds and backdrops."
                 )
+            yield obj, original, owner, matrix
+
+    def census(self, display=False):
+        """{original: [triangles per copy, copies]} for every drawn object, and the objects
+        whose modifiers instance others. With `display`, as photos and the editor's display
+        scene draw it: lightened models whole (workshop_full) and their thinned twins not."""
+        from workshop_blender import triangle_count
+
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        counts, instancers = {}, set()
+        for obj, original, owner, _ in self.drawn(depsgraph):
+            if owner is not None:
+                instancers.add(owner)
+            if display and original.get("workshop_scatter"):
+                continue
+            entry = counts.get(original)
+            if entry is None:
+                full = original.get("workshop_full") if display else None
+                if isinstance(full, bpy.types.Mesh):
+                    count = triangle_count(full)
+                elif (
+                    original.type == "MESH"
+                    and not original.modifiers
+                    and original.data is not None
+                    and original.data.shape_keys is None
+                ):
+                    count = triangle_count(original.data)  # As drawn, without a copy.
+                else:
+                    try:
+                        mesh = obj.to_mesh()
+                    except RuntimeError:
+                        continue
+                    try:
+                        mesh.calc_loop_triangles()
+                        count = len(mesh.loop_triangles)
+                    finally:
+                        obj.to_mesh_clear()
+                entry = counts[original] = [count, 0]
+            entry[1] += 1
+        return counts, instancers
+
+    def geometry(self):
+        """Pass 1: evaluated triangles per instance; bpy.data stays unchanged meanwhile."""
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        parts, instances, total, weights = [], [], 0, {}
+        for obj, original, owner, matrix in self.drawn(depsgraph):
             try:
                 mesh = obj.to_mesh()
             except RuntimeError:
@@ -403,16 +455,13 @@ class SceneReader:
                 moving = mass_tag(depsgraph, obj, owner, matrix)
                 weights[asset or root] = weights.get(asset or root, 0) + count
                 total += count
-                if total > MAX_TRIANGLES:
+                if total > MAX_TRIANGLES:  # fit lightens first; this is what it could not.
                     heavy = sorted(weights.items(), key=lambda item: -item[1])[:5]
                     raise ValueError(
-                        f"The scene has more than {MAX_TRIANGLES:,} triangles after modifiers. "
+                        f"The scene has more than {MAX_TRIANGLES:,} triangles after lightening. "
                         "Heaviest so far: "
                         + ", ".join(f"{name} ({number:,})" for name, number in heavy)
-                        + ". Use fewer or lighter models (search_assets and browse_assets list "
-                        "polycounts; a model placed twice counts twice), or a lower triangles= "
-                        "budget in use_model, which lightens a model without shattering its "
-                        "foliage; a Decimate modifier on leaves makes confetti."
+                        + "."
                     )
                 vertices = np.empty(len(mesh.vertices) * 3, np.float32)
                 mesh.vertices.foreach_get("co", vertices)
@@ -537,6 +586,133 @@ def full_detail(scene):
     return restored
 
 
+def bake_modifiers(obj):
+    """Apply an object's modifiers into a mesh of its own, so lightening changes what
+    is drawn; the modifiers would otherwise run again on the lighter mesh."""
+    from workshop_blender import replace_mesh
+
+    depsgraph = bpy.context.evaluated_depsgraph_get()
+    mesh = bpy.data.meshes.new_from_object(
+        obj.evaluated_get(depsgraph), preserve_all_data_layers=True, depsgraph=depsgraph
+    )
+    obj.modifiers.clear()
+    obj.shape_key_clear()
+    replace_mesh(obj, mesh)
+
+
+def _groups(counts, instancers, display):
+    """What can be lightened together: objects sharing an unmodified mesh (or, drawing
+    whole, one full mesh) are one group; curves, text and objects whose modifiers
+    instance others are drawn as they are."""
+    groups = {}
+    for obj, (count, copies) in counts.items():
+        full = obj.get("workshop_full") if display else None
+        if isinstance(full, bpy.types.Mesh):
+            key = full
+        elif obj.type == "MESH" and obj.data is not None and obj not in instancers:
+            key = obj if len(obj.modifiers) or obj.data.shape_keys else obj.data
+        else:
+            key = ("fixed", obj)
+        group = groups.setdefault(key, {"objects": [], "count": count, "copies": 0})
+        group["objects"].append(obj)
+        group["copies"] += copies
+    return groups
+
+
+def _lighten_group(key, group, ratio, display):
+    from workshop_blender import collapse, lighten_meshes
+
+    objects = group["objects"]
+    if isinstance(key, bpy.types.Mesh) and display and objects[0].get("workshop_full") == key:
+        # A model lightened for physics already: collapse its whole mesh in its place.
+        holder = bpy.data.objects.new("workshop_whole", key)
+        bpy.context.scene.collection.objects.link(holder)
+        collapse(holder, ratio)
+        whole = holder.data
+        bpy.data.objects.remove(holder)
+        whole.use_fake_user = True
+        key.use_fake_user = False
+        for obj in objects:
+            obj["workshop_full"] = whole
+        if key.users == 0:
+            bpy.data.meshes.remove(key)
+        return
+    first = objects[0]
+    if len(first.modifiers) or first.data.shape_keys:
+        bake_modifiers(first)
+    _, _, twins = lighten_meshes([first], first.name, ratio, keep_full=not display)
+    twin = twins.get(first)
+    for obj in objects[1:]:  # Copies keep sharing the lighter mesh.
+        obj.data = first.data
+        if "workshop_full" in first:
+            obj["workshop_full"] = first["workshop_full"]
+        if twin is not None:
+            copy = twin.copy()
+            for collection in obj.users_collection:
+                collection.objects.link(copy)
+            copy.parent = obj.parent
+            copy.matrix_parent_inverse = obj.matrix_parent_inverse.copy()
+            copy.matrix_basis = obj.matrix_basis.copy()
+
+
+def fit(reader, notes):
+    """Lighten the heaviest objects, instead of refusing the scene: first, for good, to
+    what the editor's display scene and photos draw (DISPLAY_TRIANGLES), then to what
+    physics, its render files and the lighting bake read (MAX_TRIANGLES), keeping the
+    whole meshes for photos and the display. Light objects stay whole; the heaviest
+    give way first (mesh_pieces.shares)."""
+    from mesh_pieces import shares
+
+    for budget, display, purpose in (
+        (DISPLAY_TRIANGLES, True, "the editor and photos"),
+        (MAX_TRIANGLES, False, "physics and the lighting bake"),
+    ):
+        before, lightened = None, {}
+        for _ in range(3):  # An edge collapse lands near its ratio, not on it.
+            counts, instancers = reader.census(display)
+            total = sum(count * copies for count, copies in counts.values())
+            before = total if before is None else before
+            if total <= budget:
+                break
+            groups = _groups(counts, instancers, display)
+            keys = list(groups)
+            weights = [groups[k]["count"] * groups[k]["copies"] for k in keys]
+            floors = [
+                weight
+                if isinstance(k, tuple)
+                else max(weight * MIN_RATIO, groups[k]["copies"] * MIN_COPY_TRIANGLES)
+                for k, weight in zip(keys, weights, strict=True)
+            ]
+            kept = shares(weights, floors, budget * 0.97)
+            if kept is None:
+                heavy = sorted(zip(weights, keys, strict=True), key=lambda item: -item[0])[:5]
+                raise ValueError(
+                    f"The scene has {total:,} triangles and cannot be lightened to "
+                    f"{budget:,} for {purpose}: "
+                    + ", ".join(
+                        f"{groups[k]['objects'][0].name[:60]} ({w:,}"
+                        + (f" in {groups[k]['copies']:,} copies" if groups[k]["copies"] > 1 else "")
+                        + (", not lightenable" if isinstance(k, tuple) else "")
+                        + ")"
+                        for w, k in heavy
+                    )
+                    + "."
+                )
+            for key, weight, keep in zip(keys, weights, kept, strict=True):
+                if keep < 0.97 * weight:
+                    name = groups[key]["objects"][0].name[:60]
+                    lightened.setdefault(name, weight)
+                    _lighten_group(key, groups[key], keep / weight, display)
+        if lightened:
+            counts, _ = reader.census(display)
+            after = sum(count * copies for count, copies in counts.values())
+            heavy = sorted(lightened.items(), key=lambda item: -item[1])[:4]
+            notes.append(
+                f"Lightened {len(lightened)} heavy objects for {purpose}, from {before:,} to "
+                f"{after:,} triangles: " + ", ".join(f"{n} ({w:,})" for n, w in heavy) + "."
+            )
+
+
 def extract(out, *, look, source_sha256, notes=None, display=False):
     """Write the current scene into `out`: arrays, images, lightmaps or swatches,
     a packed render copy and `scene.json`; with `display`, also the editor's glTF
@@ -544,6 +720,7 @@ def extract(out, *, look, source_sha256, notes=None, display=False):
     out.mkdir(parents=True)
     notes = [] if notes is None else notes
     reader = SceneReader(out, notes)
+    fit(reader, notes)
     parts, instances = reader.geometry()
     # Pass 2: materials (which may convert images), then each triangle's UVs from the
     # map its material's image reads, with that image's 2D mapping applied.

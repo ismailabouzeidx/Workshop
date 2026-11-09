@@ -399,9 +399,9 @@ models, placements and scripted meshes and the six heaviest assets by triangles.
 walls, ceilings and trees count as architecture and are not judged, except over sculpted
 ground (see [Sculpted ground](#sculpted-ground)). Boxes are a rough
 measure, so a chair tucked under a table may show as overlapping it. The first findings
-are repeated in the variant's notes for the Environments tab, and a scene that passes
-the 3 million triangle limit now fails naming its heaviest objects, as one that reaches
-beyond 64 m of the origin fails naming the object, before any bake.
+are repeated in the variant's notes for the Environments tab, and a scene that reaches
+beyond 64 m of the origin fails naming the object, before any bake. A scene heavier
+than physics reads is lightened instead of refused (see [Heavy scenes](#heavy-scenes)).
 
 ## Building in rounds
 
@@ -626,11 +626,35 @@ camera agree with each other and with the Cycles render's look.
 
 ![Baked versus live lighting in the editor](images/workshop-baked-lighting.jpg)
 
-Limits: files up to 1 GiB; 3 million triangles after modifiers; every part within 64 m
-of the origin; 256 materials and 128 images. External images that are not packed show as colors (in Blender, **File →
+Limits: files up to 8 GiB; every part within 64 m of the origin; 256 materials and 128
+images. A heavier scene than physics reads is lightened, not refused ([Heavy
+scenes](#heavy-scenes)). External images that are not packed show as colors (in Blender, **File →
 External Data → Pack Resources** first). Doors and other moving parts stay where the
 file has them, so open a door in Blender before importing to walk through it. An import
-has 30 minutes in total, of which Blender has 15 minutes and 1800 CPU-seconds.
+has 90 minutes in total, of which Blender has an hour, 7200 CPU-seconds and up to 16 GiB
+of memory (half the machine's at most).
+
+### Heavy scenes
+
+Imports and generated scenes are fitted to two budgets before anything is read, rather
+than refused (`blender_scene.fit`). The editor's display scene and the photos draw at
+most 10 million triangles; past that, the heaviest objects are lightened for good. (The
+editor's view takes about 1.3 ms a frame per million triangles in sight on an RTX 3060
+laptop at 1280×720 with shadows: 13 ms at 10 million, 25 ms at 20 million.) Then
+physics, its render files, the robots' cameras and the lighting bake read at most 3
+million; past that, the heaviest objects are lightened again, keeping the meshes from
+the first step for the photos and the display (as `use_model` keeps a model's whole
+mesh). Both steps share one rule (`mesh_pieces.shares`): every object keeps up to one
+common number of triangles, so light objects stay whole and the heaviest give way
+first, none below a fiftieth of its triangles or a dozen per copy. Lightening thins
+scattered pieces such as leaves into fewer, larger ones and edge-collapses solid
+surfaces; objects with modifiers have them applied first, copies keep sharing one
+lighter mesh, and curves, text and objects whose modifiers instance others are drawn as
+they are. A scene that still does not fit fails naming its heaviest objects. A test
+scene of 4.8 million triangles imports in 86 s: physics reads 2.9 million, with a
+subdivided rock and a pair of linked copies lightened and ten thousand leaf cards left
+whole, while the editor draws all 4.8 million. Infinigen's forest clearing (29 million
+triangles, 85% of them in two trees) prompted it.
 
 Measured on the Courtyard Atelier house (1,400 objects, 501k triangles after bevels,
 22 materials): 39 s in total — Blender 19 s including 18 swatch bakes, surfaces and
@@ -832,8 +856,9 @@ request, authoring source, logs, per-seed folders with the scene's packed
 `environment.blend`, its description and lightmaps, portable `asset.json`, and
 job/validation records. Source-code and geometry hashes, seeds, train/evaluation split
 and library versions bind outputs to their generator. Symlinks, unexpected file paths,
-altered manifests and oversized exports are rejected. A scene may have 3 million
-triangles after modifiers and 256 materials, within 64 m of the origin; it becomes at most 64 static parts with
+altered manifests and oversized exports are rejected. A scene is lightened to 3 million
+triangles for physics (see [Heavy scenes](#heavy-scenes)) and may have 256 materials,
+within 64 m of the origin; it becomes at most 64 static parts with
 up to 128 convex shapes and 32 render surfaces each, packed 128 to a part (a part that
 would mix more materials is split further rather than failing). The scene keeps at most 4,608
 collision shapes: past that, the smallest objects fall back to one shape each (the

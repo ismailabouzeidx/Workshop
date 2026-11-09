@@ -87,3 +87,23 @@ def enlarge(positions, loop_vertices, loop_starts, loop_totals, labels, keep, sc
     centre /= np.maximum(members, 1)
     positions[chosen] = centre[piece[chosen]] + factor * (positions[chosen] - centre[piece[chosen]])
     return positions
+
+
+def shares(weights, floors, budget):
+    """Triangles each group keeps so that together they fit `budget`: every group keeps
+    at most one common level, so light groups stay whole and the heaviest give way
+    first, none below its floor. None when even the floors exceed the budget."""
+    weights = np.asarray(weights, dtype=np.float64)
+    floors = np.minimum(np.asarray(floors, dtype=np.float64), weights)
+    if weights.sum() <= budget:
+        return weights
+    if floors.sum() > budget:
+        return None
+    low, high = 0.0, float(weights.max())
+    for _ in range(64):
+        level = (low + high) / 2
+        if np.clip(np.full_like(weights, level), floors, weights).sum() > budget:
+            high = level
+        else:
+            low = level
+    return np.clip(np.full_like(weights, low), floors, weights)

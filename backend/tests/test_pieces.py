@@ -1,6 +1,7 @@
 """Lightening a dense model keeps its foliage as whole pieces instead of confetti."""
 
 import numpy as np
+import pytest
 from workshop.external import mesh_pieces
 
 
@@ -78,3 +79,20 @@ def test_thinning_drops_whole_pieces_and_enlarges_the_survivors():
     few = quads(10, 0.1, 0.5)
     keep, scatter = mesh_pieces.thin(mesh_pieces.pieces(*few), few[3] - 2, 0.25, seed=1)
     assert keep.all() and not scatter.any()  # Ten cards are an object, not scatter.
+
+
+def test_shares_cut_the_heaviest_first_and_keep_light_objects_whole():
+    # Two dense trees, a bush and pebbles: only the trees give way, to one level.
+    weights = [12_000_000, 11_000_000, 400_000, 5_000]
+    floors = [w * 0.02 for w in weights]
+    kept = mesh_pieces.shares(weights, floors, 3_000_000)
+    assert kept.sum() == pytest.approx(3_000_000, rel=1e-6)
+    assert kept[2:] == pytest.approx(weights[2:])
+    assert kept[0] == pytest.approx(kept[1]) and kept[0] < 1_500_000
+    # A scene already within budget keeps everything.
+    assert mesh_pieces.shares(weights, floors, 30_000_000) == pytest.approx(weights)
+    # Floors hold: an object that cannot be lightened keeps all of its triangles.
+    kept = mesh_pieces.shares([2_000_000, 2_000_000], [2_000_000, 40_000], 3_000_000)
+    assert kept == pytest.approx([2_000_000, 1_000_000])
+    # And when even the floors overflow, there is no fit.
+    assert mesh_pieces.shares([4_000_000, 10], [4_000_000, 1], 3_000_000) is None

@@ -647,6 +647,96 @@ def test_real_blender_imports_blend_and_glb_scenes(tmp_path):
         service.close()
 
 
+HEAVY = """
+import bpy
+import numpy as np
+def grid(name, cuts, location):
+    bpy.ops.mesh.primitive_grid_add(
+        x_subdivisions=cuts, y_subdivisions=cuts, size=4, location=location
+    )
+    obj = bpy.context.object
+    obj.name = name
+    return obj
+# 2.9 million triangles once its modifier runs, and a pair sharing 0.9 million each.
+rock = grid("Rock", 613, (0, 0, 0.5))
+rock.modifiers.new("Subdivide", "SUBSURF").levels = 1
+pair = grid("Pair", 671, (6, 0, 0.5))
+twin = pair.copy()
+twin.location = (-6, 0, 0.5)
+bpy.context.collection.objects.link(twin)
+# Ten thousand leaf cards: light enough to stay whole.
+rng = np.random.default_rng(3)
+centers = rng.uniform((-8, -8, 1), (8, 8, 3), (10000, 3))
+corners = np.array([(-0.05, 0, -0.05), (0.05, 0, -0.05), (0.05, 0, 0.05), (-0.05, 0, 0.05)])
+verts = (centers[:, None] + corners).reshape(-1, 3)
+leaves = bpy.data.meshes.new("Leaves")
+leaves.from_pydata(verts.tolist(), [], [tuple(range(4 * i, 4 * i + 4)) for i in range(10000)])
+bpy.context.collection.objects.link(bpy.data.objects.new("Leaves", leaves))
+bpy.ops.mesh.primitive_plane_add(size=20)
+bpy.ops.object.light_add(type="SUN", rotation=(0.6, 0.2, 0))
+bpy.ops.wm.save_as_mainfile(filepath=PATH)
+"""
+
+
+def drawn_triangles(path):
+    """Triangles a GLB draws, counting each node's mesh once per node and GPU instance."""
+    data = path.read_bytes()
+    size = int.from_bytes(data[12:16], "little")
+    document = json.loads(data[20 : 20 + size])
+    accessors = document["accessors"]
+    per_mesh = [
+        sum(accessors[p["indices"]]["count"] // 3 for p in mesh["primitives"])
+        for mesh in document["meshes"]
+    ]
+    total = 0
+    for node in document["nodes"]:
+        if "mesh" in node:
+            instancing = node.get("extensions", {}).get("EXT_mesh_gpu_instancing")
+            copies = (
+                accessors[instancing["attributes"]["TRANSLATION"]]["count"] if instancing else 1
+            )
+            total += per_mesh[node["mesh"]] * copies
+    return total
+
+
+@pytest.mark.skipif(not BLENDER, reason="Requires installed Blender and Bubblewrap")
+def test_real_blender_lightens_a_heavy_scene_instead_of_refusing_it(tmp_path):
+    executable = BlenderProvider.from_environment().executable
+    path = tmp_path / "heavy.blend"
+    subprocess.run(
+        [
+            str(executable),
+            "--background",
+            "--factory-startup",
+            "--python-expr",
+            f"PATH = {str(path)!r}\n" + HEAVY,
+        ],
+        check=True,
+        capture_output=True,
+    )
+    service = EnvironmentService(tmp_path / "environments")
+    try:
+        job = service.import_file(path)
+        deadline = time.monotonic() + 1800
+        while service.get(job.id).active and time.monotonic() < deadline:
+            time.sleep(0.5)
+        job = service.get(job.id)
+        assert job.status == "ready", job.message
+        (variant,) = job.variants
+        # Physics reads under its budget; the rock and the pair gave way, the leaves not.
+        assert 2_000_000 < variant.triangles <= 3_000_000, variant.notes
+        (note,) = [n for n in variant.notes if n.startswith("Lightened")]
+        assert "for physics" in note and "Rock" in note and "Pair" in note
+        assert "Leaves" not in note
+        # The editor's display scene draws every triangle of the file.
+        asset = service.asset(job.id, 0, require_validated=False)
+        blobs = service.root / str(job.id) / "blobs"
+        shown = drawn_triangles(blobs / f"{asset.source.display.glb.sha256}.glb")
+        assert shown >= 4_600_000, shown
+    finally:
+        service.close()
+
+
 GL = os.getenv("WORKSHOP_TEST_DESKTOP") == "1"
 
 

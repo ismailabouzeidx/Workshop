@@ -547,7 +547,8 @@ def test_an_environment_of_as_many_parts_as_the_importer_makes_can_be_recorded_a
 @pytest.mark.skipif(not BLENDER, reason="Requires installed Blender and Bubblewrap")
 def test_real_blender_keeps_colors_of_live_lit_and_vertex_painted_surfaces(tmp_path):
     """A baked scene's surfaces too fine to bake keep their procedural color, an image
-    multiplied by vertex colors (Poly Haven's bark and twigs) shows its image and bakes lit,
+    multiplied by white vertex colors (Poly Haven's bark and twigs) shows its image and
+    bakes as bright as the image alone (Cycles reads a missing color attribute as black),
     and a card cut out by its texture's alpha keeps live lighting rather than baking black."""
     import json
 
@@ -597,6 +598,14 @@ links.new(texture.outputs['Color'], mix.inputs[6])
 links.new(nodes.new('ShaderNodeVertexColor').outputs['Color'], mix.inputs[7])
 links.new(mix.outputs[2], nodes['Principled BSDF'].inputs['Base Color'])
 bark.data.materials.append(painted)
+# The same image on its own beside it, as the brightness the painted bark should bake to.
+bpy.ops.mesh.primitive_plane_add(size=1.0, location=(-2.6, 0, 0.5), rotation=(1.57, 0, 0))
+bare = bpy.data.materials.new('bare')
+nodes, links = bare.node_tree.nodes, bare.node_tree.links
+texture = nodes.new('ShaderNodeTexImage')
+texture.image = image
+links.new(texture.outputs['Color'], nodes['Principled BSDF'].inputs['Base Color'])
+bpy.context.object.data.materials.append(bare)
 bpy.ops.mesh.primitive_plane_add(size=1.0, location=(1.5, 1.5, 0.5), rotation=(1.57, 0, 0))
 card = bpy.context.object
 leaf = bpy.data.materials.new('leaf')
@@ -625,7 +634,7 @@ spawn.location = (0, 1.5, 0.55)
         assert kinds["bark"] == "image"
         # The bark plane (x -2..-1, z 0..1) reads its lightmap where its image shows.
         blobs = service.root / str(job.id) / "blobs"
-        lit, cards = [], 0
+        texels, cards = {"bark": [], "bare": []}, 0
         for entity in service.asset(job.id, 42, require_validated=False).entities:
             w, x, y, z = entity.quaternion
             turn = Rotation.from_quat([x, y, z, w]).as_matrix()
@@ -647,27 +656,23 @@ spawn.location = (0, 1.5, 0.55)
                     ]
                 )
                 centres = vertices[faces[:, :, 0]].mean(axis=1) @ turn.T + entity.position
-                bark = (
-                    (centres[:, 0] < -1.05)
-                    & (centres[:, 0] > -1.95)
-                    & (np.abs(centres[:, 1]) < 0.05)
-                )
                 card = (np.abs(centres[:, 0] - 1.5) < 0.45) & (np.abs(centres[:, 1] - 1.5) < 0.05)
                 cards += int(card.sum())
-                if not bark.any():
-                    continue
                 image = (
                     np.asarray(
                         Image.open(next(blobs.glob(surface.texture.sha256 + "*"))).convert("RGB")
                     )
                     / 255
                 )
-                uv = texcoords[faces[bark][:, :, 1]].mean(axis=1)
                 size = image.shape[0]
-                rows = np.clip(((1 - uv[:, 1]) * size).astype(int), 0, size - 1)
-                columns = np.clip((uv[:, 0] * size).astype(int), 0, size - 1)
-                lit.extend(image[rows, columns].mean(axis=1))
-        assert lit and float(np.mean(lit)) > 0.1, lit
+                for name, middle in (("bark", -1.5), ("bare", -2.6)):
+                    plane = (np.abs(centres[:, 0] - middle) < 0.45) & (np.abs(centres[:, 1]) < 0.05)
+                    uv = texcoords[faces[plane][:, :, 1]].mean(axis=1)
+                    rows = np.clip(((1 - uv[:, 1]) * size).astype(int), 0, size - 1)
+                    columns = np.clip((uv[:, 0] * size).astype(int), 0, size - 1)
+                    texels[name].extend(image[rows, columns].mean(axis=1))
+        assert texels["bark"] and texels["bare"], texels
+        assert np.mean(texels["bark"]) > 0.7 * np.mean(texels["bare"]), texels
         assert cards == 0  # The cut-out card is not in the lightmap.
         assert next(entry for entry in scene["materials"] if entry["name"] == "leaf")["cutout"]
     finally:

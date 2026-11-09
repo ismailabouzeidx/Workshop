@@ -186,7 +186,10 @@ its meshes. Lightening keeps a model's vertex colors: Poly Haven's firs take bot
 bark color and their needle cut-out from them, and until 2026-11-08 every thinned copy
 rendered as black poles without needles. Neither editor renderer has vertex colors, so
 an image multiplied by vertex colors exports as its image (bark and needles show their
-textures in the editor), and in a baked scene a procedural material on surfaces too fine to
+textures in the editor). A lighting bake renders the materials themselves, so the bake mesh
+carries every part's color attributes, the one each part renders standing in for an unnamed
+lookup: Cycles reads a missing one as black, and until 2026-11-09 every baked fir trunk was
+black for it. In a baked scene a procedural material on surfaces too fine to
 bake (grass blades sharing one UV square) still gets its swatch instead of the default
 white of an unbaked color.
 
@@ -556,8 +559,7 @@ so the atlas maps back onto them one to one; procedural materials keep their Obj
 Generated texture coordinates through mesh attributes, and glass is left out so light
 passes through windows. So are surfaces cut out by their texture's alpha (needles, leaves,
 moss): a lightmap has no alpha, so their clear texels would bake dark and show as black
-cards, which made a forest's firs into black poles until 2026-11-09; they keep live
-lighting and their own texture instead. Lightmap UVs reuse each model's own UV layout where it can
+cards; they keep live lighting and their own texture instead. Lightmap UVs reuse each model's own UV layout where it can
 carry a lightmap, and come from Blender's angle-based unwrap for the rest, all brought
 to one texel density and packed as boxes. A model's layout is judged per material,
 since each material's texture fills the unit square on its own. Faces that reach

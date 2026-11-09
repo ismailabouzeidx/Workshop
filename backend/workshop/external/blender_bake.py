@@ -133,8 +133,9 @@ def bake_mesh(name, parts, masks, materials, scale, layouts):
     """
     vertices, corners, normals, local, generated = [], [], [], [], []
     material_ids, layers, active_names, offset = [], {}, Counter(), 0
-    lightmap, unwrapped = [], []
+    lightmap, unwrapped, colors, painted_names = [], [], {}, Counter()
     names = sorted({layer for part in parts for layer in part["layers"]})
+    painted = sorted({name for part in parts for name in part.get("colors", {})})
     for part, keep, layout in zip(parts, masks, layouts, strict=True):
         if not keep.any():
             continue
@@ -159,6 +160,14 @@ def bake_mesh(name, parts, masks, materials, scale, layouts):
             source = part["layers"].get(layer or part["active"])
             values = source[loops] if source is not None else np.zeros((len(loops), 3, 2))
             layers.setdefault(layer, []).append(values)
+        if painted:
+            painted_names[part.get("painted", "")] += int(keep.sum())
+        for name in [*painted, ""] if painted else []:
+            # As for UV maps, "" is each part's own rendering color attribute; a part
+            # without one reads black, as Cycles renders it.
+            source = part.get("colors", {}).get(name or part.get("painted", ""))
+            values = source[loops] if source is not None else np.zeros((len(loops), 3, 4))
+            colors.setdefault(name, []).append(values)
         offset += len(part["world"])
     vertices, corners = np.concatenate(vertices), np.concatenate(corners)
     count = len(corners)
@@ -181,6 +190,14 @@ def bake_mesh(name, parts, masks, materials, scale, layouts):
     if primary not in names:
         uv = mesh.uv_layers.new(name=primary)
         uv.uv.foreach_set("vector", np.concatenate(layers[""]).astype(np.float32).ravel())
+    if painted:
+        default = painted_names.most_common(1)[0][0] or "Color"
+        for name in sorted({*painted, default}):
+            attribute = mesh.color_attributes.new(name, "FLOAT_COLOR", "CORNER")
+            values = colors[name if name != default else ""]
+            attribute.data.foreach_set("color", np.concatenate(values).astype(np.float32).ravel())
+        index = mesh.color_attributes.find(default)
+        mesh.color_attributes.render_color_index = mesh.color_attributes.active_color_index = index
     uv = mesh.uv_layers.new(name="workshop_lightmap")
     uv.uv.foreach_set("vector", np.concatenate(lightmap).astype(np.float32).ravel())
     mesh.uv_layers.active = uv

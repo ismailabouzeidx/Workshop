@@ -9,6 +9,7 @@ that Workshop checks again outside the sandbox.
 import json
 import math
 import resource
+import zlib
 from pathlib import Path
 
 import bpy
@@ -63,6 +64,43 @@ def collision_tag(*objects):
 def ground_tag(*objects):
     """`workshop_ground`: whether the object is ground for a heightfield (ground.py)."""
     return tag(("workshop_ground",), *objects)
+
+
+def mass_tag(depsgraph, obj, owner, placed):
+    """`workshop_mass` on the object, a parent or its instancer: kilograms that make the
+    nearest tagged object, with everything under it, one body a robot can push. Returns
+    (kilograms, body name, the tagged object's world matrix), or None when untagged or 0.
+    `obj` is the evaluated object and `placed` this instance's world matrix."""
+    original, holder, inside = obj.original, None, False
+    for start in (original, owner):
+        holder = start
+        while holder is not None and "workshop_mass" not in holder.keys():
+            holder = holder.parent
+        if holder is not None:
+            inside = owner is not None and start is original
+            break
+    if holder is None:
+        return None
+    try:
+        mass = float(holder["workshop_mass"])
+    except (TypeError, ValueError):
+        mass = math.nan
+    if not math.isfinite(mass) or mass < 0:
+        raise ValueError(f"{holder.name}: workshop_mass must be a number of kilograms.")
+    if not mass:
+        return None
+    if holder is original:
+        frame = placed
+    else:
+        frame = np.array(holder.evaluated_get(depsgraph).matrix_world, dtype=np.float64)
+        if inside:
+            # A parent within an instanced collection, carried to where this copy is.
+            frame = placed @ np.linalg.pinv(np.array(obj.matrix_world)) @ frame
+    name = holder.name[:120]
+    if inside:
+        # Every copy of an instanced object is a body of its own.
+        name += f"@{owner.name[:80]}:{zlib.crc32(np.round(frame, 4).tobytes()):08x}"
+    return mass, name, frame
 
 
 def lineage(*objects):
@@ -362,6 +400,7 @@ class SceneReader:
                 if not count:
                     continue
                 root, asset = lineage(original, owner)
+                moving = mass_tag(depsgraph, obj, owner, matrix)
                 weights[asset or root] = weights.get(asset or root, 0) + count
                 total += count
                 if total > MAX_TRIANGLES:
@@ -427,6 +466,10 @@ class SceneReader:
                     "asset": asset,
                     "collision": collision_tag(original, owner),
                     "ground": ground_tag(original, owner),
+                    # A movable body: its kilograms, name and the tagged object's frame.
+                    "mass": moving and moving[0],
+                    "body": moving and moving[1],
+                    "frame": moving and self.frame(moving[2]),
                     "visible": not original.is_shadow_catcher,
                     "triangles": count,
                 }
@@ -434,6 +477,12 @@ class SceneReader:
         if not parts:
             raise ValueError("The scene has no visible mesh objects.")
         return parts, instances
+
+    def frame(self, matrix):
+        """A world matrix with its translation in meters."""
+        matrix = np.array(matrix, dtype=np.float64)
+        matrix[:3, 3] *= self.scale
+        return matrix.tolist()
 
     def surroundings(self):
         """The strongest sun, the active camera and `workshop_spawn` empties."""

@@ -218,9 +218,12 @@ class MeshGeometry(BaseModel):
         return data
 
 
-# Static parts an imported or generated environment may become (importer.MAX_PARTS), and
-# the entities a project scene may hold: those parts with room for robots and objects.
+# Static parts an imported or generated environment may become (importer.MAX_PARTS), the
+# movable objects (workshop_mass) it may hold besides, and the entities a project scene
+# may hold: a whole environment with room for robots and objects.
 MAX_ENVIRONMENT_PARTS = 64
+MAX_ENVIRONMENT_PROPS = 16
+MAX_ENVIRONMENT_ENTITIES = MAX_ENVIRONMENT_PARTS + MAX_ENVIRONMENT_PROPS
 MAX_SCENE_ENTITIES = MAX_ENVIRONMENT_PARTS + 32
 
 

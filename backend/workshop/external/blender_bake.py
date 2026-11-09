@@ -363,7 +363,10 @@ def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
     low, high = low - 1.5, high + 1.5
     groups, areas = [], []
     for index, part in enumerate(parts):
-        keep = ~np.isin(part["materials"], excluded) & bool(instances[index]["visible"])
+        # Movable objects (workshop_mass) keep live lighting, which moves with them.
+        keep = ~np.isin(part["materials"], excluded) & bool(
+            instances[index]["visible"] and not instances[index].get("mass")
+        )
         # A triangle reaching past the middle (a big ground) belongs to the far atlas.
         corners = part["positions"]
         inside = ((corners >= low) & (corners <= high)).all(axis=(1, 2))

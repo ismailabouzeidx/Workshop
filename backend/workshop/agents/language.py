@@ -175,7 +175,8 @@ terrain(size, relief, feature, roughness, flat=[(x, y, radius)], material=...) s
 that the robot walks exactly as they look (any large sculpted or displaced ground is read
 the same way); level a flat spot under the spawn, keep the robot's way under about 25°,
 and stand models on the slope with use_model(..., on=ground) or place_copy(..., on=ground);
-ground_at(x, y, on=ground) reads its height. room(size, height, openings=[(wall,
+ground_at(x, y, on=ground) reads its height and rest_on(obj, ground) lowers anything until its
+base meets the ground. room(size, height, openings=[(wall,
 offset, width, height, sill)], floor_material=..., wall_material=...) builds a rectangular
 room with doorways and windows as solid wall pieces; box(name, size, center) makes any slab
 or block; bounds_of(obj) measures anything. Print measurements instead of guessing: each
@@ -199,7 +200,7 @@ spawn points.
 generate_environment builds one whole authoring_code script as a job instead of a live scene;
 each of its revisions resends the whole script.
 All helpers come from `from workshop_blender import room, box, bounds_of, use_material,
-use_model, model_parts, place_copy, use_sky, terrain, ground_at`.
+use_model, model_parts, place_copy, use_sky, terrain, ground_at, rest_on`.
 Edits and authoring code ONLY build the Blender scene: Workshop tools are separate JSON tool
 calls, not Python functions inside Blender, and Blender has no shell, network or host files.
 A failed job's message holds the Blender error: fix the scene and build again.

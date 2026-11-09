@@ -392,13 +392,15 @@ def test_real_blender_hills_become_ground_a_go2_stands_on(tmp_path):
     opened = service.open_session()
     try:
         built = opened.edit(
-            "import bpy\nfrom workshop_blender import box, ground_at, terrain\n"
+            "import bpy\nfrom workshop_blender import box, ground_at, rest_on, terrain\n"
             "hills = terrain((30, 30), relief=2.5, feature=8, flat=[(0, 0, 2.5)], seed=seed)\n"
             "for x, y in ((6, 4), (-5, 7), (8, -6)):\n"
             "    box(f'block_{x}', (1, 1, 1), (x, y, ground_at(x, y, on=hills) + 0.5))\n"
             "print('top', round(ground_at(6, 4), 3), 'ground',\n"
             "      round(ground_at(6, 4, on=hills), 3))\n"
             "print('spawn ground', round(ground_at(0, 0, on=hills), 3))\n"
+            "log = box('log', (5, 0.4, 0.4), (-8, -3, 6))\n"
+            "print('log drop', round(rest_on(log, hills), 3))\n"
             "spawn = bpy.data.objects.new('workshop_spawn', None)\n"
             "bpy.context.scene.collection.objects.link(spawn)\n"
             "spawn.location = (0, 0, 0.55)\n"
@@ -408,6 +410,7 @@ def test_real_blender_hills_become_ground_a_go2_stands_on(tmp_path):
         top, ground = (float(v) for v in lines["top"].split()[::2])
         assert top == pytest.approx(ground + 1.0, abs=0.01)  # The block stands on the hills.
         assert float(lines["spawn"].split()[1]) == pytest.approx(0.0, abs=0.01)  # Levelled.
+        assert float(lines["log"].split()[1]) > 2.0  # It fell from 6 m onto the hills.
         answer, images = opened.look(("robot", "corner"), (), "quick")
         assert len(images) == 2
         job = service.start(

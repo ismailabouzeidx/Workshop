@@ -12,6 +12,8 @@
     place_copy(firs["fir_tree_01_a"], location=(6.0, 4.0, 0.0), rotation=2.1, scale=0.9)
     hills = terrain((40, 40), relief=2.0, flat=[(0, 0, 3)], material="forrest_ground_01")
     use_model("boulder_01", location=(5.0, -3.0, 0.0), on=hills)  # Rests on the slope there.
+    log = box("log", (5.0, 0.4, 0.4), (8.0, 2.0, 3.0))
+    rest_on(log, hills)  # Lowers it until its base meets the hills.
     print(ground_at(5.0, -3.0, on=hills))  # The hills' height at that spot.
 
 use_model, use_sky and use_material with a downloaded texture need the asset fetched
@@ -198,6 +200,8 @@ def use_model(
     root.location = location
     root.rotation_euler = (0.0, 0.0, float(rotation))
     root.scale = (float(scale),) * 3
+    if on is not None:
+        rest_on(root, on)
     root["workshop_asset"] = str(asset_id)
     if collision:
         root.pop("workshop_collision", None)
@@ -243,7 +247,9 @@ def model_parts(asset_id, triangles=None, leaves_collide=False):
         root = bpy.data.objects.new(stem, None)
         bpy.context.scene.collection.objects.link(root)
         root["workshop_asset"] = str(asset_id)
-        root.location = (float(foot[0]), float(foot[1]), 0.0)
+        # At the part's own base: a plant standing higher in the file than its
+        # neighbours would otherwise float by the difference wherever it is placed.
+        root.location = (float(foot[0]), float(foot[1]), float(lowest))
         bpy.context.view_layer.update()
         inverse = root.matrix_world.inverted()
         for part in parts:
@@ -273,6 +279,8 @@ def place_copy(model, location=(0.0, 0.0, 0.0), rotation=0.0, scale=1.0, collisi
     clone.location = location
     clone.rotation_euler = (0.0, 0.0, float(rotation))
     clone.scale = (float(scale),) * 3
+    if on is not None:
+        rest_on(clone, on)
     if collision:
         clone.pop("workshop_collision", None)
     else:
@@ -541,6 +549,38 @@ def surface_of(obj, location):
     top when the location is beside it."""
     height = ground_at(location[0], location[1], on=obj)
     return top_of(obj) if height is None else height
+
+
+# Vertices this close above an object's lowest point are its base, as the layout report
+# reads it; at most BASE_POINTS of them are checked against the ground.
+BASE = 0.03
+BASE_POINTS = 64
+
+
+def rest_on(obj, on):
+    """Lower `obj` (a placed model's root, or any object) until the part of its base
+    nearest the surface of `on` touches it, so a log or a rock never hangs over a hollow;
+    use_model(..., on=) and place_copy(..., on=) do this themselves. Returns the drop in
+    meters (0 when some of the base already reaches the surface)."""
+    bpy.context.view_layer.update()
+    points = []
+    for each in descendants(obj):
+        if each.type == "MESH" and each.data and len(each.data.vertices):
+            local = np.empty(len(each.data.vertices) * 3)
+            each.data.vertices.foreach_get("co", local)
+            matrix = np.array(each.matrix_world)
+            points.append(local.reshape(-1, 3) @ matrix[:3, :3].T + matrix[:3, 3])
+    if not points:
+        return 0.0
+    points = np.concatenate(points)
+    base = points[points[:, 2] <= points[:, 2].min() + BASE]
+    base = base[:: max(1, len(base) // BASE_POINTS)]
+    heights = [ground_at(x, y, on=on) for x, y, _ in base]
+    gaps = [z - h for (_, _, z), h in zip(base, heights, strict=True) if h is not None]
+    if not gaps or min(gaps) <= 0.005:
+        return 0.0
+    obj.location.z -= min(gaps)
+    return float(min(gaps))
 
 
 # Ground cells: no finer than this, and no more than TERRAIN_CELLS of them.

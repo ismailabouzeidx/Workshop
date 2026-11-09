@@ -80,10 +80,14 @@ def summary():
             point = obj.matrix_world @ Vector(corner)
             low = [min(a, b) for a, b in zip(low, point)]
             high = [max(a, b) for a, b in zip(high, point)]
-    models = {}
+    models, movable = {}, {}
     for obj in scene.objects:
         if obj.get("workshop_asset") and obj.parent is None:
             models[str(obj["workshop_asset"])] = models.get(str(obj["workshop_asset"]), 0) + 1
+        mass = obj.get("workshop_mass")
+        if mass and len(movable) < 32:
+            # Kilograms, shown as tagged; the build checks them.
+            movable[obj.name] = mass if isinstance(mass, (int, float)) else str(mass)[:40]
     spawns = [
         [round(v, 3) for v in obj.location]
         for obj in sorted(scene.objects, key=lambda o: o.name)
@@ -97,6 +101,7 @@ def summary():
         if objects and low[0] != math.inf
         else None,
         "placed_models": models,
+        "movable": movable,
         "spawn_points": spawns,
         "lights": sorted(o.data.type for o in objects if o.type == "LIGHT"),
         "sky": str(world["workshop_sky"]) if world and "workshop_sky" in world else None,

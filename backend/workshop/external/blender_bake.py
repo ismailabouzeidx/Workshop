@@ -13,7 +13,7 @@ from collections import Counter
 
 import bpy
 import numpy as np
-from blender_common import one_tile
+from blender_common import BAKE_TILE, one_tile
 from mathutils import Vector
 from uv_layouts import (
     LOST_SHARE,
@@ -475,7 +475,7 @@ def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
             node.image = image
             material.node_tree.nodes.active = node
         select_only(target)
-        one_tile(scene, size)
+        one_tile(scene, min(size, BAKE_TILE))
         bpy.ops.object.bake(
             type="COMBINED",
             pass_filter={"EMIT", "DIRECT", "INDIRECT", "DIFFUSE", "GLOSSY", "TRANSMISSION"},

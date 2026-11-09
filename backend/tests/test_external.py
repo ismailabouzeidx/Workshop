@@ -21,7 +21,7 @@ from workshop.external.models import (
 from workshop.external.providers import BlenderProvider, ProviderRegistry
 from workshop.external.service import EnvironmentService
 from workshop.external.validation import validate_asset
-from workshop.external.worker import blender_failure, digest
+from workshop.external.worker import blender_failure, digest, run_blender, usage
 from workshop.meshes import triangle_mesh
 from workshop.projects import create_project, open_project, save_project
 from workshop.scene import (
@@ -611,3 +611,36 @@ spawn.location = (0, 1.5, 0.55)
         assert kinds["bark"] == "image"
     finally:
         service.close()
+
+
+def test_blender_scratch_is_budgeted_apart_and_removed(tmp_path):
+    import sys
+
+    # Cycles caches a large bake's tiles in the sandbox's /tmp, the job's scratch folder:
+    # gigabytes that must not count against the job's outputs, nor outlive Blender.
+    (tmp_path / ".scratch").mkdir()
+    write = (
+        f"import pathlib; root = pathlib.Path({str(tmp_path)!r});"
+        "(root / '.scratch' / 'tile.exr').write_bytes(bytes(3 << 20));"
+        "(root / 'out.txt').write_text('done')"
+    )
+    run_blender(tmp_path, [sys.executable, "-c", write], seconds=30, files=8, size=2 << 20)
+    assert (tmp_path / "out.txt").read_text() == "done"
+    assert not (tmp_path / ".scratch").exists()
+    # The outputs themselves stay within the job's budget.
+    out = tmp_path / "out.bin"
+    big = f"import pathlib; pathlib.Path({str(out)!r}).write_bytes(bytes(3 << 20))"
+    with pytest.raises(ValueError, match="job budget"):
+        run_blender(tmp_path, [sys.executable, "-c", big], seconds=30, files=8, size=2 << 20)
+
+
+def test_job_folder_usage_leaves_out_scratch_and_finds_links(tmp_path):
+    (tmp_path / "variants").mkdir()
+    (tmp_path / "variants" / "scene.json").write_bytes(bytes(100))
+    (tmp_path / ".scratch").mkdir()
+    (tmp_path / ".scratch" / "tile.exr").write_bytes(bytes(5000))
+    assert usage(tmp_path, skip=".scratch") == (2, False, 100)
+    assert usage(tmp_path / ".scratch") == (1, False, 5000)
+    assert usage(tmp_path / "gone") == (0, False, 0)  # Removed meanwhile: nothing to count.
+    (tmp_path / "variants" / "link").symlink_to(tmp_path / ".scratch" / "tile.exr")
+    assert usage(tmp_path, skip=".scratch")[1]

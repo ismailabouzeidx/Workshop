@@ -281,7 +281,7 @@ def bake_light(scene, out, bake, notes):
     EXR, with the suns' own share in its alpha (bake_sun); the lightmap layout, device and
     samples are the main bake's."""
     from blender_bake import select_only
-    from blender_common import one_tile
+    from blender_common import BAKE_TILE, one_tile
 
     entries = {}
     for index, atlas in enumerate(bake["atlases"]):
@@ -302,7 +302,7 @@ def bake_light(scene, out, bake, notes):
             material.node_tree.nodes.active = node
             added.append((material, node))
         select_only(target)
-        one_tile(scene, size)
+        one_tile(scene, min(size, BAKE_TILE))
         bpy.ops.object.bake(
             type="DIFFUSE",
             pass_filter={"DIRECT", "INDIRECT"},

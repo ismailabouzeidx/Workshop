@@ -75,11 +75,11 @@ def gpu_devices():
 # Per job kind: trusted runner, CPU-seconds across all threads, and data memory.
 # Generation and imports read whole scenes and may bake their lighting; generation's
 # CPU is twice its 45 minutes of wall-clock (worker.AUTHORING_SECONDS), as Cycles
-# bakes on four threads. An import may open a scene of several gigabytes and lighten
-# tens of millions of triangles (blender_scene.fit), so it gets more of both; memory is
-# capped at half the machine's either way (one heavy job runs at a time).
+# bakes on four threads. Both bake the editor's 4096² lightmaps, and an import may open a
+# scene of several gigabytes and lighten tens of millions of triangles
+# (blender_scene.fit); memory is capped at half the machine's (one heavy job at a time).
 RUNNERS = {
-    "generate": ("blender_export.py", 5400, 8 * 1024**3),
+    "generate": ("blender_export.py", 5400, 16 * 1024**3),
     "import": ("blender_import.py", 7200, 16 * 1024**3),
     "render": ("blender_render.py", 3600, 8 * 1024**3),
     # A live scene runs for a whole agent run: many edits and quick looks.
@@ -90,6 +90,11 @@ RUNNERS = {
 # The largest file the sandbox may write: a heavy import's packed render copy. The job's
 # whole folder has its own budget (worker.run_blender).
 MAX_SANDBOX_FILE = 8 * 1024**3
+# The sandbox's /tmp and HOME: a folder of the job's on disk, not memory, since Cycles
+# caches the tiles of a large bake there (gigabytes for a 4096² lightmap) and the glTF
+# exporter writes every image it re-encodes through it. worker.run_blender caps it and
+# removes it when Blender exits.
+SCRATCH = ".scratch"
 
 
 def physical_memory():
@@ -140,6 +145,8 @@ class BlenderProvider:
         from .materials import MANIFEST, library_root, library_status
 
         runner, cpu, data = RUNNERS[kind]
+        scratch = Path(directory) / SCRATCH
+        scratch.mkdir(exist_ok=True)
         data = max(8 * 1024**3, min(data, physical_memory() // 2))
         exporter = Path(__file__).with_name(runner).resolve()
         helper = Path(__file__).with_name("workshop_blender.py").resolve()
@@ -235,9 +242,8 @@ class BlenderProvider:
             str(directory),
             "/workspace",
             *source,
-            "--size",
-            "268435456",
-            "--tmpfs",
+            "--bind",
+            str(scratch),
             "/tmp",
             "--proc",
             "/proc",

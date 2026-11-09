@@ -764,11 +764,14 @@ the live triangles of objects in between are gathered into one mesh. `display.js
 keeps the sky's strength and turn, area lights, the exposure and which mesh carries
 which lightmap; the sky itself is the world's environment image.
 
-Every Cycles bake and photo in the sandbox renders as one tile. Cycles caches the tiles
-of an image wider than its tile (2048 by default) on disk in Blender's temp folder, and
-the sandbox's `/tmp` is a 256 MiB tmpfs: a 4096² light bake filled it, failed a tile
-with only a line in the log, and then cut short every image the glTF exporter
-re-encodes through a temporary file. The display bake is also checked against the
+Cycles caches the tiles of an image wider than its tile in Blender's temp folder, so the
+sandbox's `/tmp` (and `HOME`) is a scratch folder inside the job's own folder on disk,
+capped at 16 GiB apart from the job's outputs and removed when Blender exits. It was a
+256 MiB tmpfs until a 4096² light bake filled it, failed a tile with only a line in the
+log, and then cut short every image the glTF exporter re-encodes through a temporary
+file. Bakes use tiles of at most 2048 (`blender_common.BAKE_TILE`) whatever tile size
+the scene was authored with, since as one tile a 4096² bake holds its 26 floats of passes
+per texel at full size (1.7 GB); photos, at most 3840 wide, render as one tile. The display bake is also checked against the
 physics bake of the same atlas; one left dark over more than a tenth of the texels the
 physics bake lit is dropped with a note, and its surfaces are lit live in the editor.
 
@@ -823,9 +826,9 @@ parent lifetime stop descendants on cancellation/closure. A generation job has 9
 minutes in total: Blender has 45 minutes and 5400 CPU-seconds to author, export and bake
 every seed, its photos 15 minutes, and collision shapes and previews the rest. A forest of
 about 120 downloaded models on flat ground spent 3 minutes authoring and 11 baking (10 of
-them laying out lightmap UVs). Imports have 30 minutes, 15 of them in Blender with 1800
-CPU-seconds. Jobs also have data-memory/file limits and monitored export/log budgets. Generation never gets the GPU: the opt-in GPU access
-covers photos and imports only, so model-written code never reaches the driver. The isolated `/tmp` has a 256 MiB limit. These are
+them laying out lightmap UVs). Imports have 90 minutes, an hour of them in Blender with 7200
+CPU-seconds and up to 16 GiB of memory, as generation has. Jobs also have data-memory/file limits and monitored export/log budgets. Generation never gets the GPU: the opt-in GPU access
+covers photos and imports only, so model-written code never reaches the driver. The sandbox's `/tmp` is a scratch folder in the job's folder, capped at 16 GiB and removed when Blender exits. These are
 local resource guards, not a distributed job scheduler.
 
 Collision shapes follow how each part is modelled (see Importing scenes): convex

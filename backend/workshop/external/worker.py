@@ -8,7 +8,10 @@ portable asset. The helpers here are shared with imports and photos.
 import hashlib
 import io
 import json
+import os
 import re
+import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -28,7 +31,7 @@ from .materials import (
     manifest_sha256,
 )
 from .models import EnvironmentAsset, GenerateEnvironment, Preview
-from .providers import BlenderProvider
+from .providers import SCRATCH, BlenderProvider
 
 
 def digest(value):
@@ -77,6 +80,10 @@ def blender_failure(log, returncode):
 # Render files are indexed OBJ text at about 130 bytes a triangle, so this holds a scene
 # at the 3 million triangle cap; MuJoCo reads it in well under a minute.
 MAX_BLOB_BYTES = 512 * 1024 * 1024
+# Blender's temporary files in the sandbox's scratch folder: Cycles' tile cache for a
+# 4096² bake and the exporter's re-encoded images, with room to spare.
+MAX_SCRATCH = 16 * 1024**3
+MAX_SCRATCH_FILES = 4096
 # AssetRef's files; the editor's display files (glTF, EXR, HDR, JSON) have their own limit.
 RENDER_SUFFIXES = (".obj", ".png", ".jpg")
 BAKED_FILE = re.compile(r"bake-[0-9a-f]{16}\.png")
@@ -333,18 +340,45 @@ def render_variant_photos(directory, variants, blobs, executable):
     return variants
 
 
+def usage(root, skip=None):
+    """Entries under `root` (files and folders, leaving out its `skip` folder), whether any
+    is a symlink, and the files' bytes. Files Blender removes while this walks, such as
+    the exporter's temporary images, are passed over rather than failing the job."""
+    entries, links, total = 0, False, 0
+    for folder, folders, names in os.walk(root, onerror=lambda error: None):
+        if skip is not None and Path(folder) == Path(root) and skip in folders:
+            folders.remove(skip)
+        for name in (*folders, *names):
+            path = os.path.join(folder, name)
+            try:
+                info = os.lstat(path)
+            except FileNotFoundError:
+                continue
+            entries += 1
+            links = links or stat.S_ISLNK(info.st_mode)
+            if stat.S_ISREG(info.st_mode):
+                total += info.st_size
+    return entries, links, total
+
+
 def run_blender(directory, command, *, seconds, files, size, activity="authoring", stop=None):
     """Run sandboxed Blender within wall-clock, file-count and byte budgets.
 
-    `stop` is polled; when it returns True Blender is killed and the run cancelled.
+    `stop` is polled; when it returns True Blender is killed and the run cancelled. The
+    sandbox's scratch folder (its /tmp, providers.SCRATCH) has a budget of its own and is
+    removed when Blender exits.
     """
+    scratch = directory / SCRATCH
 
     def check(log):
-        tree = list(directory.rglob("*"))
-        if len(tree) > files or any(p.is_symlink() for p in tree):
+        entries, links, used = usage(directory, skip=SCRATCH)
+        if entries > files or links:
             raise ValueError("Invalid export tree: symlinks and excessive files are rejected.")
-        if sum(p.stat().st_size for p in tree if p.is_file()) > size:
+        if used > size:
             raise ValueError(f"Export exceeds the {size // 2**20} MiB job budget.")
+        entries, _, used = usage(scratch)
+        if entries > MAX_SCRATCH_FILES or used > MAX_SCRATCH:
+            raise ValueError(f"Blender's temporary files exceed {MAX_SCRATCH // 2**30} GiB.")
         if log is not None and log.tell() > 8 * 1024 * 1024:
             raise ValueError("Blender's log exceeds its 8 MiB budget.")
 
@@ -367,6 +401,7 @@ def run_blender(directory, command, *, seconds, files, size, activity="authoring
             if process.poll() is None:
                 process.kill()
                 process.wait()
+            shutil.rmtree(scratch, ignore_errors=True)
     check(None)
 
 

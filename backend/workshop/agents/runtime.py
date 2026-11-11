@@ -89,6 +89,9 @@ class AgentRuntime:
         self._answered = None
         self._answer = None
         self._waited = 0.0
+        # Where questions go when no Agent panel shows them: an MCP server over stdio puts
+        # them to the connected agent's own user. None asks in the panel.
+        self.relay_question = None
         # Training jobs this run started: when each started and, once seen, ended.
         self._trained: dict = {}
         self._training_budget = 0.0
@@ -258,6 +261,13 @@ class AgentRuntime:
         Returns None when nobody answers in time. Waiting does not count against the
         run's wall-clock limit; Stop cancels the run as usual.
         """
+        if self.relay_question is not None:
+            started = time.monotonic()
+            try:
+                return self.relay_question(request)
+            finally:
+                with self._lock:
+                    self._waited += time.monotonic() - started
         answered = threading.Event()
         with self._lock:
             self._answer, self._answered = None, answered

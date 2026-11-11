@@ -291,3 +291,47 @@ def test_pictures_returned_over_mcp_count_as_shown_to_the_agent(world):
     assert pictures[1].mime_type == "image/jpeg" and pictures[1].data == "AAAA"
     # A revision of that job is allowed now, as after the built-in loop delivers them.
     assert runtime._previews_shown == {job_id} and host.tools.pending_message is None
+
+
+def test_a_tools_question_goes_to_the_connected_clients_user(world, monkeypatch):
+    """Over stdio no Agent panel shows download_robot's question, so it goes to the
+    client's user by elicitation; a client that cannot ask is refused at once."""
+    from types import SimpleNamespace
+
+    import mcp.types as types
+    from mcp import Client
+    from workshop import robot_library
+
+    monkeypatch.setattr(
+        robot_library, "description", lambda key: SimpleNamespace(maker="Maker", robot=key)
+    )
+    installed = []
+
+    def download(name, cancel):
+        installed.append(name)
+        return SimpleNamespace(
+            asset_id=f"menagerie_{name}", description_id=name, commit="c", license="MIT"
+        )
+
+    monkeypatch.setattr(robot_library, "download", download)
+    asked = []
+
+    async def elicit(context, params):
+        asked.append(params)
+        return types.ElicitResult(action="accept", content={"answer": "Maker b"})
+
+    async def go(**client):
+        # A handshake client, as over stdio: a session-less one has no channel back.
+        runtime = AgentRuntime(SessionEnvironment(world))
+        async with Client(build_server(runtime), mode="legacy", **client) as connected:
+            return await connected.call_tool("download_robot", {"candidates": ["a", "b"]})
+
+    chosen = asyncio.run(go(elicitation_callback=elicit))
+    assert not chosen.is_error and chosen.structured_content["status"] == "installed"
+    assert installed == ["b"]
+    options = asked[0].requested_schema["properties"]["answer"]["enum"]
+    assert options == ["Maker a", "Maker b"]  # Cancel is the client's own decline.
+    started = time.monotonic()
+    refused = asyncio.run(go())
+    assert refused.is_error and "cannot ask its user" in refused.content[0].text
+    assert time.monotonic() - started < 10 and installed == ["b"]

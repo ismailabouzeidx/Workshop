@@ -127,6 +127,35 @@ def client_key(params):
     return (info.name, info.version) if info is not None else ("client",)
 
 
+def ask_client(context, loop, request):
+    """A tool's question to the person, as an MCP form elicitation to the connected
+    client, which shows it to its own user; called from the tool's worker thread. Returns
+    the chosen option, or None when the user declines. A client that cannot ask its user
+    gets a refusal at once rather than a question nobody can see."""
+    import mcp.types as types
+
+    supported = types.ClientCapabilities(elicitation=types.ElicitationCapability())
+    session = context.session
+    if not (session.can_send_request and session.check_client_capability(supported)):
+        raise ValueError(
+            "This tool needs the person's own answer, and this MCP client cannot ask its "
+            "user (it declares no elicitation, or has no channel back). Ask in Workshop's "
+            "editor instead."
+        )
+    options = [option for option in request.options if option != "Cancel"]
+    answer = {"type": "string", "title": request.question}
+    if options:
+        answer["enum"] = options
+    schema = {"type": "object", "properties": {"answer": answer}, "required": ["answer"]}
+    result = asyncio.run_coroutine_threadsafe(
+        session.elicit_form(request.question, schema, related_request_id=context.request_id),
+        loop,
+    ).result()
+    if result.action != "accept" or not result.content:
+        return None
+    return str(result.content.get("answer") or "") or None
+
+
 class ToolHost:
     """One hosted run of the agent runtime, driven by a connected agent's tool calls.
 
@@ -276,7 +305,10 @@ class ToolHost:
         self._holder = None
         self.end()
 
-    async def call(self, name: str, arguments):
+    async def call(self, name: str, arguments, context=None):
+        """Run one tool call. With the call's request `context` (over stdio, where no
+        editor shows the Agent panel) a question the tool asks goes to the connected
+        agent's own user through MCP elicitation."""
         import mcp.types as types
 
         def failure(text):
@@ -296,10 +328,15 @@ class ToolHost:
         # below is shared state, so lookups wait their turn too.
         async with self._serial:
             self.tools.group = GROUP_OF.get(name, "core")
+            if context is not None:
+                loop = asyncio.get_running_loop()
+                self.runtime.relay_question = lambda request: ask_client(context, loop, request)
             try:
                 result = await self.tools.invoke(name, arguments or {})
             except Exception as error:  # Recorded on the run's stage; nothing ran.
                 return failure(describe_error(error))
+            finally:
+                self.runtime.relay_question = None
             pictures = self._pictures()
         self._last_call = time.monotonic()
         text = json.dumps(result, default=str)
@@ -378,7 +415,10 @@ def build_server(
             return types.CallToolResult(
                 content=[types.TextContent(type="text", text=reason)], is_error=True
             )
-        return await host.call(params.name, params.arguments)
+        # The editor's own server asks in its Agent panel, where the person is watching.
+        return await host.call(
+            params.name, params.arguments, context=None if per_client else context
+        )
 
     server = Server(
         name,

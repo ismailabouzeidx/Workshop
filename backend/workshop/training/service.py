@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import logging
 import math
 import os
 import subprocess
@@ -20,7 +21,7 @@ from .compile import LEVELS, compile_task, object_definitions, standing, terrain
 from .files import write_json
 from .floors import SLAB, floor_under, thin_slabs
 from .models import Preflight, PreflightRequest, TrainingJob, TrainingPreview, TrainingRequest
-from .video import NAME
+from .video import NAME, PROGRESS, RECENT
 
 
 def patch_start(terrain, stairs):
@@ -134,6 +135,34 @@ class TrainingService:
             self._jobs[job.id] = job
             write_json(Path(job.directory) / "job.json", job.model_dump(mode="json"))
             return job
+
+    def progress_frames(self, job_id: UUID | str):
+        """A picture of a running job's robot, as (JPEG bytes, iteration): frames of
+        training environment 0's recent motion, drawn in a headless process as the
+        evaluation video is. None until it has published motion, or when drawing fails."""
+        job = self.get(job_id)
+        directory = Path(job.directory)
+        recent, sheet = directory / RECENT, directory / PROGRESS
+        if job.status != "training" or not recent.exists():
+            return None
+        sheet.unlink(missing_ok=True)
+        try:
+            finished = subprocess.run(
+                [self.python, "-m", "workshop.training.video", str(directory / "job.json")],
+                env=worker_environment(),
+                capture_output=True,
+                text=True,
+                stdin=subprocess.DEVNULL,
+                timeout=180,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            logging.exception("Training progress frames could not be drawn.")
+            return None
+        if finished.returncode != 0 or not sheet.exists():
+            logging.warning("Training progress frames could not be drawn: %s", finished.stderr)
+            return None
+        samples = json.loads(recent.read_text())["samples"]
+        return sheet.read_bytes(), samples[-1]["iteration"]
 
     def preview(self, job_id: UUID | str) -> TrainingPreview | None:
         job = self.get(job_id)

@@ -1,8 +1,9 @@
-"""mjlab recorder adapter: sample one world, publish only its latest pose."""
+"""mjlab recorder adapter: sample one world, publish its latest pose and recent motion."""
 
 import logging
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 import torch
@@ -10,13 +11,23 @@ from mjlab.managers.recorder_manager import RecorderTerm
 
 from .files import write_json
 from .models import TrainingPreview
+from .video import RECENT, RECENT_SECONDS, spread
+
+# The recent motion written for a picture of training in progress: at most this many
+# samples, this often.
+RECENT_SAMPLES = 48
+RECENT_EVERY = 10.0
 
 
 class LatestPreviewWriter:
-    """One replaceable sample keeps disk I/O and growing queues off physics."""
+    """One replaceable sample keeps disk I/O and growing queues off physics. The writer
+    thread also keeps the last RECENT_SECONDS of samples and writes them beside it."""
 
     def __init__(self, path):
         self.path = path
+        self.recent_path = Path(path).with_name(RECENT)
+        self._recent = deque()
+        self._recent_written = 0.0
         self._condition = threading.Condition()
         self._pending = None
         self._closed = False
@@ -38,8 +49,19 @@ class LatestPreviewWriter:
                     return
             try:
                 write_json(self.path, sample.model_dump(mode="json"))
+                self._keep(sample)
             except OSError:
                 logging.exception("Training preview could not be published.")
+
+    def _keep(self, sample):
+        self._recent.append(sample)
+        while self._recent[0].time < sample.time - RECENT_SECONDS:
+            self._recent.popleft()
+        now = time.monotonic()
+        if now - self._recent_written >= RECENT_EVERY:
+            self._recent_written = now
+            kept = spread(self._recent, RECENT_SAMPLES)
+            write_json(self.recent_path, {"samples": [s.model_dump(mode="json") for s in kept]})
 
     def close(self):
         with self._condition:

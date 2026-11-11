@@ -457,6 +457,10 @@ def test_real_training_job_checkpoint_evaluation_and_cancellation(tmp_path):
         with pytest.raises(ValueError, match="viewing limit"):
             service.preview(job.id)
         (directory / "preview.json").write_text(original)
+        # The recent motion a picture of training in progress is drawn from.
+        recent = json.loads((directory / "recent.json").read_text())["samples"]
+        assert 1 <= len(recent) <= 48
+        assert recent[-1]["time"] - recent[0]["time"] <= 12.0
         assert (
             hashlib.sha256((directory / "initial.pt").read_bytes()).digest()
             != hashlib.sha256(Path(job.checkpoint).read_bytes()).digest()
@@ -759,5 +763,97 @@ def test_a_finished_jobs_rollout_reaches_the_model_as_one_picture(tmp_path):
         tools.pending_message = None
         empty = SimpleNamespace(**{**vars(job), "directory": str(tmp_path / "none")})
         assert not tools.queue_rollout(empty) and tools.pending_message is None
+    finally:
+        session.close()
+
+
+def preview_sample(step, joints=12, bodies=13):
+    """A training preview of environment 0 at `step`, 0.02 s apart."""
+    return {
+        "job_id": str(uuid4()),
+        "published_at": 1.0,
+        "step": step,
+        "iteration": (step - 1) // 24 + 1,
+        "episode": step // 500,
+        "time": round(step * 0.02, 6),
+        "position": (0, 0, 0.3),
+        "quaternion": (1, 0, 0, 0),
+        "joints": [{"name": f"j{i}", "position": 0.0, "velocity": 0.0} for i in range(joints)],
+        "bodies": [
+            {"name": f"b{i}", "position": (0, 0, 0), "quaternion": (1, 0, 0, 0)}
+            for i in range(bodies)
+        ],
+        "forward_velocity": 0.0,
+    }
+
+
+def test_the_preview_writer_keeps_the_robots_last_seconds_of_motion(tmp_path, monkeypatch):
+    from workshop.training import preview
+    from workshop.training.models import TrainingPreview
+
+    monkeypatch.setattr(preview, "RECENT_EVERY", 0.0)
+    writer = preview.LatestPreviewWriter(tmp_path / "preview.json")
+    try:
+        # 40 s of simulated time: only the last 12 s are kept, thinned to 48 samples.
+        for step in range(1, 2001):
+            writer._keep(TrainingPreview.model_validate(preview_sample(step)))
+    finally:
+        writer.close()
+    saved = json.loads((tmp_path / "recent.json").read_text())["samples"]
+    times = [sample["time"] for sample in saved]
+    assert len(saved) == 48 and times == sorted(times)
+    assert times[-1] == 40.0 and times[0] == pytest.approx(28.0, abs=0.02)
+
+
+def test_a_running_jobs_picture_is_drawn_fresh_in_its_own_process(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    directory = tmp_path / "job"
+    directory.mkdir()
+    (directory / "job.json").write_text("{}")
+    # A stand-in interpreter for `python -m workshop.training.video MANIFEST`.
+    drawing = tmp_path / "drawing"
+    drawing.write_text('#!/bin/sh\nprintf JPEG > "$(dirname "$3")/progress.jpg"\n')
+    failing = tmp_path / "failing"
+    failing.write_text("#!/bin/sh\nexit 1\n")
+    for script in (drawing, failing):
+        script.chmod(0o755)
+    service = TrainingService(tmp_path / "runs", python=str(drawing))
+    job = SimpleNamespace(status="training", directory=str(directory))
+    monkeypatch.setattr(service, "get", lambda job_id: job)
+    try:
+        assert service.progress_frames("job") is None  # No motion published yet.
+        samples = {"samples": [{"iteration": 3}, {"iteration": 7}]}
+        (directory / "recent.json").write_text(json.dumps(samples))
+        assert service.progress_frames("job") == (b"JPEG", 7)
+        # A picture from an earlier call is never returned for a failed one.
+        service.python = str(failing)
+        assert service.progress_frames("job") is None
+        assert not (directory / "progress.jpg").exists()
+        service.python, job.status = str(drawing), "succeeded"
+        assert service.progress_frames("job") is None
+    finally:
+        service.close()
+
+
+def test_a_report_on_a_running_job_shows_the_model_its_robot(tmp_path):
+    from types import SimpleNamespace
+
+    from workshop.agents.language import LanguageTools
+
+    session = world()
+    try:
+        drawn = {"job": (b"\xff\xd8 sheet", 7)}
+        training = SimpleNamespace(progress_frames=lambda job_id: drawn.get(job_id))
+        tools = LanguageTools(AgentRuntime(SessionEnvironment(session), training=training))
+        job = SimpleNamespace(id="job", request=SimpleNamespace(iterations=100))
+        assert tools.queue_progress(job)
+        message, previewed = tools.pending_message
+        assert previewed is None and "at iteration 7 of 100" in message.content[0]["text"]
+        assert "cancel the job and change the task now" in message.content[0]["text"]
+        assert message.content[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+        tools.pending_message = None
+        assert not tools.queue_progress(SimpleNamespace(**{**vars(job), "id": "young"}))
+        assert tools.pending_message is None
     finally:
         session.close()

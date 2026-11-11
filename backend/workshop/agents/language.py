@@ -157,9 +157,10 @@ touched shows it misjudges a fall, never just so episodes end less, and say so a
 Add a curriculum when the start policy almost never meets the main requirement. When curves were
 still rising, or after changing only rewards, terminations, events or curricula, continue the
 last job's policy with continue_from instead of starting over. Check an idea early by waiting
-some minutes and reading the curves before committing the whole attempt. Eight test episodes
-judge in steps of 1/8, so 6/8 against 7/8 can be chance: before trusting a small difference,
-test with more (evaluation.environments, up to 64).
+some minutes and reading the curves and the frames of the robot in training before committing
+the whole attempt; cancel an attempt whose robot is plainly doing something else. Eight test
+episodes judge in steps of 1/8, so 6/8 against 7/8 can be chance: before trusting a small
+difference, test with more (evaluation.environments, up to 64).
 5. Stop when it passes, when the request's training budget is spent, or when attempts stop
 improving; then report each attempt, what it showed and the best result.
 The budget limits the GPU time of all attempts; each training result shows what remains, and the
@@ -611,6 +612,8 @@ class LanguageTools:
             found["note"] = note
         if self.runtime._vision and job.status == "succeeded" and self.queue_rollout(job):
             found["rollout"] = "Frames of the test rollout follow as an image."
+        elif self.runtime._vision and job.status == "training" and self.queue_progress(job):
+            found["rollout"] = "Frames of the robot in training follow as an image."
         self.runtime._stage(key, message=progress(job))
         return found
 
@@ -623,6 +626,15 @@ class LanguageTools:
         if sheet is None:
             return False
         self.pending_message = (rollout_message(job, seconds, sheet), None)
+        return True
+
+    def queue_progress(self, job):
+        """Queue frames of a running job's robot; False until it has published motion."""
+        drawn = self.runtime.training.progress_frames(job.id)
+        if drawn is None:
+            return False
+        sheet, iteration = drawn
+        self.pending_message = (progress_message(job, iteration, sheet), None)
         return True
 
     def queue_previews(self, name, result):
@@ -909,6 +921,33 @@ def rollout_message(job, seconds, data):
                 "the time in each corner. Judge the motion by eye against what was asked: "
                 "numbers can pass while a robot spins in place, slides, crawls or hops on "
                 "one leg.",
+            },
+            {
+                "type": "image_url",
+                "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(data).decode()},
+            },
+        ]
+    )
+
+
+def progress_message(job, iteration, data):
+    """A running job's robot, for the model to judge whether training is on course."""
+    import base64
+
+    from ..training.video import RECENT_SECONDS
+
+    return HumanMessage(
+        content=[
+            {
+                "type": "text",
+                "text": f"The robot in training, job {job.id} at iteration {iteration} of "
+                f"{job.request.iterations}: frames of training environment 0 over its "
+                f"last {RECENT_SECONDS:.0f} s of simulated time, left to right and top to "
+                "bottom. It explores with the policy's noise; the episode in each corner "
+                "changes when it resets. Judge whether it is learning the motion asked for: "
+                "when it is reaching the numbers another way, such as spinning in place, "
+                "sliding or crawling, cancel the job and change the task now rather than "
+                "waiting for the gate.",
             },
             {
                 "type": "image_url",

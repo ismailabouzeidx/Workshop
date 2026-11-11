@@ -117,9 +117,10 @@ def pose(built, data, snapshot):
     mujoco.mj_camlight(built.model, data)
 
 
-def render(job, frames, title, fps):
-    """Write the job's evaluation video from its recorded frames."""
-    import mediapy
+def filmed(job, frames, label, *, evaluation=True, size=(WIDTH, HEIGHT), follow=0.15):
+    """Each recorded frame drawn with the editor's look in the world the job evaluated
+    (or, without `evaluation`, trained) in, the camera following the robot, and captioned
+    with `label(frame)`. `follow` is how far the camera moves toward the robot per frame."""
     import mujoco
     import numpy as np
 
@@ -127,47 +128,117 @@ def render(job, frames, title, fps):
     from ..render_look import focus_shadows, scene_flags
     from .replay import policy_scene, policy_snapshot
 
-    directory = Path(job.directory)
-    scene = policy_scene(job, evaluation=True)
+    width, height = size
+    scene = policy_scene(job, evaluation=evaluation)
     # Rough patches, stairs and generated worlds mark the ground themselves.
     flat = scene.terrain.kind == "flat" and scene.source_environment is None
-    built = compile_render_model(scene, project_assets(directory))
+    built = compile_render_model(scene, project_assets(job.directory))
     model = built.model
-    model.vis.global_.offwidth, model.vis.global_.offheight = WIDTH, HEIGHT
+    model.vis.global_.offwidth, model.vis.global_.offheight = width, height
     data = mujoco.MjData(model)
-    gl = mujoco.GLContext(WIDTH, HEIGHT)
+    gl = mujoco.GLContext(width, height)
     gl.make_current()
     try:
         context = mujoco.MjrContext(model, mujoco.mjtFontScale.mjFONTSCALE_150)
         view = mujoco.MjvScene(model, maxgeom=geom_capacity(model))
         options, camera = mujoco.MjvOption(), mujoco.MjvCamera()
         camera.distance, camera.elevation, camera.azimuth = 2.2, -15.0, 130.0
-        rect = mujoco.MjrRect(0, 0, WIDTH, HEIGHT)
-        pixels = np.empty((HEIGHT, WIDTH, 3), dtype=np.uint8)
+        rect = mujoco.MjrRect(0, 0, width, height)
+        pixels = np.empty((height, width, 3), dtype=np.uint8)
         focus = np.array(frames[0]["position"], dtype=float)
-        partial = directory / "evaluation.partial.mp4"
-        with mediapy.VideoWriter(
-            partial, shape=(HEIGHT, WIDTH), fps=fps, codec="h264", crf=20
-        ) as writer:
-            for frame in frames:
-                pose(built, data, policy_snapshot(job, scene, frame))
-                # Follow the robot smoothly; height follows slowly so jumps stay visible.
-                focus += np.array((0.15, 0.15, 0.03)) * (np.asarray(frame["position"]) - focus)
-                camera.lookat[:] = focus
-                mujoco.mjv_updateScene(
-                    model, data, options, None, camera, mujoco.mjtCatBit.mjCAT_ALL, view
-                )
-                if flat:
-                    grid(view, focus)
-                scene_flags(view)
-                focus_shadows(view, context, camera.lookat, camera.distance, built.baked)
-                mujoco.mjr_setBuffer(mujoco.mjtFramebuffer.mjFB_OFFSCREEN, context)
-                mujoco.mjr_render(rect, view, context)
-                mujoco.mjr_readPixels(pixels, None, rect, context)
-                text = f"{title} · {frame['time']:.1f} s"
-                writer.add_image(caption(np.flipud(pixels), text))
+        # Height follows slowly so jumps stay visible.
+        rate = np.array((follow, follow, follow / 5))
+        for frame in frames:
+            pose(built, data, policy_snapshot(job, scene, frame))
+            focus += rate * (np.asarray(frame["position"]) - focus)
+            camera.lookat[:] = focus
+            mujoco.mjv_updateScene(
+                model, data, options, None, camera, mujoco.mjtCatBit.mjCAT_ALL, view
+            )
+            if flat:
+                grid(view, focus)
+            scene_flags(view)
+            focus_shadows(view, context, camera.lookat, camera.distance, built.baked)
+            mujoco.mjr_setBuffer(mujoco.mjtFramebuffer.mjFB_OFFSCREEN, context)
+            mujoco.mjr_render(rect, view, context)
+            mujoco.mjr_readPixels(pixels, None, rect, context)
+            yield caption(np.flipud(pixels), label(frame))
         context.free()
     finally:
         gl.free()
+
+
+def render(job, frames, title, fps):
+    """Write the job's evaluation video from its recorded frames."""
+    import mediapy
+
+    directory = Path(job.directory)
+    partial = directory / "evaluation.partial.mp4"
+    with mediapy.VideoWriter(partial, shape=(HEIGHT, WIDTH), fps=fps, codec="h264", crf=20) as out:
+        for image in filmed(job, frames, lambda frame: f"{title} · {frame['time']:.1f} s"):
+            out.add_image(image)
     partial.replace(directory / NAME)
     return directory / NAME
+
+
+# A picture of training in progress, drawn from training environment 0's recent motion.
+PROGRESS = "progress.jpg"
+RECENT = "recent.json"
+# How much of the robot's latest simulated time the picture covers.
+RECENT_SECONDS = 12.0
+
+
+def spread(items, count):
+    """At most `count` items, evenly spaced from the first to the last."""
+    items = list(items)
+    if len(items) <= count:
+        return items
+    return [items[round(i * (len(items) - 1) / (count - 1))] for i in range(count)]
+
+
+def progress_sheet(job, samples, columns=4, rows=3, width=400):
+    """Frames of training environment 0's recent motion spread over the samples, drawn
+    as the evaluation video is and tiled into one JPEG; each says its iteration and the
+    environment's episode, which changes when it resets."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    picks = spread(samples, columns * rows)
+    height = round(width * HEIGHT / WIDTH)
+    sheet = Image.new("RGB", (columns * width, rows * height))
+    images = filmed(
+        job,
+        picks,
+        lambda frame: f"Iteration {frame['iteration']} · episode {frame['episode'] + 1}",
+        evaluation=False,
+        size=(WIDTH // 2, HEIGHT // 2),
+        follow=1.0,
+    )
+    for index, image in enumerate(images):
+        tile = Image.fromarray(image).resize((width, height), Image.Resampling.LANCZOS)
+        sheet.paste(tile, ((index % columns) * width, (index // columns) * height))
+    output = BytesIO()
+    sheet.save(output, "JPEG", quality=85)
+    return output.getvalue()
+
+
+def main():
+    """Render a running job's progress sheet from its recent motion: one headless
+    process per picture, as the worker renders the evaluation video."""
+    import argparse
+    import json
+
+    from .files import write_bytes
+    from .models import TrainingJob
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument("manifest", type=Path)
+    job = TrainingJob.model_validate_json(parser.parse_args().manifest.read_text())
+    directory = Path(job.directory)
+    samples = json.loads((directory / RECENT).read_text())["samples"]
+    write_bytes(directory / PROGRESS, progress_sheet(job, samples))
+
+
+if __name__ == "__main__":
+    main()

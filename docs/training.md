@@ -19,6 +19,14 @@ The **Training** tab monitors the independent learning job after the model's tur
 finishes. Use **Cancel training** to stop it and **View evaluation** to inspect
 the measured physical rollout. Closing the project cancels an unfinished worker;
 reopening retains its completed evidence and checkpoints.
+The agent judges motion by eye as well as by numbers. A report on a finished job comes
+with twelve frames of its evaluation video. A report on a running job, such as a
+`wait_for_training` call with `minutes`, comes with frames of training environment 0 over
+its last 12 s of simulated time. A headless process draws them in the editor's look, as the
+worker draws the video. Both go to image-capable models, through the built-in loop or over
+MCP. The guide tells the agent to cancel or change an attempt whose robot is reaching the
+numbers another way, such as a G1 spinning in place, which scores body-frame speed while
+going nowhere.
 The spawning/monitoring thread belongs to the training service, so the worker
 survives the agent turn ending. Linux parent-lifetime handling also stops it if
 the application disappears unexpectedly.
@@ -813,6 +821,8 @@ Run files live under `<project>/.workshop/training/<job UUID>/`:
 - `rollout.json`: measured evaluation poses for native inspection.
 - `evaluation.mp4`: the learned policy's evaluation, 720p at 50 fps.
 - `preview.json`: latest sampled physical training pose, replaced atomically.
+- `recent.json`: environment 0's last 12 s of sampled poses, rewritten every 10 s.
+- `progress.jpg`: the latest picture of training in progress, drawn on request.
 
 Project scene files remain independent of these artifacts. Checkpoint loading is
 restricted to files created by the worker; agents cannot request arbitrary Python

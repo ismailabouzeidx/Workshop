@@ -719,3 +719,45 @@ def test_training_starts_robots_facing_plus_x_with_their_own_roll_and_pitch():
     assert facing_x((math.cos(0.4), 0, 0, math.sin(0.4))) == pytest.approx((1, 0, 0, 0))
     rolled = (math.cos(0.1), math.sin(0.1), 0, 0)
     assert facing_x(rolled) == pytest.approx(rolled)
+
+
+def test_a_finished_jobs_rollout_reaches_the_model_as_one_picture(tmp_path):
+    """The evaluation video becomes twelve frames spread over the test, tiled in one
+    JPEG that the model's next call carries; a job without a video adds nothing."""
+    from io import BytesIO
+    from types import SimpleNamespace
+
+    import mediapy
+    from PIL import Image
+    from workshop.agents.language import LanguageTools
+    from workshop.training.video import NAME
+
+    # 20 s at 2 fps, each frame brighter than the last.
+    frames = np.zeros((40, 72, 128, 3), dtype=np.uint8)
+    frames[..., 0] = np.linspace(0, 255, 40, dtype=np.uint8)[:, None, None]
+    mediapy.write_video(tmp_path / NAME, frames, fps=2)
+    session = world()
+    try:
+        tools = LanguageTools(AgentRuntime(SessionEnvironment(session)))
+        job = SimpleNamespace(
+            id="job", task="walk", spec=templates.load("walk"), directory=str(tmp_path)
+        )
+        assert tools.queue_rollout(job)
+        message, previewed = tools.pending_message
+        assert (
+            previewed is None and "first of 8 test robots over 20 s" in message.content[0]["text"]
+        )
+        header, data = message.content[1]["image_url"]["url"].split(",", 1)
+        assert header == "data:image/jpeg;base64"
+        import base64
+
+        sheet = np.asarray(Image.open(BytesIO(base64.b64decode(data))))
+        # Four frames 400 px wide in three rows, each kept to an even height.
+        assert sheet.shape[:2] == (3 * 226, 4 * 400)
+        first, last = sheet[:226, :400, 0].mean(), sheet[452:, 1200:, 0].mean()
+        assert first < 40 and last > 200  # The frames span the whole test.
+        tools.pending_message = None
+        empty = SimpleNamespace(**{**vars(job), "directory": str(tmp_path / "none")})
+        assert not tools.queue_rollout(empty) and tools.pending_message is None
+    finally:
+        session.close()

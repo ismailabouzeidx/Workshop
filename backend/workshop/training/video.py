@@ -28,6 +28,43 @@ def caption(image, text):
     return np.asarray(picture)
 
 
+def contact_sheet(path, seconds, columns=4, rows=3, width=400):
+    """The evaluation video as one JPEG for a model to judge the motion by: frames spread
+    evenly over its `seconds`, tiled in a grid, each keeping its caption's time. None when
+    there is no video. The ffmpeg that imageio-ffmpeg bundles does the sampling."""
+    import subprocess
+
+    import imageio_ffmpeg
+
+    path = Path(path)
+    if not path.is_file():
+        return None
+    rate = columns * rows / max(seconds, 0.001)
+    done = subprocess.run(
+        [
+            imageio_ffmpeg.get_ffmpeg_exe(),
+            "-v",
+            "error",
+            "-i",
+            str(path),
+            "-vf",
+            f"fps={rate:.6f},scale={width}:-2,tile={columns}x{rows}",
+            "-frames:v",
+            "1",
+            "-q:v",
+            "4",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "mjpeg",
+            "-",
+        ],
+        capture_output=True,
+        timeout=60,
+    )
+    return done.stdout if done.returncode == 0 and done.stdout else None
+
+
 def project_assets(directory):
     """The project's asset store for a job folder in <project>/.workshop/training."""
     from ..assets import AssetStore

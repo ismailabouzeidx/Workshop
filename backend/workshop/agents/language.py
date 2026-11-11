@@ -141,9 +141,13 @@ It copies scene terrain and static obstacles; other robots/movable props/cameras
 in the receipt. Teaching a skill is done only when its evaluation passes, so work in attempts:
 1. Before training, make the requirements test exactly what the user asked.
 2. Start training, then call wait_for_training. Waiting does not use up the run's time.
-3. Read the report. Passed: report it with the job ID. Not passed: find out why from the
-evidence: which requirements failed and how far they moved from the start policy; which
-terminations ended the test episodes, when, and what the robots touched besides their feet;
+3. Read the report, and look at the frames of its test rollout when they come with it: judge
+the motion by eye against what the user asked. A robot spinning in place, sliding, crawling or
+hopping on one leg is not done even when the gate passed: change what it exploits as for a
+failure, and say what you saw. Passed and it moves as asked: report it with the job ID. Not
+passed: find out why from the evidence: which requirements failed and how far they moved
+from the start policy; which terminations ended the test episodes, when, and what the robots
+touched besides their feet;
 which reward terms dominate and whether any pays for standing still; whether reward, episode
 length and curriculum were still rising at the end; whether unstable_physics ended episodes
 (then fix the world's geometry, not rewards).
@@ -597,15 +601,29 @@ class LanguageTools:
                 )
 
     def job_report(self, job, key, note=None):
-        """A job's report for the model, with the request's training budget."""
+        """A job's report for the model, with the request's training budget, and for an
+        image-capable model the frames of its test rollout on its next call."""
         found = report(job)
         if found["progress"]["seconds_per_iteration"] and job.id in self.runtime._trained:
             self.pace = (found["progress"]["seconds_per_iteration"], job.request.num_envs)
         found["budget"] = self.runtime.training_budget()
         if note:
             found["note"] = note
+        if self.runtime._vision and job.status == "succeeded" and self.queue_rollout(job):
+            found["rollout"] = "Frames of the test rollout follow as an image."
         self.runtime._stage(key, message=progress(job))
         return found
+
+    def queue_rollout(self, job):
+        """Queue the frames of a finished job's evaluation video; False when it has none."""
+        from ..training.video import NAME, contact_sheet
+
+        seconds = job.spec.evaluation.seconds if job.spec else 20.0
+        sheet = contact_sheet(Path(job.directory) / NAME, seconds)
+        if sheet is None:
+            return False
+        self.pending_message = (rollout_message(job, seconds, sheet), None)
+        return True
 
     def queue_previews(self, name, result):
         """Show ready variants to an image-capable model on its next call: Cycles photos
@@ -874,6 +892,30 @@ def preview_message(job_id, seed, look, images):
         url = "data:image/jpeg;base64," + base64.b64encode(data).decode()
         blocks.append({"type": "image_url", "image_url": {"url": url}})
     return HumanMessage(content=blocks)
+
+
+def rollout_message(job, seconds, data):
+    """A finished job's test rollout, for the model to judge the motion by eye."""
+    import base64
+
+    task = job.spec.title if job.spec else job.task
+    tests = job.spec.evaluation.environments if job.spec else 8
+    return HumanMessage(
+        content=[
+            {
+                "type": "text",
+                "text": f"The test rollout of job {job.id} ({task}): twelve frames of the first "
+                f"of {tests} test robots over {seconds:.0f} s, left to right and top to bottom, "
+                "the time in each corner. Judge the motion by eye against what was asked: "
+                "numbers can pass while a robot spins in place, slides, crawls or hops on "
+                "one leg.",
+            },
+            {
+                "type": "image_url",
+                "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(data).decode()},
+            },
+        ]
+    )
 
 
 def look_message(images):

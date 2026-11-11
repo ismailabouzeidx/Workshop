@@ -177,6 +177,15 @@ def search(request: SearchRobots):
     }
 
 
+def install_failure(tail):
+    """Why the install process failed, from the end of its output: the exception its
+    traceback ends with, such as a compatibility refusal, without the stack."""
+    lines = [line.strip() for line in tail.splitlines() if line.strip()]
+    if lines and "Traceback (most recent call last)" in tail:
+        return lines[-1].removeprefix("ValueError: ")
+    return tail
+
+
 def download(name, cancel):
     """Cancellable SDK worker. It returns an installed asset, never edits the scene."""
     description(name)
@@ -225,7 +234,7 @@ def download(name, cancel):
                 if process.returncode:
                     with log.open("rb") as source:
                         source.seek(max(0, log.stat().st_size - 3000))
-                        reason = source.read().decode(errors="replace")
+                        reason = install_failure(source.read().decode(errors="replace"))
                     raise ValueError(f"Robot was not installed: {reason}")
                 if cancel.is_set():
                     raise InterruptedError("Robot download cancelled.")

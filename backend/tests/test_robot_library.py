@@ -12,6 +12,7 @@ from workshop.robot_library import (
     DownloadRobot,
     SearchRobots,
     download,
+    install_failure,
     installed_source,
     library_root,
     search,
@@ -109,3 +110,19 @@ def test_cancel_reaps_download_worker_without_publishing_an_install(monkeypatch)
         assert not list(library_root().glob("install-*"))
     finally:
         timer.cancel()
+
+
+def test_an_install_failure_reports_the_refusal_not_the_stack():
+    tail = """Cloning into 'mujoco_menagerie'...
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "robots.py", line 66, in downloaded_spec
+    raise ValueError("This robot needs one floating root; fixed bases are not supported yet.")
+ValueError: This robot needs one floating root; fixed bases are not supported yet.
+"""
+    assert install_failure(tail) == (
+        "This robot needs one floating root; fixed bases are not supported yet."
+    )
+    assert install_failure("fatal: unable to access the network\n") == (
+        "fatal: unable to access the network\n"
+    )

@@ -11,25 +11,28 @@ from mjlab.managers.recorder_manager import RecorderTerm
 
 from .files import write_json
 from .models import TrainingPreview
-from .video import RECENT, RECENT_SECONDS, spread
+from .video import BURST, CLOSE_UP_SECONDS, RECENT, RECENT_SECONDS, spread
 
 # The recent motion written for a picture of training in progress: at most this many
-# samples, this often.
+# samples, this often. As often, every step of one simulated second for a close-up.
 RECENT_SAMPLES = 48
 RECENT_EVERY = 10.0
 
 
 class LatestPreviewWriter:
     """One replaceable sample keeps disk I/O and growing queues off physics. The writer
-    thread also keeps the last RECENT_SECONDS of samples and writes them beside it."""
+    thread also keeps the last RECENT_SECONDS of samples and writes them beside it, and
+    writes each close-up burst of consecutive steps it is handed."""
 
     def __init__(self, path):
         self.path = path
         self.recent_path = Path(path).with_name(RECENT)
+        self.burst_path = Path(path).with_name(BURST)
         self._recent = deque()
         self._recent_written = 0.0
         self._condition = threading.Condition()
         self._pending = None
+        self._burst = None
         self._closed = False
         self._thread = threading.Thread(target=self._write, name="training-preview", daemon=True)
         self._thread.start()
@@ -40,16 +43,30 @@ class LatestPreviewWriter:
                 self._pending = sample
                 self._condition.notify()
 
+    def submit_burst(self, samples):
+        with self._condition:
+            if not self._closed:
+                self._burst = samples
+                self._condition.notify()
+
     def _write(self):
         while True:
             with self._condition:
-                self._condition.wait_for(lambda: self._pending is not None or self._closed)
+                self._condition.wait_for(
+                    lambda: self._pending is not None or self._burst is not None or self._closed
+                )
                 sample, self._pending = self._pending, None
-                if sample is None:
+                burst, self._burst = self._burst, None
+                if sample is None and burst is None:
                     return
             try:
-                write_json(self.path, sample.model_dump(mode="json"))
-                self._keep(sample)
+                if sample is not None:
+                    write_json(self.path, sample.model_dump(mode="json"))
+                    self._keep(sample)
+                if burst is not None:
+                    write_json(
+                        self.burst_path, {"samples": [s.model_dump(mode="json") for s in burst]}
+                    )
             except OSError:
                 logging.exception("Training preview could not be published.")
 
@@ -81,6 +98,9 @@ class TrainingPreviewRecorder(RecorderTerm):
         self._objects = tuple(cfg.params.get("objects", ()))
         self._writer = LatestPreviewWriter(Path(cfg.params["path"]))
         self._next_sample = 0.0
+        self._next_burst = 0.0
+        self._burst = None
+        self._burst_steps = max(2, round(CLOSE_UP_SECONDS / env.step_dt))
         self._episode = torch.full((), -1, dtype=torch.int64, device=env.device)
 
     def record_post_reset(self, env_ids):
@@ -88,9 +108,22 @@ class TrainingPreviewRecorder(RecorderTerm):
 
     def record_post_step(self):
         now = time.monotonic()
-        if now < self._next_sample:
-            return
-        self._next_sample = now + 0.1
+        sample = None
+        if self._burst is None and now >= self._next_burst:
+            self._next_burst = now + RECENT_EVERY
+            self._burst = []
+        if self._burst is not None:
+            sample = self._sample()
+            self._burst.append(sample)
+            if len(self._burst) >= self._burst_steps:
+                self._writer.submit_burst(self._burst)
+                self._burst = None
+        if now >= self._next_sample:
+            self._next_sample = now + 0.1
+            self._writer.submit(sample or self._sample())
+
+    def _sample(self):
+        """Environment 0 as it is now."""
         env = self._env
         robot = env.scene["robot"]
         feet = (
@@ -133,35 +166,31 @@ class TrainingPreviewRecorder(RecorderTerm):
             else []
         )
         step = env.common_step_counter
-        self._writer.submit(
-            TrainingPreview(
-                job_id=self._job_id,
-                published_at=time.time(),
-                step=step,
-                iteration=(step - 1) // self._steps_per_iteration + 1,
-                episode=int(episode.item()),
-                time=step * env.step_dt,
-                position=root[:3],
-                quaternion=root[3:],
-                joints=tuple(
-                    {"name": name, "position": pos, "velocity": vel}
-                    for name, pos, vel in zip(
-                        robot.joint_names, positions.tolist(), velocities.tolist(), strict=True
-                    )
-                ),
-                bodies=tuple(
-                    {"name": name, "position": pose[:3], "quaternion": pose[3:]}
-                    for name, pose in zip(
-                        robot.body_names, bodies.reshape(-1, 7).tolist(), strict=True
-                    )
-                ),
-                forward_velocity=float(velocity.item()),
-                foot_contacts=tuple(bool(value) for value in contacts.tolist()),
-                objects=tuple(
-                    {"id": name, "position": pose[:3], "quaternion": pose[3:]}
-                    for name, pose in zip(self._objects, poses, strict=True)
-                ),
-            )
+        return TrainingPreview(
+            job_id=self._job_id,
+            published_at=time.time(),
+            step=step,
+            iteration=(step - 1) // self._steps_per_iteration + 1,
+            episode=int(episode.item()),
+            time=step * env.step_dt,
+            position=root[:3],
+            quaternion=root[3:],
+            joints=tuple(
+                {"name": name, "position": pos, "velocity": vel}
+                for name, pos, vel in zip(
+                    robot.joint_names, positions.tolist(), velocities.tolist(), strict=True
+                )
+            ),
+            bodies=tuple(
+                {"name": name, "position": pose[:3], "quaternion": pose[3:]}
+                for name, pose in zip(robot.body_names, bodies.reshape(-1, 7).tolist(), strict=True)
+            ),
+            forward_velocity=float(velocity.item()),
+            foot_contacts=tuple(bool(value) for value in contacts.tolist()),
+            objects=tuple(
+                {"id": name, "position": pose[:3], "quaternion": pose[3:]}
+                for name, pose in zip(self._objects, poses, strict=True)
+            ),
         )
 
     def close(self):

@@ -461,6 +461,9 @@ def test_real_training_job_checkpoint_evaluation_and_cancellation(tmp_path):
         recent = json.loads((directory / "recent.json").read_text())["samples"]
         assert 1 <= len(recent) <= 48
         assert recent[-1]["time"] - recent[0]["time"] <= 12.0
+        # And its close-up: every control step of one simulated second.
+        burst = json.loads((directory / "burst.json").read_text())["samples"]
+        assert [s["step"] - burst[0]["step"] for s in burst] == list(range(50))
         assert (
             hashlib.sha256((directory / "initial.pt").read_bytes()).digest()
             != hashlib.sha256(Path(job.checkpoint).read_bytes()).digest()
@@ -725,9 +728,10 @@ def test_training_starts_robots_facing_plus_x_with_their_own_roll_and_pitch():
     assert facing_x(rolled) == pytest.approx(rolled)
 
 
-def test_a_finished_jobs_rollout_reaches_the_model_as_one_picture(tmp_path):
-    """The evaluation video becomes twelve frames spread over the test, tiled in one
-    JPEG that the model's next call carries; a job without a video adds nothing."""
+def test_a_finished_jobs_rollout_reaches_the_model_as_two_pictures(tmp_path):
+    """The evaluation video becomes twelve frames spread over the test and twelve over
+    its middle second, each tiled in one JPEG that the model's next call carries; a job
+    without a video adds nothing."""
     from io import BytesIO
     from types import SimpleNamespace
 
@@ -736,10 +740,10 @@ def test_a_finished_jobs_rollout_reaches_the_model_as_one_picture(tmp_path):
     from workshop.agents.language import LanguageTools
     from workshop.training.video import NAME
 
-    # 20 s at 2 fps, each frame brighter than the last.
-    frames = np.zeros((40, 72, 128, 3), dtype=np.uint8)
-    frames[..., 0] = np.linspace(0, 255, 40, dtype=np.uint8)[:, None, None]
-    mediapy.write_video(tmp_path / NAME, frames, fps=2)
+    # 20 s at 10 fps, each frame brighter than the last.
+    frames = np.zeros((200, 72, 128, 3), dtype=np.uint8)
+    frames[..., 0] = np.linspace(0, 255, 200, dtype=np.uint8)[:, None, None]
+    mediapy.write_video(tmp_path / NAME, frames, fps=10)
     session = world()
     try:
         tools = LanguageTools(AgentRuntime(SessionEnvironment(session)))
@@ -751,15 +755,21 @@ def test_a_finished_jobs_rollout_reaches_the_model_as_one_picture(tmp_path):
         assert (
             previewed is None and "first of 8 test robots over 20 s" in message.content[0]["text"]
         )
-        header, data = message.content[1]["image_url"]["url"].split(",", 1)
-        assert header == "data:image/jpeg;base64"
+        assert "its middle second at about 12 per second" in message.content[0]["text"]
         import base64
 
-        sheet = np.asarray(Image.open(BytesIO(base64.b64decode(data))))
+        sheets = []
+        for block in message.content[1:]:
+            header, data = block["image_url"]["url"].split(",", 1)
+            assert header == "data:image/jpeg;base64"
+            sheets.append(np.asarray(Image.open(BytesIO(base64.b64decode(data)))))
+        overview, close = sheets
         # Four frames 400 px wide in three rows, each kept to an even height.
-        assert sheet.shape[:2] == (3 * 226, 4 * 400)
-        first, last = sheet[:226, :400, 0].mean(), sheet[452:, 1200:, 0].mean()
-        assert first < 40 and last > 200  # The frames span the whole test.
+        assert overview.shape[:2] == close.shape[:2] == (3 * 226, 4 * 400)
+        first, last = overview[:226, :400, 0].mean(), overview[452:, 1200:, 0].mean()
+        assert first < 40 and last > 200  # The overview spans the whole test.
+        first, last = close[:226, :400, 0].mean(), close[452:, 1200:, 0].mean()
+        assert 110 < first < last < 150  # The close-up is one second from the middle.
         tools.pending_message = None
         empty = SimpleNamespace(**{**vars(job), "directory": str(tmp_path / "none")})
         assert not tools.queue_rollout(empty) and tools.pending_message is None
@@ -803,6 +813,15 @@ def test_the_preview_writer_keeps_the_robots_last_seconds_of_motion(tmp_path, mo
     times = [sample["time"] for sample in saved]
     assert len(saved) == 48 and times == sorted(times)
     assert times[-1] == 40.0 and times[0] == pytest.approx(28.0, abs=0.02)
+    # A close-up burst is written whole, beside it.
+    writer = preview.LatestPreviewWriter(tmp_path / "preview.json")
+    try:
+        burst = [TrainingPreview.model_validate(preview_sample(step)) for step in range(1, 51)]
+        writer.submit_burst(burst)
+    finally:
+        writer.close()
+    saved = json.loads((tmp_path / "burst.json").read_text())["samples"]
+    assert [sample["step"] for sample in saved] == list(range(1, 51))
 
 
 def test_a_running_jobs_picture_is_drawn_fresh_in_its_own_process(tmp_path, monkeypatch):
@@ -813,7 +832,10 @@ def test_a_running_jobs_picture_is_drawn_fresh_in_its_own_process(tmp_path, monk
     (directory / "job.json").write_text("{}")
     # A stand-in interpreter for `python -m workshop.training.video MANIFEST`.
     drawing = tmp_path / "drawing"
-    drawing.write_text('#!/bin/sh\nprintf JPEG > "$(dirname "$3")/progress.jpg"\n')
+    drawing.write_text(
+        '#!/bin/sh\ncd "$(dirname "$3")"\nprintf JPEG > progress.jpg\n'
+        "[ -e burst.json ] && printf CLOSE > progress-closeup.jpg\nexit 0\n"
+    )
     failing = tmp_path / "failing"
     failing.write_text("#!/bin/sh\nexit 1\n")
     for script in (drawing, failing):
@@ -825,11 +847,14 @@ def test_a_running_jobs_picture_is_drawn_fresh_in_its_own_process(tmp_path, monk
         assert service.progress_frames("job") is None  # No motion published yet.
         samples = {"samples": [{"iteration": 3}, {"iteration": 7}]}
         (directory / "recent.json").write_text(json.dumps(samples))
-        assert service.progress_frames("job") == (b"JPEG", 7)
+        assert service.progress_frames("job") == (b"JPEG", None, 7)
+        (directory / "burst.json").write_text(json.dumps(samples))
+        assert service.progress_frames("job") == (b"JPEG", b"CLOSE", 7)
         # A picture from an earlier call is never returned for a failed one.
         service.python = str(failing)
         assert service.progress_frames("job") is None
         assert not (directory / "progress.jpg").exists()
+        assert not (directory / "progress-closeup.jpg").exists()
         service.python, job.status = str(drawing), "succeeded"
         assert service.progress_frames("job") is None
     finally:
@@ -843,7 +868,7 @@ def test_a_report_on_a_running_job_shows_the_model_its_robot(tmp_path):
 
     session = world()
     try:
-        drawn = {"job": (b"\xff\xd8 sheet", 7)}
+        drawn = {"job": (b"\xff\xd8 sheet", b"\xff\xd8 close", 7)}
         training = SimpleNamespace(progress_frames=lambda job_id: drawn.get(job_id))
         tools = LanguageTools(AgentRuntime(SessionEnvironment(session), training=training))
         job = SimpleNamespace(id="job", request=SimpleNamespace(iterations=100))
@@ -851,7 +876,9 @@ def test_a_report_on_a_running_job_shows_the_model_its_robot(tmp_path):
         message, previewed = tools.pending_message
         assert previewed is None and "at iteration 7 of 100" in message.content[0]["text"]
         assert "cancel the job and change the task now" in message.content[0]["text"]
-        assert message.content[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+        assert "its latest second at about 12 per second" in message.content[0]["text"]
+        assert [block["type"] for block in message.content] == ["text", "image_url", "image_url"]
+        assert message.content[2]["image_url"]["url"].startswith("data:image/jpeg;base64,")
         tools.pending_message = None
         assert not tools.queue_progress(SimpleNamespace(**{**vars(job), "id": "young"}))
         assert tools.pending_message is None

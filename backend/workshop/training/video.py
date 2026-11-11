@@ -28,10 +28,10 @@ def caption(image, text):
     return np.asarray(picture)
 
 
-def contact_sheet(path, seconds, columns=4, rows=3, width=400):
+def contact_sheet(path, seconds, start=0.0, columns=4, rows=3, width=400):
     """The evaluation video as one JPEG for a model to judge the motion by: frames spread
-    evenly over its `seconds`, tiled in a grid, each keeping its caption's time. None when
-    there is no video. The ffmpeg that imageio-ffmpeg bundles does the sampling."""
+    evenly over `seconds` of it from `start`, tiled in a grid, each keeping its caption's
+    time. None when there is no video. The ffmpeg that imageio-ffmpeg bundles samples it."""
     import subprocess
 
     import imageio_ffmpeg
@@ -45,6 +45,10 @@ def contact_sheet(path, seconds, columns=4, rows=3, width=400):
             imageio_ffmpeg.get_ffmpeg_exe(),
             "-v",
             "error",
+            "-ss",
+            f"{start:.3f}",
+            "-t",
+            f"{seconds:.3f}",
             "-i",
             str(path),
             "-vf",
@@ -181,11 +185,14 @@ def render(job, frames, title, fps):
     return directory / NAME
 
 
-# A picture of training in progress, drawn from training environment 0's recent motion.
+# A picture of training in progress, drawn from training environment 0's motion: its
+# last RECENT_SECONDS, and a close-up burst of every step over CLOSE_UP_SECONDS.
 PROGRESS = "progress.jpg"
+PROGRESS_CLOSE_UP = "progress-closeup.jpg"
 RECENT = "recent.json"
-# How much of the robot's latest simulated time the picture covers.
+BURST = "burst.json"
 RECENT_SECONDS = 12.0
+CLOSE_UP_SECONDS = 1.0
 
 
 def spread(items, count):
@@ -196,35 +203,48 @@ def spread(items, count):
     return [items[round(i * (len(items) - 1) / (count - 1))] for i in range(count)]
 
 
-def progress_sheet(job, samples, columns=4, rows=3, width=400):
-    """Frames of training environment 0's recent motion spread over the samples, drawn
-    as the evaluation video is and tiled into one JPEG; each says its iteration and the
-    environment's episode, which changes when it resets."""
+def progress_sheets(job, recent, burst=(), columns=4, rows=3, width=400):
+    """JPEGs of training environment 0, drawn as the evaluation video is: frames spread
+    over its recent motion, each saying its iteration and the environment's episode
+    (which changes when it resets), and, with a burst, frames spread over that close-up,
+    each saying its time within it. One render pass draws both."""
     from io import BytesIO
 
     from PIL import Image
 
-    picks = spread(samples, columns * rows)
+    count = columns * rows
+    overview = [
+        {**frame, "label": f"Iteration {frame['iteration']} · episode {frame['episode'] + 1}"}
+        for frame in spread(recent, count)
+    ]
+    close = [
+        {**frame, "label": f"Close-up · {frame['time'] - burst[0]['time']:.2f} s"}
+        for frame in spread(burst, count)
+    ]
     height = round(width * HEIGHT / WIDTH)
-    sheet = Image.new("RGB", (columns * width, rows * height))
+    sheets = [Image.new("RGB", (columns * width, rows * height)) for _ in (overview, close)]
     images = filmed(
         job,
-        picks,
-        lambda frame: f"Iteration {frame['iteration']} · episode {frame['episode'] + 1}",
+        overview + close,
+        lambda frame: frame["label"],
         evaluation=False,
         size=(WIDTH // 2, HEIGHT // 2),
         follow=1.0,
     )
     for index, image in enumerate(images):
+        sheet, place = sheets[index // count], index % count
         tile = Image.fromarray(image).resize((width, height), Image.Resampling.LANCZOS)
-        sheet.paste(tile, ((index % columns) * width, (index // columns) * height))
-    output = BytesIO()
-    sheet.save(output, "JPEG", quality=85)
-    return output.getvalue()
+        sheet.paste(tile, ((place % columns) * width, (place // columns) * height))
+    drawn = []
+    for sheet in sheets[: 2 if close else 1]:
+        output = BytesIO()
+        sheet.save(output, "JPEG", quality=85)
+        drawn.append(output.getvalue())
+    return drawn
 
 
 def main():
-    """Render a running job's progress sheet from its recent motion: one headless
+    """Render a running job's progress sheets from its recent motion: one headless
     process per picture, as the worker renders the evaluation video."""
     import argparse
     import json
@@ -236,8 +256,14 @@ def main():
     parser.add_argument("manifest", type=Path)
     job = TrainingJob.model_validate_json(parser.parse_args().manifest.read_text())
     directory = Path(job.directory)
-    samples = json.loads((directory / RECENT).read_text())["samples"]
-    write_bytes(directory / PROGRESS, progress_sheet(job, samples))
+    recent = json.loads((directory / RECENT).read_text())["samples"]
+    burst = (
+        json.loads((directory / BURST).read_text())["samples"]
+        if (directory / BURST).exists()
+        else []
+    )
+    for name, sheet in zip((PROGRESS, PROGRESS_CLOSE_UP), progress_sheets(job, recent, burst)):
+        write_bytes(directory / name, sheet)
 
 
 if __name__ == "__main__":

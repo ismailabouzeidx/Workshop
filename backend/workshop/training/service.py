@@ -21,7 +21,7 @@ from .compile import LEVELS, compile_task, object_definitions, standing, terrain
 from .files import write_json
 from .floors import SLAB, floor_under, thin_slabs
 from .models import Preflight, PreflightRequest, TrainingJob, TrainingPreview, TrainingRequest
-from .video import NAME, PROGRESS, RECENT
+from .video import NAME, PROGRESS, PROGRESS_CLOSE_UP, RECENT
 
 
 def patch_start(terrain, stairs):
@@ -137,15 +137,21 @@ class TrainingService:
             return job
 
     def progress_frames(self, job_id: UUID | str):
-        """A picture of a running job's robot, as (JPEG bytes, iteration): frames of
-        training environment 0's recent motion, drawn in a headless process as the
-        evaluation video is. None until it has published motion, or when drawing fails."""
+        """Pictures of a running job's robot, as (JPEG, close-up JPEG or None, iteration):
+        frames of training environment 0's recent motion and of its latest one-second
+        burst, drawn in a headless process as the evaluation video is. None until it has
+        published motion, or when drawing fails."""
         job = self.get(job_id)
         directory = Path(job.directory)
-        recent, sheet = directory / RECENT, directory / PROGRESS
+        recent, sheet, close = (
+            directory / RECENT,
+            directory / PROGRESS,
+            directory / PROGRESS_CLOSE_UP,
+        )
         if job.status != "training" or not recent.exists():
             return None
         sheet.unlink(missing_ok=True)
+        close.unlink(missing_ok=True)
         try:
             finished = subprocess.run(
                 [self.python, "-m", "workshop.training.video", str(directory / "job.json")],
@@ -162,7 +168,8 @@ class TrainingService:
             logging.warning("Training progress frames could not be drawn: %s", finished.stderr)
             return None
         samples = json.loads(recent.read_text())["samples"]
-        return sheet.read_bytes(), samples[-1]["iteration"]
+        closeup = close.read_bytes() if close.exists() else None
+        return sheet.read_bytes(), closeup, samples[-1]["iteration"]
 
     def preview(self, job_id: UUID | str) -> TrainingPreview | None:
         job = self.get(job_id)

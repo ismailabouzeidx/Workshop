@@ -23,7 +23,10 @@ The agent judges motion by eye as well as by numbers. A report on a finished job
 with twelve frames of its evaluation video. A report on a running job, such as a
 `wait_for_training` call with `minutes`, comes with frames of training environment 0 over
 its last 12 s of simulated time. A headless process draws them in the editor's look, as the
-worker draws the video. Both go to image-capable models, through the built-in loop or over
+worker draws the video. At one frame a second those show what the robot does, not how it
+moves, so each report adds a close-up: twelve frames of one second at about 12 a second.
+For a finished job that's the test's middle second; for a running one, the worker's latest
+burst of every control step over one simulated second, which it records every 10 s. Both go to image-capable models, through the built-in loop or over
 MCP. The guide tells the agent to cancel or change an attempt whose robot is reaching the
 numbers another way, such as a G1 spinning in place, which scores body-frame speed while
 going nowhere.
@@ -822,7 +825,9 @@ Run files live under `<project>/.workshop/training/<job UUID>/`:
 - `evaluation.mp4`: the learned policy's evaluation, 720p at 50 fps.
 - `preview.json`: latest sampled physical training pose, replaced atomically.
 - `recent.json`: environment 0's last 12 s of sampled poses, rewritten every 10 s.
-- `progress.jpg`: the latest picture of training in progress, drawn on request.
+- `burst.json`: every control step of one simulated second of environment 0, every 10 s.
+- `progress.jpg`, `progress-closeup.jpg`: the latest pictures of training in progress,
+  drawn on request.
 
 Project scene files remain independent of these artifacts. Checkpoint loading is
 restricted to files created by the worker; agents cannot request arbitrary Python

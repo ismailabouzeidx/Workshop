@@ -611,21 +611,24 @@ class LanguageTools:
         if note:
             found["note"] = note
         if self.runtime._vision and job.status == "succeeded" and self.queue_rollout(job):
-            found["rollout"] = "Frames of the test rollout follow as an image."
+            found["rollout"] = "Frames of the test rollout follow as images."
         elif self.runtime._vision and job.status == "training" and self.queue_progress(job):
-            found["rollout"] = "Frames of the robot in training follow as an image."
+            found["rollout"] = "Frames of the robot in training follow as images."
         self.runtime._stage(key, message=progress(job))
         return found
 
     def queue_rollout(self, job):
         """Queue the frames of a finished job's evaluation video; False when it has none."""
-        from ..training.video import NAME, contact_sheet
+        from ..training.video import CLOSE_UP_SECONDS, NAME, contact_sheet
 
         seconds = job.spec.evaluation.seconds if job.spec else 20.0
-        sheet = contact_sheet(Path(job.directory) / NAME, seconds)
+        video = Path(job.directory) / NAME
+        sheet = contact_sheet(video, seconds)
         if sheet is None:
             return False
-        self.pending_message = (rollout_message(job, seconds, sheet), None)
+        # The middle second, where a gait or a rhythm of jumps has settled.
+        close = contact_sheet(video, CLOSE_UP_SECONDS, start=seconds / 2)
+        self.pending_message = (rollout_message(job, seconds, sheet, close), None)
         return True
 
     def queue_progress(self, job):
@@ -633,8 +636,8 @@ class LanguageTools:
         drawn = self.runtime.training.progress_frames(job.id)
         if drawn is None:
             return False
-        sheet, iteration = drawn
-        self.pending_message = (progress_message(job, iteration, sheet), None)
+        sheet, close, iteration = drawn
+        self.pending_message = (progress_message(job, iteration, sheet, close), None)
         return True
 
     def queue_previews(self, name, result):
@@ -906,55 +909,57 @@ def preview_message(job_id, seed, look, images):
     return HumanMessage(content=blocks)
 
 
-def rollout_message(job, seconds, data):
-    """A finished job's test rollout, for the model to judge the motion by eye."""
+def jpeg_block(data):
     import base64
 
+    return {
+        "type": "image_url",
+        "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(data).decode()},
+    }
+
+
+def close_up_note(which):
+    return (
+        f" Then twelve frames of {which} second at about 12 per second, the time within it "
+        "in each corner, to see how it moves: which feet touch down, when, and how it lands."
+    )
+
+
+def rollout_message(job, seconds, overview, close=None):
+    """A finished job's test rollout, for the model to judge the motion by eye."""
     task = job.spec.title if job.spec else job.task
     tests = job.spec.evaluation.environments if job.spec else 8
-    return HumanMessage(
-        content=[
-            {
-                "type": "text",
-                "text": f"The test rollout of job {job.id} ({task}): twelve frames of the first "
-                f"of {tests} test robots over {seconds:.0f} s, left to right and top to bottom, "
-                "the time in each corner. Judge the motion by eye against what was asked: "
-                "numbers can pass while a robot spins in place, slides, crawls or hops on "
-                "one leg.",
-            },
-            {
-                "type": "image_url",
-                "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(data).decode()},
-            },
-        ]
+    text = (
+        f"The test rollout of job {job.id} ({task}): twelve frames of the first of {tests} "
+        f"test robots over {seconds:.0f} s, left to right and top to bottom, the time in each "
+        "corner." + (close_up_note("its middle") if close else "")
     )
+    text += (
+        " Judge the motion by eye against what was asked: numbers can pass while a robot "
+        "spins in place, slides, crawls or hops on one leg."
+    )
+    images = [jpeg_block(overview), *([jpeg_block(close)] if close else [])]
+    return HumanMessage(content=[{"type": "text", "text": text}, *images])
 
 
-def progress_message(job, iteration, data):
+def progress_message(job, iteration, overview, close=None):
     """A running job's robot, for the model to judge whether training is on course."""
-    import base64
-
     from ..training.video import RECENT_SECONDS
 
-    return HumanMessage(
-        content=[
-            {
-                "type": "text",
-                "text": f"The robot in training, job {job.id} at iteration {iteration} of "
-                f"{job.request.iterations}: frames of training environment 0 over its "
-                f"last {RECENT_SECONDS:.0f} s of simulated time, left to right and top to "
-                "bottom. It explores with the policy's noise; the episode in each corner "
-                "changes when it resets. Judge whether it is learning the motion asked for: "
-                "when it is reaching the numbers another way, such as spinning in place, "
-                "sliding or crawling, cancel the job and change the task now rather than "
-                "waiting for the gate.",
-            },
-            {
-                "type": "image_url",
-                "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(data).decode()},
-            },
-        ]
+    text = (
+        f"The robot in training, job {job.id} at iteration {iteration} of "
+        f"{job.request.iterations}: frames of training environment 0 over its last "
+        f"{RECENT_SECONDS:.0f} s of simulated time, left to right and top to bottom. It "
+        "explores with the policy's noise; the episode in each corner changes when it "
+        "resets." + (close_up_note("its latest") if close else "")
     )
+    text += (
+        " Judge whether it is learning the motion asked for: when it is reaching the numbers "
+        "another way, such as spinning in place, sliding or crawling, cancel the job and "
+        "change the task now rather than waiting for the gate."
+    )
+    images = [jpeg_block(overview), *([jpeg_block(close)] if close else [])]
+    return HumanMessage(content=[{"type": "text", "text": text}, *images])
 
 
 def look_message(images):

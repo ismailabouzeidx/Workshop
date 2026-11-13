@@ -703,8 +703,18 @@ class AgentPanel(QFrame):
             button.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             button.clicked.connect(lambda checked=False, option=option: self._answer(option))
             self.question_options.addWidget(button)
+        # Once the card has laid out its answers, give it a fresh layout item: the old one
+        # keeps the height the card had when first shown, empty, which squashed its answers
+        # to slivers under the conversation.
+        QTimer.singleShot(0, self._refit_question)
         self.answer_text.clear()
         self.answer_text.setFocus()
+
+    def _refit_question(self):
+        index = self.task_layout.indexOf(self.question)
+        if index >= 0:
+            self.task_layout.removeWidget(self.question)
+            self.task_layout.insertWidget(index, self.question)
 
     def _show_reply(self, record):
         self.reply.show_turns(self.conversation.data.turns, record, split_assumptions)

@@ -124,9 +124,10 @@ def test_agent_panel_shows_the_question_and_sends_a_chosen_answer(qt_app, world)
             if panel.question_options.itemAt(i).widget()
         ]
         assert [b.text() for b in buttons] == QUESTION["options"]
-        # One option per row, each as wide as the question box.
+        # One option per row, each as wide as the question box and as tall as it needs.
         assert len({b.y() for b in buttons}) == len(buttons)
         assert all(b.width() > panel.question.width() * 0.8 for b in buttons)
+        assert all(b.height() >= b.sizeHint().height() for b in buttons)
         buttons[1].click()
         wait_for(lambda: not panel.runtime.working)
         panel.refresh()

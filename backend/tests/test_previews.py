@@ -296,3 +296,51 @@ def test_what_authoring_code_printed_comes_back_bounded(tmp_path):
     (directory / "variants" / "42" / "authoring.txt").unlink()
     (directory / "variants" / "42" / "authoring.txt").symlink_to("/etc/hostname")
     assert worker.script_output(directory, 42) == ""  # Links out of the job are refused.
+
+
+def walled(tmp_path, wall):
+    """The 8 x 6 m test room with the robot at (-2, -1) and one more wall box."""
+    from workshop.external.models import EnvironmentAsset
+    from workshop.scene import EntityDefinition
+
+    asset = red_ahead_blue_behind(tmp_path)
+    center, size = wall
+    block = EntityDefinition(
+        id="wall", name="wall", shape="box", size=size, position=center, color="#888888"
+    )
+    return EnvironmentAsset(
+        source=asset.source.model_copy(
+            update={
+                "bounds": ((-4.0, -3.0, 0.0), (4.0, 3.0, 2.7)),
+                "spawn_points": ((-2, -1, 0.55),),
+            }
+        ),
+        entities=(*asset.entities, block),
+    )
+
+
+@pytest.mark.parametrize(
+    "wall",
+    [
+        # A castle's 1.5 m outer wall, where the far corner's eye would stand.
+        ((3.25, 0.0, 1.35), (1.5, 6.0, 2.7)),
+        # A wall splitting the scene in two rooms: the far corner sees only its own.
+        ((1.0, 0.0, 1.35), (0.2, 6.0, 2.7)),
+    ],
+    ids=["inside-a-wall", "another-room"],
+)
+def test_the_corner_photo_stands_in_open_space_and_sees_the_robot(tmp_path, wall):
+    from workshop.external.previews import photo_views
+    from workshop.external.validation import Sightlines
+
+    asset = walled(tmp_path, wall)
+    views = dict((view, camera) for view, camera, _ in photo_views(asset))
+    eye = views["corner"]["position"]
+    assert eye != pytest.approx([3.0, 2.25, 1.6])  # Not the far corner any more.
+    sight = Sightlines(asset.entities, asset.source)
+    assert sight.open(eye) and sight.sees(eye, (-2, -1, 0.55))
+    face = wall[0][0] - wall[1][0] / 2
+    assert eye[0] < face - 0.3 and eye[2] == pytest.approx(1.6)  # The robot's side.
+    # It looks at the robot.
+    to_robot = [r - e for r, e in zip((-2, -1), eye[:2])]
+    assert sum(a * b for a, b in zip(to_robot, views["corner"]["forward"][:2])) > 0

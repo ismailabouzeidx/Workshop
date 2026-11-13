@@ -94,6 +94,37 @@ CUTAWAY_HEIGHT = 2.2
 # the corner eye stands within CORNER_REACH of it and the overlook frames OPEN_SPAN.
 OPEN_SPAN = 36.0
 CORNER_REACH = 12.0
+# Where the corner eye stands instead when its spot is inside a wall or cannot see the
+# robot: this many directions around the robot, at these distances, farthest first.
+EYE_DIRECTIONS = 24
+EYE_DISTANCES = (10.0, 8.0, 6.0, 5.0, 4.0, 3.0, 2.0)
+EYE_HEIGHT = 1.6
+
+
+def open_eye(sight, preferred, target, bounds, ground, toward):
+    """The `preferred` eye when it stands in open space and sees `target`. Otherwise the
+    farthest open spot around the target, within `bounds`, that does: of equally far
+    ones, the one facing most from `toward` (the far corner, as the preferred eye would).
+    None when no spot sees the target."""
+    if sight.open(preferred) and sight.sees(preferred, target):
+        return preferred
+    (x0, y0), (x1, y1) = bounds
+    tx, ty, _ = target
+    heading = math.atan2(toward[1] - ty, toward[0] - tx)
+    best = None
+    for k in range(EYE_DIRECTIONS):
+        angle = 2 * math.pi * k / EYE_DIRECTIONS
+        for distance in EYE_DISTANCES:
+            x, y = tx + distance * math.cos(angle), ty + distance * math.sin(angle)
+            if not (x0 <= x <= x1 and y0 <= y <= y1):
+                continue
+            eye = (x, y, ground(x, y) + EYE_HEIGHT)
+            if sight.open(eye) and sight.sees(eye, target):
+                score = distance + math.cos(angle - heading)
+                if best is None or score > best[0]:
+                    best = (score, eye)
+                break
+    return best[1] if best else None
 
 
 def roofed(asset, point, floor):
@@ -227,6 +258,15 @@ def photo_views(asset):
             50.0,
             None,
         )
+    # The corner eye must stand in open space and see the robot: a castle's far corner
+    # lies inside its walls, and a house's can be another room. Moved, it looks at the robot.
+    from .validation import Sightlines
+
+    robot = asset.source.spawn_points[0]
+    sight = Sightlines(asset.entities, asset.source)
+    eye = open_eye(sight, eyes["corner"][0], robot, ((x0, y0), (x1, y1)), ground, corner)
+    if eye is not None and eye != eyes["corner"][0]:
+        eyes["corner"] = (eye, (sx, sy, ground(sx, sy) + 0.4), 80.0, None)
     views = []
     for view in PHOTO_VIEWS:
         eye, target, fovy, cutaway = eyes[view]

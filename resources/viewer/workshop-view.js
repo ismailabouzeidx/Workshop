@@ -7,6 +7,7 @@
 // arrives Y-up from Blender's exporter.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { KTX2Loader } from 'three/addons/loaders/KTX2Loader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
@@ -101,6 +102,9 @@ let current = null;                    // { version, geoms: [Object3D], dynamic:
 let selectedId = null;
 let showShadows = true;
 const loadingManager = new THREE.LoadingManager();
+// GPU-compressed textures (KTX2, Basis Universal), transcoded to what this GPU reads:
+// a quarter or less of the memory of the same textures decoded to RGBA.
+const ktx2 = new KTX2Loader().setTranscoderPath('./three/examples/jsm/libs/basis/').detectSupport(renderer);
 const textureLoader = new THREE.TextureLoader(loadingManager);
 
 // --- rendering on demand -----------------------------------------------------------
@@ -403,7 +407,7 @@ async function buildEnvironment(display) {
     scene.backgroundRotation.y = scene.environmentRotation.y = side.sky?.rotation_z || 0;
   }
   renderer.toneMappingExposure = 2 ** (side.exposure || 0);
-  const gltf = await new GLTFLoader().loadAsync(display.glb);
+  const gltf = await new GLTFLoader().setKTX2Loader(ktx2).loadAsync(display.glb);
   const root = gltf.scene;
   const suns = [];
   root.traverse((o) => {
@@ -708,6 +712,28 @@ window.workshop = {
   grid(on) { grid.visible = !!on; requestRender(); },
   shadows(on) { showShadows = !!on; sun.castShadow = shade.castShadow = showShadows; renderer.shadowMap.needsUpdate = true; requestRender(); },
   capture() { draw(); return renderer.domElement.toDataURL('image/png'); },
+  // The environment's textures as the GPU holds them: count, bytes and formats.
+  textures() {
+    const seen = new Set(), formats = {};
+    let bytes = 0;
+    environment?.traverse((o) => {
+      for (const m of [o.material].flat().filter(Boolean)) {
+        for (const value of Object.values(m)) {
+          // Materials share an image through several texture objects: count each once.
+          if (!value?.isTexture || value.isRenderTargetTexture || seen.has(value.source)) continue;
+          seen.add(value.source);
+          const levels = value.mipmaps?.length ? value.mipmaps : null;
+          const size = levels && value.isCompressedTexture
+            ? levels.reduce((sum, level) => sum + level.data.byteLength, 0)
+            : (value.image?.width || 0) * (value.image?.height || 0) * 4 * (value.generateMipmaps ? 4 / 3 : 1);
+          bytes += size;
+          const key = value.isCompressedTexture ? `compressed ${value.format}` : 'rgba8';
+          formats[key] = (formats[key] || 0) + 1;
+        }
+      }
+    });
+    return { count: seen.size, megabytes: bytes / 2 ** 20, formats };
+  },
   measure(frames = 30) {
     const gl = renderer.getContext(), px = new Uint8Array(4);
     draw(); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);

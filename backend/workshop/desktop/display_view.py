@@ -58,6 +58,7 @@ MEDIA = {
     ".exr": "image/x-exr",
     ".glb": "model/gltf-binary",
     ".bin": "application/octet-stream",
+    ".wasm": "application/wasm",
 }
 
 

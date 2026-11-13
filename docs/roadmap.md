@@ -187,7 +187,42 @@ environments before training. Agents can write custom specs.
 
 See [the task record](task-verification.json).
 
-Next:
+- **Training variety.** Randomness only where the user's request puts it: mjlab's
+  per-episode events (friction, mass, pushes), terrain patches drawn from ranges, and
+  training across a generated world's variants. Each job reports what it randomized.
+  Verified on the GPU.
+- **Outside agents.** Every tool is served over MCP, and a connected agent such as
+  Claude Code drives training as the built-in agent does. A tool's question to the
+  person goes to that agent's user. Driven this way, a Go2 learned `jump` in 400
+  iterations (3.3 min).
+- **Seeing the motion.** Reports come with pictures for image-capable models. A
+  finished job adds twelve frames of its test and twelve of its middle second. A
+  running job adds frames of one training robot's last 12 s and of its latest second,
+  so an agent can cancel an attempt that games the numbers before the gate would. A
+  G1 spinning in place scored body-frame speed while going nowhere; the frames show it.
+
+Next (open items as of 2026-11-13):
+
+- **Teacher-student training.** RSL-RL 5.0.1 already ships `Distillation` and its
+  runner. A request names a finished job as the teacher; the task gains a `student`
+  observation group of what a real robot senses (joints, IMU, later a camera); the
+  student, optionally recurrent, is evaluated by the same gate and pictures. Today's
+  walking policies read the body's exact velocity and terrain policies a perfect
+  height scan, so a real robot needs this step. Proof: a blind Go2 student of a
+  height-scan teacher passes the rough-terrain gate.
+- **G1 walking on today's tasks.** October's spec, rerun for 3,000 iterations, stands
+  but spins in place (0.58 m in 20 s). A continuation with a stronger, tighter heading
+  reward was stopped at iteration 200 to free the GPU.
+- **Training across world variants end to end.** Built and checked standing, never
+  trained with several train seeds.
+- **The gate's measures as training metrics.** Distance, speed error and swing time
+  are measured only at the end; logged during training, cheating shows as numbers too.
+- **Reports on the CPU.** Training tools, even read-only `training_report`, are off on
+  a CPU device. The final rollout pictures' time captions are too small to read.
+- **Presentation.** Replay a trained run in the editor's 3D view (replays and videos
+  use the MuJoCo look at 720p), and a view of a whole training grid of robots.
+- **The robustness campaign.** Ten diverse prompts, reviewed from the agent's and the
+  user's side, queued in the training worktree and never run.
 
 - **Humanoids.** G1 and Booster T1 get biped plans, and the walking task extended
   for bipeds trains them: the agent taught the G1 to walk 0.5 m/s in three attempts
@@ -196,7 +231,8 @@ Next:
   is untested.
 - **Fixed bases and torque motors.** Arms, cartpole, and robots such as H1 without
   position actuators, together with the robot catalog. Then reach tasks with target
-  commands.
+  commands. Today an arm is refused at install (one floating root is required); mjlab's
+  own YAM lift-cube task shows the library trains fixed-base arms.
 - **A state-of-the-art tool.** Report the current state of the art for a task,
   with citations: methods, benchmarks, reward designs and results from scholarly
   sources such as arXiv, Semantic Scholar or OpenReview. The agent then grounds its
@@ -244,7 +280,16 @@ scene unbaked with coarse collision shapes in about a minute, reads a layout rep
 photos from the robot's eye, a corner and a cutaway from above, asks a blind critic to
 score them against the request, revises up to six times, and only then bakes, validates
 and loads. Authoring code gets `room()`, `box()`, `bounds_of()`, `use_model(on=...)` and
-automatic decimation of dense models. Next: a sharper editor bake, so the editor shows
-what the photos show; more CC0 asset sources, since Poly Haven's 520 models thin out
-beyond workshops, living rooms and parks; HDRI skies in the editor; openable doors from
-tagged hinges; and MuJoCo's Filament renderer for real-time PBR lighting in the editor.
+automatic decimation of dense models.
+
+Also implemented: the editor's 3D view draws a baked display scene that matches the
+Cycles photos (OIDN-denoised lightmaps, the sun's glints, a reflection probe, box-projected
+textures), and heavy scenes are lightened to fit instead of refused.
+
+Next (open items as of 2026-11-13): the corner photo camera can land inside thick walls
+(the castle); multi-room scenes need more than one reflection probe; KTX2 and 2K model
+textures; the robot camera view still looks worse than the editor; the repeated-generation
+test in `test_external` fails since main allowed revisions; more CC0 asset sources, since
+Poly Haven's 520 models thin out beyond workshops, living rooms and parks; HDRI skies in the
+editor; openable doors from tagged hinges; and MuJoCo's Filament renderer for real-time PBR
+lighting in the editor.

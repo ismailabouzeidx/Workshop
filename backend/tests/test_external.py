@@ -360,8 +360,10 @@ def test_failed_generation_is_returned_so_the_model_can_correct_its_code(tmp_pat
         assert failed.status == "failed" and failed.result["status"] == "failed"
         assert 'File "authoring.py"' in failed.result["message"]
         assert ready.status == "succeeded" and ready.result["status"] == "ready"
-        assert repeat.status == "rejected" and "Validate and load" in repeat.message
-        assert session.snapshot().scene == initial.scene
+        # Generating again after a ready job is a revision (test_vision covers its limits).
+        assert repeat.status == "succeeded" and repeat.result["status"] == "ready"
+        assert (runtime._generations, runtime._revisions) == (3, 1)
+        assert session.snapshot().scene == initial.scene  # Nothing loads without validation.
     finally:
         runtime.close()
         session.close()

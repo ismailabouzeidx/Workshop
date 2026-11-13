@@ -288,8 +288,7 @@ textures), and heavy scenes are lightened to fit instead of refused.
 
 Next (open items as of 2026-11-13): the corner photo camera can land inside thick walls
 (the castle); multi-room scenes need more than one reflection probe; KTX2 and 2K model
-textures; the robot camera view still looks worse than the editor; the repeated-generation
-test in `test_external` fails since main allowed revisions; more CC0 asset sources, since
+textures; the robot camera view still looks worse than the editor; more CC0 asset sources, since
 Poly Haven's 520 models thin out beyond workshops, living rooms and parks; HDRI skies in the
 editor; openable doors from tagged hinges; and MuJoCo's Filament renderer for real-time PBR
 lighting in the editor.

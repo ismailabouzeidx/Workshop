@@ -296,11 +296,13 @@ and 201 MiB as KTX2 (transcoded to BC7), and the editor's whole GPU use falls by
 650 MiB, with the same load time. UASTC matches the original to 41-43 dB (no visible
 difference) in a 156 MiB file; ETC1S to 36-37 dB in a 50 MiB file (139 MiB today). Images
 must be resized to powers of two first: a 2048 x 2075 texture never reached the GPU and its
-carpet drew grey. The editor's view loads KTX2 already.
+carpet drew grey. Generated scenes now store their display textures as UASTC KTX2, encoded
+by KTX-Software 4.4.2 (`scripts/fetch_ktx.py`, pinned by SHA-1 and SHA-256, its files
+checked before each use). A fresh furnished room with 2K models stored twelve 2048² KTX2
+textures: 64 MiB on the GPU instead of 256, a 38 MiB file instead of 8.
 
-Next (open items as of 2026-11-13): encode display textures as UASTC KTX2 in the pipeline,
-with KTX-Software 4.4.2 pinned and verified as Blender is, before 2K models reach users
-(2K model textures would take a castle's texture memory from about 0.7 to 2 GB); the corner
+Next (open items as of 2026-11-13): already generated scenes keep their JPEG and PNG
+textures until generated again; the corner
 camera's height counts from the base floor, not the landing it stands on; the robot camera
 view still looks worse than the editor; more CC0 asset sources, since
 Poly Haven's 520 models thin out beyond workshops, living rooms and parks; HDRI skies in the

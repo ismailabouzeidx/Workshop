@@ -95,7 +95,8 @@ overlays.matrix.copy(Z_UP);
 scene.add(mj, overlays);
 let environment = null;                // The display glTF root, already Y-up.
 let extraLights = [];
-let reflections = null;                // The environment as the probe saw it (PMREM).
+let probes = [];                       // The environment as each room's probe saw it (PMREM).
+const roomCopies = new Map();          // Material copies reflecting a room other than the first.
 let current = null;                    // { version, geoms: [Object3D], dynamic: [index], ... }
 let selectedId = null;
 let showShadows = true;
@@ -450,22 +451,152 @@ async function buildEnvironment(display) {
   return root;
 }
 
-// The scene as seen from `position`, once, as what every surface reflects: indoors the
-// room and its baked light, not the sky outside, which made floors and tables pale.
-function captureReflections(position) {
+function captureProbe(position) {
   const target = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType });
   const probe = new THREE.CubeCamera(0.05, 2000, target);
   probe.position.copy(position);
-  // Robots, props and overlays move; the environment stays.
+  probe.update(renderer, scene);
+  const texture = pmrem.fromCubemap(target.texture).texture;
+  target.dispose();
+  return texture;
+}
+
+// The scene as seen from each room's probe, once, as what its surfaces reflect: indoors
+// the room and its baked light, not the sky outside, which made floors and tables pale;
+// and in a house the kitchen, not the living room. The first probe is above the spawn.
+function captureReflections({ points, rooms }) {
+  // Robots, props and overlays move; the environment stays. Every probe sees the scene
+  // as the sky lights it, before any room's reflections are given out.
   const shown = [mj.visible, overlays.visible];
   mj.visible = overlays.visible = false;
-  probe.update(renderer, scene);
+  probes = points.map((p) => captureProbe(yUp(p)));
   [mj.visible, overlays.visible] = shown;
-  reflections = pmrem.fromCubemap(target.texture).texture;
-  target.dispose();
-  scene.environment = reflections;
+  scene.environment = probes[0];
   scene.environmentIntensity = 1;  // The capture already holds the sky's strength.
   scene.environmentRotation.set(0, 0, 0);
+  if (probes.length < 2 || !rooms) return;
+  const meshes = [];
+  environment.traverse((o) => { if (o.isMesh) meshes.push(o); });
+  for (const mesh of meshes) reflectRooms(mesh, rooms);
+}
+
+// The room whose probe a point reflects: its floor-plan cell, in workshop's x and y.
+function roomOf(rooms, p) {
+  const i = Math.floor((p.x - rooms.origin[0]) / rooms.step);
+  const j = Math.floor((-p.z - rooms.origin[1]) / rooms.step);
+  if (i < 0 || j < 0 || i >= rooms.nx || j >= rooms.ny) return 0;
+  return Math.max(0, rooms.cells[j * rooms.nx + i]);
+}
+
+// A material as drawn in `room`: the first room's probe is the scene's environment; any
+// other room's goes on a copy, which keeps the baked lighting's shader changes.
+function roomMaterial(material, room) {
+  if (room === 0) return material;
+  const key = `${material.uuid}/${room}`;
+  if (!roomCopies.has(key)) {
+    const copy = material.clone();
+    copy.onBeforeCompile = material.onBeforeCompile;
+    copy.customProgramCacheKey = material.customProgramCacheKey;
+    copy.envMap = probes[room];
+    roomCopies.set(key, copy);
+  }
+  return roomCopies.get(key);
+}
+
+// How far in front of a surface its room is read: a wall's two faces belong to the two
+// rooms they face, though the baked architecture is one mesh.
+const ROOM_OFFSET = 0.3;
+
+// Each surface of a mesh reflects the room it faces: a mesh within one room takes that
+// room's material copies; one spanning rooms (merged architecture) has its triangles
+// regrouped by room, each group drawn with its material's copy for that room.
+function reflectRooms(mesh, rooms) {
+  mesh.updateWorldMatrix(true, false);
+  const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  if (mesh.isInstancedMesh) { reflectInstances(mesh, rooms, materials); return; }
+  let geometry = mesh.geometry;
+  const position = geometry.attributes.position, normal = geometry.attributes.normal;
+  const count = geometry.index ? geometry.index.count : position.count;
+  const vertex = (k) => (geometry.index ? geometry.index.getX(k) : k);
+  const toWorldNormal = new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld);
+  const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
+  const n = new THREE.Vector3(), m = new THREE.Vector3();
+  const faces = new Int8Array(count / 3);
+  const seen = new Set();
+  for (let f = 0; f < faces.length; f++) {
+    const [i, j, k] = [vertex(3 * f), vertex(3 * f + 1), vertex(3 * f + 2)];
+    a.fromBufferAttribute(position, i); b.fromBufferAttribute(position, j); c.fromBufferAttribute(position, k);
+    if (normal) {
+      n.fromBufferAttribute(normal, i).add(m.fromBufferAttribute(normal, j)).add(m.fromBufferAttribute(normal, k));
+    } else {
+      n.subVectors(c, b).cross(m.subVectors(a, b));
+    }
+    n.applyMatrix3(toWorldNormal).normalize();
+    a.add(b).add(c).divideScalar(3).applyMatrix4(mesh.matrixWorld).addScaledVector(n, ROOM_OFFSET);
+    faces[f] = roomOf(rooms, a);
+    seen.add(faces[f]);
+  }
+  if (seen.size === 1) {
+    const [room] = seen;
+    const drawn = materials.map((material) => roomMaterial(material, room));
+    mesh.material = Array.isArray(mesh.material) ? drawn : drawn[0];
+    return;
+  }
+  // glTF meshes may share their geometry: regroup a copy.
+  const indices = Array.from({ length: count }, (_, k) => vertex(k));
+  geometry = mesh.geometry = geometry.clone();
+  const groups = geometry.groups.length ? geometry.groups : [{ start: 0, count, materialIndex: 0 }];
+  const order = new Uint32Array(count), drawn = [], regrouped = [];
+  let at = 0;
+  for (const group of groups) {
+    for (const room of [...seen].sort()) {
+      const start = at;
+      for (let f = group.start / 3; f < (group.start + group.count) / 3; f++) {
+        if (faces[f] !== room) continue;
+        order[at++] = indices[3 * f]; order[at++] = indices[3 * f + 1]; order[at++] = indices[3 * f + 2];
+      }
+      if (at === start) continue;
+      const material = roomMaterial(materials[group.materialIndex ?? 0], room);
+      if (!drawn.includes(material)) drawn.push(material);
+      regrouped.push([start, at - start, drawn.indexOf(material)]);
+    }
+  }
+  geometry.setIndex(new THREE.BufferAttribute(order, 1));
+  geometry.clearGroups();
+  for (const [start, length, index] of regrouped) geometry.addGroup(start, length, index);
+  mesh.material = drawn;
+}
+
+// Copies of a model placed across rooms (GPU instances) each reflect the room they stand
+// in: the instances are split into one instanced mesh per room.
+function reflectInstances(mesh, rooms, materials) {
+  const matrix = new THREE.Matrix4(), point = new THREE.Vector3(), color = new THREE.Color();
+  const byRoom = new Map();
+  for (let k = 0; k < mesh.count; k++) {
+    mesh.getMatrixAt(k, matrix);
+    const room = roomOf(rooms, point.setFromMatrixPosition(matrix).applyMatrix4(mesh.matrixWorld));
+    if (!byRoom.has(room)) byRoom.set(room, []);
+    byRoom.get(room).push(k);
+  }
+  const drawnFor = (room) => {
+    const drawn = materials.map((material) => roomMaterial(material, room));
+    return Array.isArray(mesh.material) ? drawn : drawn[0];
+  };
+  if (byRoom.size === 1) { mesh.material = drawnFor([...byRoom.keys()][0]); return; }
+  for (const [room, ids] of byRoom) {
+    const part = new THREE.InstancedMesh(mesh.geometry, drawnFor(room), ids.length);
+    ids.forEach((k, n) => {
+      mesh.getMatrixAt(k, matrix);
+      part.setMatrixAt(n, matrix);
+      if (mesh.instanceColor) { mesh.getColorAt(k, color); part.setColorAt(n, color); }
+    });
+    part.name = mesh.name;
+    part.position.copy(mesh.position); part.quaternion.copy(mesh.quaternion); part.scale.copy(mesh.scale);
+    part.castShadow = mesh.castShadow; part.receiveShadow = mesh.receiveShadow;
+    part.layers.mask = mesh.layers.mask;
+    mesh.parent.add(part);
+  }
+  mesh.parent.remove(mesh);
 }
 
 function clear() {
@@ -474,7 +605,10 @@ function clear() {
     object.geometry?.dispose?.();
   }
   if (environment) { scene.remove(environment); environment = null; }
-  if (reflections) { reflections.dispose(); reflections = null; }
+  for (const texture of probes) texture.dispose();
+  probes = [];
+  for (const copy of roomCopies.values()) copy.dispose();
+  roomCopies.clear();
   for (const light of extraLights) scene.remove(light);
   extraLights = [];
 }
@@ -493,7 +627,7 @@ async function load(payload) {
   if (payload.environment) {
     environment = await buildEnvironment(payload.environment);
     scene.add(environment);
-    if (payload.probe) captureReflections(yUp(payload.probe));
+    if (payload.probes) captureReflections(payload.probes);
   }
   current = { version: payload.version, geoms, dynamic: payload.geoms.map((g, i) => (g.dynamic ? i : -1)).filter((i) => i >= 0),
               cameras: payload.cameras, entities: payload.entities };

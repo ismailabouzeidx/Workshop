@@ -16,7 +16,8 @@ import numpy as np
 # Collision proxies (3) and imported collision hulls (5) are not drawn.
 HIDDEN_GROUPS = (3, 5)
 HULL_GROUP = 5
-PROBE_HEIGHT = 1.0  # Meters above the spawn point.
+# Reflection probes per environment variant and spawn: its rooms do not change.
+_PROBES: dict = {}
 
 
 @dataclass
@@ -129,6 +130,16 @@ def _pose(data, g):
     return [float(v) for v in (*data.geom_xpos[g], *data.geom_xmat[g])]
 
 
+def room_probes(entities, source):
+    """The environment's reflection probes and floor plan, found once per variant."""
+    from ..external.rooms import reflection_probes
+
+    key = (str(source.job_id), source.seed, tuple(source.spawn_points[0]))
+    if key not in _PROBES:
+        _PROBES[key] = reflection_probes(entities, source)
+    return _PROBES[key]
+
+
 def build_view_scene(built, data, display=None, base="workshop://scene") -> ViewScene:
     """The payload for one scene version; `data` holds the poses to start from and
     `display` the environment's display files as URLs (glb, sky, side), if any."""
@@ -216,17 +227,17 @@ def build_view_scene(built, data, display=None, base="workshop://scene") -> View
             )
     source = definition.source_environment
     # Where the view's reflections are captured: a meter above the first spawn point,
-    # which the environment keeps clear, so a room reflects itself rather than the sky.
-    probe = None
+    # which the environment keeps clear, so a room reflects itself rather than the sky,
+    # and in each room that probe cannot see.
+    probes = None
     if display is not None and source is not None:
-        x, y, z = source.spawn_points[0]
-        probe = [float(x), float(y), float(z) + PROBE_HEIGHT]
+        probes = room_probes(definition.entities, source)
     payload = {
         "version": version,
         "look": "environment" if source is not None else "studio",
         "sun": list(source.sun_direction) if source is not None and source.sun_direction else None,
         "environment": display,
-        "probe": probe,
+        "probes": probes,
         "textures": textures,
         "materials": materials,
         "meshes": meshes,

@@ -6,6 +6,11 @@ which every search result, fetch and scene's notes name:
 
 - Amazon Berkeley Objects (abo_): 7,953 artist-made furniture and home products with
   PBR materials and real dimensions, CC BY 4.0, credited to Amazon.com.
+- Objaverse (obj_): the 50,092 objects AI2's ObjaTHOR curated for Holodeck, of every
+  kind, with a description, a real size and the turn that faces each forward; each under
+  its Sketchfab author's Creative Commons license, credited by name.
+- Google Scanned Objects (gso_): 1,033 scanned household items (kitchenware, toys,
+  shoes, boxes) to fill shelves and tables, CC BY 4.0, credited to Google.
 
 Each source keeps a compact local index that `scripts/fetch_catalogs.py` builds once
 from the source's own published metadata, so a search is instant and offline. A fetch
@@ -21,6 +26,7 @@ import gzip
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -53,6 +59,8 @@ class Source:
     prefix = ""
     name = ""
     url = ""
+    # Whether each asset has its own author to credit, rather than the collection's.
+    authored = False
 
     def index_path(self) -> Path:
         return polyhaven.cache_root() / "catalogs" / f"{self.prefix}.json.gz"
@@ -67,9 +75,22 @@ class Source:
         cached = _indexes.get(self.prefix)
         if cached is None or cached[0] != stamp:
             with gzip.open(path, "rt") as source:
-                cached = (stamp, json.load(source))
+                entries = json.load(source)
+            # Each entry's words, split once: a search then only compares sets.
+            prepared = {
+                asset_id: polyhaven.features(
+                    info.get("name", ""),
+                    " ".join((*info.get("tags", ()), *info.get("category", "").split("/"))),
+                    info.get("description", ""),
+                )
+                for asset_id, info in entries.items()
+            }
+            cached = (stamp, entries, prepared)
             _indexes[self.prefix] = cached
         return cached[1]
+
+    def prepared(self, asset_id):
+        return _indexes[self.prefix][2][asset_id]
 
     def write_index(self, entries: dict) -> int:
         path = self.index_path()
@@ -86,6 +107,10 @@ class Source:
     def download(self, entry, http) -> dict[str, bytes]:
         """The asset's files by their names in its cache folder, checked."""
         raise NotImplementedError
+
+    def measure(self, files) -> dict:
+        """What the manifest learns from the files themselves, such as a real size."""
+        return {}
 
 
 ABO = "https://amazon-berkeley-objects.s3.amazonaws.com"
@@ -172,7 +197,187 @@ class AmazonBerkeleyObjects(Source):
         }
 
 
-SOURCES = {source.prefix: source for source in (AmazonBerkeleyObjects(),)}
+OBJATHOR = "https://pub-daedd7738a984186a00f2ab264d06a07.r2.dev/2023_09_23/annotations.json.gz"
+OBJAVERSE = "https://huggingface.co/datasets/allenai/objaverse/resolve/main"
+REDIRECTS = (301, 302, 303, 307, 308)
+
+
+class Objaverse(Source):
+    prefix = "obj"
+    name = "Objaverse"
+    url = "https://objaverse.allenai.org"
+    authored = True
+
+    def build(self, http):
+        from concurrent.futures import ThreadPoolExecutor
+
+        def get_json(url):
+            response = http.get(url)
+            response.raise_for_status()
+            return json.loads(gzip.decompress(response.content))
+
+        notes = get_json(OBJATHOR)
+        paths = get_json(f"{OBJAVERSE}/object-paths.json.gz")
+        groups = sorted({paths[uid].split("/")[1] for uid in notes if uid in paths})
+        metadata = {}
+        # Licenses, authors and names live in Objaverse's own metadata, 3.5 MB a group.
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for found in pool.map(lambda g: get_json(f"{OBJAVERSE}/metadata/{g}.json.gz"), groups):
+                metadata.update({uid: found[uid] for uid in found if uid in notes})
+        entries = {}
+        for uid, note in notes.items():
+            meta = metadata.get(uid)
+            if not meta or meta.get("isAgeRestricted") or uid not in paths:
+                continue
+            box = note["thor_metadata"]["assetMetadata"]["boundingBox"]
+            # THOR's box is Y-up after ObjaTHOR's scaling: width, height and depth.
+            x, y, z = (box["max"][axis] - box["min"][axis] for axis in "xyz")
+            user = meta.get("user") or {}
+            category = str(note.get("category") or "object")
+            entries[f"obj_{uid}"] = {
+                "kind": "models",
+                "name": str(meta.get("name") or category)[:120],
+                "category": f"{note.get('ref_category') or 'Object'}/{category}"[:120],
+                "tags": [category, *(str(t.get("name")) for t in (meta.get("tags") or [])[:5])],
+                "description": str(note.get("description") or note.get("description_auto") or "")[
+                    :200
+                ],
+                "dimensions_m": [round(x, 3), round(z, 3), round(y, 3)],
+                "polycount": int(meta.get("faceCount") or 0),
+                "license": license_family(meta.get("license", "")),
+                "author": str(user.get("displayName") or user.get("username") or "")[:60],
+                "page": meta.get("viewerUrl", ""),
+                "file": paths[uid],
+                "front": float(note.get("pose_z_rot_angle") or 0.0),
+                "place": [
+                    k[2:].lower()
+                    for k in ("onFloor", "onObject", "onWall", "onCeiling")
+                    if note.get(k)
+                ],
+            }
+        return self.write_index(entries)
+
+    def download(self, entry, http):
+        # Hugging Face answers with the file's SHA-256 and size, then its CDN serves it.
+        first = http.get(f"{OBJAVERSE}/{entry['file']}")
+        if first.status_code not in REDIRECTS:
+            first.raise_for_status()
+            raise ValueError("Objaverse did not publish this model's checksum.")
+        digest = first.headers.get("x-linked-etag", "").strip('"')
+        location = first.headers.get("location", "")
+        host = re.match(r"https://([^/]+)/", location)
+        if (
+            not re.fullmatch(r"[0-9a-f]{64}", digest)
+            or not host
+            or not (host.group(1).endswith(".hf.co") or host.group(1).endswith(".huggingface.co"))
+        ):
+            raise ValueError("Objaverse's download did not come from Hugging Face's CDN.")
+        response = http.get(location)
+        response.raise_for_status()
+        if hashlib.sha256(response.content).hexdigest() != digest:
+            raise ValueError("The Objaverse model does not match its published checksum.")
+        return {"model.glb": response.content}
+
+    def manifest(self, asset_id, entry):
+        author = entry.get("author") or "an unnamed author"
+        return {
+            "license": entry["license"],
+            "credit": f'"{entry["name"][:60]}" by {author} (Sketchfab, via Objaverse)',
+            "source": entry.get("page") or self.url,
+            # Turn about Z that faces it forward, and its real size (ObjaTHOR's): Objaverse
+            # files come in any unit and facing any way. ObjaTHOR's angle turns about
+            # Unity's up axis, which is left-handed: in Blender it is the opposite turn.
+            "front_rotation": -float(entry.get("front", 0.0)),
+            "exact_size": True,
+            "placement": entry.get("place", []),
+        }
+
+
+FUEL = "https://fuel.gazebosim.org/1.0/GoogleResearch/models"
+
+
+class GoogleScannedObjects(Source):
+    prefix = "gso"
+    name = "Google Scanned Objects"
+    url = "https://app.gazebosim.org/GoogleResearch/fuel/collections/Scanned%20Objects%20by%20Google%20Research"
+
+    def build(self, http):
+        entries, page = {}, 1
+        while True:
+            response = http.get(f"{FUEL}?per_page=100&page={page}")
+            if response.status_code == 404 and entries:
+                break  # Fuel answers past its last page with 404.
+            response.raise_for_status()
+            models = response.json()
+            if not models:
+                break
+            for model in models:
+                name = str(model.get("name", ""))
+                asset_id = "gso_" + re.sub(r"[^A-Za-z0-9_]", "_", name)[:76]
+                if not name or not ASSET_ID.fullmatch(asset_id):
+                    continue
+                entries[asset_id] = {
+                    "kind": "models",
+                    "name": name.replace("_", " ")[:120],
+                    "category": "Household/Scanned",
+                    # Fuel lists no categories: a scan's name says what it is, so its
+                    # words label it, as a category labels the other sources' models.
+                    "tags": [
+                        "scanned",
+                        *(
+                            w.lower()
+                            for w in re.split(r"[_\s]+", name)
+                            if len(w) > 2 and w.isalpha()
+                        ),
+                    ],
+                    "description": str(model.get("description", "")).split("\n")[0][:200],
+                    "file": name,
+                }
+            if len(models) < 100:
+                break
+            page += 1
+        return self.write_index(entries)
+
+    def download(self, entry, http):
+        import zipfile
+
+        response = http.get(f"{FUEL}/{entry['file']}.zip")
+        response.raise_for_status()
+        with zipfile.ZipFile(io.BytesIO(response.content)) as bundle:
+            if bundle.testzip() is not None:
+                raise ValueError("The scanned object's archive is damaged.")
+            names = set(bundle.namelist())
+            needed = ("meshes/model.obj", "meshes/model.mtl", "materials/textures/texture.png")
+            if not all(name in names for name in needed):
+                raise ValueError("The scanned object's archive lacks its mesh or texture.")
+            obj, mtl, png = (bundle.read(name) for name in needed)
+        # Side by side, so the material finds its texture where it names it.
+        return {"model.obj": obj, "model.mtl": mtl, "texture.png": png}
+
+    def measure(self, files):
+        """The scan's real size in meters (Z-up, resting on z=0)."""
+        low, high = [math.inf] * 3, [-math.inf] * 3
+        for line in files["model.obj"].decode(errors="replace").splitlines():
+            if line.startswith("v "):
+                for axis, value in enumerate(map(float, line.split()[1:4])):
+                    low[axis], high[axis] = min(low[axis], value), max(high[axis], value)
+        if not all(math.isfinite(v) for v in (*low, *high)):
+            raise ValueError("The scanned object's mesh has no vertices.")
+        return {"dimensions_m": [round(top - bottom, 3) for bottom, top in zip(low, high)]}
+
+    def manifest(self, asset_id, entry):
+        return {
+            "license": "CC-BY-4.0",
+            "credit": "Google LLC (Google Scanned Objects)",
+            "source": f"https://app.gazebosim.org/GoogleResearch/fuel/models/{entry['file']}",
+        }
+
+
+SOURCES = {
+    source.prefix: source
+    # On equal matches: artist-made products, then real scans, then Sketchfab uploads.
+    for source in (AmazonBerkeleyObjects(), GoogleScannedObjects(), Objaverse())
+}
 
 
 def source_of(asset_id):
@@ -191,6 +396,8 @@ def _entry(source, asset_id, info):
         **({"dimensions_m": info["dimensions_m"]} if info.get("dimensions_m") else {}),
         **({"polycount": info["polycount"]} if info.get("polycount") else {}),
         "description": info.get("description", "")[:200],
+        # Where it belongs (ObjaTHOR's): floor, object (a table or shelf), wall or ceiling.
+        **({"goes_on": info["place"]} if info.get("place") else {}),
         "source": source.name,
         "license": info.get("license") or source.manifest(asset_id, info)["license"],
     }
@@ -216,12 +423,7 @@ def search(query, kind=None, limit=12, licenses=(), http=None):
             if kind and info["kind"] != kind:
                 continue
             entry = None
-            matched, score = polyhaven.match(
-                words,
-                info.get("name", ""),
-                " ".join((*info.get("tags", ()), *info.get("category", "").split("/"))),
-                info.get("description", ""),
-            )
+            matched, score = polyhaven.match(words, "", "", "", prepared=source.prepared(asset_id))
             if matched:
                 entry = _entry(source, asset_id, info)
                 if allowed and license_family(entry["license"]) not in allowed:
@@ -282,8 +484,11 @@ def fetch(asset_id, http=None):
                 "files": recorded,
                 "dimensions_m": info.get("dimensions_m"),
                 "polycount": info.get("polycount"),
+                **source.measure(files),
             }
             (staging / "manifest.json").write_text(json.dumps(manifest, indent=1))
+            if folder.exists():  # Left without a manifest by an interrupted fetch.
+                shutil.rmtree(folder)
             os.replace(staging, folder)
         finally:
             shutil.rmtree(staging, ignore_errors=True)
@@ -317,8 +522,16 @@ def credits(asset_ids):
                 f"Assets by Poly Haven (polyhaven.com), CC0: {', '.join(a for a, _ in assets)}."
             )
             continue
-        licenses = sorted({m.get("license", "") for _, m in assets} - {""})
-        credit = next((m["credit"] for _, m in assets if m.get("credit")), name)
-        listed = ", ".join(f"{m.get('name', a)[:40]} ({a})" for a, m in assets)
-        notes.append(f"Assets from {credit}, {' / '.join(licenses)}: {listed}.")
+        credits = {m.get("credit") for _, m in assets}
+        source = next((s for s in SOURCES.values() if s.name == name), None)
+        if not (source and source.authored) and len(credits) == 1 and None not in credits:
+            # One collection, one credit (Amazon.com, Google).
+            licenses = sorted({m.get("license", "") for _, m in assets} - {""})
+            listed = ", ".join(f"{m.get('name', a)[:40]} ({a})" for a, m in assets)
+            notes.append(f"Assets from {credits.pop()}, {' / '.join(licenses)}: {listed}.")
+            continue
+        # Each its own author (Objaverse's Sketchfab uploads): one note each, so none is cut.
+        for asset_id, manifest in assets:
+            credit = manifest.get("credit") or f"{asset_id} from {name}"
+            notes.append(f"Asset {credit}, {manifest.get('license', '')}: {asset_id}.")
     return [note[:300] for note in notes]

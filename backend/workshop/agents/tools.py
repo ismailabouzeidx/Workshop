@@ -614,10 +614,17 @@ ASSET_CONTRACTS = (
         "of furniture, tools, plants, rocks and props, 800+ textures, 900+ HDRI skies) and "
         "Amazon Berkeley Objects (7,900+ artist-made furniture and home products with PBR "
         "materials: sofas, beds, desks, office chairs, lamps, shelving, rugs, kitchenware; "
-        "CC BY 4.0). Returns ids, names, sections, tags, real sizes in meters (width, depth, "
-        "height), polycounts, each asset's source and license, and `variants`: the same "
-        "product in other colours. `queries` searches a whole shopping list in one call. "
-        "Prefer real models over boxes for every object that is not architecture.",
+        "CC BY 4.0), Google Scanned Objects (1,000+ scanned household items: mugs, teapots, "
+        "shoes, toys, boxes, for shelves and tables; CC BY 4.0) and Objaverse (50,000 "
+        "curated objects of every kind, from microscopes and vending machines to hospital "
+        "beds and traffic cones; each under its Sketchfab author's license). Returns ids, "
+        "names, sections, tags, real sizes in meters (width, depth, height), polycounts, each "
+        "asset's source and license, `variants` (the same product in other colours) and "
+        "`goes_on` (floor, object, wall or ceiling: where it belongs; stand an 'object' one "
+        "on a table or shelf with use_model's on=). `queries` searches a whole shopping list "
+        "in one call. Prefer real models over boxes for every object that is not "
+        "architecture; when sources offer the same thing, prefer Poly Haven, Amazon Berkeley "
+        "Objects and the scans, whose quality is even, over Objaverse's uploads.",
         SearchAssets,
         (
             "Read-only; Poly Haven's catalog is cached for a week, the other sources' "

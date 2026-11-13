@@ -194,19 +194,27 @@ def use_model(
     else:
         folder, manifest = downloaded("models", asset_id)
         # The 2K glTF where it was fetched (polyhaven.SHARP), else the 1K one; the other
-        # sources (catalogs.py) keep one binary glTF.
-        files = [*folder.glob("*.gltf"), *folder.glob("*.glb")]
+        # sources (catalogs.py) keep one binary glTF or, for scans, one OBJ.
+        files = [*folder.glob("*.gltf"), *folder.glob("*.glb"), *folder.glob("*.obj")]
         model = next(iter(sorted(files, key=lambda p: "_2k." not in p.name)), None)
         if model is None:
             raise ValueError(f"{asset_id!r} is not a downloaded model.")
         before = set(bpy.data.objects)
-        bpy.ops.import_scene.gltf(filepath=str(model))
+        if model.suffix == ".obj":
+            # Google's scans are Z-up in meters, as Blender is.
+            bpy.ops.wm.obj_import(filepath=str(model), up_axis="Z", forward_axis="Y")
+        else:
+            bpy.ops.import_scene.gltf(filepath=str(model))
         root = bpy.data.objects.new(str(asset_id), None)
         bpy.context.scene.collection.objects.link(root)
         for obj in bpy.data.objects:
             if obj not in before and obj is not root and obj.parent is None:
                 obj.parent = root
-        fit_catalog_size(root, manifest)  # Judged on the file as it came.
+        face_front(root, float(manifest.get("front_rotation") or 0.0))
+        if manifest.get("exact_size"):
+            fit_exact_size(root, asset_id, manifest)
+        else:
+            fit_catalog_size(root, manifest)  # Judged on the file as it came.
         ground_base(root, asset_id)
         lighten(root, asset_id, triangles or MODEL_TRIANGLES)
     if on is not None:
@@ -330,6 +338,39 @@ def fit_catalog_size(root, manifest):
         f"{manifest.get('id')}: the file is {max(actual[-1], 1e-6):.2f} m across but the "
         f"catalog lists {max(wanted):.2f} m; scaled by {ratio:.2f} to the catalog size."
     )
+
+
+def face_front(root, angle):
+    """Turn a model's parts about Z by `angle` radians so it faces forward as Workshop's
+    other models do: Objaverse files face any way, and ObjaTHOR records the turn."""
+    if not angle:
+        return
+    import mathutils
+
+    bpy.context.view_layer.update()
+    turn = mathutils.Matrix.Rotation(angle, 4, "Z")
+    for obj in root.children:
+        obj.matrix_world = turn @ obj.matrix_world
+
+
+def fit_exact_size(root, asset_id, manifest):
+    """Scale a model whose file has no real unit (Objaverse) so its longest side is the
+    longest of its catalog size; the other sides follow its own proportions."""
+    listed = manifest.get("dimensions_m") or []
+    if len(listed) != 3 or max(listed) <= 0:
+        return
+    bpy.context.view_layer.update()
+    try:
+        low, high = bounds_of(root)
+    except ValueError:
+        return
+    ratio = max(listed) / max(max(top - bottom for bottom, top in zip(low, high)), 1e-6)
+    for obj in root.children:
+        obj.scale = tuple(float(v) * ratio for v in obj.scale)
+        obj.location = tuple(float(v) * ratio for v in obj.location)
+    bpy.context.view_layer.update()
+    size = [round(top - bottom, 2) for bottom, top in zip(*bounds_of(root))]
+    print(f"{asset_id}: scaled {ratio:.3g} times to its real size, {size} m.")
 
 
 def ground_base(root, asset_id):

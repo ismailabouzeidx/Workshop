@@ -141,11 +141,17 @@ def query_words(query):
     return words
 
 
-def match(words, name, labels, description):
-    """(words matched, score) of one asset: a whole word of its name counts most,
-    "shelf" inside "bookshelf" less, then its tags or categories, then its description."""
+def features(name, labels, description):
+    """What `match` compares a query with, worked out once per asset."""
     name = name.lower().replace("_", " ")
-    tokens, labels, description = set(stems(name)), set(stems(labels)), set(stems(description))
+    return name, set(stems(name)), set(stems(labels)), set(stems(description))
+
+
+def match(words, name, labels, description, prepared=None):
+    """(words matched, score) of one asset: a whole word of its name counts most,
+    "shelf" inside "bookshelf" less, then its tags or categories, then its description.
+    `prepared` is the asset's features(), when kept from an earlier search."""
+    name, tokens, labels, description = prepared or features(name, labels, description)
     score, matched = 0, 0
     for word in words:
         points = (

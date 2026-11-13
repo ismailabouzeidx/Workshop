@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import shutil
 
 import pytest
 from workshop.external import catalogs, polyhaven
@@ -98,6 +99,9 @@ def test_a_fetch_goes_to_the_source_checks_it_and_records_its_credit(cache):
     folder = cache / "models" / "abo_B07HSG7KWF"
     assert (folder / "model.glb").read_bytes() == b"glTF-binary"
     assert catalogs.fetch("abo_B07HSG7KWF", http=host) == used and len(host.urls) == 1
+    # A folder an interrupted fetch left without its manifest is fetched again.
+    (folder / "manifest.json").unlink()
+    assert catalogs.fetch("abo_B07HSG7KWF", http=host) == used and len(host.urls) == 2
     # A download that does not match the source's checksum is not kept.
     with pytest.raises(ValueError, match="checksum"):
         catalogs.fetch("abo_B07MNYTYQL", http=FakeHost(b"cut short", etag="0" * 32))
@@ -110,3 +114,103 @@ def test_a_fetch_goes_to_the_source_checks_it_and_records_its_credit(cache):
     assert notes[0].startswith("Assets from Amazon.com (Amazon Berkeley Objects), CC-BY-4.0:")
     assert "(abo_B07HSG7KWF)" in notes[0]
     assert notes[1] == "Assets by Poly Haven (polyhaven.com), CC0: chair_01."
+
+
+class Redirecting:
+    """Hugging Face: the resolve URL answers with a checksum and a CDN location."""
+
+    def __init__(self, content, location="https://us.aws.cdn.hf.co/xet/abc", digest=None):
+        self.content, self.location = content, location
+        self.digest = digest or hashlib.sha256(content).hexdigest()
+        self.urls = []
+
+    def get(self, url):
+        self.urls.append(url)
+        if url.startswith(catalogs.OBJAVERSE):
+            response = FakeResponse(b"", "")
+            response.status_code = 302
+            response.headers = {"x-linked-etag": f'"{self.digest}"', "location": self.location}
+            return response
+        response = FakeResponse(self.content, "")
+        response.status_code = 200
+        return response
+
+
+def test_an_objaverse_model_comes_from_hugging_faces_cdn_with_its_turn_and_credit(cache):
+    uid = "0" * 32
+    catalogs.SOURCES["obj"].write_index(
+        {
+            f"obj_{uid}": {
+                "kind": "models",
+                "name": "Antique Gramophone",
+                "category": "TableTopDecor/gramophone",
+                "tags": ["gramophone"],
+                "description": "A brass gramophone with a wooden base.",
+                "dimensions_m": [0.4, 0.5, 0.6],
+                "polycount": 30000,
+                "license": "CC-BY-NC",
+                "author": "Jane Modeler",
+                "page": f"https://sketchfab.com/3d-models/{uid}",
+                "file": f"glbs/000-001/{uid}.glb",
+                "front": 1.57,
+                "place": ["object"],
+            }
+        }
+    )
+    assert catalogs.search("gramophone", licenses=("CC-BY",)) == []  # It is NC.
+    host = Redirecting(b"glTF")
+    used = catalogs.fetch(f"obj_{uid}", http=host)
+    assert host.urls[1] == "https://us.aws.cdn.hf.co/xet/abc"
+    assert used["license"] == "CC-BY-NC"
+    assert used["credit"] == '"Antique Gramophone" by Jane Modeler (Sketchfab, via Objaverse)'
+    manifest = json.loads((cache / "models" / f"obj_{uid}" / "manifest.json").read_text())
+    # ObjaTHOR's turn is about Unity's left-handed up axis: Blender's is the opposite.
+    assert manifest["front_rotation"] == -1.57 and manifest["exact_size"] is True
+    # Each Objaverse model is credited to its own author.
+    assert catalogs.credits([f"obj_{uid}"]) == [
+        f'Asset "Antique Gramophone" by Jane Modeler (Sketchfab, via Objaverse), CC-BY-NC: '
+        f"obj_{uid}."
+    ]
+    # Only Hugging Face's CDN, and only what matches its checksum.
+    for host, reason in (
+        (Redirecting(b"glTF", location="https://evil.example/x"), "CDN"),
+        (Redirecting(b"glTF", digest="f" * 64), "checksum"),
+    ):
+        shutil.rmtree(cache / "models" / f"obj_{uid}", ignore_errors=True)
+        with pytest.raises(ValueError, match=reason):
+            catalogs.fetch(f"obj_{uid}", http=host)
+        assert not (cache / "models" / f"obj_{uid}").exists()
+
+
+def test_a_scanned_object_is_unpacked_side_by_side_and_measured(cache):
+    import io
+    import zipfile
+
+    catalogs.SOURCES["gso"].write_index(
+        {
+            "gso_Chef_Pot": {
+                "kind": "models",
+                "name": "Chef Pot",
+                "category": "Household/Scanned",
+                "tags": ["scanned", "household"],
+                "description": "Chef Pot",
+                "file": "Chef_Pot",
+            }
+        }
+    )
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("meshes/model.obj", "v -0.1 -0.2 0\nv 0.1 0.2 0.15\nf 1 2 1\n")
+        bundle.writestr("meshes/model.mtl", "map_Kd texture.png\n")
+        bundle.writestr("materials/textures/texture.png", b"PNG")
+    host = FakeHost(archive.getvalue())
+    used = catalogs.fetch("gso_Chef_Pot", http=host)
+    assert host.urls == ["https://fuel.gazebosim.org/1.0/GoogleResearch/models/Chef_Pot.zip"]
+    assert used["dimensions_m"] == [0.2, 0.4, 0.15] and used["license"] == "CC-BY-4.0"
+    folder = cache / "models" / "gso_Chef_Pot"
+    assert sorted(p.name for p in folder.iterdir()) == [
+        "manifest.json",
+        "model.mtl",
+        "model.obj",
+        "texture.png",
+    ]

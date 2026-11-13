@@ -34,9 +34,10 @@ CATALOG_SECONDS = 7 * 24 * 3600
 # Cycles (photos, looks and baked lighting show the surface's relief as a bump).
 TEXTURE_MAPS = {"Diffuse": "diff", "Rough": "rough", "Displacement": "disp"}
 # Sharper copies for Cycles and the editor's display scene, where Poly Haven has them:
-# floors and walls fill the view, and a sky is seen behind every window. MuJoCo and the
-# robot cameras keep the 1K files.
-SHARP = {"textures": "2k", "hdris": "4k"}
+# floors and walls fill the view, furniture stands close to it, and a sky is seen behind
+# every window. MuJoCo and the robot cameras keep the 1K texture files; a model's
+# textures reach them through the scene's texture budget.
+SHARP = {"textures": "2k", "hdris": "4k", "models": "2k"}
 
 _lock = threading.Lock()
 _catalogs = threading.RLock()
@@ -219,6 +220,15 @@ def _plan(kind, asset_id, files):
             raise ValueError("This model has no glTF file at 1K on Poly Haven; choose another.")
         plan.append((Path(urlparse(str(listed["url"])).path).name, listed))
         plan += list(listed.get("include", {}).items())
+        sharp = files.get("gltf", {}).get(SHARP["models"], {}).get("gltf")
+        if isinstance(sharp, dict):
+            # The sharp glTF shares files with the 1K one by name (its geometry); kept
+            # only when those are the same files, so neither glTF reads the other's.
+            extra = [(Path(urlparse(str(sharp["url"])).path).name, sharp)]
+            extra += list(sharp.get("include", {}).items())
+            kept = dict(plan)
+            if all(name not in kept or kept[name].get("md5") == e.get("md5") for name, e in extra):
+                plan += [(name, e) for name, e in extra if name not in kept]
     elif kind == "textures":
         for key, short in TEXTURE_MAPS.items():
             listed = files.get(key, {}).get("1k", {}).get("jpg")

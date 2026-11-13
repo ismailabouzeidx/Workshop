@@ -128,11 +128,21 @@ class FakeHaven:
         urls = {relative: f"{DOWNLOADS}/{kind}/{asset_id}/{relative}" for relative in files}
         self.downloads.update({urls[relative]: data for relative, data in files.items()})
         if kind == "models":
-            main = f"{asset_id}_1k.gltf"
-            included = {r: entry(urls[r], files[r]) for r in files if r != main}
-            listing = {
-                "gltf": {"1k": {"gltf": {**entry(urls[main], files[main]), "include": included}}}
-            }
+            # Each resolution's glTF shares the geometry file and has its own textures.
+            listing = {"gltf": {}}
+            for size in ("1k", "2k"):
+                main = f"{asset_id}_{size}.gltf"
+                if main not in files:
+                    continue
+                included = {
+                    r: entry(urls[r], files[r])
+                    for r in files
+                    if not r.endswith(".gltf")
+                    and (f"_{size}." in r or ("_1k." not in r and "_2k." not in r))
+                }
+                listing["gltf"][size] = {
+                    "gltf": {**entry(urls[main], files[main]), "include": included}
+                }
         elif kind == "textures":
             listing = {}
             for key, short in (("Diffuse", "diff"), ("Rough", "rough"), ("Displacement", "disp")):
@@ -644,3 +654,37 @@ def test_a_texture_cached_before_height_maps_is_topped_up_once(haven):
     downloads = len(haven.requests)
     polyhaven.fetch("fake_carpet")
     assert len(haven.requests) == downloads  # Topped up once; now it is current.
+
+
+def sharp_crate(name):
+    """A crate published at 1K and 2K, as Poly Haven publishes most models."""
+    files = crate(name)
+    gltf = json.loads(files[f"{name}_1k.gltf"])
+    gltf["images"] = [{"uri": f"textures/{name}_diff_2k.jpg"}]
+    files[f"{name}_2k.gltf"] = json.dumps(gltf).encode()
+    files[f"textures/{name}_diff_2k.jpg"] = jpeg((150, 90, 40), size=2048)
+    return files
+
+
+def test_models_come_down_at_2k_too_where_poly_haven_has_them(haven):
+    info = {"name": "Sharp crate", "tags": ["crate"], "dimensions": [500, 500, 500]}
+    haven.add("models", "sharp_crate", info, sharp_crate("sharp_crate"))
+    haven.add("models", "odd_crate", info, sharp_crate("odd_crate"))
+    polyhaven.fetch("sharp_crate")
+    folder = polyhaven.cache_root() / "models" / "sharp_crate"
+    manifest = json.loads((folder / "manifest.json").read_text())
+    assert set(manifest["files"]) == {
+        "sharp_crate_1k.gltf",
+        "sharp_crate_2k.gltf",
+        "sharp_crate.bin",
+        "textures/sharp_crate_diff_1k.jpg",
+        "textures/sharp_crate_diff_2k.jpg",
+    }
+    assert manifest["sharp"] == "2k"
+    # A 2K glTF whose shared geometry differs from the 1K one's is left behind: the
+    # model stays at 1K rather than mixing the two.
+    sharp = haven.listings["odd_crate"]["gltf"]["2k"]["gltf"]
+    sharp["include"]["odd_crate.bin"] = {**sharp["include"]["odd_crate.bin"], "md5": "0" * 32}
+    polyhaven.fetch("odd_crate")
+    odd = polyhaven.cache_root() / "models" / "odd_crate"
+    assert not (odd / "odd_crate_2k.gltf").exists() and (odd / "odd_crate_1k.gltf").is_file()

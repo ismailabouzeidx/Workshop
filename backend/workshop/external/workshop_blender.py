@@ -192,7 +192,8 @@ def use_model(
         root = copy_tree(placed, None)
     else:
         folder, manifest = downloaded("models", asset_id)
-        model = next(iter(sorted(folder.glob("*.gltf"))), None)
+        # The 2K glTF where it was fetched (polyhaven.SHARP), else the 1K one.
+        model = next(iter(sorted(folder.glob("*.gltf"), key=lambda p: "_2k." not in p.name)), None)
         if model is None:
             raise ValueError(f"{asset_id!r} is not a downloaded model.")
         before = set(bpy.data.objects)

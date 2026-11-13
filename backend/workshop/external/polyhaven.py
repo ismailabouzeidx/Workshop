@@ -206,39 +206,6 @@ def search(query, kind=None, limit=12, http=None):
     return [found for _, found in found[:limit]]
 
 
-def categories(kind="models", http=None):
-    """Poly Haven's catalog sections for `kind`, two levels deep, with asset counts."""
-    counts: dict[str, int] = {}
-    for info in catalog(kind, http).values():
-        parts = (str(info.get("category", "")) or "Other").split("/")
-        for depth in (1, 2):
-            if depth <= len(parts):
-                key = "/".join(parts[:depth])
-                counts[key] = counts.get(key, 0) + 1
-    return [{"category": key, "assets": count} for key, count in sorted(counts.items())]
-
-
-def browse(category, kind="models", offset=0, limit=40, http=None):
-    """One page of the assets filed under a catalog section, by name: `category` is a
-    section path or any part of one, matched without regard to case."""
-    wanted = " ".join(str(category).lower().split())
-    found = sorted(
-        (str(info.get("name", asset_id)).lower(), asset_id, info)
-        for asset_id, info in catalog(kind, http).items()
-        if wanted in " ".join(str(info.get("category", "")).lower().split())
-    )
-    return {
-        "category": category,
-        "kind": kind,
-        "total": len(found),
-        "offset": offset,
-        "assets": [
-            entry(kind, asset_id, info, brief=True)
-            for _, asset_id, info in found[offset : offset + limit]
-        ],
-    }
-
-
 def _plan(kind, asset_id, files):
     """(relative path, url, md5, size) of each file Workshop keeps for an asset."""
     plan = []

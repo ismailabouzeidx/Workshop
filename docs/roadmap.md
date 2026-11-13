@@ -309,8 +309,13 @@ ObjaTHOR's front turn (about Unity's left-handed up axis, so negated in Blender)
 size applied to Objaverse files. Verified in generated rooms: ABO furniture at its listed
 size, Objaverse fronts facing forward, scans standing on a table with `on=`.
 
-Next (open items as of 2026-11-13): browse_assets still shows only Poly Haven's sections;
-already generated scenes keep their JPEG and PNG
+`browse_assets` covers every source: each one's assets are filed under Poly Haven's sections
+by its most telling field (Amazon's product type, ObjaTHOR's category, Google's Fuel category
+or a scan's name, ambientCG's material), with a few sections Poly Haven lacks (Bathroom &
+Cleaning, Rugs & Textiles, Packaged Goods); 31 of 59,600 models and 16 of 2,900 textures
+fall under Other.
+
+Next (open items as of 2026-11-13): already generated scenes keep their JPEG and PNG
 textures until generated again; the corner
 camera's height counts from the base floor, not the landing it stands on; the robot camera
 view still looks worse than the editor; more CC0 asset sources, since

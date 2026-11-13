@@ -596,15 +596,22 @@ ASSET_CONTRACTS = (
     ToolContract(
         "browse_assets",
         "Browse the asset catalog by section",
-        "Page through Poly Haven's free CC0 catalog by section: with an empty category, "
-        "the sections of models, textures or skies with their asset counts (Furniture/"
-        "Seating, Furniture/Tables, Lighting/Ceiling, Nature/Trees, Tools & Equipment/Hand "
-        "Tools, textures' Wood or Stone, skies' Interiors or Pure Skies); with one, every "
-        "asset filed there with its id, real size in meters and polycount. Browse the "
-        "sections a scene needs before writing its shopping list, so nothing the catalog "
-        "offers is missed.",
+        "Page through the whole asset catalog by section: every source search_assets "
+        "searches (Poly Haven, Amazon Berkeley Objects, Google's scans, Objaverse, and "
+        "ambientCG among textures) is filed under one set of sections. With an empty "
+        "category, the sections of models, textures or skies with their asset counts "
+        "(Furniture/Seating, Furniture/Tables, Lighting/Ceiling, Nature/Trees, Tools & "
+        "Equipment/Hand Tools, Bathroom & Cleaning, textures' Wood or Stone, skies' Interiors "
+        "or Pure Skies); with one, every asset filed there with its id, real size in meters, "
+        "polycount, source, license and `variants`, the sources taking turns so each page "
+        "shows what each holds. Browse the sections a scene needs before writing its "
+        "shopping list, so nothing the catalog offers is missed.",
         BrowseAssets,
-        ("Read-only; contacts only Poly Haven's API. Results are cached for a week.",),
+        (
+            "Read-only; Poly Haven's catalog is cached for a week, the other sources' "
+            "indexes are local (scripts/fetch_catalogs.py builds them).",
+            "Any license is fine unless the person asks otherwise: then pass licenses.",
+        ),
         None,
     ),
     ToolContract(

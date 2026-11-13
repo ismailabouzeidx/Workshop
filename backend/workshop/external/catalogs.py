@@ -20,13 +20,15 @@ downloads one asset from the source's own host into the same cache Poly Haven's 
 (the sandbox mounts it read-only at /assets), checked against the checksum the source
 publishes, with a manifest Workshop's Blender helpers read: real size, license, credit.
 Ids carry the source as a prefix; Poly Haven's stay bare. Licenses are named as their
-families (CC0, CC-BY, CC-BY-NC, ...) so a person can ask for only some.
+families (CC0, CC-BY, CC-BY-NC, ...) so a person can ask for only some. Every source's
+assets are filed under Poly Haven's sections (sections.py), so browsing one shows them all.
 """
 
 import csv
 import gzip
 import hashlib
 import io
+import itertools
 import json
 import math
 import os
@@ -36,13 +38,13 @@ import tempfile
 import threading
 from pathlib import Path
 
-from . import polyhaven
+from . import polyhaven, sections
 
 LICENSES = ("CC0", "CC-BY", "CC-BY-SA", "CC-BY-ND", "CC-BY-NC", "CC-BY-NC-SA", "CC-BY-NC-ND")
 ASSET_ID = re.compile(r"[A-Za-z0-9_]{1,80}")
 
 _lock = threading.Lock()
-_indexes: dict[str, tuple[float, dict]] = {}
+_indexes: dict[str, tuple[float, dict, dict, dict]] = {}
 
 
 def license_family(text) -> str:
@@ -87,12 +89,24 @@ class Source:
                 )
                 for asset_id, info in entries.items()
             }
-            cached = (stamp, entries, prepared)
+            filed = {
+                asset_id: sections.section(info["kind"], *self.section_fields(info))
+                for asset_id, info in entries.items()
+            }
+            cached = (stamp, entries, prepared, filed)
             _indexes[self.prefix] = cached
         return cached[1]
 
     def prepared(self, asset_id):
         return _indexes[self.prefix][2][asset_id]
+
+    def section(self, asset_id):
+        """Where the asset is filed among Poly Haven's sections (sections.py)."""
+        return _indexes[self.prefix][3][asset_id]
+
+    def section_fields(self, info):
+        """What an entry says it is, for sections.section: its most telling field first."""
+        return info.get("category", ""), info.get("name", ""), " ".join(info.get("tags", ()))
 
     def write_index(self, entries: dict) -> int:
         path = self.index_path()
@@ -132,6 +146,30 @@ class AmazonBerkeleyObjects(Source):
     name = "Amazon Berkeley Objects"
     url = "https://amazon-berkeley-objects.s3.amazonaws.com/index.html"
     credit = "Amazon.com (Amazon Berkeley Objects)"
+    # Product types too broad to file a product by: its name says more.
+    BROAD = {
+        "home_furniture_and_decor",
+        "home",
+        "furniture",
+        "home_bed_and_bath",
+        "outdoor_living",
+        "office_products",
+        "kitchen",
+        "consumer_electronics",
+        "accessory_or_part_or_supply",
+        "biss",
+        "tools",
+        "auto_accessory",
+        "professional_healthcare",
+        "instrument_parts_and_accessories",
+        "ce_accessory",
+        "building_material",
+    }
+
+    def section_fields(self, info):
+        kind = (info.get("tags") or [""])[0]
+        first = "" if kind in self.BROAD else kind
+        return first, info.get("name", ""), info.get("category", ""), kind
 
     def build(self, http):
         response = http.get(f"{ABO}/3dmodels/metadata/3dmodels.csv.gz")
@@ -209,6 +247,11 @@ class Objaverse(Source):
     name = "Objaverse"
     url = "https://objaverse.allenai.org"
     authored = True
+
+    def section_fields(self, info):
+        # ObjaTHOR's own word for the object, then the AI2-THOR type it stands in for.
+        thor, _, category = info.get("category", "").partition("/")
+        return category, thor, info.get("name", "")
 
     def build(self, http):
         from concurrent.futures import ThreadPoolExecutor
@@ -302,6 +345,13 @@ class GoogleScannedObjects(Source):
     prefix = "gso"
     name = "Google Scanned Objects"
     url = "https://app.gazebosim.org/GoogleResearch/fuel/collections/Scanned%20Objects%20by%20Google%20Research"
+    BROAD = {"Household", "Consumer Goods", "Bottles and Cans and Cups"}
+
+    def section_fields(self, info):
+        # Fuel's category when it names one kind of thing (Shoe, Toys), else the scan's name.
+        category = info.get("category", "")
+        first = "" if category in self.BROAD else category
+        return first, info.get("name", ""), info.get("description", ""), category
 
     def build(self, http):
         entries, page = {}, 1
@@ -321,8 +371,9 @@ class GoogleScannedObjects(Source):
                 entries[asset_id] = {
                     "kind": "models",
                     "name": name.replace("_", " ")[:120],
-                    "category": "Household/Scanned",
-                    # Fuel lists no categories: a scan's name says what it is, so its
+                    # Fuel's own: Shoe, Toys, Consumer Goods, Bottles and Cans and Cups...
+                    "category": str((model.get("categories") or ["Household"])[0])[:120],
+                    # Fuel's categories are broad: a scan's name says what it is, so its
                     # words label it, as a category labels the other sources' models.
                     "tags": [
                         "scanned",
@@ -481,53 +532,42 @@ def source_of(asset_id):
     return SOURCES.get(prefix) if rest else None
 
 
-def _entry(source, asset_id, info):
+def _license(source, asset_id, info):
+    return info.get("license") or source.manifest(asset_id, info)["license"]
+
+
+def _entry(source, asset_id, info, *, brief=False):
+    """An asset as the agent sees it; `brief` (for browsing) leaves out its source's own
+    category, tags and description."""
     return {
         "id": asset_id,
         "kind": info["kind"],
         "name": info.get("name") or asset_id,
-        "category": info.get("category", ""),
-        "tags": list(info.get("tags", ()))[:6],
+        **({} if brief else {"category": info.get("category", "")}),
+        "section": source.section(asset_id),
+        **({} if brief else {"tags": list(info.get("tags", ()))[:6]}),
         **({"dimensions_m": info["dimensions_m"]} if info.get("dimensions_m") else {}),
         **({"polycount": info["polycount"]} if info.get("polycount") else {}),
-        "description": info.get("description", "")[:200],
+        **({} if brief else {"description": info.get("description", "")[:200]}),
         # Where it belongs (ObjaTHOR's): floor, object (a table or shelf), wall or ceiling.
         **({"goes_on": info["place"]} if info.get("place") else {}),
         "source": source.name,
-        "license": info.get("license") or source.manifest(asset_id, info)["license"],
+        "license": _license(source, asset_id, info),
     }
 
 
-def search(query, kind=None, limit=12, licenses=(), http=None):
-    """Assets from every source matching any query word, those matching the most words
-    first; `licenses` keeps only those families (CC0, CC-BY, ...) when a person asks."""
-    words = polyhaven.query_words(query)
-    allowed = set(licenses)
-    found = []
-    if not allowed or "CC0" in allowed:
-        for matched, score, name, _, asset_id, entry in polyhaven.scored(words, kind, http):
-            found.append(
-                (
-                    (-matched, -score, 0, name, asset_id),
-                    {**entry, "source": "Poly Haven", "license": "CC0"},
-                )
-            )
-    # On equal matches Poly Haven's curated CC0 models come first, then each source.
-    for rank, source in enumerate(SOURCES.values(), 1):
-        for asset_id, info in source.index().items():
-            if kind and info["kind"] != kind:
-                continue
-            entry = None
-            matched, score = polyhaven.match(words, "", "", "", prepared=source.prepared(asset_id))
-            if matched:
-                entry = _entry(source, asset_id, info)
-                if allowed and license_family(entry["license"]) not in allowed:
-                    continue
-                found.append(((-matched, -score, rank, entry["name"], asset_id), entry))
-    found.sort(key=lambda item: item[0])
-    # A product sold in several colours is one result naming the others' ids.
+def _polyhaven(entry, *, brief=False):
+    """A Poly Haven entry (polyhaven.entry) with its section, source and license."""
+    section = entry["category"] or sections.OTHER
+    if brief:  # Poly Haven's category is its section.
+        entry = {key: value for key, value in entry.items() if key != "category"}
+    return {**entry, "section": section, "source": "Poly Haven", "license": "CC0"}
+
+
+def _collapse(found, limit=None):
+    """A product sold in several colours as one entry naming the others' ids."""
     results, families = [], {}
-    for _, entry in found:
+    for entry in found:
         family = (
             entry["source"],
             tuple(round(v, 2) for v in entry.get("dimensions_m") or ()),
@@ -542,6 +582,92 @@ def search(query, kind=None, limit=12, licenses=(), http=None):
         families[family] = entry
         results.append(entry)
     return results
+
+
+def search(query, kind=None, limit=12, licenses=(), http=None):
+    """Assets from every source matching any query word, those matching the most words
+    first; `licenses` keeps only those families (CC0, CC-BY, ...) when a person asks."""
+    words = polyhaven.query_words(query)
+    allowed = set(licenses)
+    found = []
+    if not allowed or "CC0" in allowed:
+        for matched, score, name, _, asset_id, entry in polyhaven.scored(words, kind, http):
+            found.append(((-matched, -score, 0, name, asset_id), _polyhaven(entry)))
+    # On equal matches Poly Haven's curated CC0 models come first, then each source.
+    for rank, source in enumerate(SOURCES.values(), 1):
+        for asset_id, info in source.index().items():
+            if kind and info["kind"] != kind:
+                continue
+            entry = None
+            matched, score = polyhaven.match(words, "", "", "", prepared=source.prepared(asset_id))
+            if matched:
+                entry = _entry(source, asset_id, info)
+                if allowed and license_family(entry["license"]) not in allowed:
+                    continue
+                found.append(((-matched, -score, rank, entry["name"], asset_id), entry))
+    found.sort(key=lambda item: item[0])
+    return _collapse((entry for _, entry in found), limit)
+
+
+def _filed(kind, licenses, http):
+    """(source rank, section, asset id, index entry, source or None for Poly Haven) of
+    each asset of `kind` under the licenses asked for."""
+    allowed = set(licenses)
+    if not allowed or "CC0" in allowed:
+        for asset_id, info in polyhaven.catalog(kind, http).items():
+            yield 0, str(info.get("category", "")) or sections.OTHER, asset_id, info, None
+    for rank, source in enumerate(SOURCES.values(), 1):
+        for asset_id, info in source.index().items():
+            if info["kind"] != kind:
+                continue
+            if allowed and license_family(_license(source, asset_id, info)) not in allowed:
+                continue
+            yield rank, source.section(asset_id), asset_id, info, source
+
+
+def categories(kind="models", licenses=(), http=None):
+    """The catalog's sections for `kind`, two levels deep, with how many assets each holds
+    across every source: Poly Haven's own sections, which the other sources file into."""
+    counts: dict[str, int] = {}
+    for _, section, *_ in _filed(kind, licenses, http):
+        parts = section.split("/")
+        for depth in (1, 2):
+            if depth <= len(parts):
+                key = "/".join(parts[:depth])
+                counts[key] = counts.get(key, 0) + 1
+    return [{"category": key, "assets": count} for key, count in sorted(counts.items())]
+
+
+def browse(category, kind="models", offset=0, limit=40, licenses=(), http=None):
+    """One page of the assets filed under a section, from every source: `category` is a
+    section path or any part of one, matched without regard to case. The sources take
+    turns, each in name order, so every page shows what each one holds; names that are
+    only numbers or ids ("10.520", "#30daysinVR") come after the rest."""
+    wanted = " ".join(str(category).lower().split())
+    by_source: dict[int, list] = {}
+    for rank, section, asset_id, info, source in _filed(kind, licenses, http):
+        if wanted in " ".join(section.lower().split()):
+            name = str(info.get("name") or asset_id).lower()
+            by_source.setdefault(rank, []).append(
+                ((not name[:1].isalpha(), name, asset_id), asset_id, info, source)
+            )
+    turns = [
+        _collapse(
+            _polyhaven(polyhaven.entry(kind, asset_id, info, brief=True), brief=True)
+            if source is None
+            else _entry(source, asset_id, info, brief=True)
+            for _, asset_id, info, source in sorted(found, key=lambda item: item[0])
+        )
+        for _, found in sorted(by_source.items())
+    ]
+    found = [entry for turn in itertools.zip_longest(*turns) for entry in turn if entry]
+    return {
+        "category": category,
+        "kind": kind,
+        "total": len(found),
+        "offset": offset,
+        "assets": found[offset : offset + limit],
+    }
 
 
 def fetch(asset_id, http=None):

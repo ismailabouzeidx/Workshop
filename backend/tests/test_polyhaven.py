@@ -466,8 +466,10 @@ def test_browse_lists_catalog_sections_and_pages_through_one(haven):
         "id": "fake_sofa",
         "kind": "models",
         "name": "Sofa",
-        "category": "Furniture/Seating/Sofas & Couches",
         "polycount": 2000,
+        "section": "Furniture/Seating/Sofas & Couches",
+        "source": "Poly Haven",
+        "license": "CC0",
     }
     page = asset_tools.invoke_assets(
         runtime, "browse_assets", {"category": "Furniture", "offset": 1, "limit": 1}

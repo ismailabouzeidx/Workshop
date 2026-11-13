@@ -212,6 +212,11 @@ class BuildScene(BaseModel):
     )
 
 
+LicenseFamily = Literal[
+    "CC0", "CC-BY", "CC-BY-SA", "CC-BY-ND", "CC-BY-NC", "CC-BY-NC-SA", "CC-BY-NC-ND"
+]
+
+
 class SearchAssets(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     query: str = Field(
@@ -231,10 +236,7 @@ class SearchAssets(BaseModel):
         "light the scene. Omit to search all three.",
     )
     limit: int = Field(default=12, ge=1, le=25, description="Results per query.")
-    licenses: tuple[
-        Literal["CC0", "CC-BY", "CC-BY-SA", "CC-BY-ND", "CC-BY-NC", "CC-BY-NC-SA", "CC-BY-NC-ND"],
-        ...,
-    ] = Field(
+    licenses: tuple[LicenseFamily, ...] = Field(
         default=(),
         description="Only assets under these license families, when the person asks for "
         "it (e.g. ['CC0'] for no conditions, or no NC ones for commercial use). Omit to "
@@ -262,8 +264,14 @@ class BrowseAssets(BaseModel):
         "asset counts.",
     )
     kind: Literal["models", "textures", "hdris"] = "models"
-    offset: int = Field(default=0, ge=0, le=5000)
+    # Objaverse alone files thousands of objects under a section.
+    offset: int = Field(default=0, ge=0, le=60000)
     limit: int = Field(default=40, ge=1, le=100)
+    licenses: tuple[LicenseFamily, ...] = Field(
+        default=(),
+        description="Only assets under these license families, when the person asks for "
+        "it (e.g. ['CC0']). Omit to browse every source; every asset names its license.",
+    )
 
 
 class FetchAsset(BaseModel):

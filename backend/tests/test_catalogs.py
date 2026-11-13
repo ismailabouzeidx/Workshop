@@ -5,7 +5,7 @@ import json
 import shutil
 
 import pytest
-from workshop.external import catalogs, polyhaven
+from workshop.external import catalogs, polyhaven, sections
 
 
 @pytest.fixture
@@ -16,7 +16,13 @@ def cache(tmp_path, monkeypatch):
         (tmp_path / f"catalog-{kind}.json").write_text("{}")
     (tmp_path / "catalog-models.json").write_text(
         json.dumps(
-            {"wooden_bookshelf": {"name": "Wooden Bookshelf", "dimensions": [1374, 581, 2063]}}
+            {
+                "wooden_bookshelf": {
+                    "name": "Wooden Bookshelf",
+                    "category": "Furniture/Storage Furniture/Shelving",
+                    "dimensions": [1374, 581, 2063],
+                }
+            }
         )
     )
     source = catalogs.SOURCES["abo"]
@@ -61,12 +67,95 @@ def test_one_search_ranks_every_source_and_collapses_colour_variants(cache):
     assert [e["id"] for e in found] == ["abo_B07MNYTYQL", "abo_B07HSG7KWF"]
     assert found[0]["variants"] == ["abo_B07MNYG18D"]  # The grey one of the same chair.
     assert found[0]["source"] == "Amazon Berkeley Objects" and found[0]["license"] == "CC-BY-4.0"
+    # Its own store's category, and the section it is browsed under with every source's.
+    assert found[0]["category"] == "Furniture/Office Chairs"
+    assert found[0]["section"] == "Furniture/Seating"
     shelves = catalogs.search("bookshelf", "models")
     assert [e["source"] for e in shelves] == ["Poly Haven", "Amazon Berkeley Objects"]
     # When a person asks for no conditions, only CC0 assets are offered.
     assert [e["id"] for e in catalogs.search("bookshelf", "models", licenses=("CC0",))] == [
         "wooden_bookshelf"
     ]
+
+
+@pytest.mark.parametrize(
+    "kind, fields, section",
+    [
+        # The longest term found, then the last: a name ends in what the thing is.
+        ("models", ("table_lamp",), "Lighting/Floor & Desk"),
+        ("models", ("Lamp Table",), "Furniture/Tables"),
+        ("models", ("Coffee Table, Walnut",), "Furniture/Tables"),
+        ("models", ("Threshold Porcelain Coffee Mug",), "Food & Kitchen/Tableware"),
+        ("models", ("Storage Ottoman with Integrated Tray",), "Furniture/Seating"),
+        ("models", ("Bottles and Cans and Cups",), "Containers & Storage/Cans, Tins & Bottles"),
+        # THOR's CamelCase types, plurals, and a field that says nothing passing to the next.
+        ("models", ("TeddyBear",), "Leisure/Games & Toys"),
+        ("models", ("shelves",), "Furniture/Storage Furniture"),
+        ("models", ("home_furniture_and_decor", "Rivet Modern Armchair"), "Furniture/Seating"),
+        # An accented word is one word, and a brand or colour is not a thing.
+        ("models", ("/Catégories/Meubles/Salon",), sections.OTHER),
+        ("models", ("Stone & Beam Industrial Console",), "Furniture/Tables"),
+        (
+            "models",
+            ("HyperX Cloud II Headset Gun Metal",),
+            "Electronics & Appliances/Audio & Video",
+        ),
+        ("textures", ("Paving Stones",), "Stone/Cobblestone & Paving"),
+        ("textures", ("Scattered Leaves",), "Ground & Terrain/Forest Floor"),
+        ("hdris", ("Sunset",), sections.OTHER),
+    ],
+)
+def test_every_source_files_its_assets_under_poly_havens_sections(kind, fields, section):
+    assert sections.section(kind, *fields) == section
+
+
+def test_a_section_is_browsed_across_every_source_in_turns(cache):
+    catalogs.SOURCES["obj"].write_index(
+        {
+            "obj_armchair": {
+                "kind": "models",
+                "name": "Velvet Armchair",
+                "category": "ArmChair/armchair",
+                "tags": ["armchair"],
+                "description": "",
+                "license": "CC-BY-NC",
+                "file": "glbs/000-000/armchair.glb",
+            }
+        }
+    )
+    counts = {s["category"]: s["assets"] for s in catalogs.categories("models")}
+    assert counts["Furniture"] == 5 and counts["Furniture/Seating"] == 4
+    assert counts["Furniture/Storage Furniture"] == 1
+    page = catalogs.browse("seating", "models")
+    # Amazon's chairs and Objaverse's take turns; the grey chair is the black one's variant.
+    assert page["total"] == 3
+    assert [a["id"] for a in page["assets"]] == [
+        "abo_B07MNYTYQL",
+        "obj_armchair",
+        "abo_B07HSG7KWF",
+    ]
+    assert page["assets"][0] == {
+        "id": "abo_B07MNYTYQL",
+        "kind": "models",
+        "name": "AmazonBasics Low-Back Office Chair, Black",
+        "section": "Furniture/Seating",
+        "dimensions_m": [0.556, 0.53, 0.78],
+        "polycount": 9000,
+        "source": "Amazon Berkeley Objects",
+        "license": "CC-BY-4.0",
+        "variants": ["abo_B07MNYG18D"],
+    }
+    furniture = catalogs.browse("Furniture", "models", offset=1, limit=2)
+    assert furniture["total"] == 4 and furniture["offset"] == 1
+    assert [a["source"] for a in furniture["assets"]] == ["Amazon Berkeley Objects", "Objaverse"]
+    # Only some licenses, when a person asks.
+    assert catalogs.browse("Furniture", "models", licenses=("CC0",))["total"] == 1
+    assert [a["id"] for a in catalogs.browse("seating", licenses=("CC-BY-NC",))["assets"]] == [
+        "obj_armchair"
+    ]
+    assert "Furniture/Seating" not in {
+        s["category"] for s in catalogs.categories("models", ("CC0",))
+    }
 
 
 class FakeResponse:
@@ -191,7 +280,7 @@ def test_a_scanned_object_is_unpacked_side_by_side_and_measured(cache):
             "gso_Chef_Pot": {
                 "kind": "models",
                 "name": "Chef Pot",
-                "category": "Household/Scanned",
+                "category": "Household",
                 "tags": ["scanned", "household"],
                 "description": "Chef Pot",
                 "file": "Chef_Pot",

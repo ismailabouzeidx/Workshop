@@ -93,7 +93,7 @@ def invoke_assets(runtime, name, arguments):
     if name in ("search_assets", "browse_assets", "fetch_asset"):
         import httpx
 
-        from ..external import catalogs, polyhaven
+        from ..external import catalogs
 
         try:
             if name == "search_assets":
@@ -106,7 +106,7 @@ def invoke_assets(runtime, name, arguments):
                     kind = kind if kind in ("models", "textures", "hdris") else "models"
                     return {
                         "kind": kind,
-                        "sections": polyhaven.categories(kind),
+                        "sections": catalogs.categories(kind),
                         "note": f"This search had no query, so these are the catalog's {kind} "
                         "sections; call search_assets with queries=['grass lawn', ...] or "
                         "browse_assets with one of these categories.",
@@ -124,9 +124,16 @@ def invoke_assets(runtime, name, arguments):
             if name == "browse_assets":
                 request = BrowseAssets.model_validate(arguments)
                 if not request.category.strip():
-                    return {"kind": request.kind, "sections": polyhaven.categories(request.kind)}
-                return polyhaven.browse(
-                    request.category, request.kind, request.offset, request.limit
+                    return {
+                        "kind": request.kind,
+                        "sections": catalogs.categories(request.kind, request.licenses),
+                    }
+                return catalogs.browse(
+                    request.category,
+                    request.kind,
+                    request.offset,
+                    request.limit,
+                    request.licenses,
                 )
             request = FetchAsset.model_validate(arguments)
             ids = list(dict.fromkeys(request.asset_ids))

@@ -397,7 +397,10 @@ python scripts/fetch_catalogs.py
 | [ambientCG](https://ambientcg.com) | 2,039 PBR materials | CC0 |
 
 Every result names its source and license, a person can ask for only some licenses (the
-agent then filters by them), and a scene's notes credit every author it used. Models
+agent then filters by them), and a scene's notes credit every author it used. Browsing
+covers them too: each source's assets are filed under Poly Haven's sections (a sofa from
+Amazon and one from Objaverse both under Furniture/Seating), and a section's pages
+take turns between the sources. Models
 download on first use, checked against each source's published checksum or size.
 
 Ground need not be flat. `terrain((40, 40), relief=2.0, flat=[(0, 0, 3)])` sculpts

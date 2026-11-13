@@ -792,8 +792,8 @@ Physics, validation, training and robot cameras never read it.
 |---|---|
 | `list_external_tools` | Registered provider IDs, setup availability and adapter descriptions. |
 | `list_materials` | Pinned CC0 texture IDs, names, real tile sizes, mean colors and tags, with Poly Haven attribution. |
-| `browse_assets` | Poly Haven's catalog sections with their counts, or one section's assets with ids, real sizes and polycounts. |
-| `search_assets` | Poly Haven models, textures or skies matching a query, or each of several queries: IDs, names, sections, tags, real sizes and polygon counts. |
+| `browse_assets` | The catalog's sections with their counts, every source filed under Poly Haven's, or one section's assets from every source with ids, real sizes, polycounts, source and license. |
+| `search_assets` | Models, textures or skies from every source matching a query, or each of several queries: IDs, names, sections, tags, real sizes, polygon counts, source and license. |
 | `fetch_asset` | Downloads and verifies up to 24 assets into the cache; returns how authoring code uses each, and lists any that failed. |
 | `preview_environment` | For image-capable models: a ready variant's Cycles photos (robot, corner, cutaway) or editor previews, sent as images on the next call. |
 | `critique_environment` | For image-capable models: a blind critic's score, missing items, problems and fixes for a ready variant, judged from its photos against the request. |

@@ -381,6 +381,25 @@ Haven's checksums, kept in `artifacts/polyhaven` (or `WORKSHOP_ASSET_CACHE`) and
 credited in the environment's notes. Authoring code places them with
 `use_model("tool_cart", location=(x, y, 0))`, `use_material(obj, id)` and `use_sky(id)`.
 
+The same search also covers four more sources, about 61,000 models and 2,000 materials,
+once their indexes are built (about 670 MB of their published metadata, ten minutes;
+the indexes kept are 8 MB):
+
+```bash
+python scripts/fetch_catalogs.py
+```
+
+| Source | What it adds | License |
+|---|---|---|
+| [Amazon Berkeley Objects](https://amazon-berkeley-objects.s3.amazonaws.com/index.html) | 7,953 artist-made furniture and home products with PBR materials and real sizes | CC BY 4.0 |
+| [Objaverse](https://objaverse.allenai.org), as curated by AI2's ObjaTHOR | 50,092 objects of every kind, each with a description, real size, front and where it goes | each author's Creative Commons license |
+| [Google Scanned Objects](https://app.gazebosim.org/GoogleResearch/fuel/collections/Scanned%20Objects%20by%20Google%20Research) | 1,033 scanned household items for shelves and tables | CC BY 4.0 |
+| [ambientCG](https://ambientcg.com) | 2,039 PBR materials | CC0 |
+
+Every result names its source and license, a person can ask for only some licenses (the
+agent then filters by them), and a scene's notes credit every author it used. Models
+download on first use, checked against each source's published checksum or size.
+
 Ground need not be flat. `terrain((40, 40), relief=2.0, flat=[(0, 0, 3)])` sculpts
 hills, and any large sculpted or displaced ground in a generated or imported scene
 collides exactly: Workshop turns it into a MuJoCo heightfield that the robot walks, its

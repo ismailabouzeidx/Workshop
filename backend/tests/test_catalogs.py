@@ -214,3 +214,70 @@ def test_a_scanned_object_is_unpacked_side_by_side_and_measured(cache):
         "model.obj",
         "texture.png",
     ]
+
+
+class AmbientHost:
+    """ambientCG: its link redirects to its file host, which serves the zip."""
+
+    def __init__(self, archives, location_host="acg-download.struffelproductions.com"):
+        self.archives, self.host, self.urls = archives, location_host, []
+
+    def get(self, url):
+        self.urls.append(url)
+        if url.startswith("https://ambientcg.com/get"):
+            response = FakeResponse(b"", "")
+            response.status_code = 302
+            name = url.rsplit("=", 1)[1]
+            response.headers = {"location": f"https://{self.host}/file/{name}"}
+            return response
+        response = FakeResponse(self.archives[url.rsplit("/", 1)[1]], "")
+        response.status_code = 200
+        return response
+
+
+def test_an_ambientcg_material_is_kept_as_workshops_textures_are(cache):
+    import io
+    import zipfile
+
+    archives = {}
+    for resolution in ("1K", "2K"):
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as bundle:
+            for map_name in ("Color", "Roughness", "NormalGL", "AmbientOcclusion"):
+                bundle.writestr(f"Tiles063_{resolution}-JPG_{map_name}.jpg", b"JPEG")
+            bundle.writestr(f"Tiles063_{resolution}-JPG.blend", b"BLEND")
+        archives[f"Tiles063_{resolution}-JPG.zip"] = archive.getvalue()
+    link = "https://ambientcg.com/get?file=Tiles063_{}-JPG.zip"
+    catalogs.SOURCES["acg"].write_index(
+        {
+            "acg_tiles063": {
+                "kind": "textures",
+                "name": "Tiles 063",
+                "category": "Tiles",
+                "tags": ["tiles", "hexagon"],
+                "description": "",
+                "dimensions_m": [0.45, 0.45],
+                "files": {
+                    "1k": [link.format("1K"), len(archives["Tiles063_1K-JPG.zip"])],
+                    "2k": [link.format("2K"), len(archives["Tiles063_2K-JPG.zip"])],
+                },
+                "file": "Tiles063",
+            }
+        }
+    )
+    used = catalogs.fetch("acg_tiles063", http=AmbientHost(archives))
+    assert (
+        used["use"].endswith('use_material(obj, "acg_tiles063")') and used["license"] == "CC0-1.0"
+    )
+    folder = cache / "textures" / "acg_tiles063"
+    assert sorted(p.name for p in folder.glob("*.jpg")) == [
+        "acg_tiles063_diff_1k.jpg",
+        "acg_tiles063_diff_2k.jpg",
+        "acg_tiles063_rough_1k.jpg",
+        "acg_tiles063_rough_2k.jpg",
+    ]
+    assert json.loads((folder / "manifest.json").read_text())["maps"] == ["diff", "rough"]
+    # Only from ambientCG's own hosts.
+    shutil.rmtree(folder)
+    with pytest.raises(ValueError, match="own host"):
+        catalogs.fetch("acg_tiles063", http=AmbientHost(archives, "evil.example"))

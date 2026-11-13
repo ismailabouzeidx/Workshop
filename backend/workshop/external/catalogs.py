@@ -11,6 +11,8 @@ which every search result, fetch and scene's notes name:
   its Sketchfab author's Creative Commons license, credited by name.
 - Google Scanned Objects (gso_): 1,033 scanned household items (kitchenware, toys,
   shoes, boxes) to fill shelves and tables, CC BY 4.0, credited to Google.
+- ambientCG (acg_): 2,041 PBR materials (wood, tiles, plaster, fabric, metal, ground),
+  CC0, kept as Poly Haven's textures are so use_material takes them the same way.
 
 Each source keeps a compact local index that `scripts/fetch_catalogs.py` builds once
 from the source's own published metadata, so a search is instant and offline. A fetch
@@ -373,10 +375,103 @@ class GoogleScannedObjects(Source):
         }
 
 
+ACG = "https://ambientcg.com/api/v2/full_json"
+ACG_HOSTS = ("ambientcg.com", "acg-download.struffelproductions.com")
+# ambientCG's map names as Workshop's (polyhaven.TEXTURE_MAPS): colour, roughness, height.
+ACG_MAPS = {"Color": "diff", "Roughness": "rough", "Displacement": "disp"}
+
+
+class AmbientCG(Source):
+    prefix = "acg"
+    name = "ambientCG"
+    url = "https://ambientcg.com"
+
+    def build(self, http):
+        entries, offset = {}, 0
+        while True:
+            response = http.get(
+                f"{ACG}?type=Material&limit=250&offset={offset}"
+                "&include=tagData,displayData,dimensionsData,downloadData"
+            )
+            response.raise_for_status()
+            found = response.json().get("foundAssets") or []
+            for asset in found:
+                # Lowercase, as Workshop's material ids are; ambientCG's own id is kept.
+                asset_id = f"acg_{str(asset.get('assetId', '')).lower()}"
+                if not ASSET_ID.fullmatch(asset_id):
+                    continue
+                folders = (asset.get("downloadFolders") or {}).get("default") or {}
+                zips = ((folders.get("downloadFiletypeCategories") or {}).get("zip") or {}).get(
+                    "downloads"
+                ) or []
+                files = {
+                    z["attribute"][:2].lower(): [z["downloadLink"], int(z["size"])]
+                    for z in zips
+                    if z.get("attribute") in ("1K-JPG", "2K-JPG")
+                }
+                if "1k" not in files:
+                    continue
+                size = [float(asset.get("dimensionX") or 0), float(asset.get("dimensionY") or 0)]
+                entries[asset_id] = {
+                    "kind": "textures",
+                    "name": str(asset.get("displayName") or asset_id)[:120],
+                    "category": str(asset.get("displayCategory") or "")[:120],
+                    "tags": [str(tag) for tag in (asset.get("tags") or [])[:8]],
+                    "description": str(asset.get("description") or "")[:200],
+                    # Its real size in centimeters; Workshop tiles in meters.
+                    **({"dimensions_m": [v / 100 for v in size]} if all(size) else {}),
+                    "files": files,
+                    "file": str(asset.get("assetId", "")),
+                }
+            offset += len(found)
+            if len(found) < 250:
+                break
+        return self.write_index(entries)
+
+    def download(self, entry, http):
+        import zipfile
+
+        files = {}
+        for resolution, (link, size) in sorted(entry["files"].items()):
+            response = http.get(link)
+            if response.status_code in REDIRECTS:
+                location = response.headers.get("location", "")
+                host = re.match(r"https://([^/]+)/", location)
+                if not host or host.group(1) not in ACG_HOSTS:
+                    raise ValueError("ambientCG's download did not come from its own host.")
+                response = http.get(location)
+            response.raise_for_status()
+            if len(response.content) != size:
+                raise ValueError("The ambientCG download does not match its listed size.")
+            with zipfile.ZipFile(io.BytesIO(response.content)) as bundle:
+                if bundle.testzip() is not None:
+                    raise ValueError("The ambientCG archive is damaged.")
+                for name in bundle.namelist():
+                    stem = name.rsplit("_", 1)[-1].removesuffix(".jpg")
+                    if name.endswith(".jpg") and stem in ACG_MAPS:
+                        target = f"{entry['id']}_{ACG_MAPS[stem]}_{resolution}.jpg"
+                        files[target] = bundle.read(name)
+        if f"{entry['id']}_diff_1k.jpg" not in files:
+            raise ValueError("The ambientCG material has no colour map.")
+        return files
+
+    def manifest(self, asset_id, entry):
+        return {
+            "license": "CC0-1.0",
+            "credit": "ambientCG (ambientcg.com)",
+            "source": f"https://ambientcg.com/view?id={entry['file']}",
+            "sharp": "2k",
+        }
+
+    def measure(self, files):
+        """The maps it has: not every material has roughness or height."""
+        return {"maps": sorted({name.rsplit("_", 2)[-2] for name in files})}
+
+
 SOURCES = {
     source.prefix: source
     # On equal matches: artist-made products, then real scans, then Sketchfab uploads.
-    for source in (AmazonBerkeleyObjects(), GoogleScannedObjects(), Objaverse())
+    for source in (AmazonBerkeleyObjects(), GoogleScannedObjects(), Objaverse(), AmbientCG())
 }
 
 
@@ -465,7 +560,7 @@ def fetch(asset_id, http=None):
         if (folder / "manifest.json").is_file():
             return polyhaven.summary(polyhaven.verified(info["kind"], asset_id))
         with polyhaven.client() if http is None else polyhaven._borrow(http) as session:
-            files = source.download(info, session)
+            files = source.download({**info, "id": asset_id}, session)
         folder.parent.mkdir(parents=True, exist_ok=True)
         staging = Path(tempfile.mkdtemp(prefix=".fetch-", dir=folder.parent))
         try:

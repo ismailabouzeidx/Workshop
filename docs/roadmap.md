@@ -301,7 +301,16 @@ by KTX-Software 4.4.2 (`scripts/fetch_ktx.py`, pinned by SHA-1 and SHA-256, its 
 checked before each use). A fresh furnished room with 2K models stored twelve 2048² KTX2
 textures: 64 MiB on the GPU instead of 256, a 38 MiB file instead of 8.
 
-Next (open items as of 2026-11-13): already generated scenes keep their JPEG and PNG
+Also implemented (2026-11-13): one asset search across Poly Haven, Amazon Berkeley Objects,
+Objaverse (ObjaTHOR's curated 50,092), Google Scanned Objects and ambientCG, about 61,000
+models and 2,000 materials, with local indexes (`scripts/fetch_catalogs.py`), each asset's
+license and credit, a license filter for when a person asks, colour variants collapsed, and
+ObjaTHOR's front turn (about Unity's left-handed up axis, so negated in Blender) and real
+size applied to Objaverse files. Verified in generated rooms: ABO furniture at its listed
+size, Objaverse fronts facing forward, scans standing on a table with `on=`.
+
+Next (open items as of 2026-11-13): browse_assets still shows only Poly Haven's sections;
+already generated scenes keep their JPEG and PNG
 textures until generated again; the corner
 camera's height counts from the base floor, not the landing it stands on; the robot camera
 view still looks worse than the editor; more CC0 asset sources, since

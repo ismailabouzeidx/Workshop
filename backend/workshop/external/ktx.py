@@ -38,6 +38,7 @@ KTX2 = b"\xabKTX 20\xbb\r\n\x1a\n"
 # UASTC at quality 2 with zstd: near-lossless, and no larger than the JPEGs it replaces.
 ENCODE = ("--encode", "uastc", "--uastc-quality", "2", "--zstd", "18", "--generate-mipmap")
 SECONDS = 300  # Per image.
+MAX_SIDE = 2048
 
 _verified: dict[Path, tuple] = {}
 
@@ -96,7 +97,10 @@ def encode_image(ktx, data: bytes, colour: bool) -> bytes:
         alpha = picture.mode in ("RGBA", "LA") or "transparency" in picture.info
         plain = picture.convert("RGBA" if alpha else "RGB")
     plain.info.pop("icc_profile", None)  # Its material slot says which space it is.
-    size = tuple(2 ** max(0, round(math.log2(side))) for side in plain.size)
+    # At most MAX_SIDE across: ABO's furniture comes with 4K maps, and the editor shows
+    # no difference past 2K at room scale while the GPU holds four times as much.
+    shrink = max(1.0, max(plain.size) / MAX_SIDE)
+    size = tuple(2 ** max(0, round(math.log2(side / shrink))) for side in plain.size)
     if size != plain.size:
         plain = plain.resize(size, Image.Resampling.LANCZOS)
     space = "SRGB" if colour else "UNORM"

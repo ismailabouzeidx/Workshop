@@ -93,7 +93,7 @@ def invoke_assets(runtime, name, arguments):
     if name in ("search_assets", "browse_assets", "fetch_asset"):
         import httpx
 
-        from ..external import polyhaven
+        from ..external import catalogs, polyhaven
 
         try:
             if name == "search_assets":
@@ -112,14 +112,15 @@ def invoke_assets(runtime, name, arguments):
                         "browse_assets with one of these categories.",
                     }
                 request = SearchAssets.model_validate(arguments)
+                options = (request.kind, request.limit, request.licenses)
                 if request.queries:
                     return {
                         "results": [
-                            {"query": q, "assets": polyhaven.search(q, request.kind, request.limit)}
+                            {"query": q, "assets": catalogs.search(q, *options)}
                             for q in request.queries
                         ]
                     }
-                return {"assets": polyhaven.search(request.query, request.kind, request.limit)}
+                return {"assets": catalogs.search(request.query, *options)}
             if name == "browse_assets":
                 request = BrowseAssets.model_validate(arguments)
                 if not request.category.strip():
@@ -139,11 +140,13 @@ def invoke_assets(runtime, name, arguments):
             fetched, failed = [], []
             for asset_id in ids:
                 try:
-                    fetched.append(polyhaven.fetch(asset_id))
+                    fetched.append(catalogs.fetch(asset_id))
                 except httpx.HTTPError as error:
-                    failed.append({"id": asset_id, "error": f"Poly Haven unreachable ({error})."})
+                    source = catalogs.source_of(asset_id)
+                    host = source.name if source else "Poly Haven"
+                    failed.append({"id": asset_id, "error": f"{host} unreachable ({error})."})
                 except (ValueError, KeyError, TypeError) as error:
-                    # One asset Poly Haven lists oddly must not end the whole run.
+                    # One asset a source lists oddly must not end the whole run.
                     failed.append({"id": asset_id, "error": str(error) or type(error).__name__})
             if not fetched:
                 raise ValueError(" ".join(f"{f['id']}: {f['error']}" for f in failed))
@@ -153,7 +156,7 @@ def invoke_assets(runtime, name, arguments):
                 "fetches_left": MAX_FETCHES - runtime._fetches,
             }
         except httpx.HTTPError as error:
-            raise ValueError(f"Poly Haven could not be reached ({error}).") from None
+            raise ValueError(f"An asset source could not be reached ({error}).") from None
     if name == "list_environments":
         if arguments:
             raise ValueError("list_environments takes {}.")

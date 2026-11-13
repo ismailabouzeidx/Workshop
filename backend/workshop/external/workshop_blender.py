@@ -173,7 +173,8 @@ def use_model(
     triangles=None,
     mass=None,
 ):
-    """Place a Poly Haven model downloaded with fetch_asset; returns its root object.
+    """Place a model downloaded with fetch_asset (from Poly Haven or another source in
+    search_assets' results); returns its root object.
 
     Models are real-world size in meters with their base at z=0. `rotation` turns the
     model about Z in radians. collision=False makes it visual only, for small decoration.
@@ -192,8 +193,10 @@ def use_model(
         root = copy_tree(placed, None)
     else:
         folder, manifest = downloaded("models", asset_id)
-        # The 2K glTF where it was fetched (polyhaven.SHARP), else the 1K one.
-        model = next(iter(sorted(folder.glob("*.gltf"), key=lambda p: "_2k." not in p.name)), None)
+        # The 2K glTF where it was fetched (polyhaven.SHARP), else the 1K one; the other
+        # sources (catalogs.py) keep one binary glTF.
+        files = [*folder.glob("*.gltf"), *folder.glob("*.glb")]
+        model = next(iter(sorted(files, key=lambda p: "_2k." not in p.name)), None)
         if model is None:
             raise ValueError(f"{asset_id!r} is not a downloaded model.")
         before = set(bpy.data.objects)

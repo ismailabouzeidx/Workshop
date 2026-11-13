@@ -1482,7 +1482,9 @@ def build_variant(directory, request, seed, exported, blobs):
         notes.insert(0, "Draft: unbaked, with coarse collision shapes; not loadable.")
     assets = [str(a) for a in scene.get("assets", [])[:64] if ASSET_NAME.fullmatch(str(a))]
     if assets:
-        notes.append(f"Assets by Poly Haven (polyhaven.com), CC0: {', '.join(assets)}."[:300])
+        from .catalogs import credits
+
+        notes.extend(credits(assets))
     if layout.lines():
         notes.append(
             f"Layout: {len(layout.lines())} objects float, overlap, are sunk or stray; "

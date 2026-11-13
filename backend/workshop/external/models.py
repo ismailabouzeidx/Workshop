@@ -231,6 +231,15 @@ class SearchAssets(BaseModel):
         "light the scene. Omit to search all three.",
     )
     limit: int = Field(default=12, ge=1, le=25, description="Results per query.")
+    licenses: tuple[
+        Literal["CC0", "CC-BY", "CC-BY-SA", "CC-BY-ND", "CC-BY-NC", "CC-BY-NC-SA", "CC-BY-NC-ND"],
+        ...,
+    ] = Field(
+        default=(),
+        description="Only assets under these license families, when the person asks for "
+        "it (e.g. ['CC0'] for no conditions, or no NC ones for commercial use). Omit to "
+        "search every source; every result names its license.",
+    )
 
     @model_validator(mode="after")
     def one_form(self):

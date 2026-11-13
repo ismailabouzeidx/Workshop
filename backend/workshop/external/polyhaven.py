@@ -132,47 +132,72 @@ def entry(kind, asset_id, info, *, brief=False):
     }
 
 
-def search(query, kind=None, limit=12, http=None):
-    """Assets matching any query word in their name, tags, categories or description,
-    those matching the most words first: a query may list alternatives."""
+def query_words(query):
+    """The words a query looks for: stems without stopwords, unless that leaves none."""
     words = set(stems(query))
     words = {word for word in words if len(word) > 2 and word not in STOPWORDS} or words
     if not words:
         raise ValueError("Describe what to look for, e.g. 'wooden chair' or 'sunset sky'.")
-    found = []
+    return words
+
+
+def match(words, name, labels, description):
+    """(words matched, score) of one asset: a whole word of its name counts most,
+    "shelf" inside "bookshelf" less, then its tags or categories, then its description."""
+    name = name.lower().replace("_", " ")
+    tokens, labels, description = set(stems(name)), set(stems(labels)), set(stems(description))
+    score, matched = 0, 0
+    for word in words:
+        points = (
+            (3 if word in tokens else 2 if word in name else 0)
+            + 2 * (word in labels)
+            + (word in description)
+        )
+        score += points
+        matched += points > 0
+    return matched, score
+
+
+def scored(words, kind=None, http=None):
+    """(words matched, score, name, kind, id, entry) of each Poly Haven asset that
+    matches any word, for ranking beside other sources (catalogs.search)."""
     for each in (kind,) if kind else KINDS:
         for asset_id, info in catalog(each, http).items():
-            name = f"{asset_id} {info.get('name', '')}".lower().replace("_", " ")
-            tokens = set(stems(name))
-            labels = set(
-                stems(
-                    " ".join(
-                        map(
-                            str,
-                            (
-                                *info.get("tags", ()),
-                                *info.get("categories", ()),
-                                *str(info.get("category", "")).split("/"),
-                            ),
-                        )
-                    )
+            labels = " ".join(
+                map(
+                    str,
+                    (
+                        *info.get("tags", ()),
+                        *info.get("categories", ()),
+                        *str(info.get("category", "")).split("/"),
+                    ),
                 )
             )
-            description = set(stems(str(info.get("description", ""))))
-            score, matched = 0, 0
-            for word in words:
-                # A whole word of the name counts most; "shelf" inside "bookshelf" less.
-                points = (
-                    (3 if word in tokens else 2 if word in name else 0)
-                    + 2 * (word in labels)
-                    + (word in description)
-                )
-                score += points
-                matched += points > 0
+            matched, score = match(
+                words,
+                f"{asset_id} {info.get('name', '')}",
+                labels,
+                str(info.get("description", "")),
+            )
             if matched:
-                found.append((-matched, -score, info.get("name", asset_id), each, asset_id, info))
-    found.sort()
-    return [entry(each, asset_id, info) for _, _, _, each, asset_id, info in found[:limit]]
+                yield (
+                    matched,
+                    score,
+                    info.get("name", asset_id),
+                    each,
+                    asset_id,
+                    entry(each, asset_id, info),
+                )
+
+
+def search(query, kind=None, limit=12, http=None):
+    """Assets matching any query word in their name, tags, categories or description,
+    those matching the most words first: a query may list alternatives."""
+    found = sorted(
+        ((-m, -s, name, each, asset_id), found)
+        for m, s, name, each, asset_id, found in scored(query_words(query), kind, http)
+    )
+    return [found for _, found in found[:limit]]
 
 
 def categories(kind="models", http=None):
@@ -375,7 +400,9 @@ def summary(manifest):
         "use": f"from workshop_blender import use_model, use_material, use_sky; {use}",
         **({"dimensions_m": size} if size and kind != "hdris" else {}),
         **({"polycount": manifest["polycount"]} if manifest.get("polycount") else {}),
-        "license": LICENSE,
+        "source": manifest.get("source_name", "Poly Haven"),
+        "license": manifest.get("license", LICENSE),
+        **({"credit": manifest["credit"]} if manifest.get("credit") else {}),
     }
 
 

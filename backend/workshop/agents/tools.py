@@ -610,14 +610,20 @@ ASSET_CONTRACTS = (
     ToolContract(
         "search_assets",
         "Search real 3D assets",
-        "Search Poly Haven's free CC0 library: 500+ real 3D models (furniture, shelves, "
-        "tools, appliances, plants, rocks, props, vehicles), 800+ textures and 900+ HDRI "
-        "skies. Returns ids, names, catalog sections, tags, real sizes in meters (width, "
-        "depth, height) and polycounts. `queries` searches a whole shopping list in one call. "
+        "Search every asset source at once: Poly Haven's CC0 library (500+ real 3D models "
+        "of furniture, tools, plants, rocks and props, 800+ textures, 900+ HDRI skies) and "
+        "Amazon Berkeley Objects (7,900+ artist-made furniture and home products with PBR "
+        "materials: sofas, beds, desks, office chairs, lamps, shelving, rugs, kitchenware; "
+        "CC BY 4.0). Returns ids, names, sections, tags, real sizes in meters (width, depth, "
+        "height), polycounts, each asset's source and license, and `variants`: the same "
+        "product in other colours. `queries` searches a whole shopping list in one call. "
         "Prefer real models over boxes for every object that is not architecture.",
         SearchAssets,
         (
-            "Read-only; contacts only Poly Haven's API. Results are cached for a week.",
+            "Read-only; Poly Haven's catalog is cached for a week, the other sources' "
+            "indexes are local (scripts/fetch_catalogs.py builds them).",
+            "Any license is fine unless the person asks otherwise: then pass licenses, "
+            "e.g. ['CC0'] for assets with no conditions.",
             "Keep the scene's total triangles in mind: polycount adds up.",
         ),
         None,
@@ -626,7 +632,8 @@ ASSET_CONTRACTS = (
         "fetch_asset",
         "Download a 3D asset",
         "Download assets found with search_assets or browse_assets (up to 24 per call) into "
-        "Workshop's local cache, checked against Poly Haven's checksums, and return for each "
+        "Workshop's local cache from their own source, checked against its checksums, and "
+        "return for each "
         "the line authoring_code uses: "
         "use_model(id, location=(x, y, z), rotation=radians about Z, scale=1.0, "
         "collision=True) places a model and returns its root object; use_material(obj, id) "
@@ -636,7 +643,8 @@ ASSET_CONTRACTS = (
         (
             "At most 64 assets per run; cached assets return immediately. Assets that "
             "cannot be fetched are listed under failed, with the reason; choose another.",
-            "CC0 license; Workshop credits each asset a scene uses.",
+            "Each result names its license; Workshop credits every asset a scene uses, "
+            "with its author and license, in the scene's notes.",
         ),
         None,
     ),

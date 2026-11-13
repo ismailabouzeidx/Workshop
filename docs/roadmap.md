@@ -286,9 +286,15 @@ Also implemented: the editor's 3D view draws a baked display scene that matches 
 Cycles photos (OIDN-denoised lightmaps, the sun's glints, a reflection probe, box-projected
 textures), and heavy scenes are lightened to fit instead of refused.
 
-Next (open items as of 2026-11-13): the corner photo camera can land inside thick walls
-(the castle); multi-room scenes need more than one reflection probe; KTX2 and 2K model
-textures; the robot camera view still looks worse than the editor; more CC0 asset sources, since
+Also implemented (2026-11-13): photo cameras stand in open space that sees the robot,
+checked with MuJoCo's own rays and clearance (the castle's corner photo stood inside its
+wall); each room gets its own reflection probe, with merged meshes regrouped by the room
+each face faces; and Poly Haven models come down at 2K too.
+
+Next (open items as of 2026-11-13): KTX2 textures before 2K models reach users, since 2K
+model textures would take a castle's texture memory from about 0.7 to 2 GB; the corner
+camera's height counts from the base floor, not the landing it stands on; the robot camera
+view still looks worse than the editor; more CC0 asset sources, since
 Poly Haven's 520 models thin out beyond workshops, living rooms and parks; HDRI skies in the
 editor; openable doors from tagged hinges; and MuJoCo's Filament renderer for real-time PBR
 lighting in the editor.

@@ -56,7 +56,11 @@ def reflection_probes(entities, source):
     def center(cell):
         return (x0 + (cell % nx + 0.5) * step, y0 + (cell // nx + 0.5) * step, z)
 
-    opened = [cell for cell in range(nx * ny) if sight.open(center(cell))]
+    # Rooms are the open space under the roof: the air between a building's walls and
+    # the scene's bounds is no room of its own.
+    opened = [
+        cell for cell in range(nx * ny) if sight.open(center(cell)) and sight.covered(center(cell))
+    ]
     probes, owner, nearest = [first], {}, {}
 
     def cover(index):

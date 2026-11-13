@@ -48,9 +48,6 @@ class Sightlines:
     where a camera can stand, and what it can see from there. The same world as
     validation's probes, so a wall stops a sightline exactly where it stops a robot."""
 
-    # The hidden ground plane of an imported world (geom group 5) blocks nothing.
-    GROUPS = np.array((1, 1, 1, 1, 1, 0), dtype=np.uint8)
-
     def __init__(self, entities, source, radius=0.3):
         spec, probe = probe_spec(entities, source)
         probe.add_geom(name="eye", type=mujoco.mjtGeom.mjGEOM_SPHERE, size=(radius, 0, 0), mass=1)
@@ -77,12 +74,28 @@ class Sightlines:
             self.data,
             eye,
             (target - eye) / distance,
-            self.GROUPS,
+            # Every group: an imported world's hulls are in group 5. Its hidden ground
+            # plane is too, but these lines all run above the floor.
+            None,
             1,
             self.probe,
             np.zeros(1, dtype=np.int32),
         )
         return hit < 0 or hit >= distance - 0.05
+
+    def covered(self, point, reach=12.0):
+        """Whether something stands overhead within `reach`: indoors, not open air."""
+        hit = mujoco.mj_ray(
+            self.model,
+            self.data,
+            np.asarray(point, dtype=float),
+            np.array((0.0, 0.0, 1.0)),
+            None,
+            1,
+            self.probe,
+            np.zeros(1, dtype=np.int32),
+        )
+        return 0 <= hit <= reach
 
 
 def validate_asset(asset):

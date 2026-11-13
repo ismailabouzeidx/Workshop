@@ -300,13 +300,25 @@ def test_what_authoring_code_printed_comes_back_bounded(tmp_path):
 
 def walled(tmp_path, wall):
     """The 8 x 6 m test room with the robot at (-2, -1) and one more wall box."""
+    import trimesh
     from workshop.external.models import EnvironmentAsset
-    from workshop.scene import EntityDefinition
+    from workshop.meshes import triangle_mesh
+    from workshop.scene import EntityDefinition, MeshGeometry
 
     asset = red_ahead_blue_behind(tmp_path)
     center, size = wall
+    # As an imported scene has it: its shape only in its collision hull.
+    hull = triangle_mesh(trimesh.creation.box(size))
     block = EntityDefinition(
-        id="wall", name="wall", shape="box", size=size, position=center, color="#888888"
+        id="wall",
+        name="wall",
+        shape="mesh",
+        size=size,
+        position=center,
+        color="#888888",
+        mesh=MeshGeometry(
+            visual=triangle_mesh(trimesh.creation.box((0.05, 0.05, 0.05))), colliders=(hull,)
+        ),
     )
     return EnvironmentAsset(
         source=asset.source.model_copy(

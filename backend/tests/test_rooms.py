@@ -8,9 +8,29 @@ from workshop.scene import EntityDefinition
 
 
 def box(name, center, size):
+    """A slab as an imported scene has it: its shape only in its collision hull (in
+    MuJoCo's hidden group 5), the visual mesh a stand-in, as the display file draws it."""
+    import trimesh
+    from workshop.meshes import triangle_mesh
+    from workshop.scene import MeshGeometry
+
+    hull = triangle_mesh(trimesh.creation.box(size))
     return EntityDefinition(
-        id=name, name=name, shape="box", size=size, position=center, color="#888888"
+        id=name,
+        name=name,
+        shape="mesh",
+        size=size,
+        position=center,
+        color="#888888",
+        mesh=MeshGeometry(visual=stand_in(), colliders=(hull,)),
     )
+
+
+def stand_in():
+    import trimesh
+    from workshop.meshes import triangle_mesh
+
+    return triangle_mesh(trimesh.creation.box((0.05, 0.05, 0.05)))
 
 
 CEILING = box("ceiling", (0.0, 0.0, 2.8), (8.0, 6.0, 0.2))

@@ -129,13 +129,16 @@ class BlenderProvider:
         sandbox, reason = sandbox_available(shutil.which("bwrap"))
         if not sandbox:
             return False, reason
+        from .ktx import status as encoder_status
         from .materials import library_status
 
         _, library = library_status()
+        encoder, reason = encoder_status()
+        textures = f"KTX2 by {reason}" if encoder else f"JPEG and PNG ({reason})"
         return (
             True,
             "Blender Python authoring, Trimesh validation and CoACD collision "
-            f"decomposition. Texture library: {library}",
+            f"decomposition. Texture library: {library} Display textures: {textures}",
         )
 
     def command(self, directory, kind="generate"):

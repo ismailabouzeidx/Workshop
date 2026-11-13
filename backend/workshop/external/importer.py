@@ -1411,12 +1411,12 @@ def build_variant(directory, request, seed, exported, blobs):
         direction = None
     content_hash = digest(sorted(signatures, key=json.dumps))
     manifest_hash = digest([e.model_dump(mode="json") for e in entities])
-    shown, unshown = None, None
+    shown, unshown, display_notes = None, None, []
     if scene.get("display"):
         from .display import store_display
 
         try:
-            shown = store_display(exported, blobs)
+            shown = store_display(exported, blobs, display_notes)
         except (ValueError, OSError) as error:
             # The editor falls back to the render files; physics never needed it.
             unshown = f"The editor's display file was refused: {error}"[:300]
@@ -1438,7 +1438,7 @@ def build_variant(directory, request, seed, exported, blobs):
     variant_directory = directory / "variants" / str(seed)
     variant_directory.mkdir(parents=True, exist_ok=True)
     write_json(variant_directory / "asset.json", asset.model_dump(mode="json"))
-    notes = [str(note)[:300] for note in scene.get("notes", [])[:20]]
+    notes = [str(note)[:300] for note in scene.get("notes", [])[:20]] + display_notes
     if unshown:
         notes.append(unshown)
     notes.insert(

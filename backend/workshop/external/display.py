@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import struct
+import subprocess
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -34,6 +35,7 @@ EXTENSIONS = {
     "KHR_materials_sheen",
     "KHR_materials_unlit",
     "KHR_texture_transform",
+    "KHR_texture_basisu",
     "KHR_mesh_quantization",
     "EXT_mesh_gpu_instancing",
 }
@@ -85,10 +87,15 @@ def _read(directory, name, limit):
 
 def _whole_image(data: bytes) -> bool:
     """A PNG or JPEG that runs to its end marker: the exporter writes what it re-encodes
-    through a temporary file, and a full disk cuts that file short without an error."""
+    through a temporary file, and a full disk cuts that file short without an error. Or a
+    KTX2 image (ktx.encode_glb's) whose levels all lie within it."""
+    from .ktx import whole_ktx2
+
     if data.startswith(PNG):
         return data.endswith(PNG_END)
-    return data.startswith(JPEG) and data.rstrip(b"\x00").endswith(JPEG_END)
+    if data.startswith(JPEG):
+        return data.rstrip(b"\x00").endswith(JPEG_END)
+    return whole_ktx2(data)
 
 
 def _check_images(data: bytes, document: dict, offset: int) -> None:
@@ -112,7 +119,9 @@ def _check_images(data: bytes, document: dict, offset: int) -> None:
             raise ValueError(f"The display glTF's image {index} lies outside its data.")
         if not _whole_image(binary[start : start + length]):
             name = str(image.get("name", index))[:64]
-            raise ValueError(f"The display glTF's image {name} is cut short or not a PNG or JPEG.")
+            raise ValueError(
+                f"The display glTF's image {name} is cut short or not a PNG, JPEG or KTX2."
+            )
 
 
 def check_glb(data: bytes) -> dict:
@@ -165,11 +174,37 @@ def _store(blobs, data, media_type) -> DisplayFile:
     return DisplayFile(sha256=sha, size=len(data), media_type=media_type)
 
 
-def store_display(directory, blobs) -> EnvironmentDisplay:
+def compressed(glb: bytes, notes: list) -> bytes:
+    """The checked display GLB with its images as KTX2, or as it is when the encoder is
+    missing or fails: the editor draws either."""
+    from . import ktx
+
+    if not check_glb(glb).get("images"):
+        return glb
+    executable, reason = ktx.status()
+    if executable is None:
+        notes.append(f"Display textures stay JPEG and PNG: {reason}")
+        return glb
+    try:
+        encoded = ktx.encode_glb(glb, executable)
+        check_glb(encoded)
+    except (ValueError, OSError, subprocess.TimeoutExpired) as error:
+        notes.append(f"Display textures stay JPEG and PNG: {error}"[:300])
+        return glb
+    if len(encoded) > MAX_DISPLAY_BYTES:
+        notes.append("Display textures stay JPEG and PNG: as KTX2 the file is too large.")
+        return glb
+    return encoded
+
+
+def store_display(directory, blobs, notes=None) -> EnvironmentDisplay:
     """Check the sandbox's display.glb, display.json and the files it names, and store
-    them in `blobs`; the stored sidecar names each file by its content hash."""
+    them in `blobs`; the stored sidecar names each file by its content hash. The glTF's
+    images are stored as KTX2 when the pinned encoder is installed (ktx.py); why they
+    are not goes to `notes`."""
     glb = _read(directory, "display.glb", MAX_DISPLAY_BYTES)
     document = check_glb(glb)
+    glb = compressed(glb, notes if notes is not None else [])
     side = _Side.model_validate_json(_read(directory, "display.json", MAX_SIDE_BYTES))
     nodes = {node.get("name") for node in document.get("nodes", [])}
     lightmaps, entries = [], {}

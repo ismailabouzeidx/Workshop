@@ -374,6 +374,9 @@ READ_ONLY = frozenset(
 )
 # The framework's own limits only back these up, above anything attempts can earn.
 CALL_CEILING = 600
+# Thinking tokens a retried reply may use, of its 32,000, after one that thought until the
+# limit and never answered (DeepSeek V4.1 Flash does, now and then).
+RETHINK = 16000
 # A run's own working time (runtime.working_seconds). In its last WRAP_UP_SECONDS each
 # model call hears what remains; at the end tools stop and the model reports in text, and
 # only a report that runs CLOSING_SECONDS past the end is cut off.
@@ -1177,11 +1180,22 @@ class CapabilityGate(AgentMiddleware):
             f"Available tools now: {', '.join(sorted(allowed)) or 'none'}. "
             "Make exactly one tool call through the tool interface, or answer in text."
         )
-        response = await self._call(
-            handler, request.override(messages=[*request.messages, AIMessage(content=""), nudge])
-        )
+        retry = request.override(messages=[*request.messages, AIMessage(content=""), nudge])
+        thought_out = self._ran_out(response)
+        if thought_out and self.toolkit.runtime._connection.provider == "openrouter":
+            # A reasoning model thought until the reply's token limit and never answered:
+            # cap its thinking so the retry has room left for the reply.
+            retry = retry.override(
+                model_settings={**retry.model_settings, "reasoning": {"max_tokens": RETHINK}}
+            )
+        response = await self._call(handler, retry)
         if self._unusable(response):
             text = self._text(response)
+            if thought_out:
+                raise RuntimeError(
+                    "The model twice used up its reply limit thinking and never answered. "
+                    "Try again, or a model that reasons less."
+                )
             raise RuntimeError(
                 "The model twice returned no usable reply (empty, or a tool call written as "
                 "text). Try a larger tool-capable model, such as qwen3:8b."
@@ -1215,6 +1229,17 @@ class CapabilityGate(AgentMiddleware):
             return False
         lines = [line for line in cls._text(response).splitlines() if line.strip()]
         return bool(lines) and bool(ANNOUNCEMENT.match(lines[-1]))
+
+    @classmethod
+    def _ran_out(cls, response):
+        """An empty reply cut off at the token limit: all of it went to thinking."""
+        message = cls._message(response)
+        return (
+            isinstance(message, AIMessage)
+            and not message.tool_calls
+            and not message.text.strip()
+            and (message.response_metadata or {}).get("finish_reason") == "length"
+        )
 
     @staticmethod
     def _unusable(response):

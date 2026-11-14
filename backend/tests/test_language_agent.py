@@ -24,11 +24,13 @@ class ToolModel(FakeMessagesListChatModel):
     """Test double at the model boundary; the framework and environment execute for real."""
 
     bindings: list = Field(default_factory=list)
+    settings: list = Field(default_factory=list)
     inputs: list = Field(default_factory=list)
     delay: float = 0
 
     def bind_tools(self, tools, **kwargs):
         self.bindings.append(tuple(t.name for t in tools))
+        self.settings.append(kwargs)
         return self
 
     async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
@@ -700,6 +702,25 @@ def test_a_run_out_of_working_time_is_warned_then_ends_in_text(world, monkeypatc
         assert "20 minutes of working time are up" in model.inputs[2][-1].content
         assert len(model.bindings) == 2  # The third call bound no tools.
         assert "limited working time" in model.inputs[0][0].content
+    finally:
+        runtime.close()
+
+
+def test_a_reply_that_only_thought_is_retried_with_its_thinking_capped(world):
+    from workshop.agents.provider import ModelConnection
+
+    thought = AIMessage(content="", response_metadata={"finish_reason": "length"})
+    model = ToolModel(responses=[thought, AIMessage(content="The robot stands at rest.")])
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    runtime.connection = ModelConnection(model="deepseek/deepseek-v4.1-flash-1017")
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        # The first reply spent the whole limit thinking; the retry may think 16,000 tokens.
+        assert "reasoning" not in model.settings[0]
+        assert model.settings[1]["reasoning"] == {"max_tokens": 16000}
     finally:
         runtime.close()
 

@@ -28,19 +28,23 @@ def probe_spec(entities, source):
 
 
 def clearance_check(entities, source):
-    """Whether a robot-sized box at a point touches nothing, as validation checks it."""
+    """Where a robot-sized box at a point runs deepest into the world, as validation
+    checks it; None where the point is clear."""
     spec, probe = probe_spec(entities, source)
     probe.add_geom(name="clearance", type=mujoco.mjtGeom.mjGEOM_BOX, size=CLEARANCE, mass=1)
     model = spec.compile()
     data = mujoco.MjData(model)
 
-    def clear(point):
+    def obstruction(point):
         data.qpos[:3] = point
         data.qpos[3:7] = (1, 0, 0, 0)
         mujoco.mj_forward(model, data)
-        return data.ncon == 0
+        if data.ncon == 0:
+            return None
+        deepest = int(np.argmin(data.contact.dist[: data.ncon]))
+        return tuple(float(v) for v in data.contact.pos[deepest])
 
-    return clear
+    return obstruction
 
 
 class Sightlines:
@@ -99,7 +103,7 @@ class Sightlines:
 
 
 def validate_asset(asset):
-    clear = clearance_check(asset.entities, asset.source)
+    obstruction = clearance_check(asset.entities, asset.source)
     spec, probe = probe_spec(asset.entities, asset.source)
     # A robot-sized footprint: it settles on sloped ground where a robot stands, which a
     # sphere would roll down.
@@ -113,7 +117,7 @@ def validate_asset(asset):
     model = spec.compile()
     results = []
     for spawn in asset.source.spawn_points:
-        free = clear(spawn)
+        blocked = obstruction(spawn)
         data = mujoco.MjData(model)
         data.qpos[:3] = spawn
         for _ in range(600):
@@ -122,14 +126,25 @@ def validate_asset(asset):
         inside = all(
             asset.source.bounds[0][i] <= spawn[i] <= asset.source.bounds[1][i] for i in (0, 1)
         )
-        passed = bool(
-            free
-            and inside
-            and np.isfinite(data.qpos).all()
+        settled = bool(
+            np.isfinite(data.qpos).all()
             and data.ncon > 0
             and speed < 0.1
             and -32 < data.qpos[2] < spawn[2]
         )
+        passed = blocked is None and inside and settled
+        # Which check failed, and where, so the spawn can be moved to fix it.
+        at = f"({spawn[0]:.2f}, {spawn[1]:.2f})"
+        if blocked is not None:
+            x, y, z = blocked
+            reason = (
+                f"Spawn {at} is blocked: a robot-sized box there runs into geometry at "
+                f"({x:.2f}, {y:.2f}, {z:.2f}). Move the spawn into open floor."
+            )
+        elif not inside:
+            reason = f"Spawn {at} lies outside the world's bounds."
+        else:
+            reason = f"Spawn {at} has no stable floor: a robot dropped there does not come to rest."
         results.append(
             SpawnProbe(
                 spawn=spawn,
@@ -137,9 +152,7 @@ def validate_asset(asset):
                 speed=speed,
                 contacts=data.ncon,
                 passed=passed,
-                message="Clear spawn and settled on physical support."
-                if passed
-                else "Spawn intersects geometry, lies outside the world, or has no stable floor.",
+                message="Clear spawn and settled on physical support." if passed else reason,
             )
         )
     return EnvironmentValidation(

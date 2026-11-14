@@ -124,11 +124,26 @@ def test_physical_gate_portable_mesh_and_owner_load(tmp_path):
         session.close()
 
 
+def test_a_blocked_spawn_says_where_it_is_blocked(tmp_path):
+    service, _, asset = managed_asset(tmp_path)
+    service.close()
+    # The slab rises through the spawn: its top runs into the robot's free space.
+    slab = asset.entities[0].model_copy(update={"position": (0, 0, 0.45)})
+    report = validate_asset(asset.model_copy(update={"entities": (slab,)}))
+    message = report.probes[0].message
+    assert not report.passed
+    assert message.startswith("Spawn (0.00, 0.00) is blocked: a robot-sized box there runs into")
+    assert "Move the spawn into open floor." in message
+
+
 def test_absent_floor_cannot_use_hidden_ground(tmp_path):
     service, job, asset = managed_asset(tmp_path, floor=False)
     try:
         report = validate_asset(asset)
         assert not report.passed and report.probes[0].contacts == 0
+        assert report.probes[0].message == (
+            "Spawn (0.00, 0.00) has no stable floor: a robot dropped there does not come to rest."
+        )
         service.validate(job.id, 42)
         with pytest.raises(ValueError, match="Validate physical"):
             service.load_command(job.id, 42, 0)

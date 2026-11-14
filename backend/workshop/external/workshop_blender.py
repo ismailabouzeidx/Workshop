@@ -67,6 +67,16 @@ def use_material(obj, material_id, scale=None, tint=(1.0, 1.0, 1.0), variation=0
     Poly Haven texture downloaded with fetch_asset. `variation` (0-0.6) darkens and
     lightens it in slow drifts about four tiles across, so a large ground stops showing
     its repeats; Cycles and baked lighting show it, a live-lit editor surface does not."""
+    # The build checks these too (worker.scale_and_tint); refusing here fails the edit
+    # instead of a build minutes later.
+    tint = tuple(float(value) for value in tint)
+    if len(tint) != 3 or not all(0 <= value <= 1 for value in tint):
+        raise ValueError(
+            "Material tint needs three channels within [0, 1]; it can only darken. "
+            "Choose a lighter material or add light to brighten a surface."
+        )
+    if scale is not None and not 0.2 <= float(scale) <= 20:
+        raise ValueError("Material scale must be 0.2–20 meters per tile.")
     rough = height = None
     if material_id in MATERIALS:
         tile = float(scale or MATERIALS[material_id]["tile_m"])

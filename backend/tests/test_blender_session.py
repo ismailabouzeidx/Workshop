@@ -271,6 +271,12 @@ def test_real_blender_session_looks_and_builds_what_it_showed(tmp_path):
         assert first["scene"]["objects"] == {"MESH": 2, "EMPTY": 1}
         moved = opened.edit("crate.location.x = 1.5\nprint('moved')")
         assert moved["ok"] and moved["scene"]["bounds"][1][0] == 4.0
+        # A tint the build would refuse fails the edit itself, not a build minutes later.
+        bright = opened.edit(
+            "from workshop_blender import use_material\n"
+            "use_material(crate, 'no_such_texture', tint=(1.6, 1.5, 1.4))"
+        )
+        assert not bright["ok"] and "tint" in bright["error"]
         answer, images = opened.look(("robot",), (), "quick")
         assert answer["width"] == 640 and len(images) == 1
         from io import BytesIO

@@ -5,6 +5,7 @@ import io
 import json
 import os
 import threading
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import httpx
@@ -347,7 +348,9 @@ def test_a_downloaded_texture_is_a_library_material(haven):
 
 
 def test_agent_tools_search_fetch_cap_downloads_and_explain_outages(haven):
-    runtime = SimpleNamespace(_lock=threading.Lock(), environments=object(), _fetches=0)
+    runtime = SimpleNamespace(
+        _lock=threading.Lock(), environments=object(), _fetches=0, waiting=nullcontext
+    )
     found = asset_tools.invoke_assets(
         runtime, "search_assets", {"query": "crate", "kind": "models"}
     )
@@ -454,7 +457,9 @@ def test_generated_scenes_place_fetched_models_textures_and_skies(haven, tmp_pat
 
 
 def test_browse_lists_catalog_sections_and_pages_through_one(haven):
-    runtime = SimpleNamespace(_lock=threading.Lock(), environments=object(), _fetches=0)
+    runtime = SimpleNamespace(
+        _lock=threading.Lock(), environments=object(), _fetches=0, waiting=nullcontext
+    )
     sections = asset_tools.invoke_assets(runtime, "browse_assets", {})
     assert sections["kind"] == "models"
     assert {"category": "Furniture", "assets": 2} in sections["sections"]

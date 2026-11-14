@@ -242,9 +242,9 @@ If the task needs an unavailable capability, explain that limitation and stop.
 CLOSING_RULES = """\
 End with a concise result grounded in tool observations. Your statement is a model response,
 not an independent certification that the user's entire task succeeded.
-A run has limited working time: your replies and tool calls count, waiting for training,
-Blender or the person's answers does not. When told little remains, finish what matters most;
-when it is up, tools stop and you report in text.
+A run has limited working time: your replies and tool calls count, waiting for downloads,
+training, Blender or the person's answers does not. When told little remains, finish what
+matters most; when it is up, tools stop and you report in text.
 """
 SYSTEM_PROMPT = (
     LOOP_RULES

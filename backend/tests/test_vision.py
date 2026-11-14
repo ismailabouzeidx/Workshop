@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import threading
+from contextlib import nullcontext
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -182,7 +183,7 @@ def generation_runtime(vision):
         _cancel=threading.Event(),
         _observe=lambda: None,
         _lock=threading.Lock(),
-        _waited=0.0,
+        waiting=nullcontext,
         # No spend budget: generation plans by attempts alone.
         generation_fits=lambda **kwargs: None,
         mark_generation=lambda: None,

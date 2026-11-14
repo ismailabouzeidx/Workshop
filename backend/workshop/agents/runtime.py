@@ -3,6 +3,7 @@
 import threading
 import time
 from concurrent.futures import TimeoutError as FutureTimeout
+from contextlib import contextmanager
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -89,6 +90,8 @@ class AgentRuntime:
         self._answered = None
         self._answer = None
         self._waited = 0.0
+        self._waiting = 0
+        self._wait_began = 0.0
         self._started = time.monotonic()
         # Where questions go when no Agent panel shows them: an MCP server over stdio puts
         # them to the connected agent's own user. None asks in the panel.
@@ -216,6 +219,7 @@ class AgentRuntime:
         self._answered = None
         self._answer = None
         self._waited = 0.0
+        self._waiting = 0
         self._trained = {}
         self._training_budget = request.training_hours * 3600 if language else 0.0
         self._budget = request.budget_usd if language else None
@@ -263,12 +267,8 @@ class AgentRuntime:
         run's wall-clock limit; Stop cancels the run as usual.
         """
         if self.relay_question is not None:
-            started = time.monotonic()
-            try:
+            with self.waiting():
                 return self.relay_question(request)
-            finally:
-                with self._lock:
-                    self._waited += time.monotonic() - started
         answered = threading.Event()
         with self._lock:
             self._answer, self._answered = None, answered
@@ -276,15 +276,15 @@ class AgentRuntime:
             self._run = self._run.model_copy(update={"question": question})
         started = time.monotonic()
         try:
-            while not answered.wait(0.1):
-                if self._cancel.is_set():
-                    raise RunCancelled("Cancelled while waiting for an answer.")
-                if time.monotonic() - started > ANSWER_SECONDS:
-                    return None
-            return self._answer
+            with self.waiting():
+                while not answered.wait(0.1):
+                    if self._cancel.is_set():
+                        raise RunCancelled("Cancelled while waiting for an answer.")
+                    if time.monotonic() - started > ANSWER_SECONDS:
+                        return None
+                return self._answer
         finally:
             with self._lock:
-                self._waited += time.monotonic() - started
                 self._answered = None
                 self._run = self._run.model_copy(update={"question": None})
 
@@ -338,9 +338,8 @@ class AgentRuntime:
         training budget runs out (the job is then cancelled) or the person stops the run.
         Waiting does not count against the run's wall-clock limit. Returns the job and,
         when the budget ended the wait, why."""
-        started = time.monotonic()
-        until = None if minutes is None else started + minutes * 60
-        try:
+        until = None if minutes is None else time.monotonic() + minutes * 60
+        with self.waiting():
             while True:
                 job = self.training.get(job_id)
                 if not job.active:
@@ -360,9 +359,6 @@ class AgentRuntime:
                 if progress is not None:
                     progress(job)
                 self._cancel.wait(1.0)
-        finally:
-            with self._lock:
-                self._waited += time.monotonic() - started
 
     def blender_session(self):
         """This run's live Blender scene, opened on first use."""
@@ -407,9 +403,28 @@ class AgentRuntime:
                 self._run = self._run.model_copy(update={"spent_usd": round(self._spent, 6)})
         return cost
 
+    @contextmanager
+    def waiting(self):
+        """Time inside is not the run's own: waiting for answers, training or Blender. It
+        stops counting as it starts, so a long wait cannot run the clock out midway."""
+        with self._lock:
+            if not self._waiting:
+                self._wait_began = time.monotonic()
+            self._waiting += 1
+        try:
+            yield
+        finally:
+            with self._lock:
+                self._waiting -= 1
+                if not self._waiting:
+                    self._waited += time.monotonic() - self._wait_began
+
     def working_seconds(self) -> float:
-        """The run's own time so far; waiting for answers, training and Blender is not."""
-        return time.monotonic() - self._started - self._waited
+        """The run's own time so far, without its waits, including one under way."""
+        with self._lock:
+            now = time.monotonic()
+            under_way = now - self._wait_began if self._waiting else 0.0
+            return now - self._started - self._waited - under_way
 
     @property
     def exhausted(self) -> bool:

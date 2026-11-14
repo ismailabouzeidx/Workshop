@@ -1,7 +1,5 @@
 """Language adapters for managed external authoring; all imports use the owner port."""
 
-import time
-
 from ..external.models import (
     BrowseAssets,
     BuildScene,
@@ -145,16 +143,18 @@ def invoke_assets(runtime, name, arguments):
                     )
                 runtime._fetches += len(ids)
             fetched, failed = [], []
-            for asset_id in ids:
-                try:
-                    fetched.append(catalogs.fetch(asset_id))
-                except httpx.HTTPError as error:
-                    source = catalogs.source_of(asset_id)
-                    host = source.name if source else "Poly Haven"
-                    failed.append({"id": asset_id, "error": f"{host} unreachable ({error})."})
-                except (ValueError, KeyError, TypeError) as error:
-                    # One asset a source lists oddly must not end the whole run.
-                    failed.append({"id": asset_id, "error": str(error) or type(error).__name__})
+            # Downloads take the sources' time, not the run's hour of model time.
+            with runtime.waiting():
+                for asset_id in ids:
+                    try:
+                        fetched.append(catalogs.fetch(asset_id))
+                    except httpx.HTTPError as error:
+                        source = catalogs.source_of(asset_id)
+                        host = source.name if source else "Poly Haven"
+                        failed.append({"id": asset_id, "error": f"{host} unreachable ({error})."})
+                    except (ValueError, KeyError, TypeError) as error:
+                        # One asset a source lists oddly must not end the whole run.
+                        failed.append({"id": asset_id, "error": str(error) or type(error).__name__})
             if not fetched:
                 raise ValueError(" ".join(f"{f['id']}: {f['error']}" for f in failed))
             return {
@@ -234,18 +234,14 @@ def invoke_assets(runtime, name, arguments):
         runtime.mark_generation()
         # Durable owner performs generation. This tool waits off the GUI thread
         # and can be cancelled; accepted jobs are never implicitly retried.
-        started = time.monotonic()
-        try:
+        # Blender's time is bounded by the job itself, not the run's hour of model time.
+        with runtime.waiting():
             while job.active:
                 if runtime._cancel.wait(0.1):
                     service.cancel(job.id)
                     raise RunCancelled("Cancelled environment generation.")
                 runtime._observe()
                 job = service.get(job.id)
-        finally:
-            # Blender's time is bounded by the job itself, not the run's hour of model time.
-            with runtime._lock:
-                runtime._waited += time.monotonic() - started
         receipt = job_receipt(job)
         receipt["generations_left"] = MAX_GENERATIONS - runtime._generations
         if receipt["generations_left"] == 1:
@@ -357,21 +353,18 @@ def live_scene(runtime, name, arguments):
         if runtime._looks >= MAX_LOOKS:
             raise ValueError(f"This run already used its {MAX_LOOKS} looks; build the scene.")
     runtime._observe()
-    started = time.monotonic()
     try:
-        if name == "edit_blender_scene":
-            return session.edit(request.code, stop=runtime._cancel.is_set)
-        answer, images = session.look(
-            request.views,
-            [camera.model_dump() for camera in request.cameras],
-            request.quality,
-            stop=runtime._cancel.is_set,
-        )
+        with runtime.waiting():
+            if name == "edit_blender_scene":
+                return session.edit(request.code, stop=runtime._cancel.is_set)
+            answer, images = session.look(
+                request.views,
+                [camera.model_dump() for camera in request.cameras],
+                request.quality,
+                stop=runtime._cancel.is_set,
+            )
     except SessionStopped as error:
         raise RunCancelled(str(error)) from None
-    finally:
-        with runtime._lock:
-            runtime._waited += time.monotonic() - started
     runtime._looks += 1
     return {
         "views": [view for view, _ in images],

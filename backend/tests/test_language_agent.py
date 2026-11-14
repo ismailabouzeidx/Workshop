@@ -704,6 +704,21 @@ def test_a_run_out_of_working_time_is_warned_then_ends_in_text(world, monkeypatc
         runtime.close()
 
 
+def test_a_wait_stops_the_working_time_while_it_lasts(world):
+    runtime = AgentRuntime(SessionEnvironment(world))
+    try:
+        runtime._started = time.monotonic() - 100
+        with runtime.waiting():
+            time.sleep(0.3)
+            # A long build or training wait stops the clock as it starts, not as it ends,
+            # so the run is not cut off in the middle of one.
+            assert runtime.working_seconds() == pytest.approx(100, abs=0.1)
+        time.sleep(0.2)
+        assert runtime.working_seconds() == pytest.approx(100.2, abs=0.1)
+    finally:
+        runtime.close()
+
+
 def test_a_report_long_past_the_working_time_is_cut_off(world):
     from workshop.agents import language
 

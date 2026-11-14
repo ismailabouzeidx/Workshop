@@ -875,7 +875,10 @@ up to 128 convex shapes and 32 render surfaces each, packed 128 to a part (a par
 would mix more materials is split further rather than failing). The scene keeps at most 4,608
 collision shapes: past that, the smallest objects fall back to one shape each (the
 variant's notes say how many) rather than failing after a bake. There are at most eight seeds per split and 4 GiB of raw
-exports per job. Portable project JSON is capped at 32 MiB: an agent's garage of 230 objects needs 10-14 MiB of collision shapes.
+exports per job. Portable project JSON is capped at 32 MiB and written compactly, as is each
+variant's asset file: an agent's garage of 230 objects needs 10-14 MiB of collision shapes,
+which indented JSON would quadruple. A scene loading would refuse (over that size, or over
+256 textures and 8 million texels) fails its build with the reason instead of becoming ready.
 
 Geometry-only hashing rejects an evaluation layout identical to any training
 layout. Different seed numbers or material colors alone do not establish an

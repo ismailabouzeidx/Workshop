@@ -372,6 +372,20 @@ def test_loading_an_environment_keeps_the_robot_selected(qt_app, tmp_path, monke
         service.close()
 
 
+def test_a_scene_too_large_for_a_project_fails_its_build(tmp_path, monkeypatch):
+    request = import_request()
+    directory = tmp_path / "00000000-0000-4000-8000-000000000000"
+    write_export(directory, source_sha256=request.source_sha256)
+    importer.build(directory, request)
+    written = (directory / "variants" / "0" / "asset.json").read_bytes()
+    assert b"\n" not in written  # Compact: whitespace would count against the limit.
+    monkeypatch.setattr(importer, "MAX_PROJECT_BYTES", len(written) - 1)
+    directory = tmp_path / "00000000-0000-4000-8000-000000000001"
+    write_export(directory, source_sha256=request.source_sha256)
+    with pytest.raises(ValueError, match="physics data is 0 MiB, over"):
+        importer.build(directory, request)
+
+
 @pytest.mark.parametrize(
     ("tamper", "message"),
     [

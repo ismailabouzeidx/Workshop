@@ -19,7 +19,7 @@ from uuid import UUID
 import numpy as np
 
 from ..meshes import validate_geometry
-from ..projects import MAX_TEXELS
+from ..projects import MAX_PROJECT_BYTES, MAX_TEXELS, ProjectDocument
 from ..scene import (
     MAX_ENVIRONMENT_PARTS,
     MAX_ENVIRONMENT_PROPS,
@@ -27,9 +27,11 @@ from ..scene import (
     EnvironmentSource,
     MeshAppearance,
     MeshGeometry,
+    SceneDefinition,
     TriangleMesh,
+    drop_scene,
 )
-from ..training.files import write_json
+from ..training.files import write_bytes, write_json
 from .colliders import (
     fit_budget,
     hull_mesh,
@@ -1393,7 +1395,8 @@ def build_variant(directory, request, seed, exported, blobs):
                 bounds=(tuple(low), tuple(high)),
                 **origin,
             )
-            spawns = pick_spawns(candidates, clearance_check(entities, provisional))
+            obstruction = clearance_check(entities, provisional)
+            spawns = pick_spawns(candidates, lambda point: obstruction(point) is None)
     if not spawns:
         raise ValueError(
             "No open floor was found for a robot. Add an Empty named workshop_spawn where "
@@ -1435,9 +1438,23 @@ def build_variant(directory, request, seed, exported, blobs):
         **origin,
     )
     asset = EnvironmentAsset(source=source, entities=tuple(entities))
+    # Checked as loading checks it, so a scene that could never load fails its build.
+    ProjectDocument.supported_scene(
+        SceneDefinition(
+            entities=(drop_scene().entities[0], *asset.entities), source_environment=source
+        )
+    )
     variant_directory = directory / "variants" / str(seed)
     variant_directory.mkdir(parents=True, exist_ok=True)
-    write_json(variant_directory / "asset.json", asset.model_dump(mode="json"))
+    # A loaded environment's entities go into the project file, so they must fit in one.
+    contents = asset.model_dump_json().encode()
+    if len(contents) > MAX_PROJECT_BYTES:
+        raise ValueError(
+            f"The scene's physics data is {len(contents) / 2**20:.0f} MiB, over the "
+            f"{MAX_PROJECT_BYTES // 2**20} MiB a project holds: give decor collision=False "
+            "or use fewer, simpler collision shapes."
+        )
+    write_bytes(variant_directory / "asset.json", contents)
     notes = [str(note)[:300] for note in scene.get("notes", [])[:20]] + display_notes
     if unshown:
         notes.append(unshown)

@@ -17,7 +17,9 @@ from .scene import MAX_SCENE_ENTITIES, SceneDefinition, drop_scene
 PROJECT_FILENAME = "project.workshop"
 # Version 2 adds content-addressed render assets; version 1 files open unchanged.
 SCHEMA_VERSION = 2
-MAX_TEXTURES = 64
+# Memory is bounded by the texels; the count only keeps a scene's textures sensible, far
+# below MuJoCo's own limit of 1000. A cluttered room brings one per downloaded model.
+MAX_TEXTURES = 256
 MAX_TEXELS = 8 * 1024 * 1024
 MAX_PROJECT_BYTES = 32 * 1024 * 1024
 Template = Literal["playground", "empty", "go2_check"]
@@ -220,7 +222,9 @@ def save_project(project: Project, scene: SceneDefinition) -> Project:
 def _write(project: Project) -> None:
     temporary = None
     try:
-        contents = project.document.model_dump_json(indent=2) + "\n"
+        # Compact: geometry fills large projects, and indenting every number in it would
+        # take four times the room against the limit.
+        contents = project.document.model_dump_json() + "\n"
         if len(contents.encode()) > MAX_PROJECT_BYTES:
             raise ValueError("The project exceeds the supported geometry size of 32 MiB.")
         with tempfile.NamedTemporaryFile(

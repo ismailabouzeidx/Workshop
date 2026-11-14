@@ -316,13 +316,14 @@ class EnvironmentService:
         if require_validated and (not variant.validation or not variant.validation.passed):
             raise ValueError("Validate physical spawn/support before loading this variant.")
         file = self.root / str(job.id) / "variants" / str(seed) / "asset.json"
-        if (
-            file.is_symlink()
-            or file.resolve() != file.absolute()
-            or not file.is_file()
-            or file.stat().st_size > MAX_PROJECT_BYTES
-        ):
+        if file.is_symlink() or file.resolve() != file.absolute() or not file.is_file():
             raise ValueError("Invalid managed asset file.")
+        if file.stat().st_size > MAX_PROJECT_BYTES:
+            raise ValueError(
+                f"This variant's physics data is over the {MAX_PROJECT_BYTES // 2**20} MiB a "
+                "project holds: build the scene again with decor collision=False or fewer, "
+                "simpler collision shapes."
+            )
         contents = file.read_bytes()
         asset = EnvironmentAsset.model_validate_json(contents)
         if (

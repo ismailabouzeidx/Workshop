@@ -299,6 +299,38 @@ def test_real_blender_session_looks_and_builds_what_it_showed(tmp_path):
         service.close()
 
 
+@pytest.mark.skipif(
+    os.getenv("WORKSHOP_TEST_BLENDER") != "1", reason="Requires installed Blender and Bubblewrap"
+)
+def test_real_blender_thins_a_model_made_only_of_cards(tmp_path):
+    from workshop.external.service import EnvironmentService
+
+    service = EnvironmentService(tmp_path / "external")
+    opened = service.open_session()
+    try:
+        # A model of nothing but small cards (a tree whose trunk was removed) thins to its
+        # scattered twin, leaving an empty solid part rather than failing the export.
+        cards = opened.edit(
+            "import bpy\nfrom workshop_blender import lighten_meshes, triangle_count\n"
+            "mesh = bpy.data.meshes.new('cards')\n"
+            "points, faces = [], []\n"
+            "for i in range(300):\n"
+            "    x, y, b = (i % 20) * 0.3, (i // 20) * 0.3, len(points)\n"
+            "    points += [(x, y, 1), (x + 0.1, y, 1), (x + 0.1, y, 1.1)]\n"
+            "    faces.append((b, b + 1, b + 2))\n"
+            "mesh.from_pydata(points, [], faces)\n"
+            "cards = bpy.data.objects.new('cards', mesh)\n"
+            "bpy.context.scene.collection.objects.link(cards)\n"
+            "_, _, twins = lighten_meshes([cards], 'cards', 0.2)\n"
+            "print(triangle_count(cards.data), triangle_count(twins[cards].data))"
+        )
+        assert cards["ok"], cards["error"]
+        assert cards["output"].split()[-2:] == ["0", "60"]
+    finally:
+        opened.close()
+        service.close()
+
+
 def fake_pair(cache):
     """A downloaded "model" holding two plants side by side, as Poly Haven's fir_tree_01
     does: each a trunk and 120 leaf cards whose vertex colors the material reads."""

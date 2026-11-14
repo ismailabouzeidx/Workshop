@@ -501,7 +501,8 @@ def subset_mesh(mesh, keep, positions):
     used[loop_vertices[kept_loops]] = True
     remap = np.cumsum(used) - 1
     kept_totals = totals[keep]
-    kept_starts = np.concatenate([[0], np.cumsum(kept_totals)[:-1]]).astype(np.int32)
+    # Empty when nothing is kept: a model made only of leaf cards keeps no solid part.
+    kept_starts = (np.cumsum(kept_totals) - kept_totals).astype(np.int32)
     made = bpy.data.meshes.new(mesh.name)
     made.vertices.add(int(used.sum()))
     made.vertices.foreach_set("co", np.asarray(positions)[used].astype(np.float32).ravel())

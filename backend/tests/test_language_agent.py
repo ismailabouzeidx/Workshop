@@ -680,6 +680,45 @@ def test_spend_budget_is_metered_and_ends_the_run_in_text(world):
     assert "Spend budget" in model.inputs[0][0].content and "$0.50" in model.inputs[0][0].content
 
 
+def test_a_run_out_of_working_time_is_warned_then_ends_in_text(world, monkeypatch):
+    from workshop.agents import language
+
+    monkeypatch.setattr(language, "RUN_SECONDS", 1200)
+    model = ToolModel(
+        responses=[call("discover_tools"), call("observe"), AIMessage(content="Observed it.")]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    # The run's clock as each model call starts: fresh, five minutes left, then out.
+    runtime.working_seconds = lambda: (0, 900, 1200)[min(len(model.inputs), 2)]
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        assert [s.title for s in record.stages] == ["discover_tools", "observe"]
+        assert "About 5 minutes" in model.inputs[1][-1].content
+        assert "20 minutes of working time are up" in model.inputs[2][-1].content
+        assert len(model.bindings) == 2  # The third call bound no tools.
+        assert "limited working time" in model.inputs[0][0].content
+    finally:
+        runtime.close()
+
+
+def test_a_report_long_past_the_working_time_is_cut_off(world):
+    from workshop.agents import language
+
+    model = ToolModel(responses=[AIMessage(content="Too late.")], delay=2)
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    runtime.working_seconds = lambda: language.RUN_SECONDS + language.CLOSING_SECONDS
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert record.status == "failed" and "wall-clock limit" in record.message
+    finally:
+        runtime.close()
+
+
 def test_generation_adapts_to_the_spend_left(world):
     from workshop.agents import asset_tools
     from workshop.external.models import EnvironmentJob

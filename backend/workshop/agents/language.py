@@ -242,6 +242,9 @@ If the task needs an unavailable capability, explain that limitation and stop.
 CLOSING_RULES = """\
 End with a concise result grounded in tool observations. Your statement is a model response,
 not an independent certification that the user's entire task succeeded.
+A run has limited working time: your replies and tool calls count, waiting for training,
+Blender or the person's answers does not. When told little remains, finish what matters most;
+when it is up, tools stop and you report in text.
 """
 SYSTEM_PROMPT = (
     LOOP_RULES
@@ -371,7 +374,12 @@ READ_ONLY = frozenset(
 )
 # The framework's own limits only back these up, above anything attempts can earn.
 CALL_CEILING = 600
+# A run's own working time (runtime.working_seconds). In its last WRAP_UP_SECONDS each
+# model call hears what remains; at the end tools stop and the model reports in text, and
+# only a report that runs CLOSING_SECONDS past the end is cut off.
 RUN_SECONDS = 3600
+WRAP_UP_SECONDS = 600
+CLOSING_SECONDS = 300
 
 
 # A tool call written into the reply text instead of the tool interface never runs.
@@ -1108,20 +1116,37 @@ class CapabilityGate(AgentMiddleware):
             if previewed is not None:
                 self.toolkit.runtime._previews_shown.add(previewed)
         runtime = self.toolkit.runtime
-        if runtime.exhausted:
-            # The budget is spent: no more tools, just the account of what was done.
+        left = RUN_SECONDS - runtime.working_seconds()
+        if runtime.exhausted or left <= 0:
+            # The budget or the time is spent: no more tools, just the account of what
+            # was done.
             allowed = set()
             if not self.closing:
                 self.closing = True
-                budget = runtime.budget()
+                if runtime.exhausted:
+                    budget = runtime.budget()
+                    spent = (
+                        f"The spend budget is used up (${budget['spent_usd']:.2f} of "
+                        f"${budget['limit_usd']:.2f})."
+                    )
+                else:
+                    spent = f"This run's {RUN_SECONDS // 60} minutes of working time are up."
                 messages = [
                     *messages,
                     HumanMessage(
-                        f"The spend budget is used up (${budget['spent_usd']:.2f} of "
-                        f"${budget['limit_usd']:.2f}). Make no more tool calls: report what "
-                        "was built, validated and loaded, and what remains."
+                        f"{spent} Make no more tool calls: report what was built, validated "
+                        "and loaded, what is still training, and what remains."
                     ),
                 ]
+        elif left <= WRAP_UP_SECONDS:
+            messages = [
+                *messages,
+                HumanMessage(
+                    f"About {max(1, round(left / 60))} minutes of this run's working time "
+                    "remain. Finish what matters most, then report; when the time is up, "
+                    "tools stop."
+                ),
+            ]
         request = request.override(
             tools=[tool for tool in request.tools if tool.name in allowed], messages=messages
         )
@@ -1277,13 +1302,14 @@ async def execute_language(runtime):
     )
     # Three generation jobs (baked lighting takes minutes each) and the model time to
     # write long scene scripts must fit; Stop ends a run sooner.
-    started = time.monotonic()
+    runtime._started = time.monotonic()
     try:
         while not task.done():
             await asyncio.wait({task}, timeout=0.05)
             runtime._observe()
-            # Time spent waiting for the person's answers does not count.
-            if time.monotonic() - started - runtime._waited >= RUN_SECONDS:
+            # The model reports in text once the time is up (CapabilityGate); this stops
+            # a report, or a tool, that runs on well past it.
+            if runtime.working_seconds() >= RUN_SECONDS + CLOSING_SECONDS:
                 raise TimeoutError(
                     f"Language task exceeded its {RUN_SECONDS} second wall-clock limit."
                 )

@@ -89,6 +89,7 @@ class AgentRuntime:
         self._answered = None
         self._answer = None
         self._waited = 0.0
+        self._started = time.monotonic()
         # Where questions go when no Agent panel shows them: an MCP server over stdio puts
         # them to the connected agent's own user. None asks in the panel.
         self.relay_question = None
@@ -405,6 +406,10 @@ class AgentRuntime:
             if self._run is not None:
                 self._run = self._run.model_copy(update={"spent_usd": round(self._spent, 6)})
         return cost
+
+    def working_seconds(self) -> float:
+        """The run's own time so far; waiting for answers, training and Blender is not."""
+        return time.monotonic() - self._started - self._waited
 
     @property
     def exhausted(self) -> bool:

@@ -365,6 +365,41 @@ function bakedLights(sun) {
     + begin.slice(0, start) + directional + begin.slice(end);
 }
 
+// three.js shaders read four texture coordinate sets (uv, uv1–uv3), but glTF allows more and
+// a mesh merged from many models can carry six. A texture read from a later set would fail
+// to compile and leave the mesh undrawn, so that set moves into one the mesh leaves free.
+// Returns the lightmap as this mesh reads it.
+function fitTextureSets(mesh, lightmap) {
+  const materials = [mesh.material].flat();
+  const reads = (m) => Object.values(m).filter((v) => v?.isTexture);
+  const used = new Set(materials.flatMap((m) => reads(m).map((t) => t.channel)));
+  if (lightmap) used.add(lightmap.channel);
+  const free = [1, 2, 3].filter((c) => !used.has(c));
+  const moved = new Map();
+  for (const late of [...used].filter((c) => c > 3)) {
+    const values = mesh.geometry.getAttribute(`texcoord_${late}`);
+    if (!values || !free.length) continue;
+    const slot = free.shift();
+    mesh.geometry.setAttribute(`uv${slot}`, values);
+    moved.set(late, slot);
+  }
+  if (!moved.size) return lightmap;
+  const refit = (texture) => {
+    if (!moved.has(texture.channel)) return texture;
+    const copy = texture.clone();  // Shares the image: the GPU holds it once.
+    copy.channel = moved.get(texture.channel);
+    return copy;
+  };
+  const refitMaterial = (m) => {
+    if (!reads(m).some((t) => moved.has(t.channel))) return m;
+    const copy = m.clone();
+    for (const [key, value] of Object.entries(copy)) if (value?.isTexture) copy[key] = refit(value);
+    return copy;
+  };
+  mesh.material = Array.isArray(mesh.material) ? materials.map(refitMaterial) : refitMaterial(materials[0]);
+  return lightmap && refit(lightmap);
+}
+
 function bakeInto(material, lightmap) {
   // Cycles' diffuse light pass is irradiance / pi; three.js multiplies by albedo / pi.
   material.lightMap = lightmap;
@@ -418,6 +453,7 @@ async function buildEnvironment(display) {
     if (!o.isMesh) return;
     let lightmap = null;
     for (let n = o; n && !lightmap; n = n.parent) lightmap = lightmaps[n.name] || null;
+    lightmap = fitTextureSets(o, lightmap);
     const list = Array.isArray(o.material) ? o.material : [o.material];
     // Floors and walls seen at a slant keep their grain, as Cycles' filtering does.
     for (const m of list) {

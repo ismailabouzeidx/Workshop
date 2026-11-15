@@ -105,16 +105,18 @@ def png(size=(16, 16)):
     return buffer.getvalue()
 
 
-def glb(document_extra=None, image_uri=False, buffer_uri=False, image=None):
-    mesh = trimesh.creation.box((1, 1, 1))
+def glb(document_extra=None, image_uri=False, buffer_uri=False, image=None, mesh=None, edit=None):
+    mesh = mesh if mesh is not None else trimesh.creation.box((1, 1, 1))
     scene = trimesh.Scene()
     scene.add_geometry(mesh, node_name="workshop_bake_0", geom_name="box")
     data = scene.export(file_type="glb")
-    if not (document_extra or image_uri or buffer_uri or image):
+    if not (document_extra or image_uri or buffer_uri or image or edit):
         return data
     size = struct.unpack_from("<I", data, 12)[0]
     document = json.loads(data[20 : 20 + size])
     document.update(document_extra or {})
+    if edit is not None:
+        edit(document)
     binary = data[28 + size : 28 + size + struct.unpack_from("<I", data, 20 + size)[0]]
     if image is not None:  # Embedded as Blender's exporter embeds images.
         document["bufferViews"].append(
@@ -273,6 +275,82 @@ def test_the_view_draws_a_robot_and_reports_clicks(qt_app):
     view.page().runJavaScript(click)
     wait(lambda: picked)
     assert picked == ["go2_1"]
+    view.release()
+    window.close()
+    window.deleteLater()
+
+
+@pytest.mark.skipif(not DESKTOP, reason="Requires Qt WebEngine with a GPU")
+def test_the_view_compiles_a_texture_read_from_a_late_uv_set(qt_app, tmp_path):
+    from PySide6.QtCore import QEventLoop, QTimer
+    from PySide6.QtWidgets import QMainWindow
+    from workshop.desktop.display_view import DisplayView
+    from workshop.scene import EnvironmentSource, Snapshot
+
+    # Meshes merged from many models carry up to six UV sets; three.js shaders read four.
+    box = trimesh.creation.box((3, 3, 3))
+    box.visual = trimesh.visual.TextureVisuals(
+        uv=(box.vertices[:, :2] + 1.5) / 3, image=Image.new("RGB", (16, 16), (230, 20, 20))
+    )
+
+    def late_set(document):
+        for primitive in document["meshes"][0]["primitives"]:
+            first = primitive["attributes"]["TEXCOORD_0"]
+            primitive["attributes"].update({f"TEXCOORD_{n}": first for n in range(1, 6)})
+        document["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"]["texCoord"] = 5
+
+    exported, blobs = tmp_path / "import", tmp_path / "blobs"
+    blobs.mkdir()
+    red = io.BytesIO()
+    Image.new("RGB", (16, 16), (230, 20, 20)).save(red, "PNG")
+    # trimesh pads its image's view; the helper embeds a whole PNG as Blender does.
+    data = glb(mesh=box, edit=late_set, image=red.getvalue())
+    write_display(exported, data=data, side={"lightmaps": {}})
+    display = store_display(exported, blobs)
+    store = AssetStore(tmp_path / "assets")
+    for ref in (display.glb, display.side):
+        store.ingest(blobs / f"{ref.sha256}{SUFFIXES[ref.media_type]}", ref)
+    source = EnvironmentSource(
+        job_id="00000000-0000-0000-0000-000000000001",
+        seed=0,
+        split="train",
+        description="a red box",
+        content_sha256="0" * 64,
+        manifest_sha256="0" * 64,
+        spawn_points=((0, 0, 0),),
+        bounds=((-2, -2, 0), (2, 2, 3)),
+        display=display,
+    )
+    scene = drop_scene().model_copy(update={"source_environment": source})
+    snapshot = Snapshot(device="cpu", ready=True, scene=scene, entities=scene.initial_states())
+    view = DisplayView(snapshot, assets=store)
+    window = QMainWindow()
+    window.setCentralWidget(view)
+    window.resize(640, 360)
+    window.show()
+    loaded, failed, logged = [], [], []
+    view.model_changed.connect(lambda: loaded.append(True))
+    view.page().javaScriptConsoleMessage = lambda level, message, line, source: logged.append(
+        message
+    )
+    view.render_failed.connect(failed.append)
+
+    def wait(condition, seconds=60):
+        loop = QEventLoop()
+        timer = QTimer()
+        timer.timeout.connect(lambda: loop.quit() if condition() or failed else None)
+        timer.start(50)
+        QTimer.singleShot(seconds * 1000, loop.quit)
+        loop.exec()
+        timer.stop()
+
+    wait(lambda: loaded)
+    assert not failed and loaded
+    drawn = []
+    view.page().runJavaScript("workshop.capture()", 0, drawn.append)
+    wait(lambda: drawn)
+    # Every shader compiled: none reads a texture set three.js lacks.
+    assert drawn and not [m for m in logged if "Shader Error" in m or "not valid" in m]
     view.release()
     window.close()
     window.deleteLater()

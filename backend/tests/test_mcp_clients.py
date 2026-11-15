@@ -77,11 +77,15 @@ def test_command_lines_put_the_prompt_where_each_agent_reads_it(tmp_path, monkey
     assert command("claude-code", folder, URL, "Build a kitchen") == [
         "/fake/bin/claude",
         "Build a kitchen",
+        "--allowedTools",
+        "mcp__workshop",
         "--mcp-config",
         str(folder / "mcp.json"),
     ]
     assert command("claude-code", folder, URL) == [
         "/fake/bin/claude",
+        "--allowedTools",
+        "mcp__workshop",
         "--mcp-config",
         str(folder / "mcp.json"),
     ]

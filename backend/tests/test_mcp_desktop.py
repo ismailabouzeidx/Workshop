@@ -179,6 +179,8 @@ def test_sending_to_claude_code_opens_it_beside_the_scene_with_the_project_serve
             "--",
             "/fake/bin/claude",
             "Spawn a second Go2 next to the first.",
+            "--allowedTools",
+            "mcp__workshop",
             "--mcp-config",
             str(folder / "mcp.json"),
         ]
@@ -190,7 +192,7 @@ def test_sending_to_claude_code_opens_it_beside_the_scene_with_the_project_serve
         # The dialog's own button opens the agent without a message.
         dialog._open_agent()
         assert opened[-1][1][-2:] == ["--mcp-config", str(folder / "mcp.json")]
-        assert "/fake/bin/claude" == opened[-1][1][2] and len(opened[-1][1]) == 5
+        assert "/fake/bin/claude" == opened[-1][1][2] and len(opened[-1][1]) == 7
         dialog.close()
     finally:
         editor.close()

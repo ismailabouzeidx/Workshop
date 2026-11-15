@@ -153,9 +153,12 @@ def command(key: str, folder: Path, url: str, prompt: str = "") -> list[str]:
     if key == "codex":
         argv = [executable, "--cd", str(folder), "-c", f'mcp_servers.{SERVER}.url="{url}"']
         return [*argv, prompt] if prompt else argv
-    # The prompt goes first: --mcp-config takes every argument that follows it.
+    # The prompt goes first: --mcp-config takes every argument that follows it. Workshop's
+    # tools are allowed up front, as the built-in agent calls them, so a run the user sent
+    # from the editor does not stop for approval at every call.
     argv = [executable, prompt] if prompt else [executable]
-    return [*argv, "--mcp-config", str(Path(folder) / "mcp.json")]
+    allowed = ["--allowedTools", f"mcp__{SERVER}"]
+    return [*argv, *allowed, "--mcp-config", str(Path(folder) / "mcp.json")]
 
 
 def terminal_command(argv: list[str], folder: Path, *, platform=None, environ=None) -> list[str]:

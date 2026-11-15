@@ -6,6 +6,7 @@ import time
 import pytest
 from test_session import TestEngine, control
 from workshop.agents.environment import SessionEnvironment
+from workshop.agents.language import LanguageTools
 from workshop.agents.mcp_server import HIDDEN, build_server, open_or_create, tool_definitions
 from workshop.agents.runtime import AgentRuntime
 from workshop.agents.tools import ALL_TOOL_CONTRACTS
@@ -339,3 +340,45 @@ def test_a_tools_question_goes_to_the_connected_clients_user(world, monkeypatch)
     refused = asyncio.run(go())
     assert refused.is_error and "cannot ask its user" in refused.content[0].text
     assert time.monotonic() - started < 10 and installed == ["b"]
+
+
+def test_a_long_call_reports_progress_so_clients_do_not_abort_it(world, monkeypatch):
+    from workshop.agents import mcp_server
+
+    monkeypatch.setattr(mcp_server, "PROGRESS_SECONDS", 0.05)
+    runtime = AgentRuntime(SessionEnvironment(world))
+    observe = LanguageTools.invoke
+
+    async def slow(self, name, arguments):
+        await asyncio.sleep(0.3)  # A Blender build or training wait, shortened.
+        return await observe(self, name, arguments)
+
+    monkeypatch.setattr(LanguageTools, "invoke", slow)
+    reported = []
+
+    async def progress(value, total, message):
+        reported.append((value, message))
+
+    async def steps(client):
+        return await client.call_tool("observe", {}, progress_callback=progress)
+
+    result = drive(runtime, steps)
+    assert not result.is_error and len(reported) >= 2
+    assert [v for v, _ in reported] == sorted(v for v, _ in reported)
+    assert reported[0][1].startswith("observe is still working after")
+    # Over the editor's HTTP server too, as Claude Code calls it.
+    from mcp import Client
+    from workshop.agents.mcp_server import LoopbackServer
+
+    reported.clear()
+    server = LoopbackServer(AgentRuntime(SessionEnvironment(world)))
+    server.start()
+
+    async def over_http():
+        async with Client(server.url, mode="legacy") as client:
+            return await client.call_tool("observe", {}, progress_callback=progress)
+
+    try:
+        assert not asyncio.run(over_http()).is_error and len(reported) >= 2
+    finally:
+        server.stop()

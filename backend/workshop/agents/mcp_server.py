@@ -79,6 +79,10 @@ READY_SECONDS = 600
 # hands the scene back, and its next call opens a new run. A 2026-07-28 client has no
 # session, so its calls are the only sign of it; a quiet handshake client lets go too.
 IDLE_SECONDS = 120
+# A call still working says so this often. Clients abort a call that is silent too long
+# (Claude Code after 300 s), which cut short Blender builds, training waits and the calls
+# queued behind them.
+PROGRESS_SECONDS = 30
 
 
 def tool_definitions():
@@ -373,6 +377,21 @@ class ToolHost:
         return content
 
 
+async def keep_alive(context, name: str) -> None:
+    """Report progress on the call behind `context` until it is cancelled; a client that
+    asked for no progress is not told."""
+    started = time.monotonic()
+    while True:
+        await asyncio.sleep(PROGRESS_SECONDS)
+        seconds = time.monotonic() - started
+        try:
+            await context.session.report_progress(
+                seconds, message=f"{name} is still working after {seconds:.0f} s."
+            )
+        except Exception:  # The client is gone; the call's own end deals with that.
+            return
+
+
 def build_server(
     runtime,
     *,
@@ -415,14 +434,18 @@ def build_server(
         return types.ListToolsResult(tools=tool_definitions())
 
     async def call_tool(context, params):
-        if per_client and (reason := await host.attach(context)) is not None:
-            return types.CallToolResult(
-                content=[types.TextContent(type="text", text=reason)], is_error=True
+        alive = asyncio.create_task(keep_alive(context, params.name))
+        try:
+            if per_client and (reason := await host.attach(context)) is not None:
+                return types.CallToolResult(
+                    content=[types.TextContent(type="text", text=reason)], is_error=True
+                )
+            # The editor's own server asks in its Agent panel, where the person is watching.
+            return await host.call(
+                params.name, params.arguments, context=None if per_client else context
             )
-        # The editor's own server asks in its Agent panel, where the person is watching.
-        return await host.call(
-            params.name, params.arguments, context=None if per_client else context
-        )
+        finally:
+            alive.cancel()
 
     server = Server(
         name,

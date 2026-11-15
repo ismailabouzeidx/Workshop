@@ -171,6 +171,7 @@ def test_sending_to_claude_code_opens_it_beside_the_scene_with_the_project_serve
         assert panel.run_button.isEnabled()
         QTest.mouseClick(panel.run_button, Qt.MouseButton.LeftButton)
         assert panel.hosting.enabled and panel.prompt.toPlainText() == ""
+        assert panel.hosting.server.host.prompt == "Spawn a second Go2 next to the first."
         folder = project.file.parent / ".workshop" / "agent"
         program, args, cwd = opened[-1]
         assert program == "/fake/bin/gnome-terminal" and cwd == str(folder)
@@ -191,6 +192,7 @@ def test_sending_to_claude_code_opens_it_beside_the_scene_with_the_project_serve
         assert registered["mcpServers"]["workshop"]["url"] == panel.hosting.url
         # The dialog's own button opens the agent without a message.
         dialog._open_agent()
+        assert panel.hosting.server.host.prompt is None
         assert opened[-1][1][-2:] == ["--mcp-config", str(folder / "mcp.json")]
         assert "/fake/bin/claude" == opened[-1][1][2] and len(opened[-1][1]) == 7
         dialog.close()

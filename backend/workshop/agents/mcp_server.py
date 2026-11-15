@@ -175,6 +175,9 @@ class ToolHost:
         # The GPU time the hosted run's training attempts may take; the request's default
         # when the editor's preference is not known.
         self.training_hours = training_hours
+        # The message the user sent from the editor to the agent it opened; the next run
+        # shows it as the request, in place of a note that a client is connected.
+        self.prompt: str | None = None
         self.tools: LanguageTools | None = None
         self._serial = asyncio.Lock()
         # Per-client hosting: who holds the run (a session's connection, or a session-less
@@ -200,10 +203,11 @@ class ToolHost:
             scene_version=snapshot.scene.version,
             episode=snapshot.episode,
             entity_id=robot,
-            prompt=f"{self.client} drives the tools over MCP.",
+            prompt=self.prompt or f"{self.client} drives the tools over MCP.",
             **({"training_hours": self.training_hours} if self.training_hours else {}),
         )
         self.runtime.host(request, client=self.client)
+        self.prompt = None
         self.tools = LanguageTools(self.runtime)
         self.tools.discovered = True
 

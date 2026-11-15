@@ -175,6 +175,8 @@ def test_loopback_server_hosts_a_handshake_client_on_127_0_0_1_only(world):
             )
             assert cross.status_code == 403
         assert not runtime.hosted and server.client is None
+        # The message the user sent from the editor is the run's request.
+        server.host.prompt = "Build a kitchen."
         seen = []
 
         async def go():
@@ -182,7 +184,8 @@ def test_loopback_server_hosts_a_handshake_client_on_127_0_0_1_only(world):
             async with Client(server.url, client_info=agent, mode="legacy") as client:
                 # The handshake opened the run: the editor shows the client before any call.
                 assert await settle(lambda: runtime.hosted)
-                seen.append((server.client, runtime.snapshot().model))
+                record = runtime.snapshot()
+                seen.append((server.client, record.model, record.request.prompt))
                 listed = await client.list_tools()
                 result = await client.call_tool("observe", {})
                 return listed, result
@@ -190,7 +193,8 @@ def test_loopback_server_hosts_a_handshake_client_on_127_0_0_1_only(world):
         listed, result = asyncio.run(go())
         assert {t.name for t in listed.tools} >= {"observe", "spawn_robot"}
         assert not result.is_error and result.structured_content["scene_version"] == 1
-        assert seen == [("Claude Code", "Claude Code")]
+        assert seen == [("Claude Code", "Claude Code", "Build a kitchen.")]
+        assert server.host.prompt is None
         # The client's DELETE ended its session, and with it the hosted run.
         wait_until(lambda: not runtime.hosted)
         record = runtime.snapshot()

@@ -91,6 +91,7 @@ class McpHosting:
         from PySide6.QtCore import QProcess
 
         self.start()
+        self.server.host.prompt = prompt[:4000] or None
         folder = self.context_root or Path(tempfile.mkdtemp(prefix="workshop-agent-"))
         project = self.context_root.parent.parent if self.context_root else folder
         name = project.name if self.context_root else "Untitled scene"

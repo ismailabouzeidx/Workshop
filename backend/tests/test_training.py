@@ -160,6 +160,7 @@ def test_training_runs_are_listed_briefly_and_not_reread_at_once(tmp_path):
             {
                 "job_id": str(earlier.id),
                 "task": "walk",
+                "title": "Walk forward",
                 "status": "failed",
                 "iteration": 0,
                 "iterations": 10,

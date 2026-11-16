@@ -231,8 +231,10 @@ class TrainingService:
                 self._process is not None and self._process.poll() is None
             ):
                 raise ValueError("A training job already owns this project's training slot.")
+            # Named after the task actually trained: a custom spec's own id, not the
+            # request's default task.
             job = TrainingJob(
-                task=f"Workshop-{entity.asset_id.removeprefix('unitree_').capitalize()}-{request.task.capitalize()}-v1",
+                task=f"Workshop-{entity.asset_id.removeprefix('unitree_').capitalize()}-{spec.id.capitalize()}-v1",
                 asset_id=entity.asset_id,
                 entity_id=entity_id,
                 agent_run_id=agent_run_id,

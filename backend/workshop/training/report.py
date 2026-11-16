@@ -89,6 +89,7 @@ def report(job):
         "status": job.status,
         "message": job.message,
         "task": job.spec.id if job.spec else job.task,
+        **({"title": job.spec.title} if job.spec else {}),
         "progress": {
             "iteration": job.iteration,
             "iterations": job.request.iterations,

@@ -272,6 +272,8 @@ def run_line(job):
     return {
         "job_id": str(job.id),
         "task": job.spec.id if job.spec else job.task,
+        # A custom spec keeps the id of the task it extends unless it names its own.
+        **({"title": job.spec.title} if job.spec else {}),
         "status": job.status,
         "iteration": job.iteration,
         "iterations": job.request.iterations,

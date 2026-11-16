@@ -21,8 +21,8 @@ from PySide6.QtWidgets import (
 
 from ..training.models import TaskEvaluation
 from ..training.replay import policy_scene, policy_snapshot
-from .training_view import TrainingView
 from .scene_view import SceneView
+from .training_view import TrainingView
 
 
 def amount(measurement):

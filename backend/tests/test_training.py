@@ -699,22 +699,15 @@ def test_video_captions_keep_the_frame():
 
 
 def test_video_floor_lines_stay_fixed_to_the_world():
-    import mujoco
     from workshop.training.video import grid
 
-    model = mujoco.MjModel.from_xml_string("<mujoco/>")
-    view = mujoco.MjvScene(model, maxgeom=200)
-    grid(view, np.array([0.3, 0.2, 0.3]))
     # A line connector's position is where it starts.
-    starts = [view.geoms[i].pos.copy() for i in range(view.ngeom)]
+    starts = [line.pos.copy() for line in grid(np.array([0.3, 0.2, 0.3]))]
     assert len(starts) == 50 and all(abs(s[2] - 0.003) < 1e-6 for s in starts)
     # Lines across the walking direction sit every half meter whatever the camera
     # follows, so a walking robot is seen passing them. The rest start 6 m behind.
     across = sorted({round(float(s[0]), 4) for s in starts} - {-5.7})
     assert across == pytest.approx([x / 2 for x in range(-12, 13)])
-    small = mujoco.MjvScene(model, maxgeom=10)
-    grid(small, np.zeros(3))
-    assert small.ngeom == 10
 
 
 def test_training_starts_robots_facing_plus_x_with_their_own_roll_and_pitch():

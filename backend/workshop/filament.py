@@ -74,7 +74,14 @@ class Frames:
             list(extra),
         )
         self._renderer.render(
-            [View(scene="scene", target="frame", camera=self._camera(data, camera, width, height, fovy), shadows=shadows)]
+            [
+                View(
+                    scene="scene",
+                    target="frame",
+                    camera=self._camera(data, camera, width, height, fovy),
+                    shadows=shadows,
+                )
+            ]
         )
         return self._pixels
 
@@ -84,16 +91,28 @@ class Frames:
         if camera.orthographic:
             half = camera.distance * np.tan(np.radians(fovy or self.model.vis.global_.fovy) / 2)
             return mjrf.Camera(
-                orthographic=True, pos=gl.pos, forward=gl.forward, up=gl.up,
-                frustum_near=gl.frustum_near, frustum_far=gl.frustum_far,
-                frustum_bottom=-half, frustum_top=half, frustum_center=0.0,
+                orthographic=True,
+                pos=gl.pos,
+                forward=gl.forward,
+                up=gl.up,
+                frustum_near=gl.frustum_near,
+                frustum_far=gl.frustum_far,
+                frustum_bottom=-half,
+                frustum_top=half,
+                frustum_center=0.0,
                 frustum_width=half * width / height,
             )
         half = gl.frustum_near * np.tan(np.radians(fovy or self.model.vis.global_.fovy) / 2)
         return mjrf.Camera(
-            pos=gl.pos, forward=gl.forward, up=gl.up, frustum_near=gl.frustum_near,
-            frustum_far=gl.frustum_far, frustum_bottom=-half, frustum_top=half,
-            frustum_center=0.0, frustum_width=half * width / height,
+            pos=gl.pos,
+            forward=gl.forward,
+            up=gl.up,
+            frustum_near=gl.frustum_near,
+            frustum_far=gl.frustum_far,
+            frustum_bottom=-half,
+            frustum_top=half,
+            frustum_center=0.0,
+            frustum_width=half * width / height,
         )
 
     def close(self) -> None:

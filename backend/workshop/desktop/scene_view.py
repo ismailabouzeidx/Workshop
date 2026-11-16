@@ -242,7 +242,9 @@ class SceneView(QWidget):
             self._failed = True
             self.render_failed.emit(str(error))
             return
-        self._image = QImage(pixels.data, width, height, 3 * width, QImage.Format.Format_RGB888).copy()
+        self._image = QImage(
+            pixels.data, width, height, 3 * width, QImage.Format.Format_RGB888
+        ).copy()
         self.update()
 
     def paintEvent(self, event) -> None:
@@ -264,7 +266,8 @@ class SceneView(QWidget):
             return 0
         prefix = f"{self.selected_id}/"
         for body in range(1, self.model.nbody):
-            if self.model.body_parentid[body] == 0 and self.model.body(body).name.startswith(prefix):
+            root = self.model.body_parentid[body] == 0
+            if root and self.model.body(body).name.startswith(prefix):
                 return body
         return 0
 

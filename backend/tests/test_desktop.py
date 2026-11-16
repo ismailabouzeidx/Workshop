@@ -736,7 +736,6 @@ def test_native_controls_drive_mjlab_and_capture_the_window(qt_app):
 def test_native_spawn_articulation_contacts_and_remove(qt_app):
     import mujoco
     from PySide6.QtCore import QPoint, Qt
-    from PySide6.QtGui import QImage
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QToolButton
     from workshop.desktop.window import WorkshopWindow
@@ -795,9 +794,7 @@ def test_native_spawn_articulation_contacts_and_remove(qt_app):
         # MuJoCo outlines the selected robot's body in yellow.
         QTest.qWait(80)
         pixels = window.view.frame().reshape(-1, 3).astype(int)
-        return np.count_nonzero(
-            (pixels[:, 0] > 180) & (pixels[:, 1] > 180) & (pixels[:, 2] < 120)
-        )
+        return np.count_nonzero((pixels[:, 0] > 180) & (pixels[:, 1] > 180) & (pixels[:, 2] < 120))
 
     try:
         window.show()

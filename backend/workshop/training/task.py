@@ -12,7 +12,6 @@ def go2_spec():
 def learning_spec(asset_id):
     """The robot's own model with named feet, collision shapes and IMU sensors."""
     import mujoco
-    from mjlab.utils.spec import non_default_option_fields
 
     from ..robots import robot_spec
     from .bodies import name_parts, plan
@@ -20,10 +19,11 @@ def learning_spec(asset_id):
     body = plan(asset_id)
     spec = robot_spec(asset_id)
     # The task's physics settings own the solver options (MujocoCfg); attaching would drop
-    # the robot's own with a warning.
+    # the robot's own with a warning. A new spec holds MuJoCo's defaults.
     defaults = mujoco.MjSpec().option
-    for name in non_default_option_fields(spec.option):
-        setattr(spec.option, name, getattr(defaults, name))
+    for name in dir(defaults):
+        if not name.startswith("_") and not callable(getattr(defaults, name)):
+            setattr(spec.option, name, getattr(defaults, name))
     if body.foot_bodies:
         name_parts(spec, body)  # At the home pose, so before its keyframe goes.
     for key in list(spec.keys):

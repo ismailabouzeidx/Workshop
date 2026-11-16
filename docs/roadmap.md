@@ -229,10 +229,12 @@ Next (open items as of 2026-11-13):
   (6,000 iterations, 2.6 h on a laptop GPU), well short of mjlab's own 30,000. Its
   arms stay raised, since nothing yet asks for a natural arm swing; the Booster T1
   is untested.
-- **Fixed bases and torque motors.** Arms, cartpole, and robots such as H1 without
-  position actuators, together with the robot catalog. Then reach tasks with target
-  commands. Today an arm is refused at install (one floating root is required); mjlab's
-  own YAM lift-cube task shows the library trains fixed-base arms.
+- **Torque motors.** Cartpole and robots such as H1 without position actuators. Fixed-base
+  arms install, spawn bolted to a floor or counter and train the `place` task since
+  2026-11-16: a Panda learns to grip and lift (a 4 cm cube to 0.225 m at 800 iterations; a
+  lemon by iteration 300), but in six attempts it never carried a lemon to a bowl. Next:
+  carrying to a container (a curriculum from the start toward the container), and more than
+  one object a task.
 - **A state-of-the-art tool.** Report the current state of the art for a task,
   with citations: methods, benchmarks, reward designs and results from scholarly
   sources such as arXiv, Semantic Scholar or OpenReview. The agent then grounds its
@@ -326,6 +328,15 @@ lighting in the editor.
 Removed on the move to MuJoCo 4 (2026-11-16): the three.js editor view, the classic OpenGL
 view, the variants' previews and Cycles photos, the blind critic, looks at the live Blender
 scene and the editor's Cycles photos. MuJoCo's Filament renderer draws every view, training
-picture, replay and video, and **Save Image…** saves the view's own frame. Next: worlds
-composed directly in MuJoCo, every object physical, with the agent's looks drawn by the same
-renderer; the Blender pipeline goes once they work.
+picture, replay and video, and **Save Image…** saves the view's own frame.
+
+Implemented (2026-11-16/17): worlds composed directly in MuJoCo, every object physical
+(`place_model`, `add_structure`, `set_surface`, `add_light`, `set_sky`, `set_atmosphere`,
+`add_hills`, `look`, `critique`, `check_world`, `list_objects`). Every object carries a
+label, and camera captures save a segmentation image (each pixel's object) with every
+object's id, label and pose: the data a dataset needs. Training stages its world first, so
+test frames and videos show the place a skill belongs in (an arm on a kitchen counter,
+framed on its work). Verified over MCP with fresh agents: an obstacle course, a furnished
+living room from 36 catalog models, a staged kitchen. Next: baked bounce light for
+interiors (Filament has no global illumination), normal maps, a recording tool for camera
+datasets, and retiring the Blender world pipeline.

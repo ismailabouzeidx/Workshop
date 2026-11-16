@@ -120,6 +120,8 @@ class CameraDefinition(BaseModel):
     width: int = Field(default=320, ge=64, le=512)
     height: int = Field(default=240, ge=64, le=512)
     depth: bool = True
+    # Which scene object each pixel shows, numbered as the scene lists its objects.
+    segmentation: bool = True
 
     @model_validator(mode="after")
     def frame(self):

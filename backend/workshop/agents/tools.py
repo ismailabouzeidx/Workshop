@@ -470,7 +470,9 @@ CAMERA_CONTRACTS = (
         "capture_camera",
         "Capture a physical RGB-D observation",
         "Capture a scene camera without advancing physics. Saves RGB PNG, metric float32 "
-        "depth NPY and calibration/scene/step metadata; returns artifact paths.",
+        "depth NPY, a 16-bit segmentation PNG of which scene object each pixel shows (with "
+        "every object's id and label, and what is visible and how much of the picture it "
+        "fills) and calibration/scene/step metadata; returns artifact paths.",
         CaptureRequest,
         (
             "Requires a prepared, paused scene. No arbitrary paths; at most 128 captures "

@@ -120,6 +120,10 @@ class CameraFrame(BaseModel):
     intrinsics: tuple[float, ...] = Field(min_length=9, max_length=9)
     rgb_png: bytes = Field(exclude=True)
     depth_npy: bytes | None = Field(default=None, exclude=True)
+    # Each pixel's scene object as a 16-bit PNG, numbered as `objects` lists them (0 is
+    # nothing: the sky).
+    segmentation_png: bytes | None = Field(default=None, exclude=True)
+    objects: tuple[dict, ...] | None = None
     appearance_complete: bool = True
 
 

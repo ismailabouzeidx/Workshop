@@ -84,6 +84,40 @@ def filmed(runtime, snapshot, frame, artifact):
     write_json(Path(artifact.metadata_path), artifact.model_dump(mode="json"))
 
 
+def seen(artifact):
+    """Which objects a capture's segmentation shows and how much of the picture each
+    fills, with a colored preview of it beside the capture's files."""
+    if not artifact.segmentation_path:
+        return
+    import numpy as np
+    from PIL import Image
+
+    from ..training.files import write_json
+
+    with Image.open(artifact.segmentation_path) as image:
+        values = np.asarray(image)
+    legend = {item["value"]: item for item in artifact.metadata.get("objects") or ()}
+    counts = np.bincount(values.ravel(), minlength=len(legend) + 1)
+    artifact.metadata["visible"] = [
+        {"id": legend[value]["id"], "label": legend[value]["label"], "share": round(share, 4)}
+        for value, share in sorted(
+            ((v, c / values.size) for v, c in enumerate(counts) if v and c and v in legend),
+            key=lambda item: -item[1],
+        )
+    ]
+    # Distinct, stable colors: each object's value spread round the hue circle.
+    hues = (np.arange(counts.size) * 0.618034) % 1.0
+    palette = np.stack([hues, np.full_like(hues, 0.65), np.full_like(hues, 0.95)], axis=1)
+    rgb = np.asarray(Image.fromarray((palette[None] * 255).astype(np.uint8), "HSV").convert("RGB"))[
+        0
+    ]
+    rgb[0] = 0
+    preview = Path(artifact.segmentation_path).with_name("segmentation_preview.png")
+    Image.fromarray(rgb[values]).save(preview)
+    artifact.metadata["segmentation_preview_path"] = str(preview)
+    write_json(Path(artifact.metadata_path), artifact.model_dump(mode="json"))
+
+
 def invoke_extension(runtime, name, arguments):
     snapshot = runtime._observe()
     if name == "search_robots":
@@ -195,6 +229,7 @@ def invoke_extension(runtime, name, arguments):
         )
         artifact = save_capture(root, frame)
         filmed(runtime, snapshot, frame, artifact)
+        seen(artifact)
         return artifact.model_dump(mode="json")
     if name == "describe_training_task":
         return templates.load(TaskQuery.model_validate(arguments).task).model_dump(mode="json")

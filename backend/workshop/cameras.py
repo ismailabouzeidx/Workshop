@@ -20,7 +20,11 @@ def camera_sensor_cfg(camera):
         fovy=camera.fovy,
         width=camera.width,
         height=camera.height,
-        data_types=("rgb", "depth") if camera.depth else ("rgb",),
+        data_types=(
+            "rgb",
+            *(("depth",) if camera.depth else ()),
+            *(("segmentation",) if camera.segmentation else ()),
+        ),
         use_textures=True,
         use_shadows=True,
     )
@@ -33,6 +37,7 @@ class CameraArtifact(BaseModel):
     rgb_path: str
     depth_path: str | None
     metadata_path: str
+    segmentation_path: str | None = None
 
 
 def save_capture(root: Path, frame: CameraFrame) -> CameraArtifact:
@@ -47,12 +52,16 @@ def save_capture(root: Path, frame: CameraFrame) -> CameraArtifact:
         depth = folder / "depth.npy" if frame.depth_npy else None
         if depth:
             depth.write_bytes(frame.depth_npy)
+        segmentation = folder / "segmentation.png" if frame.segmentation_png else None
+        if segmentation:
+            segmentation.write_bytes(frame.segmentation_png)
         artifact = CameraArtifact(
             id=capture_id,
             metadata=frame.model_dump(mode="json"),
             rgb_path=str(folder / "rgb.png"),
             depth_path=str(depth) if depth else None,
             metadata_path=str(folder / "capture.json"),
+            segmentation_path=str(segmentation) if segmentation else None,
         )
         write_json(folder / "capture.json", artifact.model_dump(mode="json"))
         return artifact

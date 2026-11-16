@@ -135,7 +135,9 @@ The default body mount points forward along the robot's +X axis. Resolution is
 mjlab's `CameraSensor` captures the existing physical state without stepping it.
 The receipt includes scene/version/episode, exact physics step and time, world
 camera pose, resolution and a 3×3 intrinsic matrix. Files are RGB PNG, optional
-float32 metric depth NPY, and JSON metadata under
+float32 metric depth NPY, a 16-bit segmentation PNG (each pixel the scene object it
+shows, numbered as the receipt's `objects` list them with their ids and labels; 0 is
+the sky) with a colored preview, and JSON metadata under
 `<project>/.workshop/captures/<capture UUID>/`. The native **Cameras** tab displays
 the most recent RGB capture. The project permits 128 saved captures; agents do
 not choose output paths.

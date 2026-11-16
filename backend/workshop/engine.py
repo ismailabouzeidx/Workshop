@@ -243,6 +243,11 @@ class MjlabEngine:
         if camera.depth:
             depth = io.BytesIO()
             np.save(depth, data.depth[0, :, :, 0].cpu().numpy(), allow_pickle=False)
+        segmentation = None
+        if camera.segmentation and data.segmentation is not None:
+            pixels = self.instances(data.segmentation[0].cpu().numpy())
+            segmentation = io.BytesIO()
+            Image.fromarray(pixels).save(segmentation, format="PNG")
         index = sensor.camera_idx
         quaternion = np.zeros(4)
         mujoco.mju_mat2Quat(
@@ -258,9 +263,40 @@ class MjlabEngine:
             "intrinsics": (focal, 0, camera.width / 2, 0, focal, camera.height / 2, 0, 0, 1),
             "rgb_png": rgb.getvalue(),
             "depth_npy": depth.getvalue() if depth else None,
+            "segmentation_png": segmentation.getvalue() if segmentation else None,
+            "objects": self.legend() if segmentation else None,
             # Robot-camera datasets must not be silently degraded by missing textures.
             "appearance_complete": not self._missing,
         }
+
+    def legend(self) -> list[dict]:
+        """What each segmentation value stands for: the scene's objects in order, from 1;
+        0 is nothing (the sky)."""
+        return [
+            {"value": index + 1, "id": e.id, "label": e.label or e.shape, "name": e.name}
+            for index, e in enumerate(self.entities)
+        ]
+
+    def instances(self, typed):
+        """A camera's typed segmentation (MuJoCo object id and type per pixel) as each
+        pixel's object, numbered as legend() does."""
+        import mujoco
+        import numpy as np
+
+        model = self.sim.mj_model
+        numbers = {e.id: index + 1 for index, e in enumerate(self.entities)}
+        ground = next((e.id for e in self.entities if e.shape == "plane"), None)
+        owners = np.zeros(model.ngeom + 1, np.uint16)
+        for geom in range(model.ngeom):
+            # Each object's geoms hang from bodies named after it; the ground's from mjlab's
+            # terrain.
+            body = model.body(int(model.geom_bodyid[geom])).name.split("/", 1)[0]
+            owners[geom] = numbers.get(ground if body == "terrain" else body, 0)
+        ids, kinds = typed[..., 0], typed[..., 1]
+        geoms = (kinds == int(mujoco.mjtObj.mjOBJ_GEOM)) & (ids >= 0) & (ids < model.ngeom)
+        out = np.zeros(ids.shape, np.uint16)
+        out[geoms] = owners[ids[geoms]]
+        return out
 
     def close(self) -> None:
         self.scene = None

@@ -219,6 +219,10 @@ def test_catalog_conventions_scale_and_encode_like_the_blender_importer():
 
 def test_matter_is_read_from_names():
     assert matter_of("Sofa 02").name == "fabric"
+    # A material word wins over a thing's; brands and colours say nothing.
+    assert matter_of("Bottle Green Velvet Sofa").name == "fabric"
+    assert matter_of("Stone & Beam Walnut Coffee Table").name == "wood"
+    assert matter_of("Glass Bottle").name == "glass"
     assert matter_of("Ceramic Vase 01").name == "ceramic"
     assert matter_of("Wooden Crate").name == "wood"
     assert matter_of("Food Apple 01").name == "produce"

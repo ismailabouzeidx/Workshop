@@ -218,7 +218,8 @@ def model_entity(
     notes on what the conversion did."""
     converted = convert(asset_id, scale)
     publish(converted.geometry, asset_id, store)
-    kind = matter_of(name=matter) if matter else BY_NAME.get(converted.matter, DEFAULT)
+    # Read from the name each time: conversions keep older guesses.
+    kind = matter_of(name=matter) if matter else matter_of(converted.name)
     weight = 0.0
     if movable:
         weight = float(mass) if mass else max(0.05, kind.density * converted.volume)

@@ -23,7 +23,14 @@ class Matter:
     friction: tuple[float, float, float]
     # Kilograms per cubic meter of convex outline.
     density: float
-    words: tuple[str, ...]
+    # Words saying a thing is made of it ("leather"), checked first, then words naming
+    # things usually made of it ("sofa").
+    materials: tuple[str, ...]
+    things: tuple[str, ...]
+
+
+def _words(text):
+    return tuple(text.split())
 
 
 MATTERS = (
@@ -31,105 +38,130 @@ MATTERS = (
         "fabric",
         (1.0, 0.01, 0.0005),
         120,
-        (
-            "sofa couch cushion pillow bed mattress rug carpet curtain fabric towel blanket "
-            "armchair ottoman pouf beanbag textile wool cloth bag teddy"
-        ).split(),
+        _words("fabric leather velvet linen wool woolen cotton upholstered textile felt boucle"),
+        _words(
+            "sofa couch loveseat sectional cushion pillow bed mattress rug carpet curtain towel "
+            "blanket armchair ottoman pouf beanbag cloth bag teddy throw"
+        ),
     ),
     Matter(
         "rubber",
         (1.2, 0.01, 0.001),
         600,
-        "tire tyre rubber ball shoe sneaker boot slipper mat".split(),
+        _words("rubber silicone foam"),
+        _words("tire tyre ball shoe sneaker boot slipper mat"),
     ),
     Matter(
         "wood",
         (0.7, 0.005, 0.0001),
         350,
-        (
-            "wood wooden table chair desk shelf shelves cabinet drawer crate pallet bench stool "
-            "log plank dresser nightstand bookcase bookshelf door frame parquet oak pine walnut"
-        ).split(),
+        _words("wood wooden oak pine walnut birch maple teak bamboo plywood wicker rattan"),
+        _words(
+            "table chair desk shelf shelves cabinet drawer crate pallet bench stool log plank "
+            "dresser nightstand bookcase bookshelf door frame parquet console sideboard"
+        ),
     ),
     Matter(
         "metal",
         (0.5, 0.005, 0.0001),
         700,
-        (
-            "metal metallic steel iron brass copper aluminum aluminium barrel can tool wrench "
-            "hammer pipe rack fridge refrigerator radiator jerrycan propane tank rusty "
-            "corrugated chrome"
-        ).split(),
+        _words("metal metallic steel iron brass copper aluminum aluminium chrome rusty corrugated"),
+        _words(
+            "barrel can tool wrench hammer pipe rack fridge refrigerator radiator jerrycan "
+            "propane tank lamp"
+        ),
     ),
     Matter(
         "plastic",
         (0.6, 0.005, 0.0001),
         200,
-        "plastic bucket toy bin container cone keyboard monitor television tv".split(),
+        _words("plastic acrylic vinyl"),
+        _words("bucket toy bin container cone keyboard monitor television tv"),
     ),
     Matter(
         "ceramic",
         (0.6, 0.005, 0.0001),
         800,
-        "ceramic mug cup plate bowl vase pot teapot porcelain jar tile tiles sink toilet".split(),
+        _words("ceramic porcelain stoneware earthenware terracotta"),
+        _words("mug cup plate bowl vase pot teapot jar tile tiles sink toilet"),
     ),
-    Matter("glass", (0.4, 0.005, 0.0001), 500, "glass window bottle lens mirror".split()),
+    Matter(
+        "glass",
+        (0.4, 0.005, 0.0001),
+        500,
+        _words("glass crystal"),
+        _words("window lens mirror bottle"),
+    ),
     Matter(
         "stone",
         (0.9, 0.005, 0.0001),
         2200,
-        (
-            "stone rock boulder concrete brick marble granite statue asphalt cobblestone "
-            "gravel plaster slate"
-        ).split(),
+        _words("stone marble granite concrete brick slate cobblestone gravel plaster"),
+        _words("rock boulder statue asphalt"),
     ),
     Matter(
         "produce",
         (0.9, 0.01, 0.002),
         850,
-        (
+        (),
+        _words(
             "apple banana orange lemon lime pear peach fruit fruits tomato potato carrot onion "
             "vegetable bread croissant food melon grape grapes strawberry avocado mango kiwi "
             "plum cherry pepper cucumber egg"
-        ).split(),
+        ),
     ),
     Matter(
         "plant",
         (0.9, 0.01, 0.001),
         250,
-        "plant tree shrub bush flower fern grass leaf leaves moss succulent cactus".split(),
+        (),
+        _words("plant tree shrub bush flower fern grass leaf leaves moss succulent cactus"),
     ),
     Matter(
         "paper",
         (0.6, 0.005, 0.0001),
         250,
-        "paper book books cardboard magazine binder newspaper notebook carton".split(),
+        _words("paper cardboard"),
+        _words("book books magazine binder newspaper notebook carton"),
     ),
     Matter(
         "ground",
         (1.0, 0.005, 0.0001),
         1600,
-        "ground dirt soil mud sand forest field terrain lawn earth".split(),
+        (),
+        _words("ground dirt soil mud sand forest field terrain lawn earth"),
     ),
 )
 BY_NAME = {matter.name: matter for matter in MATTERS}
-DEFAULT = Matter("solid", (0.8, 0.005, 0.0001), 400, ())
+DEFAULT = Matter("solid", (0.8, 0.005, 0.0001), 400, (), ())
+# Colours named after a thing ("bottle green", "olive green") are no clue to what it is made of.
+COLOURS = {("bottle", "green"), ("emerald", "green"), ("stone", "grey"), ("stone", "gray")}
 
 
 def matter_of(*texts: str, name: str | None = None) -> Matter:
-    """The matter `name` names, else the one whose most specific word appears in `texts`
-    (a name, a section, tags), else a generic solid."""
+    """The matter `name` names, else the one a word of `texts` (a name, a section, tags)
+    says: a material ("leather sofa" is fabric) before a thing ("sofa"), the more specific
+    word first, with brands and colours ("Stone & Beam", "bottle green") left out."""
+    from ..external.sections import NOT_THINGS
+
     if name is not None:
         if name not in BY_NAME:
             raise ValueError(f"Unknown matter {name!r}; choose one of {', '.join(BY_NAME)}.")
         return BY_NAME[name]
-    words = set(re.findall(r"[a-z]+", " ".join(t for t in texts if t).lower()))
-    best, length = DEFAULT, 0
-    for matter in MATTERS:
-        for word in matter.words:
-            if word in words and len(word) > length:
-                best, length = matter, len(word)
-    return best
+    words = re.findall(r"[a-z]+", " ".join(t for t in texts if t).lower())
+    for start in range(len(words) - 1):
+        if (words[start], words[start + 1]) in NOT_THINGS | COLOURS:
+            words[start] = words[start + 1] = ""
+    present = set(words)
+    for tier in ("materials", "things"):
+        best, length = None, 0
+        for matter in MATTERS:
+            for word in getattr(matter, tier):
+                if word in present and len(word) > length:
+                    best, length = matter, len(word)
+        if best is not None:
+            return best
+    return DEFAULT
 
 
 @dataclass(frozen=True)

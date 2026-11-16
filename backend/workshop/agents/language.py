@@ -146,9 +146,10 @@ for a bare test, build the place the skill belongs in with the world tools befor
 (the world method below): a fruit-placing arm on a kitchen counter or a workbench, a walking
 robot in a park, a yard or a hall, a climber on stairs inside a building. Keep what the robot
 works with within its reach or path and in the clear; dressing beyond it stays static
-(movable=false), as training copies only the static world. Declare the things the task uses
-in its spec at their staged spots: x and y from the robot's start, z above what they stand
-on. On generated terrain (stairs, rough, hurdles) dress it with a sky and the ground's
+(movable=false), as training copies only the static world. Training turns the robot to face
++x where it stands, so stage its way or its work on that side of it. Declare the things the
+task uses in its spec at their staged spots: x and y from the robot's start, z above what
+they stand on. On generated terrain (stairs, rough, hurdles) dress it with a sky and the ground's
 surface, and keep models off the terrain's patches.
 2. Make the requirements test exactly what the user asked.
 3. Start training, then call wait_for_training. Waiting does not use up the run's time.

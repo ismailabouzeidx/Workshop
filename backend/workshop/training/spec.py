@@ -303,8 +303,10 @@ class TaskObject(Spec):
     scale: float = Field(default=1.0, gt=0, le=10, description="Scales a mesh's model.")
     mass: float = Field(gt=0, le=100)
     position: tuple[float, float, float] = Field(
-        description="x and y from the robot's starting point, z above what it stands on: "
-        "the floor, or for an arm the table or counter under it."
+        description="x and y from the robot's starting point; z is the height of its middle "
+        "above what it stands on (the floor, or for an arm the table or counter under it), "
+        "so half its height rests it there, unlike place_model, which stands things by "
+        "their base."
     )
     color: str = Field(default="#d08a3a", pattern=r"^#[0-9a-fA-F]{6}$")
     rolling: float = Field(

@@ -124,6 +124,7 @@ def filmed(job, frames, label, *, evaluation=True, size=(WIDTH, HEIGHT), follow=
     import mujoco
     import numpy as np
 
+    from ..desktop.framing import keep_in_sight
     from ..desktop.render_model import compile_render_model
     from ..filament import Frames
     from .replay import policy_scene, policy_snapshot
@@ -144,10 +145,15 @@ def filmed(job, frames, label, *, evaluation=True, size=(WIDTH, HEIGHT), follow=
         focus = np.array(frames[0]["position"], dtype=float)
         # Height follows slowly so jumps stay visible.
         rate = np.array((follow, follow, follow / 5))
+        robot = next(e for e in scene.entities if e.shape == "robot")
+        root = built.roots.get(robot.id)
         for frame in frames:
             pose(built, data, policy_snapshot(job, scene, frame))
             focus += rate * (np.asarray(frame["position"]) - focus)
             camera.lookat[:] = focus
+            if root is not None:
+                # Swing round a column or wall that comes between the camera and the robot.
+                keep_in_sight(model, data, root, robot.size, camera, search=False)
             pixels = frames_out.render(
                 data, camera, (width, height), option=options, extra=grid(focus) if flat else ()
             )

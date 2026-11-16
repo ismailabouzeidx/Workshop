@@ -2,7 +2,7 @@
  "schema_version": 1,
  "id": "place",
  "title": "Pick up an object and put it at a target",
- "description": "An arm reaches the object, grasps it, carries it to the target and holds it there, wherever on the floor in front of it the object starts (after mjlab's lift-cube task). Grasping takes many samples: mjlab trains its lift-cube recipe on 4096 environments for about 5,000 iterations. Extend it with the objects and target a request names: fruit as catalog models, a bowl as a second object, the target over the bowl.",
+ "description": "An arm reaches the object named item, grasps it between its fingers, lifts it and holds it at the target, wherever on the floor in front of it the object starts (after mjlab's lift-cube task, with grasp shaping: both fingers on the item with it between them, and lifting it while so held). Grasping takes many samples: train on 4096 environments; the Panda's grip shows by about iteration 400 and lifting follows. To carry something else, give objects.item a catalog model (shape mesh) small enough for the gripper's opening, add others such as a bowl (a mesh object heavy enough to stay put), point the place command's target just above the container, and make the evaluation measure what was asked, such as the item resting inside the container at the end.",
  "robots": [
   "arm"
  ],
@@ -35,6 +35,20 @@
    "reduce": "none",
    "slots": 1,
    "history": 4
+  },
+  "fingers_item": {
+   "type": "contact",
+   "robot": {
+    "mode": "body",
+    "pattern": "{fingers}"
+   },
+   "against": "item",
+   "fields": [
+    "found",
+    "force"
+   ],
+   "reduce": "maxforce",
+   "slots": 1
   }
  },
  "objects": {
@@ -226,6 +240,18 @@
   "hand_on_ground": {
    "expression": "any(contact.hand_ground.found)",
    "weight": -0.2
+  },
+  "grip": {
+   "expression": "(count(contact.fingers_item.found) == 2) * (norm(site.pos[\"grasp\"] - object.item.pos) < 0.025)",
+   "weight": 0.25
+  },
+  "lifted": {
+   "expression": "clamp(object.item.height - 0.03, 0, 0.3) * (count(contact.fingers_item.found) == 2) * (norm(site.pos[\"grasp\"] - object.item.pos) < 0.025)",
+   "weight": 20.0
+  },
+  "pressed": {
+   "expression": "object.item.height < 0.017",
+   "weight": -0.5
   }
  },
  "terminations": {

@@ -36,7 +36,7 @@ from .icons import icon
 from .panels import Outliner, Properties
 from .project_sidebar import ProjectSidebar
 from .recent import RecentProjects
-from .viewport import create_scene_view
+from .scene_view import create_scene_view
 
 NAVIGATION_HINT = "MMB orbit · Shift+MMB pan · Wheel zoom · F frame"
 

@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QCheckBox, QDialog, QHBoxLayout, QLabel, QPushButt
 
 from ..scene import Snapshot
 from ..training.replay import policy_scene, policy_snapshot
-from .viewport import SceneView
+from .scene_view import SceneView
 
 
 class TrainingView(QDialog):

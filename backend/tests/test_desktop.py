@@ -76,11 +76,11 @@ def test_editor_stays_responsive_during_engine_initialization(qt_app):
 
 def test_failed_viewport_rebuild_can_be_retried_without_replacing_physics(qt_app, monkeypatch):
     from test_session import TestEngine
-    from workshop.desktop import display_view, viewport
+    from workshop.desktop import scene_view
     from workshop.desktop.window import WorkshopWindow
     from workshop.session import SimulationSession
 
-    compile_model = viewport.compile_render_model
+    compile_model = scene_view.compile_render_model
     failed_once = False
 
     def transient_failure(definition, assets=None):
@@ -90,8 +90,7 @@ def test_failed_viewport_rebuild_can_be_retried_without_replacing_physics(qt_app
             raise RuntimeError("Render model temporarily unavailable")
         return compile_model(definition, assets)
 
-    monkeypatch.setattr(viewport, "compile_render_model", transient_failure)
-    monkeypatch.setattr(display_view, "compile_render_model", transient_failure)
+    monkeypatch.setattr(scene_view, "compile_render_model", transient_failure)
     session = SimulationSession(engine_factory=TestEngine)
     window = WorkshopWindow(session, remember_layout=False)
     try:
@@ -718,12 +717,10 @@ def test_native_controls_drive_mjlab_and_capture_the_window(qt_app):
         wait_for(lambda: window.snapshot.steps == 0 and not window.bridge.busy)
         for expected, actual in zip(initial.entities, window.snapshot.entities, strict=True):
             assert actual.position == pytest.approx(expected.position)
-        assert window.view._renderer is not None
+        assert window.view._frames is not None
         assert not window.view._failed
-        framebuffer = window.view.grabFramebuffer()
-        assert not framebuffer.isNull()
-        pixels = np.frombuffer(framebuffer.constBits(), dtype=np.uint8)
-        assert pixels.std() > 10  # A rendered scene, not an empty framebuffer.
+        wait_for(lambda: window.view.frame() is not None)
+        assert window.view.frame().std() > 10  # A rendered scene, not an empty frame.
         output = Path(os.getenv("WORKSHOP_SCREENSHOT_DIR", "artifacts"))
         output.mkdir(parents=True, exist_ok=True)
         QTest.qWait(100)
@@ -768,6 +765,7 @@ def test_native_spawn_articulation_contacts_and_remove(qt_app):
         view = window.view
         point = np.zeros(3)
         geom, flex, skin = (np.array([-1], dtype=np.int32) for _ in range(3))
+        mujoco.mjv_updateCamera(view.model, view.data, view.camera, view.scene)
         for y in range(view.height() // 4, view.height() * 3 // 4, 8):
             for x in range(view.width() // 4, view.width() * 3 // 4, 8):
                 body = mujoco.mjv_select(
@@ -793,13 +791,12 @@ def test_native_spawn_articulation_contacts_and_remove(qt_app):
                     return
         pytest.fail(f"No visible Go2 {part} was pickable")
 
-    def orange_pixels():
-        QTest.qWait(50)
-        image = window.view.grabFramebuffer().convertToFormat(QImage.Format.Format_RGB888)
-        rows = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(image.height(), -1)
-        pixels = rows[:, : image.width() * 3].reshape(-1, 3)
+    def outline_pixels():
+        # MuJoCo outlines the selected robot's body in yellow.
+        QTest.qWait(80)
+        pixels = window.view.frame().reshape(-1, 3).astype(int)
         return np.count_nonzero(
-            (pixels[:, 0] > 220) & (pixels[:, 1] > 100) & (pixels[:, 1] < 170) & (pixels[:, 2] < 90)
+            (pixels[:, 0] > 180) & (pixels[:, 1] > 180) & (pixels[:, 2] < 120)
         )
 
     try:
@@ -834,16 +831,16 @@ def test_native_spawn_articulation_contacts_and_remove(qt_app):
         window.actions["focus"].trigger()
         window.view.camera.azimuth = -45
         window.view.camera.elevation = -18
-        window.view.update()
+        window.view.set_selection(window.selected_id)
         wait_for(lambda: time.monotonic() - shown > 8.5, timeout=10)
         QTest.qWait(150)
         window.outliner.select_entity("ground")
-        assert orange_pixels() == 0
+        assert outline_pixels() == 0
         click_visible_body("/base")
-        assert orange_pixels() > 100  # A visible mesh border, not just Outliner selection.
+        assert outline_pixels() > 100  # A visible outline, not just Outliner selection.
         window.outliner.select_entity("ground")
         click_visible_body("_calf")  # A leg selects the whole articulated instance too.
-        assert orange_pixels() > 100
+        assert outline_pixels() > 100
         assert not window.view._failed
         output = Path(os.getenv("WORKSHOP_SCREENSHOT_DIR", "artifacts"))
         output.mkdir(parents=True, exist_ok=True)
@@ -867,10 +864,8 @@ def test_native_spawn_articulation_contacts_and_remove(qt_app):
         assert not session._thread.is_alive()
 
 
-def test_viewport_renders_sky_and_sun_shadows_into_its_own_framebuffer(qt_app):
-    from PySide6.QtGui import QImage
-    from PySide6.QtTest import QTest
-    from workshop.desktop.viewport import SceneView
+def test_view_draws_sun_shadows_with_mujocos_renderer(qt_app):
+    from workshop.desktop.scene_view import SceneView
     from workshop.robots import robot_definition
     from workshop.scene import Snapshot, drop_scene
 
@@ -880,37 +875,33 @@ def test_viewport_renders_sky_and_sun_shadows_into_its_own_framebuffer(qt_app):
     view = SceneView(
         Snapshot(device="cpu", scene=scene, entities=scene.initial_states(), ready=True)
     )
-    view.set_grid(False)
     view.resize(640, 360)
 
     def frame():
-        QTest.qWait(50)
-        image = view.grabFramebuffer().convertToFormat(QImage.Format.Format_RGB888)
-        rows = np.frombuffer(image.constBits(), dtype=np.uint8).reshape(image.height(), -1)
-        return rows[:, : image.width() * 3].reshape(image.height(), image.width(), 3).astype(int)
+        view._image = None
+        view._dirty = True
+        wait_for(lambda: view.frame() is not None)
+        return view.frame().astype(int)
 
     try:
         view.show()
-        wait_for(lambda: view.isValid() and view._renderer is not None)
         view.camera.lookat[:] = (-1.25, 1.5, 0.3)
         view.camera.distance, view.camera.azimuth, view.camera.elevation = 2.2, 135, -18
         lit = frame()
+        assert view.isValid() and lit.std() > 10
         view.set_shadows(False)
         unshadowed = frame()
-        # MuJoCo's shadow pass rebinds window framebuffer 0; the sky must still
-        # reach this widget's framebuffer rather than leaving it black.
-        assert lit[5].mean() > 40
-        assert not view._failed
         # The Go2's shadow darkens a patch of floor only while shadows are on.
         darker = (unshadowed - lit).sum(axis=2) > 45
         assert darker.sum() > 500
+        assert not view._failed
     finally:
+        view.release()
         view.close()
 
 
-def test_viewport_draws_where_each_scene_camera_looks(qt_app):
-    from PySide6.QtTest import QTest
-    from workshop.desktop.viewport import SceneView
+def test_view_draws_where_each_scene_camera_looks(qt_app):
+    from workshop.desktop.scene_view import SceneView
     from workshop.robots import robot_definition
     from workshop.scene import CameraDefinition, Snapshot, drop_scene
 
@@ -926,17 +917,12 @@ def test_viewport_draws_where_each_scene_camera_looks(qt_app):
     view = SceneView(
         Snapshot(device="cpu", scene=scene, entities=scene.initial_states(), ready=True)
     )
-    view.set_grid(False)
-    view.resize(640, 360)
     try:
-        view.show()
-        wait_for(lambda: view.isValid() and view._renderer is not None)
-        QTest.qWait(50)
         lines = [
-            view.scene.geoms[i]
-            for i in range(view.scene.ngeom)
-            if view.scene.geoms[i].type == 103  # mjGEOM_LINE
-            and np.allclose(view.scene.geoms[i].rgba[:3], (0.45, 0.85, 0.5))
+            g
+            for g in view._decorations()
+            if g.type == 103  # mjGEOM_LINE
+            and np.allclose(g.rgba[:3], (0.45, 0.85, 0.5))
         ]
         assert len(lines) == 2 * 9  # Four edges, the image frame and an "up" tick each.
         # The overhead camera looks straight down: its frustum ends below it.
@@ -947,12 +933,12 @@ def test_viewport_draws_where_each_scene_camera_looks(qt_app):
         head = [g for g in lines if g.pos[2] < 2]
         assert head and min(g.pos[0] for g in head) > 0.3
     finally:
-        view.close()
+        view.release()
 
 
 def test_viewport_frames_and_follows_a_robot_from_where_no_wall_hides_it(qt_app):
     from workshop.desktop.framing import clearance, forward
-    from workshop.desktop.viewport import SceneView
+    from workshop.desktop.scene_view import SceneView
     from workshop.robots import robot_definition
     from workshop.scene import EntityDefinition, Snapshot, drop_scene
 

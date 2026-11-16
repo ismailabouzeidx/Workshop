@@ -1,11 +1,11 @@
-"""The evaluation video: the recorded rollout drawn with the editor's own look.
+"""The evaluation video: the recorded rollout drawn as the editor draws it.
 
 The worker renders the frames it records for the native replay. It poses the same
-scene the replay shows (policy_scene) in the editor's render model, with Workshop's
-lighting, shadows and the project's textures, renders each frame offscreen with
-MuJoCo, and streams the frames into an MP4 with mediapy. mjlab points mediapy at
-the ffmpeg that imageio-ffmpeg bundles, so no system ffmpeg is needed. mjlab's own
-VideoRecorder would keep every frame in memory and draw only the physics model.
+scene the replay shows (policy_scene) in the editor's render model and renders each
+frame offscreen with MuJoCo's Filament renderer, the one every view uses
+(workshop.filament), then streams the frames into an MP4 with mediapy. mjlab points
+mediapy at the ffmpeg that imageio-ffmpeg bundles, so no system ffmpeg is needed.
+mjlab's own VideoRecorder would keep every frame in memory.
 """
 
 from pathlib import Path
@@ -77,30 +77,25 @@ def project_assets(directory):
     return AssetStore(folder) if folder.is_dir() else None
 
 
-def grid(view, center, spacing=0.5, reach=6.0):
-    """Floor lines fixed to the world around `center`. The camera follows the robot,
-    so without marks on a plain floor a walking robot looks as if it stood still."""
-    import mujoco
+def grid(center, spacing=0.5, reach=6.0):
+    """Floor lines fixed to the world around `center`, as decoration geoms. The camera
+    follows the robot, so without marks on a plain floor a walking robot looks as if it
+    stood still."""
     import numpy as np
 
-    color = np.array((0.62, 0.65, 0.7, 1.0), dtype=np.float32)
+    from ..filament import line
+
+    lines = []
     for axis in (0, 1):
         across = 1 - axis
         first = np.floor((center[axis] - reach) / spacing) * spacing
         for value in np.arange(first, center[axis] + reach, spacing):
-            if view.ngeom >= view.maxgeom:
-                return
             start, end = np.zeros(3), np.zeros(3)
             start[axis] = end[axis] = value
             start[across], end[across] = center[across] - reach, center[across] + reach
             start[2] = end[2] = 0.003
-            geom = view.geoms[view.ngeom]
-            mujoco.mjv_initGeom(
-                geom, mujoco.mjtGeom.mjGEOM_LINE, np.zeros(3), np.zeros(3), np.eye(3).ravel(), color
-            )
-            mujoco.mjv_connector(geom, mujoco.mjtGeom.mjGEOM_LINE, 1.5, start, end)
-            geom.category = mujoco.mjtCatBit.mjCAT_DECOR
-            view.ngeom += 1
+            lines.append(line(start, end, (0.62, 0.65, 0.7)))
+    return lines
 
 
 def pose(built, data, snapshot):
@@ -128,8 +123,8 @@ def filmed(job, frames, label, *, evaluation=True, size=(WIDTH, HEIGHT), follow=
     import mujoco
     import numpy as np
 
-    from ..desktop.render_model import compile_render_model, geom_capacity
-    from ..render_look import focus_shadows, scene_flags
+    from ..desktop.render_model import compile_render_model
+    from ..filament import Frames
     from .replay import policy_scene, policy_snapshot
 
     width, height = size
@@ -138,17 +133,13 @@ def filmed(job, frames, label, *, evaluation=True, size=(WIDTH, HEIGHT), follow=
     flat = scene.terrain.kind == "flat" and scene.source_environment is None
     built = compile_render_model(scene, project_assets(job.directory))
     model = built.model
-    model.vis.global_.offwidth, model.vis.global_.offheight = width, height
     data = mujoco.MjData(model)
-    gl = mujoco.GLContext(width, height)
-    gl.make_current()
+    # The renderer every view of a scene uses, so a video looks like the editor.
+    frames_out = Frames(model)
     try:
-        context = mujoco.MjrContext(model, mujoco.mjtFontScale.mjFONTSCALE_150)
-        view = mujoco.MjvScene(model, maxgeom=geom_capacity(model))
         options, camera = mujoco.MjvOption(), mujoco.MjvCamera()
+        options.geomgroup[3] = options.geomgroup[5] = 0
         camera.distance, camera.elevation, camera.azimuth = 2.2, -15.0, 130.0
-        rect = mujoco.MjrRect(0, 0, width, height)
-        pixels = np.empty((height, width, 3), dtype=np.uint8)
         focus = np.array(frames[0]["position"], dtype=float)
         # Height follows slowly so jumps stay visible.
         rate = np.array((follow, follow, follow / 5))
@@ -156,20 +147,12 @@ def filmed(job, frames, label, *, evaluation=True, size=(WIDTH, HEIGHT), follow=
             pose(built, data, policy_snapshot(job, scene, frame))
             focus += rate * (np.asarray(frame["position"]) - focus)
             camera.lookat[:] = focus
-            mujoco.mjv_updateScene(
-                model, data, options, None, camera, mujoco.mjtCatBit.mjCAT_ALL, view
+            pixels = frames_out.render(
+                data, camera, (width, height), option=options, extra=grid(focus) if flat else ()
             )
-            if flat:
-                grid(view, focus)
-            scene_flags(view)
-            focus_shadows(view, context, camera.lookat, camera.distance, built.baked)
-            mujoco.mjr_setBuffer(mujoco.mjtFramebuffer.mjFB_OFFSCREEN, context)
-            mujoco.mjr_render(rect, view, context)
-            mujoco.mjr_readPixels(pixels, None, rect, context)
-            yield caption(np.flipud(pixels), label(frame))
-        context.free()
+            yield caption(pixels.copy(), label(frame))
     finally:
-        gl.free()
+        frames_out.close()
 
 
 def render(job, frames, title, fps):

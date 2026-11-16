@@ -28,6 +28,11 @@ def model_cache(tmp_path, monkeypatch):
     folder.mkdir(parents=True)
     for name, data in trimesh.Scene(crate).export(file_type="gltf").items():
         (folder / ("test_crate_1k.gltf" if name == "model.gltf" else name)).write_bytes(data)
+    # Every download leaves its manifest beside the files.
+    (folder / "manifest.json").write_text(
+        '{"id": "test_crate", "kind": "models", "name": "Test Crate", "license": "CC0-1.0", '
+        '"source": "https://polyhaven.com/a/test_crate", "files": {}}'
+    )
     monkeypatch.setattr(polyhaven, "cache_root", lambda: tmp_path)
     monkeypatch.setattr(polyhaven, "fetch", lambda model, http=None: None)
     return tmp_path

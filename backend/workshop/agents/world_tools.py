@@ -138,9 +138,9 @@ def invoke_extension(runtime, name, arguments):
             "commit": record.commit,
             "license": record.license,
             "scene_changed": False,
-            "training_supported": False,
+            "training_supported": bodies.trainable(record.asset_id),
             "next": "Use list_robots for source limits, then spawn_robot with this asset_id "
-            "if requested. No walking or balance policy was installed.",
+            "if requested. No trained policy comes with it.",
         }
     from ..worlds import tools as world
 

@@ -183,7 +183,7 @@ def test_a_fetch_goes_to_the_source_checks_it_and_records_its_credit(cache):
     assert host.urls == [
         "https://amazon-berkeley-objects.s3.amazonaws.com/3dmodels/original/F/B07HSG7KWF.glb"
     ]
-    assert used["use"].endswith('use_model("abo_B07HSG7KWF", location=(x, y, 0), rotation=0.0)')
+    assert used["blender"].endswith('use_model("abo_B07HSG7KWF", location=(x, y, 0), rotation=0.0)')
     assert used["license"] == "CC-BY-4.0" and used["source"] == "Amazon Berkeley Objects"
     folder = cache / "models" / "abo_B07HSG7KWF"
     assert (folder / "model.glb").read_bytes() == b"glTF-binary"
@@ -356,7 +356,8 @@ def test_an_ambientcg_material_is_kept_as_workshops_textures_are(cache):
     )
     used = catalogs.fetch("acg_tiles063", http=AmbientHost(archives))
     assert (
-        used["use"].endswith('use_material(obj, "acg_tiles063")') and used["license"] == "CC0-1.0"
+        used["blender"].endswith('use_material(obj, "acg_tiles063")')
+        and used["license"] == "CC0-1.0"
     )
     folder = cache / "textures" / "acg_tiles063"
     assert sorted(p.name for p in folder.glob("*.jpg")) == [

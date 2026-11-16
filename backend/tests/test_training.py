@@ -76,8 +76,8 @@ def test_task_preserves_source_physics_and_names():
     "arguments",
     [
         {"iterations": 0},
-        {"iterations": 3001},
-        {"num_envs": 4096},
+        {"iterations": 10001},
+        {"num_envs": 8192},
         {"seed": -1},
         {"script": "arbitrary"},
     ],

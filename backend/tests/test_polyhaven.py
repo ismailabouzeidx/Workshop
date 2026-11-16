@@ -287,7 +287,8 @@ def test_search_ranks_name_matches_and_reports_real_sizes(haven):
 
 def test_fetch_verifies_each_file_and_keeps_one_copy(haven):
     result = polyhaven.fetch("fake_crate")
-    assert result["use"].endswith('use_model("fake_crate", location=(x, y, 0), rotation=0.0)')
+    assert result["blender"].endswith('use_model("fake_crate", location=(x, y, 0), rotation=0.0)')
+    assert result["use"].startswith("place_model")
     assert result["license"] == "CC0-1.0" and result["dimensions_m"] == [0.5, 0.5, 0.5]
     folder = polyhaven.cache_root() / "models" / "fake_crate"
     manifest = json.loads((folder / "manifest.json").read_text())
@@ -300,7 +301,7 @@ def test_fetch_verifies_each_file_and_keeps_one_copy(haven):
     requests = len(haven.requests)
     assert polyhaven.fetch("fake_crate") == result
     assert len(haven.requests) == requests  # Cached downloads are verified, not refetched.
-    assert polyhaven.fetch("fake_sky")["use"].endswith('use_sky("fake_sky")')
+    assert polyhaven.fetch("fake_sky")["blender"].endswith('use_sky("fake_sky")')
     # A file changed after download is refused until fetched again.
     (folder / "fake_crate.bin").write_bytes(b"tampered")
     with pytest.raises(ValueError, match="changed on disk"):

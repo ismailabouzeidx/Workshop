@@ -66,9 +66,10 @@ Offer suitable returned description IDs to download_robot. That tool asks the pe
 choose in the UI and downloads only their selection. Do not ask_user separately for this
 selection, invent approval, or assume an unanswered question permits a download.
 Use its installed asset_id for spawn_robot only if the user requested spawning.
-A catalog entry is not proof of compatibility. Unsupported controllers/fixed bases are
-rejected. A download adds no controller or trained policy; a downloaded quadruped can train
-the quadruped tasks (list_training_tasks lists trainable robots and what each task needs).
+A catalog entry is not proof of compatibility; unsupported controllers are rejected. Arms
+are bolted where they spawn (on the floor, or give a position on a table's top). A download
+adds no controller or trained policy; a downloaded quadruped, biped or arm with a gripper
+trains the tasks list_training_tasks lists for its kind.
 """
 # How the loop loads and reads its tool groups.
 DISCOVERY_RULES = """\

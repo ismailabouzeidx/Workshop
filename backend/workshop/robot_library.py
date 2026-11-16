@@ -169,9 +169,11 @@ def search(request: SearchRobots):
         else None,
         "source": "robot_descriptions / Google DeepMind MuJoCo Menagerie",
         "commit": revision(),
-        "compatibility": "Downloads are checked for one floating root, scalar limited joints "
-        "and direct position actuators. Other model types are not yet supported. "
-        "Downloading adds no trained policy; quadrupeds can train the quadruped tasks.",
+        "compatibility": "Downloads are checked for one floating root or a base fixed to the "
+        "world (arms), limited hinge and slide joints, direct position actuators and grippers "
+        "whose fingers move together. Other model types are not yet supported. Downloading "
+        "adds no trained policy; quadrupeds, bipeds and arms with grippers can train the tasks "
+        "list_training_tasks lists for them.",
         "download_scope": "The library caches a complete Menagerie snapshot on the first "
         "download; it may be large. Only your chosen compatible robot is installed in Workshop.",
     }

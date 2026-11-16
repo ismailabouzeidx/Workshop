@@ -71,9 +71,13 @@ def geometry(model, scale=1.0, colliding=False):
     colliders are the model's convex parts when `colliding`, otherwise only its overall
     hull. Models from the other catalog sources (Amazon's, Google's scans, Objaverse) keep
     their own PBR materials and CoACD parts (worlds.convert)."""
-    if not polyhaven_model(model):
+    if colliding or not polyhaven_model(model):
+        # A bowl must keep its hollow to hold what is put in it; the converter cuts
+        # concave pieces of any size.
         from ..worlds.convert import convert
 
+        if polyhaven_model(model):
+            polyhaven.fetch(model)  # Downloaded on demand, as before.
         return convert(model, scale, centered=True).geometry
     path = folder(model) / f"{scale:.4f}-{'parts' if colliding else 'look'}.json"
     if path.is_file():
@@ -143,14 +147,15 @@ def fitted(model, shape, size):
 def publish(model, mesh, store):
     """Copy a model geometry's surface files into a project's asset store."""
     from ..assets import AssetStore
+    from ..worlds.convert import folder as converted
 
-    if not polyhaven_model(model):
-        from ..worlds.convert import publish as converted
-
-        converted(mesh, model, store)
-        return
-    cache = AssetStore(folder(model) / "blobs")
+    caches = (
+        AssetStore(converted(model) / "workshop-world" / "blobs"),
+        AssetStore(folder(model) / "blobs"),
+    )
     for surface in mesh.surfaces:
-        for ref in (surface.mesh, surface.texture):
-            if ref is not None:
-                store.ingest(cache.path(ref), ref)
+        for ref in (surface.mesh, surface.texture, surface.orm):
+            if ref is None:
+                continue
+            path = next((c.path(ref) for c in caches if c.path(ref).is_file()), caches[0].path(ref))
+            store.ingest(path, ref)

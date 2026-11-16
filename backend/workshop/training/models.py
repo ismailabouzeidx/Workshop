@@ -25,8 +25,15 @@ def problems(error):
 
 class TrainingRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
-    iterations: int = Field(default=1500, ge=10, le=3000)
-    num_envs: int = Field(default=256, ge=32, le=512)
+    iterations: int = Field(default=1500, ge=10, le=10000)
+    num_envs: int = Field(
+        default=256,
+        ge=32,
+        le=4096,
+        description="Environments trained side by side. Legged robots fit 512-1024 on a 6 GB "
+        "GPU; an arm uses far less, and manipulation learns from many more samples "
+        "(mjlab's lift-cube recipe uses 4096).",
+    )
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
     task: str = Field(
         default="walk",

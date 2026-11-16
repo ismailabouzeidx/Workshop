@@ -743,11 +743,9 @@ ASSET_CONTRACTS = (
         "Download assets found with search_assets or browse_assets (up to 24 per call) into "
         "Workshop's local cache from their own source, checked against its checksums, and "
         "return for each "
-        "the line authoring_code uses: "
-        "use_model(id, location=(x, y, z), rotation=radians about Z, scale=1.0, "
-        "collision=True) places a model and returns its root object; use_material(obj, id) "
-        "applies a texture; use_sky(id, strength=1.0) lights the scene with a sky. Fetch every "
-        "asset before generate_environment.",
+        "the world tool call that uses it: place_model for a model, set_surface or "
+        "add_structure's surfaces for a texture, set_sky for a sky (and, under 'blender', the "
+        "line Blender authoring code would use). Fetch every asset before using it.",
         FetchAsset,
         (
             "At most 64 assets per run; cached assets return immediately. Assets that "

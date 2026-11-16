@@ -362,6 +362,12 @@ def summary(manifest):
     asset_id, kind = manifest["id"], manifest["kind"]
     size = manifest.get("dimensions_m")
     use = {
+        "models": f'place_model {{"models": [{{"asset_id": "{asset_id}", "position": [x, y]}}]}}',
+        "textures": f'set_surface {{"target": ..., "look": "{asset_id}"}}, or a part of '
+        f"add_structure's surfaces",
+        "hdris": f'set_sky {{"hdri": "{asset_id}"}}',
+    }[kind]
+    blender = {
         "models": f'use_model("{asset_id}", location=(x, y, 0), rotation=0.0)',
         "textures": f'use_material(obj, "{asset_id}")',
         "hdris": f'use_sky("{asset_id}")',
@@ -370,7 +376,8 @@ def summary(manifest):
         "id": asset_id,
         "kind": kind,
         "name": manifest["name"],
-        "use": f"from workshop_blender import use_model, use_material, use_sky; {use}",
+        "use": use,
+        "blender": f"from workshop_blender import use_model, use_material, use_sky; {blender}",
         **({"dimensions_m": size} if size and kind != "hdris" else {}),
         **({"polycount": manifest["polycount"]} if manifest.get("polycount") else {}),
         "source": manifest.get("source_name", "Poly Haven"),

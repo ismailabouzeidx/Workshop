@@ -17,6 +17,7 @@ from .contracts import (
     CameraFrame,
     CaptureCamera,
     Command,
+    ComposeWorld,
     CreateEnvironment,
     EngineFactory,
     LoadEnvironment,
@@ -181,6 +182,8 @@ class SimulationSession:
                 {**operation.model_dump(exclude={"scene_version"}), "name": operation.id}
             )
             entities = (*scene.entities, entity)
+        elif isinstance(operation, ComposeWorld):
+            entities = composed(scene.entities, operation)
         elif isinstance(operation, UpdateObject):
             entity = next((e for e in scene.entities if e.id == operation.entity_id), None)
             if entity is None or entity.shape == "plane":
@@ -236,6 +239,9 @@ class SimulationSession:
                 "source_environment": operation.source
                 if isinstance(operation, LoadEnvironment)
                 else scene.source_environment,
+                "look": operation.look
+                if isinstance(operation, ComposeWorld) and operation.look is not None
+                else scene.look,
             }
         )
         if isinstance(operation, LoadEnvironment):
@@ -457,3 +463,34 @@ class SimulationSession:
                 self._commands.put((_InternalCommand.CLOSE, None))
         if wait:
             self._thread.join(timeout=15)
+
+
+def composed(entities, operation: ComposeWorld):
+    """The scene's entities after a world tool's edit: removals, replacements in place and
+    additions, with robots and the ground left to their own tools."""
+    existing = {e.id: e for e in entities}
+    for entity_id in operation.remove:
+        entity = existing.get(entity_id)
+        if entity is None:
+            raise ValueError(f"There is no entity '{entity_id}' to remove.")
+        if entity.shape in ("robot", "plane"):
+            raise ValueError(f"'{entity_id}' is a {entity.shape}; remove it with its own tool.")
+    replaced = {e.id: e for e in operation.replace}
+    for entity_id, entity in replaced.items():
+        old = existing.get(entity_id)
+        if old is None:
+            raise ValueError(f"There is no entity '{entity_id}' to change.")
+        if old.shape != entity.shape or entity.shape == "robot":
+            raise ValueError(f"'{entity_id}' keeps its kind; a robot is changed by its own tools.")
+    taken = set(existing) - set(operation.remove)
+    for entity in operation.add:
+        if entity.id in taken:
+            raise ValueError(
+                f"Entity ID '{entity.id}' already exists. Choose an unused ID; existing IDs: "
+                f"{', '.join(sorted(taken))}."
+            )
+        if entity.shape in ("robot", "plane"):
+            raise ValueError("World tools add objects and structures, not robots or ground.")
+        taken.add(entity.id)
+    kept = tuple(replaced.get(e.id, e) for e in entities if e.id not in set(operation.remove))
+    return (*kept, *operation.add)

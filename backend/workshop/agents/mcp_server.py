@@ -5,7 +5,7 @@ built-in language loop: discover_tools, whose grouping a complete tool list repl
 and ask_user, since the connected agent has its own user. Each call runs through the
 same LanguageTools dispatch as the built-in agent: the same validation, the same typed
 commands into the one simulation session, and the same run record of stages. Pictures a
-tool produces (Cycles photos, editor previews, camera captures) come back as image
+tool produces (the world's looks, camera captures, training frames) come back as image
 content beside the JSON result. `python -m workshop.agents.mcp_server --project DIR`
 serves a project over stdio and saves its scene on exit; the running editor serves the
 scene the user is watching over loopback HTTP instead (`LoopbackServer`).
@@ -62,7 +62,8 @@ OPEN_WORLD = frozenset(
     }
 )
 INSTRUCTIONS = (
-    "Workshop simulates robots (MuJoCo through mjlab) and builds scenes with Blender. These "
+    "Workshop simulates robots (MuJoCo through mjlab) and builds worlds in the simulation "
+    "from real catalog models, structures, surfaces, lights and skies. These "
     "tools are its own agent's contracts, run through the same validation and the same "
     "simulation session as its built-in agent, one call at a time. Call observe first: "
     "results carry scene_version, episode and entity IDs, and world edits need the current "
@@ -70,8 +71,8 @@ INSTRUCTIONS = (
     "quaternions wxyz, joints in radians. The host binds the selected robot: spawn_robot "
     "selects the new one and select_robot rebinds. An error result changed nothing: read "
     "its reason, correct the arguments and retry. Training pictures and camera captures "
-    "arrive as images beside the JSON result. Training needs a trainable robot on a CUDA "
-    "device and scene generation needs Blender; unsupported tools say so when called."
+    "arrive as images beside the JSON result, as do the world's looks. Training needs a "
+    "trainable robot on a CUDA device; unsupported tools say so when called."
 )
 READY_SECONDS = 600
 # A connected client holds the scene while it calls; after this long without a call it

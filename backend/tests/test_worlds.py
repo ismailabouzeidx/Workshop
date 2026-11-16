@@ -1,0 +1,330 @@
+"""Worlds composed in MuJoCo: structures, surfaces, catalog models, looks and checks."""
+
+import json
+import math
+
+import mujoco
+import numpy as np
+import pytest
+from langchain_core.messages import AIMessage
+from test_agent import wait_for
+from test_language_agent import ToolModel, call
+from test_session import TestEngine
+from workshop.agents.environment import SessionEnvironment
+from workshop.agents.models import LanguageRequest
+from workshop.agents.runtime import AgentRuntime
+from workshop.assets import AssetStore
+from workshop.projects import ProjectDocument
+from workshop.scene import LightDefinition, drop_scene
+from workshop.session import SimulationSession
+from workshop.worlds import compose, look, sky, structures, views
+from workshop.worlds.check import check
+from workshop.worlds.convert import catalog_ratio, linear_to_srgb
+from workshop.worlds.structures import Opening, StructureSpec
+from workshop.worlds.surfaces import matter_of
+
+
+def scene_with(*entities):
+    base = drop_scene()
+    return base.model_copy(update={"entities": (base.entities[0], *entities)})
+
+
+def test_every_structure_is_convex_solids_within_the_collider_limit():
+    specs = {
+        "floor": StructureSpec(size=(6, 4)),
+        "wall": StructureSpec(length=5, openings=(Opening(offset=1.5, width=1.0),)),
+        "room": StructureSpec(
+            size=(5, 4),
+            openings=(Opening(wall="+x"), Opening(wall="-y", width=1.2, height=1.2, sill=0.9)),
+            ceiling=True,
+        ),
+        "platform": StructureSpec(size=(2, 2), height=0.3),
+        "stairs": StructureSpec(steps=6, rise=0.1, run=0.3),
+        "ramp": StructureSpec(length=3, rise=0.4),
+        "spiral_ramp": StructureSpec(radius=2.5, width=1.3, turns=1.5, rise=2.0),
+        "spiral_stairs": StructureSpec(radius=2.0, width=1.0, turns=1, rise=1.2, steps=16),
+        "column": StructureSpec(radius=0.2, height=3),
+    }
+    for kind, spec in specs.items():
+        solids = structures.solids(kind, spec)
+        assert 1 <= len(solids) <= structures.MAX_SOLIDS
+        assert {s.part for s in solids} <= set(structures.parts(kind))
+        low, high = structures.extent(solids)
+        assert low[2] >= -0.2 and high[2] > 0
+    # A doorway leaves the wall open from the floor to its top; a window keeps its sill.
+    wall = structures.solids(
+        "wall", StructureSpec(length=4, openings=(Opening(offset=1, width=1),))
+    )
+    assert len(wall) == 3  # Left of the door, above it, right of it.
+    with pytest.raises(ValueError, match="solids"):
+        structures.solids("spiral_ramp", StructureSpec(turns=5, segments=64))
+
+
+def test_textures_stand_upright_on_walls_and_lie_flat_on_floors():
+    solid = structures.box((0, 0, 0), (2, 0.2, 3), "walls")
+    triangles, normals, uvs = structures.surface_triangles([solid], tile=1.0)
+    side = np.flatnonzero(np.abs(normals[:, 0, 1]) > 0.9)
+    for index in side:
+        heights, vs = triangles[index][:, 2], uvs[index][:, 1]
+        # v rises with height, at one repeat per meter.
+        assert np.allclose(np.diff(vs), np.diff(heights))
+    top = np.flatnonzero(normals[:, 0, 2] > 0.9)
+    assert np.allclose(uvs[top][..., 0], triangles[top][..., 0])
+
+
+def test_a_spiral_ramp_climbs_steadily_around_its_column(tmp_path):
+    store = AssetStore(tmp_path / "assets")
+    spec = StructureSpec(radius=2.5, width=1.2, turns=1.0, rise=1.5, segments=24, rail=0.3)
+    entity = compose.structure_entity(store, "spiral", "spiral_ramp", spec, (0, 0, 0), 0, {})
+    middle = 2.5 - 0.6
+    heights = []
+    for k in range(1, 23):
+        angle = 2 * math.pi * (k + 0.5) / 24
+        x, y = middle * math.cos(angle), middle * math.sin(angle)
+        heights.append(compose.support_height((entity,), x, y))
+    assert all(b > a for a, b in zip(heights, heights[1:], strict=False))
+    assert heights[-1] == pytest.approx(1.5 * 22.5 / 24, abs=0.02)
+    # The column fills the middle up past the top.
+    assert compose.support_height((entity,), 0, 0) > 1.5
+    assert ProjectDocument.supported_scene(scene_with(entity))
+
+
+def test_structures_and_painted_ground_collide_in_mujoco(tmp_path):
+    from workshop.geometry import entity_spec
+    from workshop.scene import EntityDefinition
+    from workshop.terrain import add_world_geometry
+
+    store = AssetStore(tmp_path / "assets")
+    platform = compose.structure_entity(
+        store,
+        "deck",
+        "platform",
+        StructureSpec(size=(1, 1), height=0.3),
+        (0, 0, 0),
+        0,
+        {"floor": "#7a6a55"},
+    )
+    ground = compose.ground_entity(store, drop_scene().entities[0], "#556644")
+    crate = EntityDefinition(
+        id="crate",
+        name="Crate",
+        shape="box",
+        size=(0.2, 0.2, 0.2),
+        position=(0, 0, 0.6),
+        color="#aa8844",
+        mass=1,
+    )
+    scene = drop_scene().model_copy(update={"entities": (ground, platform, crate)})
+    ProjectDocument.supported_scene(scene)
+    spec = mujoco.MjSpec()
+    add_world_geometry(spec, scene, None)
+    frame = spec.worldbody.add_frame()
+    spec.attach(entity_spec(crate), prefix="crate/", frame=frame)
+    model = spec.compile()
+    data = mujoco.MjData(model)
+    for _ in range(1000):
+        mujoco.mj_step(model, data)
+    # The crate rests on the platform's top, 0.3 m up, not on the ground.
+    assert data.body("crate/body").xpos[2] == pytest.approx(0.4, abs=0.01)
+    # Paint keeps the surface's matter: the default solid's friction.
+    assert platform.friction == matter_of().friction
+
+
+def test_support_heights_stand_models_on_what_is_under_them(tmp_path):
+    store = AssetStore(tmp_path / "assets")
+    table = compose.structure_entity(
+        store, "table", "platform", StructureSpec(size=(1, 0.6), height=0.75), (2, 0, 0), 30, {}
+    )
+    assert compose.support_height((table,), 2, 0) == pytest.approx(0.75)
+    assert compose.support_height((table,), 0, 0) == 0.0
+    # Below a height, the floor under the table counts instead of its top.
+    assert compose.support_height((table,), 2, 0, below=0.5) == 0.0
+
+
+def test_check_reports_overlaps_floating_props_and_uneven_starts(tmp_path):
+    from workshop.robots import robot_definition
+    from workshop.scene import EntityDefinition
+
+    store = AssetStore(tmp_path / "assets")
+    a = compose.structure_entity(
+        store, "a", "platform", StructureSpec(size=(1, 1), height=0.5), (0, 0, 0), 0, {}
+    )
+    b = compose.structure_entity(
+        store, "b", "platform", StructureSpec(size=(1, 1), height=0.5), (0.5, 0, 0), 0, {}
+    )
+    floating = EntityDefinition(
+        id="crate",
+        name="Crate",
+        shape="box",
+        size=(0.3, 0.3, 0.3),
+        position=(3, 3, 1.5),
+        color="#aa8844",
+        mass=2,
+    )
+    # Half on platform b's edge, half over the floor.
+    robot = robot_definition("unitree_go2", "go2_1", (1.1, 0, 0.9))
+    report = check(scene_with(a, b, floating, robot).model_copy(update={"next_robot": 2}))
+    text = " ".join(report["problems"])
+    assert "a and b overlap" in text
+    assert "crate moved" in text and "dropped" in text
+    assert "go2_1 starts on uneven ground" in text
+    assert not report["ok"]
+    assert report["budgets"]["entities"] == 5
+
+
+def test_lamps_are_raised_to_daylight_exposure_and_spots_keep_their_lumens():
+    point = LightDefinition(id="p", kind="point", intensity=800)
+    narrow = LightDefinition(id="s", kind="spot", intensity=800, cutoff=20)
+    wide = LightDefinition(id="w", kind="spot", intensity=800, cutoff=60)
+    assert look.candela(point) == pytest.approx(800 / (4 * math.pi) * look.LAMP_GAIN)
+    # The same lumens in a narrower cone are brighter along it.
+    assert look.candela(narrow) > look.candela(wide) > look.candela(point)
+
+
+def test_a_sky_cube_and_its_sun_come_from_the_equirectangular_image():
+    height, width = 64, 128
+    hdr = np.full((height, width, 3), 0.5, np.float32)
+    # A small, very bright sun 30 degrees above the horizon, toward -y (u = 0.75).
+    row, column = int((90 - 30) / 180 * height), int(0.75 * width)
+    hdr[row - 1 : row + 1, column - 1 : column + 1] = 5000.0
+    cross = sky.cube_cross(hdr, 16)
+    assert cross.shape == (48, 64, 3)
+    toward, irradiance = sky.find_sun(hdr, float(np.percentile(cross, 99.5)))
+    assert irradiance > 0
+    assert toward[2] == pytest.approx(math.sin(math.radians(30)), abs=0.1)
+    assert toward[1] < -0.7
+
+
+def test_catalog_conventions_scale_and_encode_like_the_blender_importer():
+    # Objaverse files have no unit: the longest side becomes the catalog's.
+    assert catalog_ratio(
+        {"dimensions_m": [1, 2, 0.5], "exact_size": True}, np.array([10, 20, 5])
+    ) == (pytest.approx(0.1))
+    # Others only when grossly off in every direction.
+    assert catalog_ratio({"dimensions_m": [1, 2, 0.5]}, np.array([1.1, 2.1, 0.6])) == 1.0
+    assert catalog_ratio({"dimensions_m": [1, 2, 0.5]}, np.array([10, 20, 5])) == pytest.approx(0.1)
+    assert linear_to_srgb(0.0) == 0 and linear_to_srgb(1.0) == pytest.approx(1.0)
+    assert linear_to_srgb(0.18) == pytest.approx(0.461, abs=0.002)
+
+
+def test_matter_is_read_from_names():
+    assert matter_of("Sofa 02").name == "fabric"
+    assert matter_of("Ceramic Vase 01").name == "ceramic"
+    assert matter_of("Wooden Crate").name == "wood"
+    assert matter_of("Food Apple 01").name == "produce"
+    assert matter_of("Mystery thing").name == "solid"
+    with pytest.raises(ValueError, match="Unknown matter"):
+        matter_of(name="cheese")
+
+
+def test_views_stand_inside_walls_and_look_from_the_robot(tmp_path):
+    from workshop.robots import robot_definition
+    from workshop.scene import EntityState, Snapshot
+
+    store = AssetStore(tmp_path / "assets")
+    room = compose.structure_entity(
+        store, "room", "room", StructureSpec(size=(6, 5), height=2.7), (0, 0, 0), 0, {}
+    )
+    robot = robot_definition("unitree_go2", "go2_1", (1.0, 0.5, 0.3))
+    scene = scene_with(room, robot).model_copy(update={"next_robot": 2})
+    snapshot = Snapshot(
+        device="cpu",
+        scene=scene,
+        entities=(EntityState(id="go2_1", position=(1.0, 0.5, 0.3)),),
+    )
+
+    def walls(point, direction):
+        # Rays end where they leave the room's inside.
+        distances = []
+        for axis, half in ((0, 3.0), (1, 2.5)):
+            if abs(direction[axis]) > 1e-9:
+                edge = half if direction[axis] > 0 else -half
+                distances.append((edge - point[axis]) / direction[axis])
+        return min(distances)
+
+    found = {
+        name: (eye, target)
+        for name, eye, target, _ in views.cameras(
+            snapshot, "go2_1", ["robot", "corner", "overview"], walls
+        )
+    }
+    eye, target = found["robot"]
+    assert eye[0] > 1.0 and target[0] > eye[0]  # In front of the robot, looking ahead.
+    corner, _ = found["corner"]
+    assert abs(corner[0]) < 3.0 and abs(corner[1]) < 2.5  # Inside the walls.
+    overview, _ = found["overview"]
+    assert overview[2] > 2.7
+    with pytest.raises(ValueError, match="Unknown view"):
+        views.cameras(snapshot, "go2_1", ["sideways"])
+
+
+def test_language_world_tools_compose_a_lit_room(tmp_path):
+    session = SimulationSession(engine_factory=TestEngine, assets=AssetStore(tmp_path / "assets"))
+    session.submit("prepare").result(5)
+    first = session.snapshot()
+    model = ToolModel(
+        responses=[
+            call("discover_tools", {"group": "world"}),
+            call(
+                "add_structure",
+                {
+                    "scene_version": 0,
+                    "id": "room",
+                    "kind": "room",
+                    "size": [5, 4],
+                    "openings": [{"wall": "+x", "width": 1.0}],
+                    "surfaces": {"floor": "#8a6f50", "walls": "#e8e2d8"},
+                },
+            ),
+            call("set_surface", {"scene_version": 1, "target": "ground", "look": "#55663f"}),
+            call(
+                "add_light",
+                {
+                    "scene_version": 2,
+                    "lights": [
+                        {
+                            "id": "ceiling",
+                            "kind": "point",
+                            "position": [0, 0, 2.4],
+                            "intensity": 1500,
+                        }
+                    ],
+                },
+            ),
+            call("set_atmosphere", {"scene_version": 3, "exposure": 0.5, "bloom": 0.1}),
+            call(
+                "set_surface",
+                {"scene_version": 4, "target": "room", "part": "walls", "look": "#c0c8d0"},
+            ),
+            call("check_world", {}),
+            AIMessage(content="The room is built and lit."),
+        ]
+    )
+    runtime = AgentRuntime(SessionEnvironment(session), model_factory=lambda: model)
+    try:
+        runtime.start(
+            LanguageRequest(
+                scene_id=first.scene.id,
+                scene_version=0,
+                episode=0,
+                entity_id="world",
+                prompt="Build a lit room.",
+            )
+        )
+        wait_for(lambda: not runtime.working, timeout=60)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        scene = session.snapshot().scene
+        room = next(e for e in scene.entities if e.id == "room")
+        assert room.shape == "mesh" and len(room.mesh.colliders) >= 5
+        assert json.loads(room.recipe)["surfaces"]["walls"]["look"] == "#c0c8d0"
+        ground = next(e for e in scene.entities if e.shape == "plane")
+        assert ground.mesh is not None and ground.mesh.surfaces
+        assert [light.id for light in scene.look.lights] == ["ceiling"]
+        assert scene.look.atmosphere.exposure == 0.5
+        report = record.stages[-1].result
+        # The playground's drop cube and sphere hang in the air until physics drops them.
+        assert any("cube moved" in problem for problem in report["problems"])
+    finally:
+        runtime.close()
+        session.close()

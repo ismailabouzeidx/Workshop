@@ -38,6 +38,17 @@ from ..training.models import (
     TrainingJob,
     TrainingRequest,
 )
+from ..worlds.tools import (
+    AddLights,
+    AddStructure,
+    CheckRequest,
+    CritiqueRequest,
+    LookRequest,
+    PlaceModels,
+    SetAtmosphere,
+    SetSky,
+    SetSurface,
+)
 from .models import (
     AskUser,
     CaptureRequest,
@@ -124,9 +135,10 @@ LANGUAGE_CONTRACTS = (
         description="Discover implemented tools and world identity. {} loads core tools. "
         "Use group='world', 'robots', 'cameras', 'training' or 'assets' to load that group. "
         "core: observe, simulate, move_joints and cancel_action for the selected robot, "
-        "and training jobs. world: terrain and box/sphere objects. robots: list, spawn and "
+        "and training jobs. world: terrain, objects, catalog models, structures, surfaces, "
+        "lights, sky, looks and checks. robots: list, spawn and "
         "select robots. cameras: RGB-D cameras. training: tasks and configuration checks. "
-        "assets: environments authored in Blender.",
+        "assets: the asset catalog, and environments authored in Blender.",
         rules=(
             "The language policy initially receives only this tool.",
             "Discovery unlocks implemented tools advertised by the selected backend.",
@@ -282,6 +294,105 @@ WORLD_CONTRACTS = (
         "currently selected robot cannot be removed.",
         RemoveObject,
         SCENE_RULES,
+    ),
+    ToolContract(
+        "place_model",
+        "Place catalog models",
+        "Place up to 32 real models fetched with fetch_asset, each at its real size with its "
+        "own PBR materials, colliding as convex pieces of its own shape (a bowl holds what is "
+        "put in it, a shelf has room on it). [x, y] stands a model on whatever is under that "
+        "point (floor, table); [x, y, z] sets its base height; on=<id> stands it on that "
+        "entity's top. At yaw 0 a model faces -y. Static unless movable, which gives it a "
+        "mass from its size and matter (or mass= kilograms) so it falls and can be pushed.",
+        PlaceModels,
+        SCENE_RULES
+        + (
+            "Each model converts once (seconds to a minute for big ones) and is cached; the "
+            "receipt lists every placed id, size, mass and number of collision shapes.",
+        ),
+    ),
+    ToolContract(
+        "add_structure",
+        "Build architecture",
+        "Build a static structure from a few numbers, with textured surfaces (a fetched "
+        "texture id, tiled at its real size, or a paint '#rrggbb'): floor, wall (with "
+        "openings), room (inner size, height, doorways and windows per wall +x/-x/+y/-y, "
+        "optional ceiling), platform, stairs (steps, rise, run, width, landing; climbing "
+        "+x), ramp (length, width, rise, landing; climbing +x), spiral_ramp and "
+        "spiral_stairs (outer radius, width, turns, total rise, segments or steps per turn, "
+        "an outer rail and a central column; starting at +x and winding counterclockwise), "
+        "column. Everything collides as convex solids; a floor's top is 1 cm above the "
+        "ground.",
+        AddStructure,
+        SCENE_RULES,
+    ),
+    ToolContract(
+        "set_surface",
+        "Change a surface",
+        "Cover the ground, a structure (one part or all) or a box with a fetched texture or "
+        "a paint '#rrggbb'. The surface's matter (wood, stone, fabric, metal, ground...) sets "
+        "its friction; it is read from the texture's name unless given.",
+        SetSurface,
+        SCENE_RULES,
+    ),
+    ToolContract(
+        "add_light",
+        "Light the world",
+        "Add or replace lights by id, or remove some: 'sun' (directional, intensity in lux: "
+        "100000 clear noon, 20000 overcast, 500 dusk), 'spot' and 'point' lamps (intensity "
+        "in lumens: a bulb 800, a work light 5000, a stadium flood 50000), with color, a "
+        "spot's cutoff angle, a bulb radius for soft shadows and shadows on or off.",
+        AddLights,
+        SCENE_RULES + ("Lights change only what views, videos and pictures show.",),
+    ),
+    ToolContract(
+        "set_sky",
+        "Set the sky",
+        "Light the world with a fetched HDRI sky (search_assets for hdris, then fetch_asset): "
+        "it fills every shadow as an image light, shows as the background, and its sun "
+        "becomes a directional 'sun' light at sun_lux. null removes the sky.",
+        SetSky,
+        SCENE_RULES,
+    ),
+    ToolContract(
+        "set_atmosphere",
+        "Set exposure, fog and bloom",
+        "The camera and the air: exposure compensation in stops (lights are calibrated so 0 "
+        "suits daylight and lit rooms), fog density, color and start distance, bloom around "
+        "bright highlights, and a lens vignette.",
+        SetAtmosphere,
+        SCENE_RULES,
+    ),
+    ToolContract(
+        "look",
+        "Look at the world",
+        "Draw views of the scene with the same renderer and settings the person's view uses: "
+        "robot (its eye, looking ahead), close (a three-quarter view of it), corner (a "
+        "person's eye from a corner), overview (from above), camera:<id>, or your own "
+        "{name, eye, target, fovy}. The frames come back as images; judge them against the "
+        "request.",
+        LookRequest,
+        ("Read-only; takes a few seconds.",),
+        None,
+    ),
+    ToolContract(
+        "critique",
+        "Ask a critic about the world",
+        "A blind critic scores the views 1-10 against the request and lists what is missing, "
+        "what looks wrong and concrete fixes; accept at 8 or more.",
+        CritiqueRequest,
+        ("Read-only. Uses Workshop's own model when it has one; otherwise judge yourself.",),
+        None,
+    ),
+    ToolContract(
+        "check_world",
+        "Check the world's physics",
+        "Settle the static parts and movable objects for a few seconds on the CPU and report "
+        "what overlaps at the start, what fell or slid, static models floating or sunk, robot "
+        "starts that are blocked or not level, and the texture and triangle budgets.",
+        CheckRequest,
+        ("Read-only; changes nothing in the scene.",),
+        None,
     ),
 )
 ROBOT_CONTRACTS = (

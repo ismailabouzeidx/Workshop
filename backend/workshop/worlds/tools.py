@@ -1,0 +1,416 @@
+"""Typed requests and thin handlers for the world tools.
+
+Edits build entities and looks here (converting catalog models, building structures, reading
+skies) and then install them with one ComposeWorld transaction on the simulation owner, so
+every world tool edit resets the scene like any other and either applies whole or not at all.
+Looks and checks change nothing.
+"""
+
+import json
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from ..contracts import ComposeWorld
+from ..scene import Atmosphere, LightDefinition, SceneLook, SkyDefinition, Vector3
+from .structures import Kind, StructureSpec
+
+ID = r"^[A-Za-z][A-Za-z0-9_-]{0,63}$"
+MAX_PLACEMENTS = 32
+
+
+class ModelPlacement(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    asset_id: str = Field(description="A model fetched with fetch_asset.")
+    id: str | None = Field(default=None, pattern=ID, description="New entity id; made up if unset.")
+    position: tuple[float, float] | tuple[float, float, float] = Field(
+        description="Where its base's middle stands: [x, y] stands it on whatever is under "
+        "that point (the floor, a table); [x, y, z] puts its base at height z."
+    )
+    yaw: float = Field(
+        default=0.0,
+        description="Degrees counterclockwise about z. At 0 a model's front faces -y, as in "
+        "the catalog; 90 faces +x, 180 faces +y, -90 faces -x.",
+    )
+    on: str | None = Field(
+        default=None, description="An entity id to stand it on, at (x, y) on its top surface."
+    )
+    scale: float = Field(default=1.0, ge=0.05, le=20)
+    movable: bool = Field(
+        default=False,
+        description="A free body that falls, slides and is pushed (crates, chairs, balls, "
+        "fruit); static otherwise.",
+    )
+    mass: float | None = Field(
+        default=None,
+        gt=0,
+        le=1000,
+        description="Kilograms of a movable model; from its volume and matter if unset.",
+    )
+    matter: str | None = Field(
+        default=None,
+        description="What it is made of, which sets friction and density: fabric, rubber, "
+        "wood, metal, plastic, ceramic, glass, stone, produce, plant, paper or ground; read "
+        "from its name if unset.",
+    )
+
+
+class PlaceModels(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    scene_version: int = Field(ge=0)
+    models: tuple[ModelPlacement, ...] = Field(min_length=1, max_length=MAX_PLACEMENTS)
+
+
+class SurfaceChoice(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    look: str = Field(description="A fetched texture id, or a paint '#rrggbb'.")
+    tile: float | None = Field(
+        default=None, gt=0.05, le=50, description="Meters one repeat of the texture covers."
+    )
+    matter: str | None = None
+
+
+class AddStructure(StructureSpec):
+    scene_version: int = Field(ge=0)
+    id: str = Field(pattern=ID)
+    kind: Kind
+    position: Vector3 = (0.0, 0.0, 0.0)
+    yaw: float = Field(default=0.0, description="Degrees counterclockwise about z.")
+    surfaces: dict[str, str | SurfaceChoice] = Field(
+        default_factory=dict,
+        description="Each part's surface (a room's floor, walls and ceiling; a spiral's ramp "
+        "or steps, rail and column; 'all' for every part): a fetched texture id, a paint "
+        "'#rrggbb', or {look, tile, matter}.",
+    )
+
+
+class SetSurface(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    scene_version: int = Field(ge=0)
+    target: str = Field(description="'ground', a structure's id, or a box object's id.")
+    look: str = Field(description="A fetched texture id, or a paint '#rrggbb'.")
+    part: str | None = Field(default=None, description="A structure's part; all when unset.")
+    tile: float | None = Field(default=None, gt=0.05, le=50)
+    matter: str | None = None
+
+
+class AddLights(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    scene_version: int = Field(ge=0)
+    lights: tuple[LightDefinition, ...] = Field(default=(), max_length=16)
+    remove: tuple[str, ...] = Field(default=(), description="Ids of lights to take away.")
+
+
+class SetSky(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    scene_version: int = Field(ge=0)
+    hdri: str | None = Field(description="A fetched sky (hdris) id; null removes the sky.")
+    strength: float = Field(default=1.0, gt=0, le=100, description="How much it lights the world.")
+    rotation: float = Field(default=0.0, description="Degrees to turn the sky about z.")
+    sun: bool = Field(
+        default=True,
+        description="Light the world with the sky's own sun (a directional 'sun' light that "
+        "casts shadows) when it has one.",
+    )
+    sun_lux: float = Field(default=60000.0, gt=0, le=150000)
+    show: bool = Field(default=True, description="Draw the sky as the background.")
+
+
+class SetAtmosphere(Atmosphere):
+    scene_version: int = Field(ge=0)
+
+
+ViewName = str
+
+
+class LookRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    views: tuple[ViewName | dict, ...] = Field(
+        default=("robot", "close", "corner", "overview"),
+        max_length=6,
+        description="robot (its eye, looking ahead), close (three-quarter view of it), "
+        "corner (a person's eye from a corner), overview (high above), camera:<id>, or "
+        "{name, eye: [x, y, z], target: [x, y, z], fovy}.",
+    )
+    size: tuple[int, int] = Field(default=(1280, 720))
+
+    @model_validator(mode="after")
+    def bounded(self):
+        if not (320 <= self.size[0] <= 1920 and 180 <= self.size[1] <= 1080):
+            raise ValueError("Views are 320x180 to 1920x1080 pixels.")
+        return self
+
+
+class CritiqueRequest(LookRequest):
+    request: str | None = Field(
+        default=None, description="What the world should be; the user's own request if unset."
+    )
+
+
+class CheckRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    seconds: float = Field(default=2.0, ge=0.2, le=10)
+
+
+def assets_of(runtime):
+    store = getattr(runtime.environments, "assets", None)
+    if store is None:
+        store = getattr(getattr(runtime.environment, "session", None), "assets", None)
+    if store is None:
+        raise ValueError("This project has no asset store for world files.")
+    return store
+
+
+def fresh_id(scene, base, taken):
+    stem = "".join(c if c.isalnum() else "_" for c in base.lower()).strip("_")[:40] or "model"
+    if not stem[0].isalpha():
+        stem = f"m_{stem}"
+    existing = {e.id for e in scene.entities} | set(taken)
+    for number in range(1, 10000):
+        candidate = f"{stem}_{number}"
+        if candidate not in existing:
+            return candidate
+    raise ValueError("No free entity id.")
+
+
+def edit(runtime, snapshot, version, **changes):
+    from ..agents.asset_tools import compact_snapshot
+
+    if version != snapshot.scene.version:
+        raise ValueError(
+            f"Scene version changed: the current scene_version is {snapshot.scene.version}, "
+            f"not {version}."
+        )
+    return compact_snapshot(runtime._edit(ComposeWorld(scene_version=version, **changes)))
+
+
+def place_models(runtime, request: PlaceModels):
+    from .compose import model_entity, support_height
+
+    snapshot = runtime._observe()
+    store = assets_of(runtime)
+    scene = snapshot.scene
+    added, notes, taken = [], [], []
+    entities = list(scene.entities)
+    for item in request.models:
+        entity_id = item.id or fresh_id(scene, item.asset_id.removeprefix("obj_")[:24], taken)
+        if item.id and item.id in {e.id for e in entities}:
+            raise ValueError(f"Entity ID '{item.id}' already exists.")
+        taken.append(entity_id)
+        x, y = item.position[:2]
+        if item.on is not None:
+            target = next((e for e in entities if e.id == item.on), None)
+            if target is None:
+                raise ValueError(f"There is no entity '{item.on}' to stand {entity_id} on.")
+            z = support_height([target], x, y)
+            if z <= 0:
+                raise ValueError(f"({x}, {y}) is not over {item.on}'s top.")
+        elif len(item.position) == 3:
+            z = item.position[2]
+        else:
+            z = support_height(entities, x, y)
+        entity, converted = model_entity(
+            store,
+            entity_id,
+            item.asset_id,
+            (x, y, z + (0.002 if item.movable else 0.0)),
+            item.yaw,
+            scale=item.scale,
+            movable=item.movable,
+            mass=item.mass,
+            matter=item.matter,
+        )
+        entities.append(entity)
+        added.append(entity)
+        notes.append(
+            {
+                "id": entity_id,
+                "name": converted.name,
+                "size_m": [round(v, 3) for v in converted.size],
+                "base_z": round(z, 3),
+                "mass_kg": round(entity.mass, 2) if entity.mass else None,
+                "collision_shapes": len(entity.mesh.colliders),
+                "matter": json.loads(entity.recipe)["matter"],
+                **({"notes": list(converted.notes)} if converted.notes else {}),
+            }
+        )
+    receipt = edit(runtime, snapshot, request.scene_version, add=tuple(added))
+    return {"placed": notes, **receipt}
+
+
+def add_structure(runtime, request: AddStructure):
+    from .compose import structure_entity
+
+    snapshot = runtime._observe()
+    spec = StructureSpec.model_validate(request.model_dump(include=set(StructureSpec.model_fields)))
+    surfaces = {
+        part: value.model_dump(exclude_none=True) if isinstance(value, SurfaceChoice) else value
+        for part, value in request.surfaces.items()
+    }
+    entity = structure_entity(
+        assets_of(runtime), request.id, request.kind, spec, request.position, request.yaw, surfaces
+    )
+    receipt = edit(runtime, snapshot, request.scene_version, add=(entity,))
+    return {
+        "structure": request.id,
+        "kind": request.kind,
+        "size_m": [round(v, 3) for v in entity.size],
+        "collision_shapes": len(entity.mesh.colliders),
+        **receipt,
+    }
+
+
+def set_surface(runtime, request: SetSurface):
+    from .compose import box_entity, ground_entity, structure_entity
+
+    snapshot = runtime._observe()
+    store = assets_of(runtime)
+    entity = next((e for e in snapshot.scene.entities if e.id == request.target), None)
+    if request.target == "ground" or (entity is not None and entity.shape == "plane"):
+        entity = next(e for e in snapshot.scene.entities if e.shape == "plane")
+        changed = ground_entity(store, entity, request.look, request.tile, request.matter)
+    elif entity is None:
+        raise ValueError(f"There is no entity '{request.target}'.")
+    elif entity.shape == "box":
+        changed = box_entity(store, entity, request.look, request.tile, request.matter)
+    elif entity.source and entity.source.startswith("structure:") and entity.recipe:
+        recipe = json.loads(entity.recipe)
+        surfaces = dict(recipe.get("surfaces") or {})
+        choice = {"look": request.look}
+        if request.tile:
+            choice["tile"] = request.tile
+        if request.matter:
+            choice["matter"] = request.matter
+        if request.part is None:
+            surfaces = {"all": choice}
+        else:
+            surfaces[request.part] = choice
+        changed = structure_entity(
+            store,
+            entity.id,
+            recipe["structure"],
+            StructureSpec.model_validate(recipe.get("spec") or {}),
+            entity.position,
+            recipe.get("yaw", 0.0),
+            surfaces,
+        )
+        changed = changed.model_copy(update={"quaternion": entity.quaternion})
+    else:
+        raise ValueError(
+            f"'{request.target}' keeps its own materials: surfaces go on the ground, "
+            "structures and boxes."
+        )
+    receipt = edit(runtime, snapshot, request.scene_version, replace=(changed,))
+    return {"surface": request.look, "target": changed.id, **receipt}
+
+
+def add_lights(runtime, request: AddLights):
+    snapshot = runtime._observe()
+    look = snapshot.scene.look or SceneLook()
+    lights = {light.id: light for light in look.lights}
+    for light_id in request.remove:
+        if lights.pop(light_id, None) is None:
+            raise ValueError(f"There is no light '{light_id}'.")
+    for light in request.lights:
+        lights[light.id] = light
+    look = look.model_copy(update={"lights": tuple(lights.values())})
+    receipt = edit(
+        runtime, snapshot, request.scene_version, look=SceneLook.model_validate(look.model_dump())
+    )
+    return {"lights": [light.model_dump(mode="json") for light in look.lights], **receipt}
+
+
+def set_sky(runtime, request: SetSky):
+    from . import sky as skies
+
+    snapshot = runtime._observe()
+    look = snapshot.scene.look or SceneLook()
+    lights = [light for light in look.lights if light.id != "sun"]
+    if request.hdri is None:
+        look = look.model_copy(update={"sky": None, "lights": tuple(lights)})
+        return {"sky": None, **edit(runtime, snapshot, request.scene_version, look=look)}
+    cube, intensity, sun, manifest = skies.prepare(request.hdri, request.rotation, request.sun_lux)
+    store = assets_of(runtime)
+    import io
+
+    from PIL import Image
+
+    with Image.open(io.BytesIO(cube)) as image:
+        width, height = image.size
+    ref = store.add(
+        cube,
+        "image/png",
+        width=width,
+        height=height,
+        source=(manifest.get("source") or request.hdri)[:200],
+        license=(manifest.get("license") or "CC0-1.0")[:64],
+    )
+    definition = SkyDefinition(
+        hdri=request.hdri,
+        cube=ref,
+        light=intensity * request.strength,
+        show=request.show,
+        credit=(manifest.get("credit") or f"{request.hdri} (Poly Haven, CC0)")[:300],
+    )
+    found_sun = None
+    if request.sun and sun is not None:
+        direction, lux = sun
+        found_sun = LightDefinition(
+            id="sun",
+            kind="sun",
+            direction=direction,
+            intensity=min(lux, 200000),
+            color=(1.0, 0.95, 0.88),
+            radius=0.5,
+        )
+        lights.append(found_sun)
+    look = look.model_copy(update={"sky": definition, "lights": tuple(lights)})
+    receipt = edit(
+        runtime, snapshot, request.scene_version, look=SceneLook.model_validate(look.model_dump())
+    )
+    return {
+        "sky": request.hdri,
+        "sun": found_sun.model_dump(mode="json") if found_sun else None,
+        "note": None if sun is not None else "This sky has no sun of its own; add lights.",
+        **receipt,
+    }
+
+
+def set_atmosphere(runtime, request: SetAtmosphere):
+    snapshot = runtime._observe()
+    look = snapshot.scene.look or SceneLook()
+    atmosphere = Atmosphere.model_validate(request.model_dump(exclude={"scene_version"}))
+    look = look.model_copy(update={"atmosphere": atmosphere})
+    receipt = edit(
+        runtime, snapshot, request.scene_version, look=SceneLook.model_validate(look.model_dump())
+    )
+    return {"atmosphere": atmosphere.model_dump(mode="json"), **receipt}
+
+
+def look(runtime, request: LookRequest):
+    from .views import draw
+
+    snapshot = runtime.environment.observe()
+    store = assets_of(runtime)
+    robot = runtime.selected_id if runtime.selected_id != "world" else None
+    frames = draw(snapshot, robot, request.views, store.root, request.size)
+    return snapshot, frames
+
+
+def check_world(runtime, request: CheckRequest):
+    from .check import check
+
+    snapshot = runtime._observe()
+    return check(snapshot.scene, request.seconds)
+
+
+HANDLERS = {
+    "place_model": (PlaceModels, place_models),
+    "add_structure": (AddStructure, add_structure),
+    "set_surface": (SetSurface, set_surface),
+    "add_light": (AddLights, add_lights),
+    "set_sky": (SetSky, set_sky),
+    "set_atmosphere": (SetAtmosphere, set_atmosphere),
+    "check_world": (CheckRequest, check_world),
+}
+Mode = Literal["edit", "read"]

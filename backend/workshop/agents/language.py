@@ -168,60 +168,45 @@ observe and simulate inspect the editor, not training; the Training tab also sho
 Never claim a task learned until evaluation.passed is true. Finished jobs can still fail that gate.
 """
 SCENES_GUIDE = """\
-The assets group builds environments in Blender the way a set designer works:
-1. Brief. From the request decide the place: footprint in meters, style, time of day, the zones
-it needs, and a shopping list of 25-60 objects in layers: architecture (floor, walls with real
-openings, ceiling or sky), large pieces (furniture, vehicles, machines, trees), what sits on
-every surface (tables, shelves, benches), floor clutter, wall items, light fixtures, plants.
-The brief goes into the build's description.
-2. Shop. browse_assets({}) lists the catalog's sections; browse_assets(category) lists every
-model filed there with its real size; search_assets with queries searches the whole list at
-once. Choose a real model for every object that is not architecture; fetch_asset them all in
-one call. Choose a sky (hdris) and textures for floors and walls (list_materials, or textures).
-3. Build live. edit_blender_scene runs Blender Python in a live scene that stays open for the
-run; each edit keeps what the earlier ones built. Work in steps: first the ground or the
-architecture with its textures (use_material(..., variation=0.3) on a large ground hides its
-repeats), real lights (a SUN plus AREA or POINT fixtures indoors),
-use_sky, and an Empty named workshop_spawn about 0.55 m above open floor with 2 m clear along
-+X; then the models in groups with use_model(id, location, rotation) at their real size
-(on=<object> stands one on another). A model whose catalog width spans several plants or
-rocks holds them side by side in one file: model_parts(id) splits it into one root per part
-at the origin (needles and leaves visual only), and place_copy(part, location, rotation,
-scale) places more copies that share its meshes. Outdoor ground need not be flat:
-terrain(size, relief, feature, roughness, flat=[(x, y, radius)], material=...) sculpts hills
-that the robot walks exactly as they look (any large sculpted or displaced ground is read
-the same way); level a flat spot under the spawn, keep the robot's way under about 25°,
-and stand models on the slope with use_model(..., on=ground) or place_copy(..., on=ground);
-ground_at(x, y, on=ground) reads its height and rest_on(obj, ground) lowers anything until its
-base meets the ground. Everything is static unless given a mass: the things a robot should
-push or knock over (crates, balls, chairs, stools, logs) take mass=<kilograms> in use_model,
-place_copy or box, or movable(obj, kg) on anything else, and become bodies of their own that
-fall, slide and are pushed in the editor; keep them light enough to move (a Go2 weighs 15
-kg) and at most 16. room(size, height, openings=[(wall,
-offset, width, height, sill)], floor_material=..., wall_material=...) builds a rectangular
-room with doorways and windows as solid wall pieces; box(name, size, center) makes any slab
-or block; bounds_of(obj) measures anything. Print measurements instead of guessing: each
-edit returns what it printed and the scene's objects, triangles, bounds and placed models.
-Use seed and random only to vary positions between seeds.
-4. Draft. build_blender_scene(draft=true) builds the live scene as a job in about a minute and
-returns a layout report: floating, sunk, overlapping and stray objects, and the heaviest
-assets. Fix what it reports in the live scene and draft again (8 jobs per run) until it is
-clean or two drafts stop improving.
-5. Finish. build_blender_scene(draft=false, look='baked') (Cycles bakes the lights into the
-surfaces; minutes per seed), validate_environment each seed, then load_environment with the
-current scene_version. Loading replaces props/terrain (movable objects start where they were
-built) and keeps robots at the validated spawn points.
-generate_environment builds one whole authoring_code script as a job instead of a live scene;
-each of its revisions resends the whole script.
-All helpers come from `from workshop_blender import room, box, bounds_of, use_material,
-use_model, model_parts, place_copy, use_sky, terrain, ground_at, rest_on, movable`.
-Edits and authoring code ONLY build the Blender scene: Workshop tools are separate JSON tool
-calls, not Python functions inside Blender, and Blender has no shell, network or host files.
-A failed job's message holds the Blender error: fix the scene and build again.
-train_seeds and evaluation_seeds must not share any value; leave evaluation_seeds empty unless
-the user asks for held-out evaluation or training. Generation is an external job, never a
-physics action, and a failed generation is not a created world. Do not claim collision-aware
-planning.
+Build worlds directly in the simulation with the world tools, the way a set designer works.
+Everything placed is physical (it collides with its own shape; movable things have mass), and
+the person's view, the agent's looks, robot camera pictures and training videos all draw it
+with one renderer:
+1. Brief. From the request decide the place: footprint in meters, indoor or outdoor, style,
+time of day, the zones it needs, and a shopping list of 15-40 things in layers: architecture
+(floor, walls with doorways and windows, ceiling or open sky), large pieces (furniture,
+machines, vehicles, trees), what sits on every surface, floor clutter, wall items, light
+fixtures, plants. Use primitive boxes and spheres (add_object) only when the person asks for a
+primitive or abstract world, or for simple training props.
+2. Shop. browse_assets({}) lists the catalog's sections; search_assets with queries searches
+the whole list at once: models, textures for floors and walls, and an HDRI sky (hdris).
+fetch_asset everything chosen in one call. Prefer real models over boxes for everything that
+is not architecture.
+3. Compose. add_structure builds rooms (doorways and windows per wall), walls, floors,
+platforms, stairs, ramps, spiral ramps and spiral stairs, and columns, each part covered with
+a fetched texture at its real size or a paint '#rrggbb'; set_surface textures the ground or
+changes a part. place_model places up to 32 models a call at their real size: [x, y] stands
+one on whatever is under that point, on=<id> stands it on a table or shelf, yaw turns it (at
+0 a model faces -y, at 180 it faces +y); movable=true for what the robot should push or a
+task uses. Light it: outdoors set_sky with a daylight sky, whose sun casts the shadows;
+indoors a sky for the windows (it also fills the shadows) plus add_light lamps at the
+fixtures (point lamps of 800-3000 lumens, spots for focused light), and set_atmosphere for
+haze or fog outdoors, or exposure when the views come out too dark or too bright.
+4. Look. look draws the robot's eye, a close view of it, a person's eye from a corner and an
+overview, as the person sees them. Judge each against the brief: everything asked for, real
+scale (a Go2 is 0.4 m tall), real materials rather than flat colors, light that reads as
+the place and time asked for (neither murky nor washed out), nothing floating, sunk or through
+anything, models facing the right way, the robot's way clear. critique asks a blind critic
+for a score and concrete fixes when Workshop has a model of its own.
+5. Check. check_world settles the world on the CPU and reports overlaps, falls, floating or
+sunk models, blocked or uneven robot starts and the texture budget; fix every problem.
+6. Refine with update_object, remove_object and more placements until both look and check
+are good. Keep a robot's start on level open floor with 2 m clear ahead and 0.5 m from
+walls. Every edit resets the world to its saved poses. Each catalog asset's credit stays
+with its entity.
+create_environment still makes mjlab's generated terrain (stairs, rough, hurdles) that
+locomotion training levels up through. The assets group's Blender tools are the old way to
+build worlds: use them only for sculpted hills, which the world tools do not make.
 """
 CAMERAS_GUIDE = """\
 RGB-D cameras can be created/captured using the cameras group; a text-only model cannot
@@ -354,6 +339,9 @@ READ_ONLY = frozenset(
         "list_training_terms",
         "list_training_runs",
         "training_report",
+        "look",
+        "critique",
+        "check_world",
     }
 )
 # The framework's own limits only back these up, above anything attempts can earn.
@@ -727,6 +715,13 @@ class LanguageTools:
             result = invoke_extension(self.runtime, name, arguments)
             if name == "capture_camera" and self.runtime._vision:
                 self.queue_capture(result)
+            if name in ("look", "critique"):
+                frames = result.pop("frames")
+                if self.runtime._vision:
+                    self.pending_message = views_message(frames)
+                    result["images"] = "The views follow as images, in this order."
+                else:
+                    result["images"] = "This model cannot see images; rely on check_world."
             return result
         if name in {t.name for t in TRAINING_CONTRACTS}:
             record = self.runtime.snapshot()
@@ -891,6 +886,20 @@ def progress_message(job, iteration, overview, close=None):
     )
     images = [jpeg_block(overview), *([jpeg_block(close)] if close else [])]
     return HumanMessage(content=[{"type": "text", "text": text}, *images])
+
+
+def views_message(frames):
+    """The world tools' looks: each view named, then its frame."""
+    text = (
+        "Views of the world as the person's view draws it: "
+        + ", ".join(view for view, _ in frames)
+        + ". Judge them against the request: is everything asked for there, at real scale, "
+        "with real materials, lit like the place and time asked for, nothing floating or "
+        "through anything, and the robot's way clear?"
+    )
+    return HumanMessage(
+        content=[{"type": "text", "text": text}, *(jpeg_block(d) for _, d in frames)]
+    )
 
 
 def capture_message(metadata, data):

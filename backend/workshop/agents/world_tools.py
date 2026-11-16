@@ -111,6 +111,29 @@ def invoke_extension(runtime, name, arguments):
             "next": "Use list_robots for source limits, then spawn_robot with this asset_id "
             "if requested. No walking or balance policy was installed.",
         }
+    from ..worlds import tools as world
+
+    if name in world.HANDLERS:
+        model, handler = world.HANDLERS[name]
+        return handler(runtime, model.model_validate(arguments))
+    if name in ("look", "critique"):
+        request = (
+            world.CritiqueRequest if name == "critique" else world.LookRequest
+        ).model_validate(arguments)
+        shown, frames = world.look(runtime, request)
+        result = {
+            "views": [view for view, _ in frames],
+            "scene_version": shown.scene.version,
+            "frames": frames,
+        }
+        if name == "critique":
+            from ..worlds.check import check
+            from ..worlds.critic import critique
+
+            problems = check(shown.scene)["problems"]
+            prompt = request.request or runtime.snapshot().request.prompt
+            result.update(critique(runtime, prompt, frames, problems))
+        return result
     if name in EDIT_TYPES:
         request = EDIT_TYPES[name].model_validate(arguments)
         if name == "remove_object" and request.entity_id == runtime.selected_id:

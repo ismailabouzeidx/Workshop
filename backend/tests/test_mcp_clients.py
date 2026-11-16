@@ -39,10 +39,10 @@ def test_the_guide_is_the_loop_method_without_the_loop_mechanics():
     assert SYSTEM_PROMPT.startswith(LOOP_RULES)
     assert all(part in SYSTEM_PROMPT for part in DOMAIN_GUIDE)
     for phrase in (
-        "workshop_blender",
+        "place_model",
         "wait_for_training",
         "spawn_robot selects the new robot",
-        "workshop_spawn",
+        "check_world",
     ):
         assert phrase in guide
     assert "Before using other tools, call discover_tools" not in guide
@@ -59,7 +59,7 @@ def test_context_folder_tells_the_agent_about_the_project_and_registers_the_serv
     assert claude == (folder / "AGENTS.md").read_text()
     assert claude.startswith("# Demo\n") and "go2_1 (unitree_go2)" in claude
     assert "not available: no Blender" in claude and "physics on cpu" in claude
-    assert "Call observe first" in claude and "workshop_blender" in claude
+    assert "Call observe first" in claude and "place_model" in claude
     assert json.loads((folder / "mcp.json").read_text()) == {
         "mcpServers": {"workshop": {"type": "http", "url": URL}}
     }
@@ -174,6 +174,6 @@ def test_hosted_runs_carry_the_remembered_training_budget(world):
 
         hours, instructions = asyncio.run(go())
         assert hours == 5.5
-        assert "workshop_blender" in instructions  # The server tells any client the method.
+        assert "place_model" in instructions  # The server tells any client the method.
     finally:
         server.stop()

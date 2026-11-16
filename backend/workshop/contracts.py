@@ -15,6 +15,7 @@ from .scene import (
     EnvironmentSource,
     Quaternion,
     SceneDefinition,
+    SceneLook,
     TerrainDefinition,
     Vector3,
 )
@@ -82,6 +83,18 @@ class LoadEnvironment(SceneOperation):
     )
 
 
+class ComposeWorld(SceneOperation):
+    """The world tools' edits in one transaction: entities to add, entities to put in place
+    of existing ones with the same id, entity ids to remove, and the look (lights, sky,
+    atmosphere) to set. Robots and the ground plane are added and removed only by their own
+    tools; the ground may be replaced to wear a surface."""
+
+    add: tuple[EntityDefinition, ...] = Field(default=(), max_length=MAX_ENVIRONMENT_ENTITIES)
+    replace: tuple[EntityDefinition, ...] = Field(default=(), max_length=MAX_ENVIRONMENT_ENTITIES)
+    remove: tuple[str, ...] = Field(default=(), max_length=MAX_ENVIRONMENT_ENTITIES)
+    look: SceneLook | None = None
+
+
 class CaptureCamera(SceneOperation):
     camera_id: str
 
@@ -114,6 +127,7 @@ SceneEdit = (
     | AddCamera
     | RemoveCamera
     | LoadEnvironment
+    | ComposeWorld
 )
 SCENE_EDITS = (
     SpawnRobot,
@@ -125,6 +139,7 @@ SCENE_EDITS = (
     AddCamera,
     RemoveCamera,
     LoadEnvironment,
+    ComposeWorld,
 )
 Operation = Command | SceneEdit | CaptureCamera | MoveJoints | CancelAction
 

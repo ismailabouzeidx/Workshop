@@ -64,8 +64,8 @@ GUIDE_NOTES = (
     "say ask_user, ask your own user; a rejected call comes back as an error result that "
     "changed nothing. Lookups (observe, browse_assets, search_assets, fetch_asset, list_* and "
     "the like) may run side by side; everything else runs one call at a time. You see every "
-    "photo, preview and capture yourself, so judge them as the notes ask of an image-capable "
-    "model."
+    "look, capture and training frame yourself, so judge them as the notes ask of an "
+    "image-capable model."
 )
 
 

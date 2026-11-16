@@ -431,10 +431,9 @@ variant.
 
 ![Go2 in an imported Blender house](docs/images/workshop-imported-house.png)
 
-For a photoreal still, click **Render Photo…** in the viewport header: Cycles renders
-the scene as posed now from the viewport's camera, using an imported scene's own
-materials and lights. Rendering uses the CPU unless you set `WORKSHOP_BLENDER_GPU=1`,
-which lets the sandboxed Blender use an NVIDIA GPU.
+To keep a still, click **Save Image…** in the viewport header: the viewport's own
+renderer draws what it shows, 1920 pixels wide, without the editor's grid, outlines and
+camera markers, and saves it as a PNG.
 
 [Setup, contracts, library choices and limits](docs/blender-environments.md)
 explain the full pipeline, imports and held-out-layout learning. Walking in a generated

@@ -3,10 +3,11 @@
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSignalBlocker, QSize, Qt, Signal
-from PySide6.QtGui import QAction, QCloseEvent, QKeySequence
+from PySide6.QtGui import QAction, QCloseEvent, QImage, QKeySequence
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -39,6 +40,8 @@ from .recent import RecentProjects
 from .scene_view import create_scene_view
 
 NAVIGATION_HINT = "MMB orbit · Shift+MMB pan · Wheel zoom · F frame"
+# Save Image… draws the view this many pixels wide, at the view's shape.
+IMAGE_WIDTH = 1920
 
 
 class WorkshopWindow(QMainWindow):
@@ -75,7 +78,6 @@ class WorkshopWindow(QMainWindow):
         self.selected_id = self._initial_selection()
         self.bridge = SessionBridge(session, self)
         self.view = create_scene_view(self.snapshot, session.assets)
-        self.photos = None
         self.actions: dict[str, QAction] = {}
         self._create_actions()
         self._create_viewport()
@@ -152,7 +154,7 @@ class WorkshopWindow(QMainWindow):
             "shadows", "Sun Shadows", self.view.set_shadows, image="sun", checkable=True
         )
         shadows.setChecked(True)
-        self._action("photo", "Render Photo…", self._render_photo, image="photo")
+        self._action("photo", "Save Image…", self._save_image, image="photo")
         self._action(
             "quit",
             "Quit",
@@ -588,53 +590,23 @@ class WorkshopWindow(QMainWindow):
             return [int(width * 0.48), 0, int(width * 0.52)]
         return [195, width - 195, 0]
 
-    def _render_photo(self) -> None:
-        from ..external.photos import PhotoService
-        from .photo_dialog import PhotoDialog
-
-        if self.photos is None:
-            root = (
-                self.project.file.parent / ".workshop" / "photos"
-                if self.project
-                else Path("artifacts/photos")
-            )
-            self.photos = PhotoService(root)
-        dialog = PhotoDialog(self.photos, self._start_photo, self)
-        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        dialog.show()
-        dialog.start("preview")
-
-    def _start_photo(self, quality):
-        """Photograph what the viewport shows now: its poses, camera and shape."""
-        from ..external.photo_scene import entities_glb, photo_camera
-        from ..external.photos import PhotoCamera, PhotoRequest
-        from ..external.providers import gpu_devices
-        from .photo_dialog import QUALITY
-
-        view = self.view
-        scene = view.definition
-        source = scene.source_environment
-        # An imported scene renders from its own Blender file: original materials,
-        # lights and world. Workshop adds robots and everything else around it.
-        environment = self.agent.environment_panel.service.render_source(source)
-        skip = (
-            {view.model.body(e.id).id for e in scene.entities if e.shape == "mesh"}
-            if environment
-            else set()
+    def _save_image(self) -> None:
+        """Save what the view shows as a PNG, drawn IMAGE_WIDTH pixels wide by the view's
+        own renderer."""
+        folder = self.project.file.parent if self.project else Path.home()
+        name = f"{self.project.name if self.project else 'scene'}.png"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Save Image", str(folder / name), "PNG image (*.png)"
         )
-        width, samples = QUALITY[quality]
-        height = max(64, min(2160, round(width * view.height() / max(view.width(), 1) / 2) * 2))
-        request = PhotoRequest(
-            width=width,
-            height=height,
-            samples=samples,
-            camera=PhotoCamera(**photo_camera(view.camera, view.model.vis.global_.fovy)),
-            sun=source.sun_direction if source and source.sun_direction else (0.3, -0.3, -1),
-            gpu=bool(gpu_devices()),
-        )
-        return self.photos.start(
-            request, entities=entities_glb(view.model, view.data, skip), environment=environment
-        )
+        if not path:
+            return
+        pixels = self.view.still(IMAGE_WIDTH)
+        height, width, _ = pixels.shape
+        image = QImage(pixels.data, width, height, 3 * width, QImage.Format.Format_RGB888)
+        if image.save(path, "PNG"):
+            self.statusBar().showMessage(f"Saved {width}×{height} image to {path}", 6000)
+        else:
+            QMessageBox.critical(self, "Could not save image", f"Writing {path} failed.")
 
     def set_workspace_mode(self, mode):
         if mode not in ("agent", "scene"):
@@ -733,8 +705,6 @@ class WorkshopWindow(QMainWindow):
             self._settings.setValue("geometry", self.saveGeometry())
             self._settings.setValue(f"{self.workspace_mode}_workspace", self.splitter.saveState())
         self.agent.close_runtime()
-        if self.photos is not None:
-            self.photos.close()
         self.bridge.close()
         self.view.release()
         event.accept()

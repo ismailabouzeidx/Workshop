@@ -416,15 +416,6 @@ class EnvironmentService:
             raise ValueError("Image does not match its recorded hash.")
         return data
 
-    def render_source(self, source):
-        """An imported environment's packed Blender scene, for photos; else None."""
-        if source is None or source.origin != "imported":
-            return None
-        path = self.root / str(source.job_id) / "import" / "environment.blend"
-        if path.is_symlink() or not path.is_file():
-            return None
-        return path
-
     def load_command(self, job_id, seed, scene_version):
         asset = self.asset(job_id, seed)
         return LoadEnvironment(

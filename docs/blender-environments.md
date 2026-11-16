@@ -667,17 +667,12 @@ render files; a Go2 stands on its hall floor. See
 
 ## Photos
 
-**Render Photo…** in the viewport header renders what the viewport shows, as it is now,
-with Cycles in the same sandbox: robots and every other entity at their current poses
-(exported from the editor's own MuJoCo model), seen through the viewport's camera. An
-imported scene renders from its packed `environment.blend`, with its original materials,
-lights and world; other scenes get a sun matching the editor's and one of Blender's
-bundled CC0 skies (Poly Haven). Photos never change the scene or physics. The dialog
-shows a 1280-pixel preview at 64 samples per pixel, offers **Render final quality**
-(1920 pixels, 256 samples) and saves PNG files; each render keeps its inputs and
-`photo.png` under the project's `.workshop/photos/`.
+**Save Image…** in the viewport header saves what the viewport shows, as it is now: the
+viewport's own Filament renderer draws it 1920 pixels wide, with the same camera and
+without the editor's grid, outlines and camera markers. Generated environments are still
+photographed with Cycles for their author (below).
 
-Cycles renders on the CPU by default. To use an NVIDIA GPU, set
+Environment photos render on the CPU by default. To use an NVIDIA GPU, set
 `WORKSHOP_BLENDER_GPU=1` in `.env`: Workshop then binds `/dev/nvidiactl`,
 `/dev/nvidia-uvm` and `/dev/nvidia0` into the sandbox for photo renders only (CUDA and
 OptiX libraries come from the read-only `/usr`). This exposes the graphics driver to

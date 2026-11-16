@@ -206,6 +206,20 @@ class SceneView(QWidget):
         rows = np.frombuffer(image.constBits(), np.uint8).reshape(image.height(), -1)
         return rows[:, : 3 * image.width()].reshape(image.height(), image.width(), 3).copy()
 
+    def still(self, width: int) -> np.ndarray:
+        """What the view shows now, RGB (height, width, 3) at the view's shape: the same
+        renderer and camera, without the editor's grid, outlines and camera markers."""
+        height = max(2, round(width * self.height() / max(self.width(), 1) / 2) * 2)
+        options = mujoco.MjvOption()
+        options.geomgroup[:] = self.options.geomgroup
+        if self._frames is None:
+            self._frames = Frames(self.model)
+        pixels = self._frames.render(
+            self.data, self.camera, (width, height), option=options, shadows=self.show_shadows
+        ).copy()
+        self._dirty = True  # The next frame is drawn at the view's own size again.
+        return pixels
+
     def release(self) -> None:
         """The window is closing: stop building and free the renderer."""
         self._closing = True

@@ -111,6 +111,33 @@ def test_failed_viewport_rebuild_can_be_retried_without_replacing_physics(qt_app
         window.close()
 
 
+def test_save_image_draws_the_view_wider_with_its_own_renderer(qt_app, monkeypatch, tmp_path):
+    from PIL import Image
+    from PySide6.QtWidgets import QFileDialog
+    from test_session import TestEngine
+    from workshop.desktop.window import IMAGE_WIDTH, WorkshopWindow
+    from workshop.session import SimulationSession
+
+    target = tmp_path / "still.png"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args, **kwargs: (str(target), ""))
+    window = WorkshopWindow(SimulationSession(engine_factory=TestEngine), remember_layout=False)
+    try:
+        window.show()
+        wait_for(lambda: window.view.isValid())
+        window.actions["photo"].trigger()
+        with Image.open(target) as image:
+            assert image.format == "PNG" and image.width == IMAGE_WIDTH
+            shape = window.view.width() / window.view.height()
+            assert image.width / image.height == pytest.approx(shape, rel=0.01)
+            pixels = np.asarray(image.convert("RGB"), dtype=float)
+        assert pixels.std() > 5  # The scene, not an empty frame.
+        assert str(target) in window.statusBar().currentMessage()
+        # The view goes back to drawing at its own size.
+        wait_for(lambda: window.view.frame().shape[1] < IMAGE_WIDTH)
+    finally:
+        window.close()
+
+
 def test_scene_workspace_and_floating_controls_resize(qt_app, monkeypatch, tmp_path):
     from PySide6.QtCore import QSettings, Qt
     from PySide6.QtTest import QTest

@@ -98,3 +98,22 @@ def test_failed_atomic_save_preserves_the_previous_file(tmp_path, monkeypatch):
         save_project(project, scene)
     assert project.file.read_bytes() == before
     assert not list(project.file.parent.glob("*.tmp"))
+
+
+def test_environments_saved_with_display_files_still_load():
+    from workshop.scene import EnvironmentSource
+
+    saved = {
+        "job_id": "00000000-0000-0000-0000-000000000001",
+        "seed": 0,
+        "split": "train",
+        "description": "a yard",
+        "content_sha256": "0" * 64,
+        "manifest_sha256": "0" * 64,
+        "spawn_points": [[0, 0, 0.55]],
+        "bounds": [[-2, -2, 0], [2, 2, 3]],
+    }
+    glb = {"sha256": "1" * 64, "size": 10, "media_type": "model/gltf-binary"}
+    side = {"sha256": "2" * 64, "size": 10, "media_type": "application/json"}
+    old = EnvironmentSource.model_validate({**saved, "display": {"glb": glb, "side": side}})
+    assert old == EnvironmentSource.model_validate(saved)

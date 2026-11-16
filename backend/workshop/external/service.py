@@ -352,10 +352,6 @@ class EnvironmentService:
             for ref in (surface.mesh, surface.texture)
             if ref is not None
         ] + ([asset.source.sky] if asset.source.sky is not None else [])
-        display = asset.source.display
-        if display is not None:
-            refs += [display.glb, display.side, *display.lightmaps]
-            refs += [display.sky] if display.sky is not None else []
         blobs = AssetStore(self.root / str(job.id) / "blobs")
         try:
             for ref in refs:

@@ -128,16 +128,13 @@ class BlenderProvider:
         sandbox, reason = sandbox_available(shutil.which("bwrap"))
         if not sandbox:
             return False, reason
-        from .ktx import status as encoder_status
         from .materials import library_status
 
         _, library = library_status()
-        encoder, reason = encoder_status()
-        textures = f"KTX2 by {reason}" if encoder else f"JPEG and PNG ({reason})"
         return (
             True,
             "Blender Python authoring, Trimesh validation and CoACD collision "
-            f"decomposition. Texture library: {library} Display textures: {textures}",
+            f"decomposition. Texture library: {library}",
         )
 
     def command(self, directory, kind="generate"):
@@ -156,7 +153,6 @@ class BlenderProvider:
         common = Path(__file__).with_name("blender_common.py").resolve()
         baking = Path(__file__).with_name("blender_bake.py").resolve()
         layouts = Path(__file__).with_name("uv_layouts.py").resolve()
-        showing = Path(__file__).with_name("blender_display.py").resolve()
         reading = Path(__file__).with_name("blender_scene.py").resolve()
         # Mount the texture library only when it exactly matches the pinned manifest.
         library = (
@@ -232,9 +228,6 @@ class BlenderProvider:
             "--ro-bind",
             str(layouts),
             "/opt/workshop/uv_layouts.py",
-            "--ro-bind",
-            str(showing),
-            "/opt/workshop/blender_display.py",
             "--ro-bind",
             str(reading),
             "/opt/workshop/blender_scene.py",

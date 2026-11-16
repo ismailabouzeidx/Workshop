@@ -31,9 +31,9 @@ ASSET_ID = re.compile(r"[A-Za-z0-9_]{1,80}")
 SAFE_PATH = re.compile(r"[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*")
 CATALOG_SECONDS = 7 * 24 * 3600
 # The texture maps Workshop keeps: color for every renderer, roughness and height for
-# Cycles (photos, looks and baked lighting show the surface's relief as a bump).
+# Cycles (baked lighting shows the surface's relief as a bump).
 TEXTURE_MAPS = {"Diffuse": "diff", "Rough": "rough", "Displacement": "disp"}
-# Sharper copies for Cycles and the editor's display scene, where Poly Haven has them:
+# Sharper copies for Cycles' lighting bake, where Poly Haven has them:
 # floors and walls fill the view, furniture stands close to it, and a sky is seen behind
 # every window. MuJoCo and the robot cameras keep the 1K texture files; a model's
 # textures reach them through the scene's texture budget.

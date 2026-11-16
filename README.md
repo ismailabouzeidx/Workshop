@@ -364,18 +364,6 @@ The agent then lists them with `list_materials` and applies them in Blender with
 `use_material(obj, "leafy_grass")`; Workshop maps them onto the meshes when it
 imports the environment.
 
-To keep big scenes light on the GPU, install the pinned KTX2 encoder once
-(KTX-Software 4.4.2 from Khronos, 6.7 MB, verified by SHA-1 and SHA-256):
-
-```bash
-python scripts/fetch_ktx.py
-```
-
-Each generated scene's display textures are then stored as KTX2, which the editor's
-view holds in about a quarter of the GPU memory of JPEG and PNG (a castle's textures
-went from 758 to 201 MiB) with no visible difference. Without it, textures stay JPEG
-and PNG and the scene's notes say so.
-
 Beyond that library, the agent can search all of Poly Haven's CC0 catalog with
 `search_assets` and download models, textures and skies with `fetch_asset`: a real
 tool cart, workbench or sofa instead of boxes. Downloads are checked against Poly

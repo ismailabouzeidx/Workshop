@@ -17,11 +17,12 @@ import numpy as np
 from blender_common import BAKE_SIZE, bake_swatch, srgb
 
 MESHLIKE = {"MESH", "CURVE", "SURFACE", "META", "FONT"}
-# Physics, its render files and the lighting bake read at most this many triangles; a
-# heavier scene is lightened to it (fit), keeping whole meshes for photos and the display.
+# Physics, its render files and the lighting bake's targets read at most this many
+# triangles; a heavier scene is lightened to it (fit), keeping whole meshes beside them.
 MAX_TRIANGLES = 3_000_000
-# The editor's display scene and the photos draw at most this many, lightened for good.
-DISPLAY_TRIANGLES = 10_000_000
+# The whole meshes, which the bake sees around its targets and the packed copy keeps, hold
+# at most this many, lightened for good.
+WHOLE_TRIANGLES = 10_000_000
 # How far lightening may go: a share of an object's triangles, and a few per copy.
 MIN_RATIO = 0.02
 MIN_COPY_TRIANGLES = 12
@@ -397,10 +398,10 @@ class SceneReader:
                 )
             yield obj, original, owner, matrix
 
-    def census(self, display=False):
+    def census(self, whole=False):
         """{original: [triangles per copy, copies]} for every drawn object, and the objects
-        whose modifiers instance others. With `display`, as photos and the editor's display
-        scene draw it: lightened models whole (workshop_full) and their thinned twins not."""
+        whose modifiers instance others. With `whole`, as the bake and the packed copy see
+        it: lightened models whole (workshop_full) and their thinned twins not."""
         from workshop_blender import triangle_count
 
         depsgraph = bpy.context.evaluated_depsgraph_get()
@@ -408,11 +409,11 @@ class SceneReader:
         for obj, original, owner, _ in self.drawn(depsgraph):
             if owner is not None:
                 instancers.add(owner)
-            if display and original.get("workshop_scatter"):
+            if whole and original.get("workshop_scatter"):
                 continue
             entry = counts.get(original)
             if entry is None:
-                full = original.get("workshop_full") if display else None
+                full = original.get("workshop_full") if whole else None
                 if isinstance(full, bpy.types.Mesh):
                     count = triangle_count(full)
                 elif (
@@ -600,13 +601,13 @@ def bake_modifiers(obj):
     replace_mesh(obj, mesh)
 
 
-def _groups(counts, instancers, display):
+def _groups(counts, instancers, whole):
     """What can be lightened together: objects sharing an unmodified mesh (or, drawing
     whole, one full mesh) are one group; curves, text and objects whose modifiers
     instance others are drawn as they are."""
     groups = {}
     for obj, (count, copies) in counts.items():
-        full = obj.get("workshop_full") if display else None
+        full = obj.get("workshop_full") if whole else None
         if isinstance(full, bpy.types.Mesh):
             key = full
         elif obj.type == "MESH" and obj.data is not None and obj not in instancers:
@@ -619,11 +620,11 @@ def _groups(counts, instancers, display):
     return groups
 
 
-def _lighten_group(key, group, ratio, display):
+def _lighten_group(key, group, ratio, whole):
     from workshop_blender import collapse, lighten_meshes
 
     objects = group["objects"]
-    if isinstance(key, bpy.types.Mesh) and display and objects[0].get("workshop_full") == key:
+    if isinstance(key, bpy.types.Mesh) and whole and objects[0].get("workshop_full") == key:
         # A model lightened for physics already: collapse its whole mesh in its place.
         holder = bpy.data.objects.new("workshop_whole", key)
         bpy.context.scene.collection.objects.link(holder)
@@ -640,7 +641,7 @@ def _lighten_group(key, group, ratio, display):
     first = objects[0]
     if len(first.modifiers) or first.data.shape_keys:
         bake_modifiers(first)
-    _, _, twins = lighten_meshes([first], first.name, ratio, keep_full=not display)
+    _, _, twins = lighten_meshes([first], first.name, ratio, keep_full=not whole)
     twin = twins.get(first)
     for obj in objects[1:]:  # Copies keep sharing the lighter mesh.
         obj.data = first.data
@@ -657,24 +658,24 @@ def _lighten_group(key, group, ratio, display):
 
 def fit(reader, notes):
     """Lighten the heaviest objects, instead of refusing the scene: first, for good, to
-    what the editor's display scene and photos draw (DISPLAY_TRIANGLES), then to what
-    physics, its render files and the lighting bake read (MAX_TRIANGLES), keeping the
-    whole meshes for photos and the display. Light objects stay whole; the heaviest
-    give way first (mesh_pieces.shares)."""
+    what the full-detail scene may hold (WHOLE_TRIANGLES), then to what physics, its render
+    files and the bake's targets read (MAX_TRIANGLES), keeping the whole meshes for the
+    bake and the packed copy. Light objects stay whole; the heaviest give way first
+    (mesh_pieces.shares)."""
     from mesh_pieces import shares
 
-    for budget, display, purpose in (
-        (DISPLAY_TRIANGLES, True, "the editor and photos"),
+    for budget, whole, purpose in (
+        (WHOLE_TRIANGLES, True, "the full-detail scene"),
         (MAX_TRIANGLES, False, "physics and the lighting bake"),
     ):
         before, lightened = None, {}
         for _ in range(3):  # An edge collapse lands near its ratio, not on it.
-            counts, instancers = reader.census(display)
+            counts, instancers = reader.census(whole)
             total = sum(count * copies for count, copies in counts.values())
             before = total if before is None else before
             if total <= budget:
                 break
-            groups = _groups(counts, instancers, display)
+            groups = _groups(counts, instancers, whole)
             keys = list(groups)
             weights = [groups[k]["count"] * groups[k]["copies"] for k in keys]
             floors = [
@@ -702,9 +703,9 @@ def fit(reader, notes):
                 if keep < 0.97 * weight:
                     name = groups[key]["objects"][0].name[:60]
                     lightened.setdefault(name, weight)
-                    _lighten_group(key, groups[key], keep / weight, display)
+                    _lighten_group(key, groups[key], keep / weight, whole)
         if lightened:
-            counts, _ = reader.census(display)
+            counts, _ = reader.census(whole)
             after = sum(count * copies for count, copies in counts.values())
             heavy = sorted(lightened.items(), key=lambda item: -item[1])[:4]
             notes.append(
@@ -713,10 +714,9 @@ def fit(reader, notes):
             )
 
 
-def extract(out, *, look, source_sha256, notes=None, display=False):
+def extract(out, *, look, source_sha256, notes=None):
     """Write the current scene into `out`: arrays, images, lightmaps or swatches,
-    a packed render copy and `scene.json`; with `display`, also the editor's glTF
-    (blender_display)."""
+    a packed render copy and `scene.json`."""
     out.mkdir(parents=True)
     notes = [] if notes is None else notes
     reader = SceneReader(out, notes)
@@ -757,11 +757,9 @@ def extract(out, *, look, source_sha256, notes=None, display=False):
         | ({str(world["workshop_sky"])[:80]} if world and "workshop_sky" in world else set())
     )[:64]
 
-    # Physics has read the lightened models; the photos and the editor's display scene
-    # draw them at full detail.
+    # Physics has read the lightened models; the bake sees them at full detail.
     full_detail(reader.scene)
-    # A self-contained copy for later photoreal renders, saved before baking
-    # changes render settings.
+    # A self-contained copy of the scene, saved before baking changes render settings.
     try:
         bpy.ops.file.pack_all()
     except RuntimeError:
@@ -775,23 +773,6 @@ def extract(out, *, look, source_sha256, notes=None, display=False):
         bake, arrays["lightmap"], arrays["atlas"] = bake_lighting(
             parts, reader.materials, descriptions, instances, out, reader.scale, notes
         )
-    shown = None
-    if display:
-        from blender_display import export_display
-
-        try:
-            shown = export_display(
-                out,
-                parts,
-                instances,
-                reader.materials,
-                reader.scale,
-                bake,
-                arrays.get("atlas"),
-                notes,
-            )
-        except Exception as error:  # The physics export stands without it.
-            notes.append(f"The editor's display file could not be written: {error}"[:300])
     del parts
     # Surfaces too fine to bake keep live lighting, so their materials still need colors.
     live = (
@@ -833,7 +814,6 @@ def extract(out, *, look, source_sha256, notes=None, display=False):
                 "camera": camera,
                 "spawns": spawns,
                 "sky": sky,
-                "display": shown is not None,
                 "assets": assets,
                 "notes": notes[:20],
                 "cpu_seconds": round(usage.ru_utime + usage.ru_stime, 2),
@@ -844,7 +824,7 @@ def extract(out, *, look, source_sha256, notes=None, display=False):
 
 def sky_faces(out, notes):
     """The scene's world as six square Cycles renders of the background alone, one per
-    cube face, with the photos' view transform, so the editor's sky is the one that lit
+    cube face, with Blender's AgX view transform, so the editor's sky is the one that lit
     the scene. Runs last: the objects it hides and the settings it changes stay so only
     in this seed's discarded scene. None without an authored world."""
     from mathutils import Matrix, Vector

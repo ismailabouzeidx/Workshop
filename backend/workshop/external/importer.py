@@ -1174,7 +1174,6 @@ SANDBOX_CODE = (
     "blender_common.py",
     "blender_bake.py",
     "uv_layouts.py",
-    "blender_display.py",
 )
 RUNNER_FILES = {
     "import": ("blender_import.py", "workshop_blender.py", "mesh_pieces.py", *SANDBOX_CODE),
@@ -1241,7 +1240,7 @@ def run(directory, executable):
         BlenderProvider(Path(executable)).command(directory, kind="import"),
         seconds=3600,
         files=512,
-        # The packed render copy and the display scene can each outweigh the source.
+        # The packed render copy can outweigh the source.
         size=4 * 1024**3 + 2 * request.source_bytes,
         activity="import",
     )
@@ -1412,15 +1411,6 @@ def build_variant(directory, request, seed, exported, blobs):
         direction = None
     content_hash = digest(sorted(signatures, key=json.dumps))
     manifest_hash = digest([e.model_dump(mode="json") for e in entities])
-    shown, unshown, display_notes = None, None, []
-    if scene.get("display"):
-        from .display import store_display
-
-        try:
-            shown = store_display(exported, blobs, display_notes)
-        except (ValueError, OSError) as error:
-            # The editor falls back to the render files; physics never needed it.
-            unshown = f"The editor's display file was refused: {error}"[:300]
     source = EnvironmentSource(
         job_id=job_id,
         seed=seed,
@@ -1432,7 +1422,6 @@ def build_variant(directory, request, seed, exported, blobs):
         bounds=(tuple(float(v) for v in low), tuple(float(v) for v in high)),
         sun_direction=tuple(float(v) for v in direction) if direction else None,
         sky=sky_texture(exported, scene.get("sky"), blobs),
-        display=shown,
         **origin,
     )
     asset = EnvironmentAsset(source=source, entities=tuple(entities))
@@ -1453,9 +1442,7 @@ def build_variant(directory, request, seed, exported, blobs):
             "or use fewer, simpler collision shapes."
         )
     write_bytes(variant_directory / "asset.json", contents)
-    notes = [str(note)[:300] for note in scene.get("notes", [])[:20]] + display_notes
-    if unshown:
-        notes.append(unshown)
+    notes = [str(note)[:300] for note in scene.get("notes", [])[:20]]
     notes.insert(
         0,
         f"{colliding} of {len(scene['instances'])} objects collide "

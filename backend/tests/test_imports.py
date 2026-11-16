@@ -645,19 +645,6 @@ def test_real_blender_imports_blend_and_glb_scenes(tmp_path):
         )
         assert any("Lighting baked" in note for note in job.variants[0].notes)
         assert service.validate(job.id, 0).passed
-        # The editor's display scene: glTF with a light-only lightmap on the bake mesh.
-        display = asset.source.display
-        assert display is not None and len(display.lightmaps) == 1, job.variants[0].notes
-        blobs = service.root / str(job.id) / "blobs"
-        from workshop.external.display import check_glb
-
-        document = check_glb((blobs / f"{display.glb.sha256}.glb").read_bytes())
-        side = json.loads((blobs / f"{display.side.sha256}.json").read_bytes())
-        (node,) = side["lightmaps"]
-        assert node in {n.get("name") for n in document["nodes"]}
-        assert side["lightmaps"][node]["sun"]  # The studio's sun is in the lightmap's alpha.
-        lightmap = (blobs / f"{display.lightmaps[0].sha256}.exr").read_bytes()
-        assert lightmap[:4] == b"\x76\x2f\x31\x01"  # OpenEXR.
     finally:
         service.close()
 
@@ -693,27 +680,6 @@ bpy.ops.wm.save_as_mainfile(filepath=PATH)
 """
 
 
-def drawn_triangles(path):
-    """Triangles a GLB draws, counting each node's mesh once per node and GPU instance."""
-    data = path.read_bytes()
-    size = int.from_bytes(data[12:16], "little")
-    document = json.loads(data[20 : 20 + size])
-    accessors = document["accessors"]
-    per_mesh = [
-        sum(accessors[p["indices"]]["count"] // 3 for p in mesh["primitives"])
-        for mesh in document["meshes"]
-    ]
-    total = 0
-    for node in document["nodes"]:
-        if "mesh" in node:
-            instancing = node.get("extensions", {}).get("EXT_mesh_gpu_instancing")
-            copies = (
-                accessors[instancing["attributes"]["TRANSLATION"]]["count"] if instancing else 1
-            )
-            total += per_mesh[node["mesh"]] * copies
-    return total
-
-
 @pytest.mark.skipif(not BLENDER, reason="Requires installed Blender and Bubblewrap")
 def test_real_blender_lightens_a_heavy_scene_instead_of_refusing_it(tmp_path):
     executable = BlenderProvider.from_environment().executable
@@ -743,11 +709,6 @@ def test_real_blender_lightens_a_heavy_scene_instead_of_refusing_it(tmp_path):
         (note,) = [n for n in variant.notes if n.startswith("Lightened")]
         assert "for physics" in note and "Rock" in note and "Pair" in note
         assert "Leaves" not in note
-        # The editor's display scene draws every triangle of the file.
-        asset = service.asset(job.id, 0, require_validated=False)
-        blobs = service.root / str(job.id) / "blobs"
-        shown = drawn_triangles(blobs / f"{asset.source.display.glb.sha256}.glb")
-        assert shown >= 4_600_000, shown
     finally:
         service.close()
 

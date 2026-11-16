@@ -173,47 +173,6 @@ class AssetRef(BaseModel):
     media_type: Literal["model/obj", "image/png", "image/jpeg"]
 
 
-# The editor's display files: a whole authored scene as glTF and its light and sky.
-MAX_DISPLAY_BYTES = 1024 * 1024 * 1024
-
-
-class DisplayFile(BaseModel):
-    """A content-addressed file of an environment's display scene in `assets/`."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
-    size: int = Field(gt=0, le=MAX_DISPLAY_BYTES)
-    media_type: Literal[
-        "model/gltf-binary", "image/x-exr", "image/vnd.radiance", "application/json"
-    ]
-
-
-class EnvironmentDisplay(BaseModel):
-    """The authored scene as the editor draws it: glTF with full-resolution PBR textures,
-    light-only lightmaps, the sky that lit it, and `side` for what glTF cannot carry.
-    Physics, validation, training and robot cameras never read it."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-    glb: DisplayFile
-    side: DisplayFile
-    sky: DisplayFile | None = None
-    lightmaps: tuple[DisplayFile, ...] = Field(default=(), max_length=4)
-
-    @model_validator(mode="after")
-    def kinds(self):
-        if (
-            self.glb.media_type != "model/gltf-binary"
-            or self.side.media_type != "application/json"
-            or any(m.media_type != "image/x-exr" for m in self.lightmaps)
-            or (
-                self.sky is not None
-                and self.sky.media_type not in ("image/x-exr", "image/vnd.radiance")
-            )
-        ):
-            raise ValueError("Display files have the wrong kinds.")
-        return self
-
-
 class TextureRef(AssetRef):
     """An albedo image, with where it came from and its license."""
 
@@ -356,9 +315,14 @@ class EnvironmentSource(BaseModel):
     # The world that lit the scene as the editor's skybox: MuJoCo's cube cross
     # ".U..LFRB.D.." in a 4x3 grid of square faces.
     sky: TextureRef | None = None
-    # The glTF scene builds export for the removed three.js view; no view draws it. Kept so
-    # saved projects load until worlds are composed in MuJoCo.
-    display: EnvironmentDisplay | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def without_display(cls, values):
+        """A scene saved with the removed three.js view's display files still loads."""
+        if isinstance(values, dict) and "display" in values:
+            return {k: v for k, v in values.items() if k != "display"}
+        return values
 
     @model_validator(mode="after")
     def region(self):

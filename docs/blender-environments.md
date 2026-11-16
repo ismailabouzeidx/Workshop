@@ -140,11 +140,11 @@ glTF file is listed under `failed` with the reason instead of ending the run (64
 
 - models as Poly Haven's 1K glTF with its textures;
 - textures as their 1K color, roughness and height maps, and their 2K copies where Poly
-  Haven has them, for Cycles and the editor's display scene (MuJoCo and the robot
-  cameras keep the 1K files; a texture cached before Workshop kept height maps or 2K
+  Haven has them, for Cycles' lighting bake (MuJoCo and the robot cameras keep the 1K
+  files; a texture cached before Workshop kept height maps or 2K
   copies is topped up once on its next fetch);
-- skies as a 1K HDR, and the 4K copy where there is one: Cycles lights and photographs
-  with it, and the editor shows it behind every window.
+- skies as a 1K HDR, and the 4K copy where there is one: Cycles lights the bake with it,
+  and the editor shows it behind every window.
 
 Downloads have no size cap: Poly Haven's mature scanned trees are hundreds of MiB at 1K
 (`pine_tree_01` is 17 million triangles), and `use_model` lightens any model to its
@@ -207,7 +207,7 @@ variant's output, and later copies share the lightened meshes (so a park of ten 
 costs one tree's memory). The lightened meshes are what physics, the MuJoCo render
 files and the robot cameras read; each keeps its full mesh beside it, and right after
 physics has read the scene the export puts the full meshes back (thinned leaves
-hidden), so the editor's display scene draws every model whole.
+hidden), so the lighting bake and the packed copy see every model whole.
 A model whose file is grossly larger or smaller in every
 direction than the size the catalog lists (one shelf's file is ten times its catalog
 size) is scaled to the listed size, and the scaling is printed into the variant's output;
@@ -610,13 +610,12 @@ of memory (half the machine's at most).
 ### Heavy scenes
 
 Imports and generated scenes are fitted to two budgets before anything is read, rather
-than refused (`blender_scene.fit`). The editor's display scene and the photos draw at
-most 10 million triangles; past that, the heaviest objects are lightened for good. (The
-editor's view takes about 1.3 ms a frame per million triangles in sight on an RTX 3060
-laptop at 1280×720 with shadows: 13 ms at 10 million, 25 ms at 20 million.) Then
+than refused (`blender_scene.fit`). The full-detail scene, which the lighting bake sees
+and the packed copy keeps, holds at most 10 million triangles; past that, the heaviest
+objects are lightened for good. Then
 physics, its render files, the robots' cameras and the lighting bake read at most 3
 million; past that, the heaviest objects are lightened again, keeping the meshes from
-the first step for the photos and the display (as `use_model` keeps a model's whole
+the first step for the bake and the packed copy (as `use_model` keeps a model's whole
 mesh). Both steps share one rule (`mesh_pieces.shares`): every object keeps up to one
 common number of triangles, so light objects stay whole and the heaviest give way
 first, none below a fiftieth of its triangles or a dozen per copy. Lightening thins
@@ -683,56 +682,6 @@ scene's `source_environment.sky`, a checked texture copied into the project on l
 like any other. The editor's fog takes the sky's eye-level color and starts far beyond
 the scene, since fog is drawn over the skybox too. The sky is a render-only texture: it
 is not part of the 8 million texel budget, physics or robot cameras.
-
-## The editor's display scene
-
-Since 2026-11-09 the editor draws a loaded environment with three.js from a display
-scene the export writes beside the physics files (`blender_display.py`, run right after
-the lighting bake; drafts skip it, since they are never loaded). It is the authored
-scene as Blender's glTF exporter writes it, so every texture keeps the resolution it was
-authored at and copies keep sharing their meshes; none of the editor's old budgets
-(8 million texels, one 2048² atlas holding colour and light together, 64 parts of 32
-surfaces) applies to it, since they exist for MuJoCo's renderer and the robot cameras.
-
-Three things glTF cannot say directly are converted on the way out. `use_material`
-projects textures by world position, which glTF has no form for, so those surfaces get
-real UVs at the same tile size, each face read on the axis and with the mirroring that
-Cycles' box projection picks from its object-space normal (floors read (y, x), so planks
-run as in the photos), and their height maps become normal maps of the same relief, one
-per height image and tile for every material that shares them (a castle's 140 wall
-pieces with a 2048² map each ran its bake out of memory); the
-tint becomes the glTF base colour factor, while slow brightness drifts stay Cycles-only.
-With baked lighting a second Cycles bake on the
-same lightmap meshes and UVs stores the light alone (the diffuse pass without the
-surface colour), denoised with Open Image Denoise (Apache-2.0, bundled with Blender and
-run through its compositor's Denoise node, since Cycles leaves bakes noisy and 128
-samples showed as speckle on every lightmapped surface), as linear half-float EXR, with
-the suns' own direct light (a third, sun-only bake with the sky dark) in its alpha, so
-the editor multiplies light by full-resolution textures instead of showing one blurred
-atlas; objects wholly in the lightmap give way to the lightmap meshes, wholly live ones are exported as they are, and
-the live triangles of objects in between are gathered into one mesh. `display.json`
-keeps the sky's strength and turn, area lights, the exposure and which mesh carries
-which lightmap; the sky itself is the world's environment image.
-
-Cycles caches the tiles of an image wider than its tile in Blender's temp folder, so the
-sandbox's `/tmp` (and `HOME`) is a scratch folder inside the job's own folder on disk,
-capped at 16 GiB apart from the job's outputs and removed when Blender exits. It was a
-256 MiB tmpfs until a 4096² light bake filled it, failed a tile with only a line in the
-log, and then cut short every image the glTF exporter re-encodes through a temporary
-file. Bakes use tiles of at most 2048 (`blender_common.BAKE_TILE`) whatever tile size
-the scene was authored with, since as one tile a 4096² bake holds its 26 floats of passes
-per texel at full size (1.7 GB); photos, at most 3840 wide, render as one tile. The display bake is also checked against the
-physics bake of the same atlas; one left dark over nine tenths of the texels the physics
-bake lit is dropped with a note, and its surfaces are lit live in the editor (metal and
-glass have no diffuse light of their own, so a sound bake of a castle's armour and
-windows is 17% dark).
-
-The host treats the display files as untrusted: one GLB holding its own data, no file
-or network references, known extensions only, every embedded image a PNG or JPEG that
-runs to its end marker; EXR and HDR headers checked; and the
-sidecar rebuilt from validated fields with every file named by its content hash. A
-refused display file leaves a note and the editor draws the render files instead.
-Physics, validation, training and robot cameras never read it.
 
 ## Contracts and ownership
 

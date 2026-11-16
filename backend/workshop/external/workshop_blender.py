@@ -417,7 +417,7 @@ def lighten(root, asset_id, budget):
 def lighten_meshes(meshes, label, ratio, keep_full=True):
     """Each object's mesh at about `ratio` of its triangles: scattered pieces thinned
     into a twin object, solid surfaces collapsed. With `keep_full`, physics and its render
-    files get the lightened meshes while photos and the editor's display scene get the
+    files get the lightened meshes while the lighting bake and the packed copy get the
     full ones back (blender_scene.full_detail); without it, the lighter mesh is all there
     is. Returns how many scattered pieces there were, how many were kept, and the twin
     each object got."""

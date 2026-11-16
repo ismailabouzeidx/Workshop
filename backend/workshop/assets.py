@@ -18,10 +18,6 @@ SUFFIXES = {
     "model/obj": ".obj",
     "image/png": ".png",
     "image/jpeg": ".jpg",
-    "model/gltf-binary": ".glb",
-    "image/x-exr": ".exr",
-    "image/vnd.radiance": ".hdr",
-    "application/json": ".json",
 }
 
 

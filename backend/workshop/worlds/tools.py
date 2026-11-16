@@ -87,7 +87,10 @@ class AddStructure(StructureSpec):
 class SetSurface(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     scene_version: int = Field(ge=0)
-    target: str = Field(description="'ground', a structure's id, or a box object's id.")
+    target: str | tuple[str, ...] = Field(
+        description="'ground', a structure's id or a box object's id, or a list of them to "
+        "cover alike in one edit."
+    )
     look: str = Field(description="A fetched texture id, or a paint '#rrggbb'.")
     part: str | None = Field(default=None, description="A structure's part; all when unset.")
     tile: float | None = Field(default=None, gt=0.05, le=50)
@@ -174,14 +177,34 @@ def fresh_id(scene, base, taken):
 
 
 def edit(runtime, snapshot, version, **changes):
-    from ..agents.asset_tools import compact_snapshot
-
     if version != snapshot.scene.version:
         raise ValueError(
             f"Scene version changed: the current scene_version is {snapshot.scene.version}, "
             f"not {version}."
         )
-    return compact_snapshot(runtime._edit(ComposeWorld(scene_version=version, **changes)))
+    return receipt(runtime._edit(ComposeWorld(scene_version=version, **changes)))
+
+
+def receipt(snapshot):
+    """What the next edit needs, without the whole scene (observe has it): the new version
+    and episode, and each entity's id, kind, place and size."""
+    scene = snapshot.scene
+    return {
+        "scene_version": scene.version,
+        "episode": snapshot.episode,
+        "entities": [
+            {
+                "id": e.id,
+                "kind": e.source or e.shape,
+                "position": [round(v, 3) for v in e.position],
+                "size": [round(v, 3) for v in e.size],
+                **({"mass": round(e.mass, 3)} if e.mass else {}),
+            }
+            for e in scene.entities
+        ],
+        "lights": [light.id for light in scene.look.lights] if scene.look else [],
+        "sky": scene.look.sky.hdri if scene.look and scene.look.sky else None,
+    }
 
 
 def place_models(runtime, request: PlaceModels):
@@ -261,16 +284,26 @@ def add_structure(runtime, request: AddStructure):
 
 
 def set_surface(runtime, request: SetSurface):
+    snapshot = runtime._observe()
+    targets = (request.target,) if isinstance(request.target, str) else request.target
+    if not targets or len(set(targets)) != len(targets):
+        raise ValueError("Name each target once.")
+    changed = tuple(surfaced(runtime, snapshot, request, target) for target in targets)
+    receipt = edit(runtime, snapshot, request.scene_version, replace=changed)
+    return {"surface": request.look, "targets": [e.id for e in changed], **receipt}
+
+
+def surfaced(runtime, snapshot, request, target):
+    """One target of set_surface in its new surface."""
     from .compose import box_entity, ground_entity, structure_entity
 
-    snapshot = runtime._observe()
     store = assets_of(runtime)
-    entity = next((e for e in snapshot.scene.entities if e.id == request.target), None)
-    if request.target == "ground" or (entity is not None and entity.shape == "plane"):
+    entity = next((e for e in snapshot.scene.entities if e.id == target), None)
+    if target == "ground" or (entity is not None and entity.shape == "plane"):
         entity = next(e for e in snapshot.scene.entities if e.shape == "plane")
         changed = ground_entity(store, entity, request.look, request.tile, request.matter)
     elif entity is None:
-        raise ValueError(f"There is no entity '{request.target}'.")
+        raise ValueError(f"There is no entity '{target}'.")
     elif entity.shape == "box":
         changed = box_entity(store, entity, request.look, request.tile, request.matter)
     elif entity.source and entity.source.startswith("structure:") and entity.recipe:
@@ -297,11 +330,9 @@ def set_surface(runtime, request: SetSurface):
         changed = changed.model_copy(update={"quaternion": entity.quaternion})
     else:
         raise ValueError(
-            f"'{request.target}' keeps its own materials: surfaces go on the ground, "
-            "structures and boxes."
+            f"'{target}' keeps its own materials: surfaces go on the ground, structures and boxes."
         )
-    receipt = edit(runtime, snapshot, request.scene_version, replace=(changed,))
-    return {"surface": request.look, "target": changed.id, **receipt}
+    return changed
 
 
 def add_lights(runtime, request: AddLights):

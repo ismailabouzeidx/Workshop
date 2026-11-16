@@ -211,10 +211,13 @@ def test_an_arm_spawns_bolted_and_moves_its_gripper_on_cpu_physics(installed_arm
     try:
         session.submit("prepare").result(300)
         spawned = session.submit(
-            SpawnRobot(scene_version=0, asset_id=installed_arm, position=(0.5, 0, 0))
+            SpawnRobot(scene_version=0, asset_id=installed_arm, position=(0.5, 0, 0.3))
         ).result(300)
         arm = next(e for e in spawned.entities if e.id.startswith("robot"))
-        assert arm.position == pytest.approx((0.5, 0, 0))
+        assert arm.position == pytest.approx((0.5, 0, 0.3))
+        # Its links stand on the base where it was put, not twice as far out.
+        link = next(b for b in arm.bodies if b.name == "link1")
+        assert link.position == pytest.approx((0.5, 0, 0.4), abs=1e-4)
         move = MoveJoints(
             scene_id=spawned.scene.id,
             scene_version=spawned.scene.version,
@@ -245,6 +248,6 @@ def test_an_arm_spawns_bolted_and_moves_its_gripper_on_cpu_physics(installed_arm
         assert joints["finger_joint2"] == pytest.approx(0.01, abs=0.003)
         # Bolted: the base never moved.
         base = next(e for e in done.entities if e.id == arm.id).position
-        assert base == pytest.approx((0.5, 0, 0), abs=1e-6)
+        assert base == pytest.approx((0.5, 0, 0.3), abs=1e-6)
     finally:
         session.close()

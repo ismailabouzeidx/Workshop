@@ -5,6 +5,13 @@ import re
 from .scene import BodyPose, EntityState, JointPose, SceneDefinition
 
 
+def fixed_base(entity) -> bool:
+    """Whether an entity is a robot bolted in place, such as an arm."""
+    from .robots import robot_asset
+
+    return entity.shape == "robot" and robot_asset(entity.asset_id).fixed
+
+
 class MjlabEngine:
     def __init__(self, definition: SceneDefinition, device: str, timestep: float, *, assets=None):
         from mjlab.actuator import XmlActuatorCfg
@@ -35,7 +42,10 @@ class MjlabEngine:
             if not entity.mass:
                 continue
             configs[entity.id] = EntityCfg(
-                spec_fn=lambda definition=entity: entity_spec(definition),
+                # mjlab bolts a fixed base under a mocap body at the robot's pose itself.
+                spec_fn=lambda definition=entity: entity_spec(
+                    definition, placed=not fixed_base(definition)
+                ),
                 init_state=EntityCfg.InitialStateCfg(
                     pos=entity.position,
                     rot=entity.quaternion,

@@ -377,7 +377,10 @@ def volume(mesh) -> float:
     )
 
 
-def entity_spec(entity: EntityDefinition, assets=None) -> mujoco.MjSpec:
+def entity_spec(entity: EntityDefinition, assets=None, placed=True) -> mujoco.MjSpec:
+    """The entity's own model. A robot's root body takes the entity's pose unless not
+    `placed`, for physics that places it itself: mjlab bolts a fixed base under a mocap
+    body at that pose, so a placed root would stand twice as far out."""
     if entity.shape == "robot":
         from .robots import robot_spec
 
@@ -391,8 +394,9 @@ def entity_spec(entity: EntityDefinition, assets=None) -> mujoco.MjSpec:
         spec.option.cone = mujoco.mjtCone.mjCONE_PYRAMIDAL
         spec.option.impratio = 1
         spec.option.integrator = mujoco.mjtIntegrator.mjINT_EULER
-        spec.bodies[1].pos = entity.position
-        spec.bodies[1].quat = entity.quaternion
+        if placed:
+            spec.bodies[1].pos = entity.position
+            spec.bodies[1].quat = entity.quaternion
         return spec
     spec = mujoco.MjSpec()
     body = spec.worldbody.add_body(name="body", pos=entity.position, quat=entity.quaternion)

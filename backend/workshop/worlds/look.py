@@ -22,8 +22,11 @@ import numpy as np
 from ..scene import Atmosphere, SceneDefinition
 from .sky import LAYOUT, encode
 
-# Lamps are raised this much over their physical candela to suit daylight exposure.
-LAMP_GAIN = 350.0
+# Lamps are raised this much over their physical candela to suit daylight exposure: at 350
+# a room lit by an 800 and a 2,500 lumen lamp came out dim and blue under its sky's fill, at
+# 2,500 warm and lit (measured on a furnished test room); 1,500 keeps a sunlit room's lamps
+# from outshining its windows.
+LAMP_GAIN = 1500.0
 # The studio: a sun of this many lux over a dome whose fill puts shadows at about a fifth.
 STUDIO_SUN_LUX = 50000.0
 STUDIO_FILL = 16000.0

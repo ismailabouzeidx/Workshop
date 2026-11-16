@@ -117,3 +117,23 @@ def test_environments_saved_with_display_files_still_load():
     side = {"sha256": "2" * 64, "size": 10, "media_type": "application/json"}
     old = EnvironmentSource.model_validate({**saved, "display": {"glb": glb, "side": side}})
     assert old == EnvironmentSource.model_validate(saved)
+
+
+def test_robot_sizes_saved_under_another_mujoco_still_load():
+    from pydantic import ValidationError
+    from workshop.projects import ProjectDocument
+    from workshop.robots import robot_definition
+    from workshop.scene import drop_scene
+
+    base = drop_scene()
+    robot = robot_definition("unitree_go2", "go2_1", (0, 0, 0.4))
+
+    def document(size):
+        entity = robot.model_copy(update={"size": size})
+        scene = base.model_copy(update={"entities": (*base.entities, entity), "next_robot": 2})
+        return ProjectDocument(format="workshop-project", schema_version=2, name="x", scene=scene)
+
+    # MuJoCo 3.8 and 4.0 differ in a robot's bounds in the ninth digit.
+    document(tuple(v + 1e-9 for v in robot.size))
+    with pytest.raises(ValidationError, match="physical metadata"):
+        document(tuple(v * 1.01 for v in robot.size))

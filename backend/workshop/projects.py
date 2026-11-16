@@ -99,7 +99,12 @@ class ProjectDocument(BaseModel):
             asset = robot_asset(entity.asset_id)
             if entity.controller != asset.controller:
                 raise ValueError("Robot controller must match its catalog profile.")
-            if not math.isclose(entity.mass, asset.mass) or entity.size != asset.size:
+            # Sizes come from the compiled model's bounds, which move in the last digits
+            # between MuJoCo versions (3.8 to 4.0), so saved scenes compare closely.
+            if not math.isclose(entity.mass, asset.mass) or not all(
+                math.isclose(saved, catalog, rel_tol=1e-6)
+                for saved, catalog in zip(entity.size, asset.size, strict=True)
+            ):
                 raise ValueError("Robot physical metadata must match its catalog asset.")
             model = robot_spec(entity.asset_id).compile()
             names = [joint.name for joint in entity.initial_joints]

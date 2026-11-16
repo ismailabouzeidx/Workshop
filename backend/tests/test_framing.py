@@ -96,3 +96,26 @@ def test_a_camera_that_no_way_shows_the_robot_from_stays_where_it_is():
     view = camera(30)
     keep_in_sight(*world, view)
     assert (view.azimuth, view.elevation, view.distance) == (30, -20.0, 2.0)
+
+
+def test_an_arms_camera_starts_past_the_arm_and_swings_off_a_wall():
+    from workshop.desktop.framing import clear_of
+
+    model, data, _, _ = walled(((0.8, -1.4, 1.5), (0.2, 6, 3)))
+
+    def hidden(view):
+        way = -forward(view.azimuth, view.elevation)
+        start = view.lookat + way * 0.5
+        hit = mujoco.mj_ray(model, data, start, way, None, 1, -1, np.zeros(1, np.int32))
+        return 0 <= hit < view.distance - 0.5
+
+    # The wall stands between the work and the camera; the robot within the skipped half
+    # meter hides nothing.
+    view = camera(135, -28, distance=1.5)
+    assert hidden(view)
+    clear_of(model, data, view, 0.5)
+    assert not hidden(view) and view.distance == 1.5
+    # A clear view stays as it was.
+    open_view = camera(-45, -28, distance=1.5)
+    clear_of(model, data, open_view, 0.5)
+    assert (open_view.azimuth, open_view.elevation, open_view.distance) == (-45, -28, 1.5)

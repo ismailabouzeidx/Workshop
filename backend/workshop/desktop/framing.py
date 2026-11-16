@@ -76,3 +76,30 @@ def keep_in_sight(model, data, root, size, camera, *, search=True) -> None:
         camera.elevation = float(elevations[pick])
     if clear[pick] < distance:
         camera.distance = float(clear[pick])
+
+
+def clear_of(model, data, camera, skip) -> None:
+    """Move `camera` to the clear way nearest its own when something more than `skip` from
+    its lookat hides the lookat: an arm stays where it is bolted, so its own links lie
+    within `skip` and the rays start past them. A camera with no clear way keeps its own,
+    nearer."""
+    center = np.array(camera.lookat, dtype=float)
+    distance = float(camera.distance)
+    azimuths, elevations = np.meshgrid(AZIMUTHS, ELEVATIONS)
+    azimuths = np.concatenate([[camera.azimuth], azimuths.ravel()])
+    elevations = np.concatenate([[camera.elevation], elevations.ravel()])
+    looks = forward(azimuths, elevations)
+    clear = np.full(len(looks), distance)
+    geom = np.zeros(1, dtype=np.int32)
+    # What is drawn hides (groups 0-2), not collision shapes or decorations.
+    groups = np.array([1, 1, 1, 0, 0, 0], np.uint8)
+    for index, look in enumerate(looks):
+        way = -look
+        hit = mujoco.mj_ray(model, data, center + way * skip, way, groups, 1, -1, geom)
+        if 0 <= hit < distance - skip:
+            clear[index] = max(skip + hit - MARGIN, 0.0)
+    good = np.flatnonzero(clear >= ENOUGH * clear.max())
+    pick = good[np.argmax(looks[good] @ looks[0])]
+    camera.azimuth = float(azimuths[pick])
+    camera.elevation = float(elevations[pick])
+    camera.distance = float(min(distance, clear[pick]))

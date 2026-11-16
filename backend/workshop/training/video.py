@@ -12,6 +12,11 @@ from pathlib import Path
 
 NAME = "evaluation.mp4"
 WIDTH, HEIGHT = 1280, 720
+# Where an arm's video looks, from its base, how far away it stands, and how far from
+# that point the arm's own links may lie without counting as something in the way.
+ARM_WORK = (0.4, 0.0, 0.15)
+ARM_DISTANCE = 1.5
+ARM_SKIP = 0.5
 
 
 def caption(image, text):
@@ -124,16 +129,21 @@ def filmed(job, frames, label, *, evaluation=True, size=(WIDTH, HEIGHT), follow=
     import mujoco
     import numpy as np
 
-    from ..desktop.framing import keep_in_sight
+    from ..desktop.framing import clear_of, keep_in_sight
     from ..desktop.render_model import compile_render_model
     from ..filament import Frames
     from .replay import policy_scene, policy_snapshot
 
     width, height = size
     scene = policy_scene(job, evaluation=evaluation)
-    # Rough patches, stairs and generated worlds mark the ground themselves.
-    flat = scene.terrain.kind == "flat" and scene.source_environment is None
+    robot = next(e for e in scene.entities if e.shape == "robot")
     built = compile_render_model(scene, project_assets(job.directory))
+    root = built.roots.get(robot.id)
+    # Rough patches, stairs, generated worlds and a textured ground mark the ground
+    # themselves, and an arm bolted in place does not walk past anything.
+    plain = scene.terrain.kind == "flat" and scene.source_environment is None
+    plain = plain and root is not None
+    plain = plain and not any(e.shape == "plane" and e.mesh for e in scene.entities)
     model = built.model
     data = mujoco.MjData(model)
     # The renderer every view of a scene uses, so a video looks like the editor.
@@ -145,8 +155,15 @@ def filmed(job, frames, label, *, evaluation=True, size=(WIDTH, HEIGHT), follow=
         focus = np.array(frames[0]["position"], dtype=float)
         # Height follows slowly so jumps stay visible.
         rate = np.array((follow, follow, follow / 5))
-        robot = next(e for e in scene.entities if e.shape == "robot")
-        root = built.roots.get(robot.id)
+        if root is None:
+            # An arm works in front of itself (training turns it to face +x): frame that
+            # from nearer and higher, clear of the walls and cabinets of its room.
+            focus = focus + ARM_WORK
+            rate = np.zeros(3)
+            camera.distance, camera.elevation = ARM_DISTANCE, -28.0
+            camera.lookat[:] = focus
+            pose(built, data, policy_snapshot(job, scene, frames[0]))
+            clear_of(model, data, camera, ARM_SKIP)
         for frame in frames:
             pose(built, data, policy_snapshot(job, scene, frame))
             focus += rate * (np.asarray(frame["position"]) - focus)
@@ -155,7 +172,7 @@ def filmed(job, frames, label, *, evaluation=True, size=(WIDTH, HEIGHT), follow=
                 # Swing round a column or wall that comes between the camera and the robot.
                 keep_in_sight(model, data, root, robot.size, camera, search=False)
             pixels = frames_out.render(
-                data, camera, (width, height), option=options, extra=grid(focus) if flat else ()
+                data, camera, (width, height), option=options, extra=grid(focus) if plain else ()
             )
             yield caption(pixels.copy(), label(frame))
     finally:

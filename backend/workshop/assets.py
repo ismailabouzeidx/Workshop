@@ -70,6 +70,25 @@ class AssetStore:
             temporary.unlink(missing_ok=True)
         return target
 
+    def add(self, data: bytes, media_type: str, **texture) -> AssetRef:
+        """Store `data` under its hash and return its reference; `texture` (width, height,
+        source, license) makes it a TextureRef."""
+        from .scene import TextureRef
+
+        sha = hashlib.sha256(data).hexdigest()
+        cls = TextureRef if texture else AssetRef
+        ref = cls(sha256=sha, size=len(data), media_type=media_type, **texture)
+        target = self.path(ref)
+        if not target.is_file():
+            self.root.mkdir(parents=True, exist_ok=True)
+            temporary = self.root / f".{sha}.{os.getpid()}.{threading.get_ident()}.tmp"
+            try:
+                temporary.write_bytes(data)
+                os.replace(temporary, target)
+            finally:
+                temporary.unlink(missing_ok=True)
+        return ref
+
     def read(self, ref: AssetRef) -> bytes:
         path = self.path(ref)
         try:

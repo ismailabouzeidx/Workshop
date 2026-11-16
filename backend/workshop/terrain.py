@@ -4,6 +4,8 @@ from .scene import SceneDefinition, TerrainDefinition
 
 # The scene's sun when it brings none, and its light, in every view of the scene.
 DEFAULT_SUN = (0.3, -0.3, -1.0)
+# Texels robot cameras (mujoco_warp) draw, 128 MiB of float RGBA on the GPU.
+WARP_TEXELS = 8 * 1024 * 1024
 SUN_AMBIENT, SUN_DIFFUSE = 0.25, 0.8
 
 
@@ -265,6 +267,13 @@ def add_world_geometry(
 
     from .geometry import add_geometry
 
+    if renderer == "warp" and assets is not None:
+        from .projects import scene_textures
+
+        # mujoco_warp keeps every texture as float RGBA on the GPU, beside training: past
+        # this budget robot cameras see each surface's own color instead.
+        if sum(t.width * t.height for t in scene_textures(scene).values()) > WARP_TEXELS:
+            assets = None
     source = scene.source_environment
     # Imported scenes keep their authored sun, so shadows fall as designed.
     sun = source.sun_direction if source and source.sun_direction else DEFAULT_SUN

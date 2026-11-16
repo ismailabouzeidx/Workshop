@@ -16,6 +16,8 @@ logger = logging.getLogger(__name__)
 # accounts for, and how much a robot's live shadow darkens a baked surface, at most.
 HEADLIGHT_AMBIENT, HEADLIGHT_DIFFUSE = 0.22, 0.3
 BAKED_SHADOW = 0.45
+# MuJoCo's usual sliding, torsional and rolling friction, for entities without their own.
+FRICTION = (0.8, 0.005, 0.0001)
 
 
 def baked_finish(facing, sun, renderer="editor"):
@@ -89,7 +91,7 @@ def add_geometry(
         size=size,
         rgba=[*color, 1],
         mass=entity.mass,
-        friction=[0.8, 0.005, 0.0001],
+        friction=list(entity.friction or FRICTION),
     )
     # A primitive may wear a real model's look and still collide as the primitive;
     # physics-only compiles never load the look.
@@ -157,7 +159,7 @@ def add_mesh_geometry(
                 conaffinity=1,
                 rgba=[*color, 1],
                 mass=entity.mass * volumes[index - 1] / sum(volumes) if entity.mass else 0,
-                friction=[0.8, 0.005, 0.0001],
+                friction=list(entity.friction or FRICTION),
             )
             continue
         mesh_name = f"{entity.id}_mesh_{index}"
@@ -177,7 +179,7 @@ def add_mesh_geometry(
             conaffinity=0 if index == 0 else 1,
             rgba=[*color, 1],
             mass=entity.mass * volumes[index - 1] / sum(volumes) if index and entity.mass else 0,
-            friction=[0.8, 0.005, 0.0001],
+            friction=list(entity.friction or FRICTION),
         )
     # Only a requested-but-unavailable appearance is incomplete; physics-only
     # compiles (training, validation) never request one.
@@ -239,7 +241,7 @@ def add_heightfield(spec, body, entity, name, color, spacing=0.0):
         contype=1,
         conaffinity=1,
         rgba=[*color, 1],
-        friction=[0.8, 0.005, 0.0001],
+        friction=list(entity.friction or FRICTION),
     )
 
 
@@ -253,14 +255,24 @@ def add_surfaces(spec, body, entity, name, assets, lighting) -> bool:
                 surface,
                 assets.read(surface.mesh),
                 surface.texture and (surface.texture, assets.read(surface.texture)),
+                surface.orm and (surface.orm, assets.read(surface.orm)),
             )
             for surface in entity.mesh.surfaces
         ]
-        textures = [texture and add_texture(spec, *texture) for _, _, texture in files]
+        textures = [
+            texture
+            and add_texture(
+                spec, *texture, srgb=surface.color_space == "srgb", alpha=surface.cutout
+            )
+            for surface, _, texture, _ in files
+        ]
+        orms = [orm and add_texture(spec, *orm) for _, _, _, orm in files]
     except (MissingAsset, ValueError) as error:
         logger.warning("Showing %s without its appearance: %s", entity.id, error)
         return False
-    for index, ((surface, mesh, _), texture) in enumerate(zip(files, textures, strict=True)):
+    for index, ((surface, mesh, _, _), texture, orm) in enumerate(
+        zip(files, textures, orms, strict=True)
+    ):
         # MuJoCo parses OBJ normals and UVs itself; in-memory vertex arrays would
         # drop per-face normals in 3.8.1. One file per content hash is shared.
         mesh_file = f"{surface.mesh.sha256}.obj"
@@ -284,8 +296,14 @@ def add_surfaces(spec, body, entity, name, assets, lighting) -> bool:
             rgba, emission = baked_finish(surface.facing, lighting[1], lighting[0])
             specular = shininess = 0.0
             kind = "baked"
-        finish = (*rgba, specular, shininess, emission)
-        material = f"{kind}_{texture or 'plain'}_{''.join(f'{v:.3f}' for v in finish)}"
+        pbr = (
+            -1.0 if surface.metallic is None else surface.metallic,
+            -1.0 if surface.roughness is None else surface.roughness,
+        )
+        finish = (*rgba, specular, shininess, emission, *pbr)
+        material = f"{kind}_{texture or 'plain'}_{orm or 'flat'}_" + "".join(
+            f"{v:.3f}" for v in finish
+        )
         # MjSpec.material() misses elements added after spec.attach in MuJoCo 3.8.1.
         if not any(existing.name == material for existing in spec.materials):
             added = spec.add_material(
@@ -295,8 +313,15 @@ def add_surfaces(spec, body, entity, name, assets, lighting) -> bool:
                 shininess=shininess,
                 emission=emission,
             )
+            # Filament's metal-roughness finish; -1 lets it derive one from the above.
+            added.metallic, added.roughness = pbr
+            role = mujoco.mjtTextureRole
             if texture:
-                added.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = texture
+                added.textures[role.mjTEXROLE_RGBA if surface.cutout else role.mjTEXROLE_RGB] = (
+                    texture
+                )
+            if orm:
+                added.textures[role.mjTEXROLE_ORM] = orm
         # Leave the geom color at MuJoCo's default so both renderers use the material.
         body.add_geom(
             name=name if not index else f"{name}_surface_{index}",
@@ -311,27 +336,31 @@ def add_surfaces(spec, body, entity, name, assets, lighting) -> bool:
     return True
 
 
-def add_texture(spec, ref, data: bytes) -> str:
+def add_texture(spec, ref, data: bytes, *, srgb=False, alpha=False) -> str:
+    """An image file as a model texture: sRGB for photographed colors (Filament decodes
+    them), linear for data such as occlusion-roughness-metal; with alpha for cutouts."""
     import io
 
     import numpy as np
     from PIL import Image
 
-    name = f"texture_{ref.sha256[:16]}"
+    name = f"texture_{ref.sha256[:16]}{'_srgb' if srgb else ''}{'_a' if alpha else ''}"
     if any(existing.name == name for existing in spec.textures):
         return name
     with Image.open(io.BytesIO(data)) as image:
         if image.format not in ("PNG", "JPEG") or image.size != (ref.width, ref.height):
             raise ValueError(f"Texture {ref.sha256[:12]} is not the recorded image.")
-        pixels = np.asarray(image.convert("RGB"))
+        pixels = np.asarray(image.convert("RGBA" if alpha else "RGB"))
     texture = spec.add_texture(
         name=name,
         type=mujoco.mjtTexture.mjTEXTURE_2D,
         width=ref.width,
         height=ref.height,
-        nchannel=3,
+        nchannel=4 if alpha else 3,
         # Classic OpenGL and mujoco_warp interpret linear data identically.
-        colorspace=mujoco.mjtColorSpace.mjCOLORSPACE_LINEAR,
+        colorspace=mujoco.mjtColorSpace.mjCOLORSPACE_SRGB
+        if srgb
+        else mujoco.mjtColorSpace.mjCOLORSPACE_LINEAR,
     )
     texture.data = pixels.tobytes()
     return name

@@ -184,23 +184,26 @@ def test_v1_projects_open_and_save_as_v2_with_texture_limits(tmp_path):
     saved = save_project(opened, scene)
     assert json.loads(saved.file.read_text())["schema_version"] == 2
     assert open_project(saved.file).document.scene.entities[-1].mesh.surfaces
-    many = []
-    for index in range(3):
-        tile = textured_tile(store, tmp_path, f"many{index}")
-        # Three 2048² textures exceed the 8 million texels robot cameras keep on the GPU.
-        texture = tile.mesh.surfaces[0].texture.model_copy(
+    tile = textured_tile(store, tmp_path, "many")
+    # Twenty-six 2048² textures (each with its own occlusion-roughness-metal image counting
+    # too) exceed the 96 million texels the renderer keeps.
+    textures = [
+        tile.mesh.surfaces[0].texture.model_copy(
             update={
                 "sha256": hashlib.sha256(str(index).encode()).hexdigest(),
                 "width": 2048,
                 "height": 2048,
             }
         )
-        surface = tile.mesh.surfaces[0].model_copy(update={"texture": texture})
-        many.append(
-            tile.model_copy(update={"mesh": tile.mesh.model_copy(update={"surfaces": (surface,)})})
-        )
-    with pytest.raises(ValueError, match="8 million texels"):
-        save_project(saved, scene.model_copy(update={"entities": (scene.entities[0], *many)}))
+        for index in range(26)
+    ]
+    surfaces = tuple(
+        tile.mesh.surfaces[0].model_copy(update={"texture": a, "orm": b})
+        for a, b in zip(textures[::2], textures[1::2], strict=True)
+    )
+    heavy = tile.model_copy(update={"mesh": tile.mesh.model_copy(update={"surfaces": surfaces})})
+    with pytest.raises(ValueError, match="96 million texels"):
+        save_project(saved, scene.model_copy(update={"entities": (scene.entities[0], heavy)}))
 
 
 def quadrant_colors(image):

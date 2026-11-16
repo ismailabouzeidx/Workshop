@@ -18,9 +18,13 @@ PROJECT_FILENAME = "project.workshop"
 # Version 2 adds content-addressed render assets; version 1 files open unchanged.
 SCHEMA_VERSION = 2
 # Memory is bounded by the texels; the count only keeps a scene's textures sensible, far
-# below MuJoCo's own limit of 1000. A cluttered room brings one per downloaded model.
+# below MuJoCo's own limit of 1000. A cluttered room brings two per downloaded model (its
+# color and its occlusion-roughness-metal image). MuJoCo keeps each decoded (3-4 bytes a
+# texel) and Filament on the GPU with its mipmaps (about 5.3 bytes), so 96 million texels
+# take some 400 MB of memory and 500 MB of the GPU's beside training; robot cameras
+# (mujoco_warp keeps float RGBA) see textures only up to terrain.WARP_TEXELS.
 MAX_TEXTURES = 256
-MAX_TEXELS = 8 * 1024 * 1024
+MAX_TEXELS = 96 * 1024 * 1024
 MAX_PROJECT_BYTES = 32 * 1024 * 1024
 Template = Literal["playground", "empty", "go2_check"]
 
@@ -85,7 +89,11 @@ class ProjectDocument(BaseModel):
                     from .meshes import validate_geometry
 
                     validate_geometry(entity.mesh)
-                elif entity.mesh is not None:
+                elif entity.mesh is not None and (
+                    entity.shape not in ("plane", "box") or entity.mesh.colliders
+                ):
+                    # The ground and boxes may wear a surface (set_surface); they collide
+                    # as their primitive.
                     raise ValueError("Only mesh entities can carry mesh geometry.")
                 continue
             from .robots import robot_asset, robot_spec
@@ -116,20 +124,15 @@ class ProjectDocument(BaseModel):
                     raise ValueError(f"Saved joint target outside limits: {joint.name}.")
                 if joint.velocity != 0:
                     raise ValueError("Saved starting joint velocities must be zero.")
-        textures = {
-            surface.texture.sha256: surface.texture
-            for entity in scene.entities
-            if entity.mesh
-            for surface in entity.mesh.surfaces
-            if surface.texture
-        }
-        # Robot cameras keep every texture as float RGBA on the GPU.
+        textures = scene_textures(scene)
         if (
             len(textures) > MAX_TEXTURES
             or sum(t.width * t.height for t in textures.values()) > MAX_TEXELS
         ):
             raise ValueError(
-                f"A scene supports at most {MAX_TEXTURES} textures and 8 million texels."
+                f"A scene supports at most {MAX_TEXTURES} textures and "
+                f"{MAX_TEXELS // (1024 * 1024)} million texels (a 1024 x 1024 image is one); "
+                "remove models or use fewer distinct ones."
             )
         camera_ids = [camera.id for camera in scene.cameras]
         if len(set(camera_ids)) != len(camera_ids) or set(camera_ids) & set(ids):
@@ -140,6 +143,18 @@ class ProjectDocument(BaseModel):
                 if entity is None or camera.body not in robot_asset(entity.asset_id).body_names:
                     raise ValueError("Camera must reference an existing robot body.")
         return scene
+
+
+def scene_textures(scene: SceneDefinition):
+    """Every distinct texture the scene's surfaces draw, by hash."""
+    return {
+        ref.sha256: ref
+        for entity in scene.entities
+        if entity.mesh
+        for surface in entity.mesh.surfaces
+        for ref in (surface.texture, surface.orm)
+        if ref is not None
+    }
 
 
 @dataclass(frozen=True)

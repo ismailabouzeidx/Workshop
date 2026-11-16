@@ -200,6 +200,18 @@ class MeshAppearance(BaseModel):
     specular: float = Field(default=0.08, ge=0, le=1)
     shininess: float = Field(default=0.1, ge=0, le=1)
     emission: float = Field(default=0, ge=0, le=1)
+    # Physically based finish, as Filament draws it (glTF's metal-roughness model): how
+    # metallic and how rough the surface is, and an image holding ambient occlusion,
+    # roughness and metalness in its red, green and blue. Unset, Filament derives the finish
+    # from specular and shininess, as surfaces imported before had it.
+    metallic: float | None = Field(default=None, ge=0, le=1)
+    roughness: float | None = Field(default=None, ge=0, le=1)
+    orm: TextureRef | None = None
+    # How the texture's values are encoded: photographs and glTF base colors are sRGB;
+    # Blender's lightmaps were stored linear.
+    color_space: Literal["linear", "srgb"] = "linear"
+    # Whether the texture's alpha cuts the surface out (leaves, fences, labels).
+    cutout: bool = False
     # "baked": the texture already holds the scene's lighting (an import's lightmap);
     # renderers then light it only enough for robots to cast shadows onto it.
     lighting: Literal["live", "baked"] = "live"
@@ -274,7 +286,7 @@ class MeshGeometry(BaseModel):
     # Ground the part's robots walk on, colliding exactly; see HeightField.
     heightfield: HeightField | None = None
     # One render surface per material; imported scenes mix several per entity.
-    surfaces: tuple[MeshAppearance, ...] = Field(default=(), max_length=32)
+    surfaces: tuple[MeshAppearance, ...] = Field(default=(), max_length=64)
 
     @model_validator(mode="before")
     @classmethod
@@ -354,6 +366,16 @@ class EntityDefinition(BaseModel):
     initial_joints: tuple[JointPose, ...] = ()
     controller: Literal["passive", "home_hold", "source_position"] = "passive"
     mesh: MeshGeometry | None = None
+    # Surface physics: sliding, torsional and rolling friction of every shape it collides
+    # with; None keeps MuJoCo's usual (0.8, 0.005, 0.0001).
+    friction: tuple[float, float, float] | None = None
+    # What the world tools built it from: a catalog model's id, or a structure's kind and
+    # surface, and the credit its license asks for.
+    source: str | None = Field(default=None, max_length=200)
+    credit: str | None = Field(default=None, max_length=300)
+    # The world tool request that built it as JSON (a structure's numbers and surfaces, a
+    # model's scale), so set_surface can rebuild it.
+    recipe: str | None = Field(default=None, max_length=8000)
 
 
 class EntityState(BaseModel):

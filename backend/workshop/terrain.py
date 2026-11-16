@@ -46,19 +46,34 @@ def _ranges(definition: TerrainDefinition):
     }
 
 
+def drawn(difficulty, rng, levels):
+    """The difficulty a patch is built at: drawn within its row's band of `levels`, so a
+    row of patches varies. mjlab gives each row one fixed difficulty (row / (levels - 1),
+    0 for one row); before mjlab 1.6 it drew within the band itself."""
+    row = round(difficulty * (levels - 1)) if levels > 1 else 0
+    return (row + float(rng.uniform())) / levels
+
+
 def _patch(definition: TerrainDefinition):
-    """One patch of a training grid, its settings drawn by the patch's difficulty."""
+    """One patch of a training grid, its settings drawn within its row's band."""
     import dataclasses
 
     import numpy as np
     from mjlab.terrains import BoxOpenStairsTerrainCfg, HfRandomUniformTerrainCfg
 
+    from .hurdles import HurdlesTerrainCfg
+
     ranges = _ranges(definition)
     size = (definition.size, definition.size)
-    if definition.kind == "hurdles":
-        from .hurdles import HurdlesTerrainCfg
+    levels = definition.levels
 
-        return HurdlesTerrainCfg(height_range=ranges["hurdle_height"], size=size)
+    @dataclasses.dataclass(kw_only=True)
+    class RangedHurdles(HurdlesTerrainCfg):
+        def function(self, difficulty, spec, rng):
+            return HurdlesTerrainCfg.function(self, drawn(difficulty, rng, levels), spec, rng)
+
+    if definition.kind == "hurdles":
+        return RangedHurdles(height_range=ranges["hurdle_height"], size=size)
 
     @dataclasses.dataclass(kw_only=True)
     class ApproachedStairs(BoxOpenStairsTerrainCfg):
@@ -66,6 +81,7 @@ def _patch(definition: TerrainDefinition):
 
         def function(self, difficulty, spec, rng):
             inner = dataclasses.replace(self, size=(self.size[0] - APPROACH, self.size[1]))
+            difficulty = drawn(difficulty, rng, levels)
             output = BoxOpenStairsTerrainCfg.function(inner, difficulty, spec, rng)
             for item in output.geometries:
                 if item.geom is not None:
@@ -82,6 +98,7 @@ def _patch(definition: TerrainDefinition):
 
         def function(self, difficulty, spec, rng):
             low, high = self.roughness_range
+            difficulty = drawn(difficulty, rng, levels)
             bumps = max(low + difficulty * (high - low), self.noise_step)
             inner = dataclasses.replace(self, noise_range=(-bumps, bumps))
             output = HfRandomUniformTerrainCfg.function(inner, difficulty, spec, rng)
@@ -118,8 +135,7 @@ def terrain_generator_cfg(definition: TerrainDefinition):
         raise ValueError("Flat terrain uses the existing ground plane.")
     if definition.gridded:
         # One column per patch: in curriculum mode mjlab gives each sub-terrain a column
-        # and spreads robots evenly over them, and draws each row's difficulty within its
-        # band, so a single row draws every patch at random.
+        # and spreads robots evenly over them; each patch draws within its row's band.
         patch = _patch(definition)
         return TerrainGeneratorCfg(
             seed=definition.seed,

@@ -53,6 +53,37 @@ def requirement(r, measures):
     return r.words(*((measure.title, measure.unit) if measure else ("survival",)))
 
 
+def filmed(runtime, snapshot, frame, artifact):
+    """Redraw a capture's color with the person's renderer (Filament) from the same camera,
+    so what a robot sees looks like the editor; the sensor's own frame (mujoco_warp, which
+    vision training renders) is kept beside it, and its depth stays the measurement."""
+    from ..worlds.tools import assets_of
+    from ..worlds.views import draw
+
+    try:
+        store = assets_of(runtime)
+        robot = runtime.selected_id if runtime.selected_id != "world" else None
+        ((_, image),) = draw(
+            snapshot, robot, [f"camera:{frame.camera_id}"], store.root, (frame.width, frame.height)
+        )
+    except Exception as error:  # The sensor's own frame stands.
+        artifact.metadata["filament"] = f"not redrawn: {error}"
+        return
+    import io
+
+    from PIL import Image
+
+    folder = Path(artifact.rgb_path).parent
+    (folder / "rgb_sensor.png").write_bytes(frame.rgb_png)
+    with Image.open(io.BytesIO(image)) as picture:
+        picture.convert("RGB").save(artifact.rgb_path)
+    artifact.metadata["renderer"] = "filament"
+    artifact.metadata["sensor_rgb_path"] = str(folder / "rgb_sensor.png")
+    from ..training.files import write_json
+
+    write_json(Path(artifact.metadata_path), artifact.model_dump(mode="json"))
+
+
 def invoke_extension(runtime, name, arguments):
     snapshot = runtime._observe()
     if name == "search_robots":
@@ -162,7 +193,9 @@ def invoke_extension(runtime, name, arguments):
             if runtime.training
             else Path("artifacts/captures")
         )
-        return save_capture(root, frame).model_dump(mode="json")
+        artifact = save_capture(root, frame)
+        filmed(runtime, snapshot, frame, artifact)
+        return artifact.model_dump(mode="json")
     if name == "describe_training_task":
         return templates.load(TaskQuery.model_validate(arguments).task).model_dump(mode="json")
     if name == "list_training_terms":

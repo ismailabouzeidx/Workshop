@@ -130,6 +130,9 @@ def wall(spec):
 def room(spec):
     sx, sy = spec.size
     t, h = spec.thickness, spec.height
+    # Under a ceiling the walls rise through it: a seam where they only met let the sun's
+    # shadow map leak a bright band along the top of the walls.
+    wall = h + t if spec.ceiling else h
     solids = [
         box(
             (-sx / 2 - t, -sy / 2 - t, FLOOR_LIFT - 0.1),
@@ -150,7 +153,7 @@ def room(spec):
             if o.wall == name:
                 # Offsets run from the wall's middle; the wall's own start is its corner.
                 cuts.append(o.model_copy(update={"offset": length / 2 + o.offset - o.width / 2}))
-        solids += placed(wall_pieces(length, h, t, cuts, "walls"), yaw, start)
+        solids += placed(wall_pieces(length, wall, t, cuts, "walls"), yaw, start)
     if spec.ceiling:
         solids.append(
             box((-sx / 2 - t, -sy / 2 - t, h), (sx / 2 + t, sy / 2 + t, h + t), "ceiling")

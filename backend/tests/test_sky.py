@@ -57,7 +57,12 @@ def test_a_sky_that_is_not_what_the_runner_writes_is_left_out(tmp_path):
     assert sky_texture(tmp_path, None, tmp_path) is None
 
 
-def test_the_editor_draws_the_sky_with_fog_that_spares_it(tmp_path):
+def test_a_blender_scenes_own_sky_lights_and_backs_the_view(tmp_path):
+    from uuid import uuid4
+
+    from workshop.assets import AssetStore
+    from workshop.scene import EnvironmentSource, drop_scene
+
     blobs = tmp_path / "blobs"
     blobs.mkdir()
     ref = sky_texture(tmp_path, faces(tmp_path), blobs)
@@ -65,20 +70,28 @@ def test_the_editor_draws_the_sky_with_fog_that_spares_it(tmp_path):
     horizon = sky_horizon(png)
     # The eye-level band crosses the four side faces and their mirrored markers.
     assert 0.3 < horizon[0] < 0.6 and horizon[1] > 0.2
+    source = EnvironmentSource(
+        job_id=uuid4(),
+        seed=1,
+        split="train",
+        description="Sky test",
+        content_sha256="0" * 64,
+        manifest_sha256="0" * 64,
+        spawn_points=((0, 0, 0.5),),
+        bounds=((-1, -1, 0), (1, 1, 1)),
+        sky=ref,
+    )
+    scene = drop_scene().model_copy(update={"source_environment": source})
     spec = mujoco.MjSpec()
     spec.worldbody.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=[1, 1, 1])
-    apply_look(spec, outdoor=True, sky=png)
+    apply_look(spec, scene, AssetStore(blobs))
     model = spec.compile()
-    sky = model.texture("background")
+    sky = model.texture("workshop_dome")
     assert model.tex_type[sky.id] == mujoco.mjtTexture.mjTEXTURE_SKYBOX
     assert model.tex_width[sky.id] == 64  # One face; MuJoCo stacks the six.
-    assert model.vis.map.fogend == 1000 and tuple(model.vis.rgba.fog[:3]) == pytest.approx(
-        horizon, abs=1e-6
-    )
-    plain = mujoco.MjSpec()
-    plain.worldbody.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=[1, 1, 1])
-    apply_look(plain, outdoor=True)
-    assert plain.compile().vis.map.fogend == 6
+    light = model.light("workshop_dome_light")
+    assert model.light_type[light.id] == mujoco.mjtLightType.mjLIGHT_IMAGE
+    assert model.light_intensity[light.id] > 0
 
 
 @pytest.mark.skipif(

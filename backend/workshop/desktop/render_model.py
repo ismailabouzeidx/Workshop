@@ -10,10 +10,8 @@ from ..geometry import HEADLIGHT_AMBIENT, HEADLIGHT_DIFFUSE, entity_spec
 from ..scene import SceneDefinition
 from ..terrain import add_world_geometry
 
-# The editor keeps a dark studio backdrop; generated worlds sit under a daylight sky.
-STUDIO = ((0.07, 0.09, 0.12), (0.27, 0.31, 0.36))
-DAYLIGHT = ((0.25, 0.42, 0.68), (0.72, 0.8, 0.88))
-FLOOR = (0.16, 0.18, 0.21)
+# The studio's floor, a light concrete grey under the studio sun.
+FLOOR = (0.44, 0.45, 0.47)
 # Grid, outline and annotation lines drawn on top of the model's own geoms.
 DECORATION_GEOMS = 512
 
@@ -39,53 +37,59 @@ def sky_horizon(png: bytes):
     return tuple(float(v) for v in band.reshape(-1, 3).mean(axis=0))
 
 
-def apply_look(spec: mujoco.MjSpec, *, outdoor: bool = False, sky: bytes | None = None) -> None:
-    zenith, horizon = DAYLIGHT if outdoor else STUDIO
-    if sky is not None:
-        horizon = sky_horizon(sky)
+def apply_look(spec: mujoco.MjSpec, scene: SceneDefinition, assets=None) -> None:
+    """The scene's lights, sky, exposure and air as Filament draws them (worlds.look), and a
+    soft finish for geoms without a material of their own."""
+    from ..worlds import look
+
     visual = spec.visual
     visual.global_.fovy = 45
-    # A dim headlight keeps faces readable; the sun provides shape and shadows.
+    visual.quality.shadowsize = 4096
+    # mujoco_warp's robot cameras read the classic headlight; Filament has its own fill.
     visual.headlight.ambient = [HEADLIGHT_AMBIENT] * 3
     visual.headlight.diffuse = [HEADLIGHT_DIFFUSE] * 3
     visual.headlight.specular = [0.05, 0.05, 0.05]
-    visual.quality.shadowsize = 4096
-    visual.map.shadowclip = 3
-    visual.map.fogstart = 1.5
-    visual.map.fogend = 6
-    visual.rgba.fog = [*horizon, 1]
-    visual.rgba.haze = [*horizon, 1]
-    if sky is not None:
-        # Fog is drawn over the skybox too; a real sky gives depth itself, so the fog
-        # only tints what lies far beyond the scene.
-        visual.map.fogstart = 2
-        visual.map.fogend = 1000
-        # The world that lit the scene, rendered by Blender as MuJoCo's cube cross.
-        spec.assets = {**spec.assets, "workshop_sky.png": sky}
-        spec.add_texture(
-            name="background",
-            type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,
-            file="workshop_sky.png",
-            gridsize=[3, 4],
-            gridlayout=".U..LFRB.D..",
-        )
-    else:
-        spec.add_texture(
-            name="background",
-            type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,
-            builtin=mujoco.mjtBuiltin.mjBUILTIN_GRADIENT,
-            rgb1=zenith,
-            rgb2=horizon,
-            width=256,
-            height=1536,
-        )
+    source = scene.source_environment
+    sky = None
+    if source is not None and source.sky is not None and assets is not None:
+        try:
+            sky = assets.read(source.sky)
+        except MissingAsset:
+            sky = None  # The studio dome stands in for a sky file that went missing.
+    look.apply(spec, scene, assets)
+    if sky is not None and scene.look is None:
+        # A Blender-built environment's own sky, rendered as MuJoCo's cube cross.
+        for texture in list(spec.textures):
+            if texture.name == "workshop_dome":
+                spec.delete(texture)
+        for light in list(spec.lights):
+            if light.name == "workshop_dome_light":
+                spec.delete(light)
+        look.add_sky(spec, "workshop_dome", sky, look.STUDIO_FILL, True)
     # Geoms without their own material get a soft, low-gloss finish instead of
     # MuJoCo's plastic default. Its rgba matches the default geom color, so the
     # renderer keeps using each geom's own color.
-    spec.add_material(name="workshop_matte", rgba=[0.5, 0.5, 0.5, 1], specular=0.12, shininess=0.15)
+    spec.add_material(
+        name="workshop_matte",
+        rgba=[0.5, 0.5, 0.5, 1],
+        specular=0.12,
+        shininess=0.15,
+        metallic=0.0,
+        roughness=0.65,
+    )
+    # The bare ground is rough: a glossy plane mirrored the sky like water at grazing angles.
+    spec.add_material(
+        name="workshop_ground",
+        rgba=[1, 1, 1, 1],
+        specular=0.05,
+        shininess=0.05,
+        metallic=0.0,
+        roughness=0.95,
+    )
     for geom in spec.geoms:
         if not geom.material:
-            geom.material = "workshop_matte"
+            plane = geom.type == mujoco.mjtGeom.mjGEOM_PLANE
+            geom.material = "workshop_ground" if plane else "workshop_matte"
 
 
 @dataclass(frozen=True)
@@ -123,14 +127,7 @@ def compile_render_model(definition: SceneDefinition, assets=None) -> RenderMode
                 fovy=camera.fovy,
             )
     missing = add_world_geometry(spec, definition, assets)
-    source = definition.source_environment
-    sky = None
-    if source is not None and source.sky is not None and assets is not None:
-        try:
-            sky = assets.read(source.sky)
-        except MissingAsset:
-            sky = None  # The gradient stands in for a sky file that went missing.
-    apply_look(spec, outdoor=source is not None, sky=sky)
+    apply_look(spec, definition, assets)
     model = spec.compile()
     # MuJoCo scales the near clipping plane with the model's extent; imported
     # grounds reach tens of meters, which would clip the floor in front of a robot.
@@ -150,6 +147,9 @@ def compile_render_model(definition: SceneDefinition, assets=None) -> RenderMode
             owners[geom_id] = entity.id
             if entity.shape == "plane" and not definition.source_environment:
                 model.geom_rgba[geom_id] = (*FLOOR, 1)
+                # Drawn out to the haze, so the floor has no edge; physics planes are
+                # endless anyway.
+                model.geom_size[geom_id, :2] = 150
     static = {entity.id for entity in definition.entities if not entity.mass}
     for index, body_id in enumerate(model.geom_bodyid):
         name = model.body(int(body_id)).name

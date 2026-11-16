@@ -397,6 +397,8 @@ class TrainingService:
             entities=entities,
             cameras=(),
             source_environment=source,
+            # Training never reads it; videos and replays draw the world as the editor does.
+            look=snapshot.scene.look,
         )
         for name, base, thickness in [] if source else thin_slabs(scene):
             raise ValueError(

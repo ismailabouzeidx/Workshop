@@ -390,6 +390,90 @@ class EntityState(BaseModel):
     bodies: tuple[BodyPose, ...] = ()
 
 
+class LightDefinition(BaseModel):
+    """A light Filament draws, in photometric units.
+
+    The sun is directional: `intensity` is its illuminance in lux on a surface facing it
+    (about 100,000 at a clear noon, 10,000 overcast, a few hundred at dusk). Spot and point
+    lamps give off `intensity` lumens (a household bulb 800, a work light 5,000).
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    id: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+    kind: Literal["sun", "spot", "point"]
+    position: Vector3 = (0, 0, 3)
+    # Where the light travels: down and across for the sun, the cone's axis for a spot.
+    direction: Vector3 = (0.3, -0.3, -1)
+    intensity: float = Field(gt=0, le=200000)
+    color: tuple[float, float, float] = (1.0, 0.96, 0.9)
+    # A spot's cone, degrees from its axis to its edge.
+    cutoff: float = Field(default=45, ge=1, le=90)
+    # The bulb's radius in meters (the sun's softness at 0.5): larger makes softer shadows.
+    radius: float = Field(default=0.05, ge=0, le=5)
+    shadows: bool = True
+
+    @model_validator(mode="after")
+    def aim(self):
+        if sum(v * v for v in self.direction) < 1e-9:
+            raise ValueError("A light needs a nonzero direction.")
+        if self.kind == "sun" and self.direction[2] >= 0:
+            raise ValueError("The sun must shine downward (direction z below 0).")
+        if not all(0 <= c <= 1 for c in self.color):
+            raise ValueError("Light colors are linear RGB within [0, 1].")
+        return self
+
+
+class SkyDefinition(BaseModel):
+    """An HDRI sky: the background and the image light that fills every shadow."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    hdri: str = Field(min_length=1, max_length=120)
+    # The sky as MuJoCo's cube cross (".U..LFRB.D.." in a 4x3 grid of square faces), sRGB,
+    # scaled so its brightest half percent clips; `light` restores its brightness.
+    cube: TextureRef
+    light: float = Field(gt=0, le=1e9)
+    # How bright the background shows against the image light (MuJoCo draws a skybox far
+    # brighter than its texels otherwise).
+    display: float = Field(default=1.0, gt=0, le=1e9)
+    show: bool = True
+    credit: str | None = Field(default=None, max_length=300)
+
+
+class Atmosphere(BaseModel):
+    """Camera and air: exposure, fog and bloom, as Filament applies them."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    # Exposure compensation in stops; lights are calibrated so 0 suits day and lit rooms.
+    exposure: float = Field(default=0.0, ge=-6, le=6)
+    # Fog: how dense (0 clears it; 0.002 a light outdoor haze, 0.05 a thick mist), its color
+    # and how far from the camera it starts in meters.
+    fog: float = Field(default=0.0, ge=0, le=0.5)
+    fog_color: tuple[float, float, float] = (0.6, 0.64, 0.7)
+    fog_start: float = Field(default=10.0, ge=0, le=1000)
+    # Glow around the brightest highlights (lamps, sunlit chrome); 0 turns it off.
+    bloom: float = Field(default=0.04, ge=0, le=1)
+    # Darkened frame corners, as a real lens has.
+    vignette: bool = True
+
+
+class SceneLook(BaseModel):
+    """How a composed world is lit and filmed; physics never reads it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    lights: tuple[LightDefinition, ...] = Field(default=(), max_length=16)
+    sky: SkyDefinition | None = None
+    atmosphere: Atmosphere = Field(default_factory=Atmosphere)
+
+    @model_validator(mode="after")
+    def unique(self):
+        ids = [light.id for light in self.lights]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Light IDs must be unique.")
+        if sum(light.kind == "sun" for light in self.lights) > 1:
+            raise ValueError("A world has at most one sun.")
+        return self
+
+
 class SceneDefinition(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -400,6 +484,8 @@ class SceneDefinition(BaseModel):
     terrain: TerrainDefinition = Field(default_factory=TerrainDefinition)
     cameras: tuple[CameraDefinition, ...] = Field(default=(), max_length=4)
     source_environment: EnvironmentSource | None = None
+    # A composed world's lights, sky and atmosphere; None keeps the editor's studio look.
+    look: SceneLook | None = None
 
     def initial_states(self) -> tuple[EntityState, ...]:
         return tuple(

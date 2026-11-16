@@ -2,6 +2,7 @@
 
 import mujoco
 import numpy as np
+import pytest
 from workshop.desktop.render_model import compile_render_model
 from workshop.robots import robot_definition
 from workshop.scene import drop_scene
@@ -13,16 +14,27 @@ def editor_scene():
     return base.model_copy(update={"entities": (*base.entities, robot), "next_robot": 2})
 
 
-def test_render_model_uses_gradient_sky_and_matte_primitives():
+def test_render_model_uses_the_studio_dome_and_matte_primitives():
+    from workshop.worlds import look
+
     model = compile_render_model(editor_scene()).model
     sky = [i for i in range(model.ntex) if model.tex_type[i] == mujoco.mjtTexture.mjTEXTURE_SKYBOX]
     assert len(sky) == 1
+    dome = model.light("workshop_dome_light").id
+    assert model.light_type[dome] == mujoco.mjtLightType.mjLIGHT_IMAGE
+    assert model.light_intensity[model.light("workshop_sun").id] == look.STUDIO_SUN_LUX
+    assert model.vis.headlight.active == 0  # Filament's fill is the dome, not a headlight.
     matte = model.material("workshop_matte").id
-    for name in ("cube/visual", "sphere/visual", "ground"):
+    for name in ("cube/visual", "sphere/visual"):
         geom = model.geom(name)
         assert geom.matid == matte
         # The material keeps MuJoCo's default color so each geom's own color wins.
         assert not np.allclose(model.geom_rgba[geom.id], model.mat_rgba[matte])
+    ground = model.geom("ground")
+    assert ground.matid == model.material("workshop_ground").id
+    assert model.mat_roughness[ground.matid] > 0.9  # Rough, so it never mirrors the sky.
+    names = [model.numeric(i).name for i in range(model.nnumeric)]
+    assert "filament.cg.exposure" in names and "filament.fog.density" in names
     # Robot meshes keep their source materials.
     robot_mats = {
         int(model.geom_matid[i])
@@ -43,23 +55,32 @@ def test_the_scene_sun_is_placed_by_kinematics():
     assert np.linalg.norm(data.light_xdir[sun]) > 0.99  # placed, not left at the origin
 
 
-def test_generated_worlds_get_a_daylight_sky(tmp_path):
-    from test_external import managed_asset
+def test_a_composed_worlds_look_brings_its_own_lights_and_air():
+    from workshop.scene import Atmosphere, LightDefinition, SceneLook
+    from workshop.worlds import look
 
-    service, _, asset = managed_asset(tmp_path)
-    service.close()
-    base = drop_scene()
-    outdoor = base.model_copy(
-        update={"entities": (base.entities[0], *asset.entities), "source_environment": asset.source}
+    lamp = LightDefinition(
+        id="lamp",
+        kind="spot",
+        position=(0, 0, 2.5),
+        direction=(0, 0, -1),
+        intensity=1000,
+        cutoff=40,
     )
-
-    def sky(scene):
-        model = compile_render_model(scene).model
-        index = next(
-            i for i in range(model.ntex) if model.tex_type[i] == mujoco.mjtTexture.mjTEXTURE_SKYBOX
-        )
-        start, size = model.tex_adr[index], model.tex_width[index] * model.tex_height[index] * 3
-        return model.tex_data[start : start + size].reshape(-1, 3).mean(axis=0)
-
-    studio, daylight = sky(editor_scene()), sky(outdoor)
-    assert daylight[2] > studio[2] + 60  # Brighter and bluer than the studio backdrop.
+    sun = LightDefinition(id="sun", kind="sun", direction=(0.2, 0.1, -1), intensity=80000)
+    scene = editor_scene().model_copy(
+        update={"look": SceneLook(lights=(lamp, sun), atmosphere=Atmosphere(exposure=-1, fog=0.01))}
+    )
+    model = compile_render_model(scene).model
+    names = [model.light(i).name for i in range(model.nlight)]
+    assert "workshop_sun" not in names  # The world's own lights replace the studio sun.
+    spot = model.light("light/lamp").id
+    assert model.light_type[spot] == mujoco.mjtLightType.mjLIGHT_SPOT
+    assert model.light_intensity[spot] == pytest.approx(look.candela(lamp))
+    assert model.light_intensity[model.light("light/sun").id] == 80000
+    # Without a sky, a dim dome fills the shadows.
+    assert "workshop_dome_light" in names
+    exposure = next(
+        i for i in range(model.nnumeric) if model.numeric(i).name == "filament.cg.exposure"
+    )
+    assert model.numeric_data[model.numeric_adr[exposure]] == -1

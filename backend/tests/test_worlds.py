@@ -2,6 +2,7 @@
 
 import json
 import math
+from pathlib import Path
 
 import mujoco
 import numpy as np
@@ -357,6 +358,7 @@ def test_language_world_tools_compose_a_lit_room(tmp_path):
                 {"scene_version": 6, "target": ["crate", "ground"], "look": "#8a6f50"},
             ),
             call("check_world", {}),
+            call("list_objects", {}),
             AIMessage(content="The room is built and lit."),
         ]
     )
@@ -385,12 +387,22 @@ def test_language_world_tools_compose_a_lit_room(tmp_path):
         crate = next(e for e in scene.entities if e.id == "crate")
         assert crate.mesh.surfaces[0].tint[:3] == ground.mesh.surfaces[0].tint[:3]
         # Edits answer with a short receipt rather than the whole scene.
-        receipt = record.stages[-2].result
+        receipt = record.stages[-3].result
         assert receipt["targets"] == ["crate", "ground"] and "scene" not in receipt
         assert {"id": "crate", "kind": "box"}.items() <= receipt["entities"][-1].items()
-        report = record.stages[-1].result
+        report = record.stages[-2].result
         # The playground's drop cube and sphere hang in the air until physics drops them.
         assert any("cube moved" in problem for problem in report["problems"])
+        # Every object with what it is, numbered as segmentation numbers its pixels.
+        listed = record.stages[-1].result
+        rows = {row["id"]: row for row in listed["objects"]}
+        assert [row["value"] for row in listed["objects"]] == list(
+            range(1, len(listed["objects"]) + 1)
+        )
+        assert rows["room"]["label"] == "room" and rows["room"]["kind"] == "structure:room"
+        assert rows["crate"]["label"] == "box" and not rows["crate"]["movable"]
+        assert rows["sphere"]["movable"] and rows["sphere"]["mass_kg"] == 0.5
+        assert json.loads(Path(listed["file"]).read_text())["objects"] == listed["objects"]
     finally:
         runtime.close()
         session.close()

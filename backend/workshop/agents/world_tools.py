@@ -229,6 +229,14 @@ def invoke_extension(runtime, name, arguments):
         )
         artifact = save_capture(root, frame)
         filmed(runtime, snapshot, frame, artifact)
+        # Every object's pose at the captured step, so each capture is its own ground truth.
+        from ..worlds.tools import objects_of
+
+        poses = {row["id"]: row for row in objects_of(runtime._observe())}
+        for item in artifact.metadata.get("objects") or ():
+            row = poses.get(item["id"])
+            if row:
+                item.update(position=row["position"], quaternion=row["quaternion"])
         seen(artifact)
         return artifact.model_dump(mode="json")
     if name == "describe_training_task":

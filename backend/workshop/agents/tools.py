@@ -44,6 +44,7 @@ from ..worlds.tools import (
     CheckRequest,
     CritiqueRequest,
     LookRequest,
+    ObjectsRequest,
     PlaceModels,
     SetAtmosphere,
     SetSky,
@@ -392,6 +393,17 @@ WORLD_CONTRACTS = (
         "what overlaps at the start, what fell or slid, static models floating or sunk, robot "
         "starts that are blocked or not level, and the texture and triangle budgets.",
         CheckRequest,
+        ("Read-only; changes nothing in the scene.",),
+        None,
+    ),
+    ToolContract(
+        "list_objects",
+        "List every object and its data",
+        "Every object in the world: its id, label (what it is, as camera segmentation names "
+        "it) and name, the catalog asset or structure it came from, its pose now, size, "
+        "mass, whether it moves, what it is made of, friction and collision shapes; also "
+        "saved as a JSON file in the project.",
+        ObjectsRequest,
         ("Read-only; changes nothing in the scene.",),
         None,
     ),

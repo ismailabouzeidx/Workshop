@@ -7,6 +7,7 @@ Looks and checks change nothing.
 """
 
 import json
+from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -437,6 +438,59 @@ def look(runtime, request: LookRequest):
     return snapshot, frames
 
 
+class ObjectsRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    label: str | None = Field(
+        default=None, max_length=60, description="Only the objects with this label."
+    )
+
+
+def objects_of(snapshot):
+    """Every object in the world with what it is, where it is now and its physics: the
+    rows a dataset needs. `value` is the number a camera's segmentation gives its pixels."""
+    states = {state.id: state for state in snapshot.entities}
+    rows = []
+    for index, e in enumerate(snapshot.scene.entities):
+        state = states.get(e.id)
+        recipe = json.loads(e.recipe) if e.recipe else {}
+        shapes = len(e.mesh.colliders) if e.mesh else int(e.shape in ("box", "sphere"))
+        rows.append(
+            {
+                "value": index + 1,
+                "id": e.id,
+                "label": e.label or e.shape,
+                "name": e.name,
+                "kind": e.source or e.asset_id or e.shape,
+                "position": [round(v, 4) for v in (state.position if state else e.position)],
+                "quaternion": [round(v, 5) for v in (state.quaternion if state else e.quaternion)],
+                "size_m": [round(v, 4) for v in e.size],
+                "movable": bool(e.mass) and e.shape != "robot",
+                "mass_kg": round(e.mass, 3),
+                "matter": recipe.get("matter"),
+                "friction": list(e.friction) if e.friction else None,
+                "collision_shapes": shapes,
+                **({"credit": e.credit} if e.credit else {}),
+            }
+        )
+    return rows
+
+
+def list_objects(runtime, request: ObjectsRequest):
+    snapshot = runtime._observe()
+    rows = objects_of(snapshot)
+    if request.label:
+        rows = [row for row in rows if row["label"] == request.label]
+    root = (
+        runtime.training.root.parent / "exports"
+        if getattr(runtime, "training", None)
+        else Path("artifacts/exports")
+    )
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / f"objects-scene-{snapshot.scene.version}.json"
+    path.write_text(json.dumps({"scene_version": snapshot.scene.version, "objects": rows}))
+    return {"scene_version": snapshot.scene.version, "file": str(path), "objects": rows}
+
+
 def check_world(runtime, request: CheckRequest):
     from .check import check
 
@@ -452,5 +506,6 @@ HANDLERS = {
     "set_sky": (SetSky, set_sky),
     "set_atmosphere": (SetAtmosphere, set_atmosphere),
     "check_world": (CheckRequest, check_world),
+    "list_objects": (ObjectsRequest, list_objects),
 }
 Mode = Literal["edit", "read"]

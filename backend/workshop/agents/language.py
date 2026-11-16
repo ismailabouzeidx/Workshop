@@ -358,6 +358,7 @@ READ_ONLY = frozenset(
         "look",
         "critique",
         "check_world",
+        "list_objects",
     }
 )
 # The framework's own limits only back these up, above anything attempts can earn.

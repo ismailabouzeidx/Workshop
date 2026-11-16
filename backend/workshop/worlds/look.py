@@ -96,18 +96,43 @@ def dome(
     return out.getvalue()
 
 
+# Faces of the copy of a sky that lights the world. Filament blurs a reflection by how
+# rough the surface is, stepping down the light's mip levels; from the 1024-pixel faces the
+# background needs, a white arm's matte paint still mirrored the clouds.
+LIGHT_SIDE = 32
+
+
+def softened(png: bytes, side: int = LIGHT_SIDE) -> bytes:
+    """A cube cross PNG with `side`-pixel faces, each texel the mean light (linear, not
+    sRGB) of the texels it covers."""
+    from PIL import Image
+
+    srgb = np.asarray(Image.open(io.BytesIO(png)).convert("RGB"), np.float32) / 255
+    linear = np.where(srgb <= 0.04045, srgb / 12.92, ((srgb + 0.055) / 1.055) ** 2.4)
+    face = linear.shape[0] // 3
+    step = max(1, face // side)
+    side = face // step
+    small = linear.reshape(3 * side, step, 4 * side, step, 3).mean(axis=(1, 3))
+    out = io.BytesIO()
+    Image.fromarray(np.clip(encode(small) * 255 + 0.5, 0, 255).astype(np.uint8)).save(out, "PNG")
+    return out.getvalue()
+
+
 def add_sky(spec, name, png: bytes, intensity: float, show: bool) -> None:
-    spec.assets = {**spec.assets, f"{name}.png": png}
-    spec.add_texture(
-        name=name,
-        type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,
-        file=f"{name}.png",
-        gridsize=[3, 4],
-        gridlayout=LAYOUT,
-        colorspace=mujoco.mjtColorSpace.mjCOLORSPACE_SRGB,
-    )
+    """The sky as the background (the first skybox texture) and, from a softened copy, as
+    the image light."""
+    for texture, data in ((name, png), (f"{name}_light", softened(png))):
+        spec.assets = {**spec.assets, f"{texture}.png": data}
+        spec.add_texture(
+            name=texture,
+            type=mujoco.mjtTexture.mjTEXTURE_SKYBOX,
+            file=f"{texture}.png",
+            gridsize=[3, 4],
+            gridlayout=LAYOUT,
+            colorspace=mujoco.mjtColorSpace.mjCOLORSPACE_SRGB,
+        )
     light = spec.worldbody.add_light(
-        name=f"{name}_light", type=mujoco.mjtLightType.mjLIGHT_IMAGE, texture=name
+        name=f"{name}_light", type=mujoco.mjtLightType.mjLIGHT_IMAGE, texture=f"{name}_light"
     )
     light.intensity = float(intensity)
 

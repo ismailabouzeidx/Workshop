@@ -19,9 +19,13 @@ def test_render_model_uses_the_studio_dome_and_matte_primitives():
 
     model = compile_render_model(editor_scene()).model
     sky = [i for i in range(model.ntex) if model.tex_type[i] == mujoco.mjtTexture.mjTEXTURE_SKYBOX]
-    assert len(sky) == 1
+    # The background, then a small copy that lights the world, so that rough surfaces
+    # reflect a blur of the sky rather than its clouds.
+    assert [model.texture(i).name for i in sky] == ["workshop_dome", "workshop_dome_light"]
+    assert model.tex_width[sky[1]] == look.LIGHT_SIDE < model.tex_width[sky[0]]
     dome = model.light("workshop_dome_light").id
     assert model.light_type[dome] == mujoco.mjtLightType.mjLIGHT_IMAGE
+    assert model.light_texid[dome] == sky[1]
     assert model.light_intensity[model.light("workshop_sun").id] == look.STUDIO_SUN_LUX
     assert model.vis.headlight.active == 0  # Filament's fill is the dome, not a headlight.
     matte = model.material("workshop_matte").id

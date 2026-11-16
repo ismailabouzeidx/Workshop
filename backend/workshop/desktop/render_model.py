@@ -60,7 +60,7 @@ def apply_look(spec: mujoco.MjSpec, scene: SceneDefinition, assets=None) -> None
     if sky is not None and scene.look is None:
         # A Blender-built environment's own sky, rendered as MuJoCo's cube cross.
         for texture in list(spec.textures):
-            if texture.name == "workshop_dome":
+            if texture.name in ("workshop_dome", "workshop_dome_light"):
                 spec.delete(texture)
         for light in list(spec.lights):
             if light.name == "workshop_dome_light":
@@ -105,6 +105,16 @@ class RenderModel:
     baked: frozenset[int] = frozenset()
 
 
+def painted(spec):
+    """Materials from model files written before PBR (robots' among them) as the paint or
+    plastic they are: left unset, Filament draws a white arm as polished chrome under a
+    sky's image light. A file's shininess becomes smoothness."""
+    for material in spec.materials:
+        if material.metallic < 0:
+            material.metallic = 0.0
+            material.roughness = float(min(0.85, max(0.4, 1.0 - material.shininess)))
+
+
 def compile_render_model(definition: SceneDefinition, assets=None) -> RenderModel:
     spec = mujoco.MjSpec()
     for entity in definition.entities:
@@ -128,6 +138,7 @@ def compile_render_model(definition: SceneDefinition, assets=None) -> RenderMode
             )
     missing = add_world_geometry(spec, definition, assets)
     apply_look(spec, definition, assets)
+    painted(spec)
     model = spec.compile()
     # MuJoCo scales the near clipping plane with the model's extent; imported
     # grounds reach tens of meters, which would clip the floor in front of a robot.

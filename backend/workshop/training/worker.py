@@ -236,7 +236,8 @@ def run(job):
                     "mjlab",
                     "rsl-rl-lib",
                     "torch",
-                    "mujoco",
+                    "mujoco-core",
+                    "mujoco-studio",
                     "mujoco-warp",
                     "warp-lang",
                 )

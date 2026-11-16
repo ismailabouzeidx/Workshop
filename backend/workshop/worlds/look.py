@@ -86,7 +86,10 @@ def dome(
             z >= 0, sky, earth
         )
     out = io.BytesIO()
-    Image.fromarray((encode(cross * display) * 255 + 0.5).astype(np.uint8)).save(out, "PNG")
+    # Dithered, so the soft gradient shows no 8-bit rings.
+    noise = np.random.default_rng(0).uniform(0.0, 1.0, cross.shape)
+    levels = np.clip(encode(cross * display) * 255 + noise, 0, 255)
+    Image.fromarray(levels.astype(np.uint8)).save(out, "PNG")
     return out.getvalue()
 
 
@@ -127,6 +130,9 @@ def air(atmosphere: Atmosphere) -> dict:
                 "filament.fog.color": atmosphere.fog_color,
                 "filament.fog.height_falloff": 0.05,
                 "filament.fog.maximum_opacity": 0.85,
+                # The sky lies beyond this, so fog fades the far ground into it and leaves
+                # the sky itself clear.
+                "filament.fog.cut_off_distance": 1000.0,
             }
         )
     if atmosphere.bloom > 0:

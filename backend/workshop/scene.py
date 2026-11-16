@@ -452,8 +452,8 @@ class Atmosphere(BaseModel):
     fog_start: float = Field(default=10.0, ge=0, le=1000)
     # Glow around the brightest highlights (lamps, sunlit chrome); 0 turns it off.
     bloom: float = Field(default=0.04, ge=0, le=1)
-    # Darkened frame corners, as a real lens has.
-    vignette: bool = True
+    # Darkened frame corners, as a real lens has; it bands over a bright sky.
+    vignette: bool = False
 
 
 class SceneLook(BaseModel):

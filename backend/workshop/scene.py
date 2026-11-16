@@ -356,7 +356,8 @@ class EnvironmentSource(BaseModel):
     # The world that lit the scene as the editor's skybox: MuJoCo's cube cross
     # ".U..LFRB.D.." in a 4x3 grid of square faces.
     sky: TextureRef | None = None
-    # The editor's three.js view draws this instead of the static parts when present.
+    # The glTF scene builds export for the removed three.js view; no view draws it. Kept so
+    # saved projects load until worlds are composed in MuJoCo.
     display: EnvironmentDisplay | None = None
 
     @model_validator(mode="after")

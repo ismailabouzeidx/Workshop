@@ -57,8 +57,8 @@ validated path; agents never receive engine objects.
 | Session | `backend/workshop/session.py` | One owner thread, serialized commands, fixed timestep, publication |
 | Transport | `backend/workshop/app.py` | HTTP validation and WebSocket delivery |
 | Native client | `backend/workshop/desktop/bridge.py` | Nonblocking commands, latest snapshot, session activity |
-| Editor view | `backend/workshop/desktop/display_view.py`, `resources/viewer/` | three.js through Qt WebEngine: PBR, image-based light, lightmaps, camera, selection |
-| Rendering | `backend/workshop/desktop/viewport.py` | MuJoCo OpenGL rendering, the fallback view and replays |
+| Editor view | `backend/workshop/desktop/scene_view.py` | The scene in a plain Qt widget: camera, selection, decorations; also training and replays |
+| Rendering | `backend/workshop/filament.py` | MuJoCo's Filament renderer, offscreen; every view's and video's frames |
 | Desktop shell | `backend/workshop/desktop/window.py` | Scene workspace, compact entities, on-demand inspector |
 | Agent port | `backend/workshop/agents/environment.py` | Observations, capabilities, accepted typed tools |
 | Agent lifecycle | `backend/workshop/agents/runtime.py` | Shared run ownership, identity validation, cancellation, reference graph |
@@ -159,80 +159,43 @@ the graphics context and GUI thread; the session owns its physics thread and clo
 `SessionBridge` submits commands without waiting on the GUI thread. Completion
 crosses a queued Qt signal, and a 30 Hz timer reads the latest immutable
 snapshot. Engine initialization and stepping cannot block the editor event loop.
-Closing the window stops the bridge, closes the session, and releases OpenGL
-resources with the graphics context current.
+Closing the window stops the bridge, closes the session, and frees the renderer on the
+thread that made it.
 
 The viewport owns a separate CPU MuJoCo model/data for visualization. Shared
 primitive/Menagerie construction keeps shapes, body hierarchy, and joint identity
 aligned. Published root and joint poses update the render data; `mj_kinematics`
 refreshes derived transforms and `mj_camlight` places the lights. The viewport never calls `mj_step`, reads GPU buffers, or mutates the engine's data.
-Render-model rebuilds compile on a separate worker, then install with the Qt
-OpenGL context current. Results for superseded scene versions are discarded.
-Collision group 3 is hidden in rendering and retained in physics. Picking maps
-mesh geometry to its owning entity. Grid, selection outlines, camera, and editor
+Render-model rebuilds compile on a separate worker, then install on the GUI thread.
+Results for superseded scene versions are discarded.
+Collision group 3 is hidden in rendering and retained in physics. Picking (`mjv_select`)
+maps mesh geometry to its owning entity. Grid, selection outlines, camera, and editor
 layout are local presentation state.
-The viewport is a `QOpenGLWidget`, allowing ordinary Qt playback buttons to
-float over the scene. MuJoCo's shadow pass rebinds window framebuffer 0, which is
-not the widget's framebuffer, so MuJoCo renders into its own multisampled
-offscreen buffer and the finished color image is copied into Qt's framebuffer.
-Every classic render shares `render_look.py`: a gradient sky (a dark studio backdrop
-in the editor, daylight over generated worlds), a shadow-casting
-sun, haze and a matte default finish. Each frame fits the sun's shadow map around
-the camera's focus, and ground planes do not cast shadows, which avoids
-self-shadowing speckle. **Sun Shadows** in the viewport header turns them off.
-The robot RGB-D camera (mujoco_warp) also renders hard shadows; it ignores the
-classic sky, haze and material finish. The robot selection outline
-uses the rendered mesh transforms and stencil/depth tests in MuJoCo's buffer to
-draw a two-pixel border around visible articulated surfaces. It changes neither model geometry
-nor physics state. Viewport and Outliner clicks share one selection handler.
-Viewport errors remain separate from physics faults. Reset View (Home) retries
-the renderer/model without changing the physical world. The editor camera is
-not a robot sensor camera.
 
-![Go2 with a sun shadow in the editor viewport](images/workshop-viewport-shadows.png)
+### The view (MuJoCo's Filament renderer)
 
-### The editor's view (three.js)
+MuJoCo 4's Filament renderer draws every view: the editor, live training, replays and
+the evaluation videos (`training/video.py`). `workshop/filament.py` renders offscreen
+through MuJoCo Studio's own scene object (`mujoco.studio.native_viewer_cc.ModelScene`),
+which reads the model's lights, materials and `filament.*` custom settings and draws
+MuJoCo's decorations, so a frame looks as MuJoCo Studio would draw it. The view
+(`desktop/scene_view.py`) is a plain `QWidget`: it draws a frame only when something
+changed, at most every 16 ms, and paints the pixels, so ordinary Qt playback buttons
+float over the scene. Filament objects belong to the thread that made them (the GUI
+thread for the view) and are freed there. A selected robot gets MuJoCo's own highlight,
+other entities a box outline; scene cameras show their frustums, and the grid is drawn
+as decoration lines. **Sun Shadows** in the viewport header turns shadows off. The robot
+RGB-D camera (mujoco_warp) is a separate renderer and part of the simulation. Viewport
+errors remain separate from physics faults. Reset View (Home) retries the renderer/model
+without changing the physical world. The editor camera is not a robot sensor camera.
 
-The editor draws the scene with three.js r187 (MIT), vendored in `resources/viewer/`
-with only the files it imports, inside a `QWebEngineView` (Qt WebEngine is part of
-PySide6, LGPLv3). `WORKSHOP_VIEWER=classic` keeps the MuJoCo view above; replays and
-training views use it too. Each scene version compiles the same render model as the
-MuJoCo view, and `desktop/display_scene.py` turns it into the page's payload: every
-visible geom with its pose, material, mesh (indexed where MuJoCo keeps one normal and
-texture coordinate per vertex) and texture, so robots, props and primitives look and
-move as physics has them. Each snapshot sends the poses of the geoms that move. The page
-fetches files through a private `workshop://` scheme on its own off-the-record profile:
-the viewer, this scene's meshes and textures, and display files from the project's
-asset store by content hash; nothing else resolves. It reports clicks (its own raycast
-against MuJoCo geoms), camera moves (MuJoCo's lookat, distance, azimuth and elevation,
-so the window's camera code is unchanged) and errors through a Qt WebChannel, and draws
-only when something changes.
-
-An environment with a display scene (`EnvironmentSource.display`) is drawn from it
-instead of its static parts, whose collision hulls stay as invisible click targets:
-Blender's glTF export with every PBR texture at its authored resolution, the sky that
-lit it as image-based light and background, its lights in Cycles' units (the exporter's
-683 lm/W divided back out), and light-only lightmaps on the bake meshes (Cycles' diffuse
-light pass without the surface colour, multiplied by the textures at full resolution;
-baked surfaces skip live lights and the sky's diffuse so nothing is counted twice).
-The lightmap's alpha holds the suns' own light, so baked surfaces still show the sun's
-specular glint where it comes through a window, and something live shading them takes
-away exactly the sun's share. What surfaces reflect is captured once per load from a
-meter above the first spawn point (a cube map of the loaded scene), so a room reflects
-itself instead of the sky outside. Tone mapping is AgX, as Blender's photos use;
-ambient occlusion is GTAO; the sun's shadow map follows the camera's focus, as the
-MuJoCo view's does. Environments without
-a display scene, and every scene made before it, are drawn from their render files.
-
-Why three.js: the decision measured the renderers that fit a PySide6 app on this
-hardware. Qt Quick 3D has the features but is licensed only as commercial or GPLv3,
-which would force the AppImage to GPLv3. pygfx (BSD) has PBR materials but no tone
-mapping, ambient occlusion or soft or cascaded shadows. MuJoCo's own Filament renderer
-needs the physics stack upgraded together (MuJoCo 3.8.1 to 4.0, mujoco-warp and mjlab).
-three.js is the most established real-time PBR renderer, robotics viewers already use
-it (Drake's Meshcat), and in Qt WebEngine on the RTX 3060 a million-triangle cafe with
-full textures, GTAO and shadows draws in 6 to 8 ms per 960x540 frame. Qt WebEngine must
-be bundled with releases (QtWebEngineProcess and its resources).
+Why Filament: the user, the agent and the videos see one renderer. Three renderers
+(Cycles photos, a three.js editor view in Qt WebEngine and MuJoCo's classic OpenGL view)
+drifted apart, and the agent judged pictures the user never saw. Filament ships with
+MuJoCo 4.0.1 (`mujoco-studio`, Apache-2.0), so moving to it upgraded MuJoCo, mujoco-warp
+and mjlab together. A Studio window docked into Qt kept its own frame and panels, and in
+4.0.1 only Studio's headless OpenGL mode works, which renders offscreen anyway, so
+Workshop renders offscreen itself and paints the frames.
 
 The existing HTTP/WebSocket adapter remains optional for headless clients. Its
 standalone launcher creates a separate session. Before an external agent controls

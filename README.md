@@ -226,12 +226,10 @@ read-only properties and direct Joint Control. During an agent run, playback,
 reset, scene editing, and manual joint controls are disabled; **Stop** cancels
 its movement and pauses physics.
 
-The viewport draws with three.js in Qt WebEngine (both ship with the pinned PySide6):
-physically based materials, the sky that lit a generated scene, its baked light, ambient
-occlusion and sun shadows, with every texture at the resolution it was authored at.
-Environments generated or imported before 2026-11-09 are drawn from their older render
-files until they are generated again. Set `WORKSHOP_VIEWER=classic` to use MuJoCo's own
-OpenGL view instead, for example on a machine without WebGL2.
+MuJoCo's own Filament renderer (from `mujoco-studio`) draws the viewport, live training,
+replays and evaluation videos alike: physically based materials, image-based light, soft
+sun shadows and ambient occlusion, as the model's lights, materials and `filament.*`
+settings ask. Generated environments are drawn from their render files.
 
 ## Spawn a robot
 
@@ -756,7 +754,8 @@ and [LangSmith Studio's execution inspection](https://docs.langchain.com/langsmi
 - `backend/workshop/session.py`: one physics owner, command queue, fixed-step clock.
 - `backend/workshop/desktop/bridge.py`: asynchronous Qt client of the session.
 - `backend/workshop/desktop/render_model.py`: shared-model construction and body/joint mapping.
-- `backend/workshop/desktop/viewport.py`: native OpenGL view of published articulated state.
+- `backend/workshop/desktop/scene_view.py`: the view of published articulated state, drawn by
+  MuJoCo's Filament renderer (`backend/workshop/filament.py`).
 - `backend/workshop/desktop/window.py`: Agent/Scene navigation, selection, and controls.
 - `backend/workshop/app.py`: optional headless HTTP/WebSocket adapter.
 

@@ -67,7 +67,8 @@ choose in the UI and downloads only their selection. Do not ask_user separately 
 selection, invent approval, or assume an unanswered question permits a download.
 Use its installed asset_id for spawn_robot only if the user requested spawning.
 A catalog entry is not proof of compatibility; unsupported controllers are rejected. Arms
-are bolted where they spawn (on the floor, or give a position on a table's top). A download
+are bolted where they spawn: stand one on a table, counter or workbench by giving its top's
+height as z; its task's things then stand on that top, and heights count from it. A download
 adds no controller or trained policy; a downloaded quadruped, biped or arm with a gripper
 trains the tasks list_training_tasks lists for its kind.
 """
@@ -137,11 +138,21 @@ tools, contacts, motions, or task success.
 """
 ATTEMPTS_GUIDE = """\
 If discovered, start_training trains the selected robot with mjlab/RSL-RL PPO.
-It copies scene terrain and static obstacles; other robots/movable props/cameras are excluded
-in the receipt. Teaching a skill is done only when its evaluation passes, so work in attempts:
-1. Before training, make the requirements test exactly what the user asked.
-2. Start training, then call wait_for_training. Waiting does not use up the run's time.
-3. Read the report, and look at the frames of its test rollout when they come with it: judge
+It copies the scene's terrain, sky, lights and everything static, which its test frames and
+video draw; other robots, movable props and cameras are left out and listed in the receipt.
+Teaching a skill is done only when its evaluation passes, so work in attempts:
+1. Stage it first. The person watches the result in the training world, so unless they asked
+for a bare test, build the place the skill belongs in with the world tools before training
+(the world method below): a fruit-placing arm on a kitchen counter or a workbench, a walking
+robot in a park, a yard or a hall, a climber on stairs inside a building. Keep what the robot
+works with within its reach or path and in the clear; dressing beyond it stays static
+(movable=false), as training copies only the static world. Declare the things the task uses
+in its spec at their staged spots: x and y from the robot's start, z above what they stand
+on. On generated terrain (stairs, rough, hurdles) dress it with a sky and the ground's
+surface, and keep models off the terrain's patches.
+2. Make the requirements test exactly what the user asked.
+3. Start training, then call wait_for_training. Waiting does not use up the run's time.
+4. Read the report, and look at the frames of its test rollout when they come with it: judge
 the motion by eye against what the user asked. A robot spinning in place, sliding, crawling or
 hopping on one leg is not done even when the gate passed: change what it exploits as for a
 failure, and say what you saw. Passed and it moves as asked: report it with the job ID. Not
@@ -151,7 +162,7 @@ touched besides their feet;
 which reward terms dominate and whether any pays for standing still; whether reward, episode
 length and curriculum were still rising at the end; whether unstable_physics ended episodes
 (then fix the world's geometry, not rewards).
-4. Change what the evidence points to, a few things at a time, say why, and train again.
+5. Change what the evidence points to, a few things at a time, say why, and train again.
 Terminations also decide survival in the evaluation: loosen one only when what the robots
 touched shows it misjudges a fall, never just so episodes end less, and say so at the end.
 Add a curriculum when the start policy almost never meets the main requirement. When curves were
@@ -161,7 +172,7 @@ some minutes and reading the curves and the frames of the robot in training befo
 the whole attempt; cancel an attempt whose robot is plainly doing something else. Eight test
 episodes judge in steps of 1/8, so 6/8 against 7/8 can be chance: before trusting a small
 difference, test with more (evaluation.environments, up to 64).
-5. Stop when it passes, when the request's training budget is spent, or when attempts stop
+6. Stop when it passes, when the request's training budget is spent, or when attempts stop
 improving; then report each attempt, what it showed and the best result.
 The budget limits the GPU time of all attempts; each training result shows what remains, and the
 last report's seconds_per_iteration sizes the next attempt. Use other defaults unless asked.
@@ -203,8 +214,9 @@ for a score and concrete fixes when Workshop has a model of its own.
 sunk models, blocked or uneven robot starts and the texture budget; fix every problem.
 6. Refine with update_object, remove_object and more placements until both look and check
 are good. Keep a robot's start on level open floor with 2 m clear ahead and 0.5 m from
-walls. Every edit resets the world to its saved poses. Each catalog asset's credit stays
-with its entity.
+walls, and an arm's things on the surface in front of it, well within its reach (a Panda
+reaches about 0.85 m). Every edit resets the world to its saved poses. Each catalog asset's
+credit stays with its entity.
 create_environment still makes mjlab's generated terrain (stairs, rough, hurdles) that
 locomotion training levels up through. The assets group's Blender tools are the old way to
 build worlds: use them only for sculpted hills, which the world tools do not make.

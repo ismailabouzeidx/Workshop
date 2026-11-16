@@ -139,6 +139,10 @@ def test_support_heights_stand_models_on_what_is_under_them(tmp_path):
     assert compose.support_height((table,), 0, 0) == 0.0
     # Below a height, the floor under the table counts instead of its top.
     assert compose.support_height((table,), 2, 0, below=0.5) == 0.0
+    # A movable table carries only what is placed on it by name.
+    loose = table.model_copy(update={"mass": 20.0})
+    assert compose.support_height((loose,), 2, 0) == 0.0
+    assert compose.support_height((loose,), 2, 0, movable=True) == pytest.approx(0.75)
 
 
 def test_models_stand_on_a_rooms_floor_not_on_its_roof(tmp_path):

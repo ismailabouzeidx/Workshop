@@ -303,12 +303,15 @@ def overhead(recipe: str | None) -> frozenset[int]:
     return frozenset(i for i, solid in enumerate(solids) if solid.part == "ceiling")
 
 
-def support_height(entities, x, y, below=math.inf, ignore=()):
-    """The highest upward-facing surface of the static entities under (x, y) that lies
-    below `below`, or the ground's 0. Ceilings do not count."""
+def support_height(entities, x, y, below=math.inf, ignore=(), movable=False):
+    """The highest upward-facing surface of the static entities (and movable ones with
+    `movable`) under (x, y) that lies below `below`, or the ground's 0. Ceilings do not
+    count."""
     best = 0.0
     for entity in entities:
-        if entity.mass or entity.id in ignore or entity.mesh is None or not entity.mesh.colliders:
+        if (entity.mass and not movable) or entity.id in ignore:
+            continue
+        if entity.mesh is None or not entity.mesh.colliders:
             continue
         rotation = quaternion_matrix(entity.quaternion)
         origin = np.asarray(entity.position, float)

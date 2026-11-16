@@ -225,7 +225,8 @@ def place_models(runtime, request: PlaceModels):
             target = next((e for e in entities if e.id == item.on), None)
             if target is None:
                 raise ValueError(f"There is no entity '{item.on}' to stand {entity_id} on.")
-            z = support_height([target], x, y)
+            # A thing named to stand on counts though it moves: fruit in a movable bowl.
+            z = support_height([target], x, y, movable=True)
             if z <= 0:
                 raise ValueError(f"({x}, {y}) is not over {item.on}'s top.")
         elif len(item.position) == 3:

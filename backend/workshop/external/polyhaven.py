@@ -48,6 +48,8 @@ _asset_locks: dict[str, threading.Lock] = {}
 def asset_lock(asset_id):
     with _lock:
         return _asset_locks.setdefault(asset_id, threading.Lock())
+
+
 _verified: dict[Path, tuple[int, int, int]] = {}
 
 

@@ -213,6 +213,8 @@ class MeshAppearance(BaseModel):
     color_space: Literal["linear", "srgb"] = "linear"
     # Whether the texture's alpha cuts the surface out (leaves, fences, labels).
     cutout: bool = False
+    # A ceiling or roof, which views from above leave out to see inside (geom group 1).
+    overhead: bool = False
     # "baked": the texture already holds the scene's lighting (an import's lightmap);
     # renderers then light it only enough for robots to cast shadows onto it.
     lighting: Literal["live", "baked"] = "live"

@@ -368,7 +368,8 @@ WORLD_CONTRACTS = (
         "Look at the world",
         "Draw views of the scene with the same renderer and settings the person's view uses: "
         "robot (its eye, looking ahead), close (a three-quarter view of it), corner (a "
-        "person's eye from a corner), overview (from above), camera:<id>, or your own "
+        "person's eye from a corner), overview (from above, ceilings cut away), camera:<id>, "
+        "or your own "
         "{name, eye, target, fovy}. The frames come back as images; judge them against the "
         "request.",
         LookRequest,

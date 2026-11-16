@@ -54,8 +54,9 @@ def yaw_quaternion(degrees):
     return (math.cos(half), 0.0, 0.0, math.sin(half))
 
 
-def appearances(store, look, triangles, normals, uvs):
-    """Render surfaces for flat-shaded triangles in `look`, at most 65,536 triangles each."""
+def appearances(store, look, triangles, normals, uvs, overhead=False):
+    """Render surfaces for flat-shaded triangles in `look`, at most 65,536 triangles each;
+    `overhead` ones (ceilings) are left out of views from above."""
     found = []
     texture = orm = None
     if isinstance(look, Surface):
@@ -93,6 +94,7 @@ def appearances(store, look, triangles, normals, uvs):
                     metallic=0.0,
                     roughness=1.0 if orm is not None else 0.8,
                     color_space="srgb",
+                    overhead=overhead,
                 )
             )
         else:
@@ -104,6 +106,7 @@ def appearances(store, look, triangles, normals, uvs):
                     metallic=look.metallic,
                     roughness=look.roughness,
                     color_space="srgb",
+                    overhead=overhead,
                 )
             )
     return found
@@ -163,7 +166,9 @@ def structure_entity(
             continue
         look = looks[part]
         tile = look.tile if isinstance(look, Surface) else 1.0
-        rendered += appearances(store, look, *structures.surface_triangles(mine, tile))
+        rendered += appearances(
+            store, look, *structures.surface_triangles(mine, tile), overhead=part == "ceiling"
+        )
     colliders = tuple(collider(s.points) for s in solids)
     low, high = structures.extent(solids)
     largest = max(colliders, key=lambda c: np.ptp(np.asarray(c.vertices), axis=0).prod())

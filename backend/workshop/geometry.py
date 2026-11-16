@@ -328,7 +328,7 @@ def add_surfaces(spec, body, entity, name, assets, lighting) -> bool:
             type=mujoco.mjtGeom.mjGEOM_MESH,
             meshname=f"{entity.id}_surface" + (f"_{index}" if index else ""),
             material=material,
-            group=2,
+            group=1 if surface.overhead else 2,
             contype=0,
             conaffinity=0,
             mass=0,

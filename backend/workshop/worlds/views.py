@@ -5,7 +5,8 @@ Frames are drawn in a child process (`python -m workshop.worlds.views request.js
 training videos are, so no GL context enters the MCP server or the editor's other threads.
 Views: "robot" (the selected robot's eye, looking ahead), "close" (a three-quarter view of
 the robot), "corner" (a person's eye from a corner of the world), "overview" (high above the
-world), "camera:<id>" (a scene camera), or any {"name", "eye", "target", "fovy"}.
+world, ceilings cut away), "camera:<id>" (a scene camera), or any {"name", "eye", "target",
+"fovy"}.
 """
 
 import json
@@ -175,6 +176,8 @@ def render(request: dict) -> list[str]:
                 fovy = float(model.cam_fovy[index])
             else:
                 camera = free_camera(eye, target)
+            # From above, ceilings (geom group 1) are left out to show inside rooms.
+            options.geomgroup[1] = 0 if name == "overview" else 1
             # Rendered at twice the size and shrunk: Filament's edges alias otherwise.
             pixels = frames.render(
                 data, camera, (2 * width, 2 * height), fovy=fovy, option=options

@@ -1,0 +1,423 @@
+"""Catalog models as physical Workshop geometry with Filament PBR surfaces.
+
+Any model the asset catalog fetches (Poly Haven and Amazon's glTF, Objaverse's GLB, Google's
+scanned OBJ) becomes MeshGeometry at its real size in meters, Z up, standing on z = 0 and
+centered over the origin, facing -Y as the catalog's models do (the conventions the Blender
+importer followed: Objaverse's recorded front turn and real size, Google's Z-up scans):
+
+- one render surface per material and 65,536 triangles: a UV-mapped OBJ, a base color image
+  (sRGB) and an occlusion-roughness-metal image, with the material's own factors;
+- convex collision shapes cut by CoACD (colliders.part_hulls), so a bowl holds fruit and a
+  shelf has room on it, at most MAX_HULLS a model;
+- the volume of those shapes, from which a movable model's mass comes.
+
+trimesh reads every format. A model is converted once per scale and kept beside the
+catalog's download; placing it copies its files into the project's asset store, as
+training/objects.publish does for task objects.
+"""
+
+import json
+import math
+import time
+from dataclasses import dataclass
+
+import numpy as np
+
+from ..external import polyhaven
+from ..external.colliders import hull_mesh, hull_of, merge_hulls, part_hulls, thin
+from ..external.importer import MAX_SURFACE_TRIANGLES, proxy_mesh, surface_obj
+from ..external.worker import store_blob
+from ..meshes import validate_geometry
+from ..scene import MeshAppearance, MeshGeometry, TriangleMesh
+from .surfaces import fit, jpeg, matter_of, png
+
+# Bumped whenever converted files change, so old conversions are made again.
+VERSION = 1
+# glTF is Y up; Workshop is Z up (as Blender's glTF importer turns it).
+UP = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])
+# A model's images at most this many pixels on a side: a robot sees props from a meter or
+# more, and MuJoCo keeps every texture decoded in memory.
+TEXTURE_SIDE = 1024
+MAX_HULLS = 32
+DECOMPOSE_SECONDS = 90.0
+# Pieces at least this many meters across keep their concavities (colliders.part_hulls).
+SMALLEST = 0.05
+MAX_SURFACES = 64
+
+
+@dataclass(frozen=True)
+class Converted:
+    geometry: MeshGeometry
+    # Width (x), depth (y) and height (z) in meters at this scale.
+    size: tuple[float, float, float]
+    # Cubic meters inside the collision shapes.
+    volume: float
+    name: str
+    matter: str
+    credit: str
+    license: str
+    notes: tuple[str, ...]
+
+
+def folder(asset_id):
+    return polyhaven.cache_root() / "models" / asset_id
+
+
+def manifest_of(asset_id):
+    path = folder(asset_id) / "manifest.json"
+    if not path.is_file():
+        raise ValueError(
+            f"Model {asset_id!r} is not downloaded: find it with search_assets or "
+            "browse_assets, then fetch_asset it."
+        )
+    manifest = json.loads(path.read_text())
+    if manifest.get("kind") != "models":
+        raise ValueError(f"{asset_id!r} is a {manifest.get('kind', 'non-model')} asset.")
+    return manifest
+
+
+def model_file(asset_id):
+    """The 1K glTF where Poly Haven has one (its 2K images would be shrunk anyway), else the
+    source's one binary glTF or, for Google's scans, its OBJ."""
+    root = folder(asset_id)
+    files = [*root.glob("*.gltf"), *root.glob("*.glb"), *root.glob("*.obj")]
+    if not files:
+        raise ValueError(f"{asset_id!r} has no model file; fetch_asset it again.")
+    return sorted(files, key=lambda p: ("_1k." not in p.name, p.suffix != ".gltf", p.name))[0]
+
+
+def linear_to_srgb(value):
+    value = min(max(float(value), 0.0), 1.0)
+    return 12.92 * value if value <= 0.0031308 else 1.055 * value ** (1 / 2.4) - 0.055
+
+
+@dataclass
+class Part:
+    vertices: np.ndarray
+    normals: np.ndarray
+    faces: np.ndarray
+    uv: np.ndarray | None
+    material: dict
+
+
+def material_of(visual) -> dict:
+    """A trimesh visual's material as plain PBR values and PIL images."""
+    material = getattr(visual, "material", None)
+    found = {
+        "name": getattr(material, "name", None),
+        "color": None,
+        "factor": (1.0, 1.0, 1.0, 1.0),
+        "metallic": None,
+        "roughness": None,
+        "mr": None,
+        "occlusion": None,
+        "cutout": False,
+    }
+    if material is None:
+        colors = getattr(visual, "vertex_colors", None)
+        if colors is not None and len(colors):
+            mean = np.asarray(colors, float)[:, :3].mean(axis=0) / 255
+            found["factor"] = (*mean, 1.0)
+        return found
+    if hasattr(material, "baseColorTexture"):  # glTF's PBR material.
+        factor = material.baseColorFactor
+        if factor is not None:
+            factor = np.asarray(factor, float)
+            found["factor"] = tuple(factor / 255 if factor.max() > 1 else factor)
+        found["color"] = material.baseColorTexture
+        found["metallic"] = material.metallicFactor
+        found["roughness"] = material.roughnessFactor
+        found["mr"] = material.metallicRoughnessTexture
+        found["occlusion"] = material.occlusionTexture
+        found["cutout"] = (material.alphaMode or "OPAQUE") != "OPAQUE"
+    else:  # An OBJ's material: a diffuse color and image.
+        found["color"] = getattr(material, "image", None)
+        diffuse = getattr(material, "diffuse", None)
+        if diffuse is not None and found["color"] is None:
+            found["factor"] = (*(np.asarray(diffuse[:3], float) / 255), 1.0)
+    if found["color"] is not None and found["color"].mode not in ("RGBA", "LA", "P"):
+        found["cutout"] = False
+    return found
+
+
+def load(asset_id, manifest):
+    import trimesh
+
+    path = model_file(asset_id)
+    scene = trimesh.load(path, force="scene", process=False)
+    parts = []
+    for mesh in scene.dump(concatenate=False):
+        if not isinstance(mesh, trimesh.Trimesh) or len(mesh.faces) == 0:
+            continue
+        vertices = np.asarray(mesh.vertices, float)
+        normals = np.asarray(mesh.vertex_normals, float)
+        if path.suffix != ".obj":  # Google's scans are Z up in meters already.
+            vertices, normals = vertices @ UP.T, normals @ UP.T
+        uv = getattr(mesh.visual, "uv", None)
+        parts.append(
+            Part(
+                vertices,
+                normals,
+                np.asarray(mesh.faces, np.int64),
+                None if uv is None or len(uv) != len(vertices) else np.asarray(uv, float),
+                material_of(mesh.visual),
+            )
+        )
+    if not parts:
+        raise ValueError(f"{asset_id!r} holds no triangles.")
+    parts = merged(parts)
+    notes = []
+    turn = float(manifest.get("front_rotation") or 0.0)
+    if turn:  # Objaverse files face any way; ObjaTHOR records the turn to the front.
+        c, s = math.cos(turn), math.sin(turn)
+        rotation = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+        for part in parts:
+            part.vertices, part.normals = part.vertices @ rotation.T, part.normals @ rotation.T
+    low = np.min([p.vertices.min(axis=0) for p in parts], axis=0)
+    high = np.max([p.vertices.max(axis=0) for p in parts], axis=0)
+    ratio = catalog_ratio(manifest, high - low)
+    if ratio != 1.0:
+        notes.append(f"scaled {ratio:.3g} times to the catalog's {manifest.get('dimensions_m')} m")
+    shift = np.array([(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2]])
+    for part in parts:
+        part.vertices = (part.vertices - shift) * ratio
+    return parts, notes
+
+
+def merged(parts):
+    """Parts that share a material as one part: a set of books is forty meshes but two
+    materials, and each material becomes one surface."""
+    groups = {}
+    for part in parts:
+        material = part.material
+        key = material["name"] or id(part)
+        groups.setdefault((key, part.uv is None), []).append(part)
+    joined = []
+    for members in groups.values():
+        if len(members) == 1:
+            joined.append(members[0])
+            continue
+        offsets = np.cumsum([0] + [len(m.vertices) for m in members[:-1]])
+        joined.append(
+            Part(
+                np.vstack([m.vertices for m in members]),
+                np.vstack([m.normals for m in members]),
+                np.vstack([m.faces + o for m, o in zip(members, offsets, strict=True)]),
+                None if members[0].uv is None else np.vstack([m.uv for m in members]),
+                members[0].material,
+            )
+        )
+    return joined
+
+
+def catalog_ratio(manifest, extent):
+    """How much to scale a file to its real size: Objaverse files have no unit, so their
+    longest side becomes the catalog's; others only when grossly off in every direction (one
+    shelf's file is ten times its catalog size), as fit_catalog_size did in Blender."""
+    listed = [float(v) for v in manifest.get("dimensions_m") or []]
+    if len(listed) != 3 or min(listed) <= 0:
+        return 1.0
+    if manifest.get("exact_size"):
+        return max(listed) / max(float(extent.max()), 1e-6)
+    actual = sorted(max(float(v), 1e-6) for v in extent)
+    ratios = [w / a for w, a in zip(sorted(listed), actual, strict=True)]
+    if all(r > 2.5 for r in ratios) or all(r < 0.4 for r in ratios):
+        return sorted(ratios)[1]
+    return 1.0
+
+
+def orm_image(material):
+    """glTF's metal-roughness (G roughness, B metal) and occlusion (R) as one image."""
+    from PIL import Image
+
+    mr, occlusion = material["mr"], material["occlusion"]
+    if mr is None and occlusion is None:
+        return None
+    base = fit((mr or occlusion).convert("RGB"), TEXTURE_SIDE)
+    out = np.full((base.size[1], base.size[0], 3), 255, np.uint8)
+    if mr is not None:
+        values = np.asarray(base)
+        out[..., 1] = values[..., 1]
+        out[..., 2] = values[..., 2]
+    else:
+        out[..., 2] = 0
+    if occlusion is not None:
+        out[..., 0] = np.asarray(occlusion.convert("RGB").resize(base.size))[..., 0]
+    return Image.fromarray(out)
+
+
+def convert(asset_id: str, scale: float = 1.0, *, deadline_seconds=DECOMPOSE_SECONDS) -> Converted:
+    """The catalog model `asset_id` at `scale`, converted once and kept on disk."""
+    if not 0.05 <= scale <= 20 or not math.isfinite(scale):
+        raise ValueError("Scale a model by 0.05 to 20.")
+    manifest = manifest_of(asset_id)
+    cache = folder(asset_id) / "workshop-world"
+    path = cache / f"v{VERSION}-{scale:.4f}.json"
+    if path.is_file():
+        stored = json.loads(path.read_text())
+        return Converted(
+            geometry=MeshGeometry.model_validate(stored["geometry"]),
+            **{
+                k: (tuple(v) if isinstance(v, list) else v)
+                for k, v in stored.items()
+                if k != "geometry"
+            },
+        )
+    parts, notes = load(asset_id, manifest)
+    blobs = cache / "blobs"
+    blobs.mkdir(parents=True, exist_ok=True)
+    source = manifest.get("source") or asset_id
+    license = manifest.get("license") or "unknown"
+    images = {}
+
+    def texture(image, kind, alpha=False, name=None):
+        key = (name or id(image), kind)
+        if key not in images:
+            fitted = fit(image.convert("RGBA" if alpha else "RGB"), TEXTURE_SIDE)
+            data, media = (png(fitted), "image/png") if alpha else (jpeg(fitted), "image/jpeg")
+            images[key] = store_blob(
+                blobs,
+                data,
+                media,
+                width=fitted.size[0],
+                height=fitted.size[1],
+                source=source[:200],
+                license=license[:64],
+            )
+        return images[key]
+
+    surfaces, points, faces, offset = [], [], [], 0
+    for part in parts:
+        vertices = part.vertices * scale
+        m = part.material
+        color = (
+            texture(m["color"], "color", alpha=m["cutout"], name=m["name"])
+            if m["color"] is not None
+            else None
+        )
+        orm = None
+        if m["mr"] is not None or m["occlusion"] is not None:
+            key = (m["name"] or id(m["mr"]), "orm")
+            if key not in images:
+                image = orm_image(m)
+                images[key] = store_blob(
+                    blobs,
+                    jpeg(image),
+                    "image/jpeg",
+                    width=image.size[0],
+                    height=image.size[1],
+                    source=source[:200],
+                    license=license[:64],
+                )
+            orm = images[key]
+        factor = m["factor"]
+        # glTF's factors are linear; MuJoCo hands a material's color to Filament as sRGB.
+        tint = (
+            *(round(linear_to_srgb(c), 4) for c in factor[:3]),
+            round(float(min(max(factor[3], 0), 1)), 4),
+        )
+        textured = m["mr"] is not None
+        metallic = m["metallic"] if m["metallic"] is not None else (1.0 if textured else 0.0)
+        roughness = m["roughness"] if m["roughness"] is not None else (1.0 if textured else 0.7)
+        corners = part.faces
+        for start in range(0, len(corners), MAX_SURFACE_TRIANGLES):
+            batch = corners[start : start + MAX_SURFACE_TRIANGLES]
+            data = surface_obj(
+                vertices[batch],
+                part.normals[batch],
+                None if part.uv is None or color is None and orm is None else part.uv[batch],
+            )
+            surfaces.append(
+                MeshAppearance(
+                    mesh=store_blob(blobs, data, "model/obj"),
+                    triangles=len(batch),
+                    texture=color,
+                    tint=tint,
+                    metallic=float(min(max(metallic, 0), 1)),
+                    roughness=float(min(max(roughness, 0), 1)),
+                    orm=orm if part.uv is not None else None,
+                    color_space="srgb",
+                    cutout=bool(m["cutout"] and color is not None),
+                )
+            )
+        points.append(vertices)
+        faces.append(part.faces + offset)
+        offset += len(vertices)
+    if len(surfaces) > MAX_SURFACES:
+        raise ValueError(
+            f"{asset_id!r} has {len(surfaces)} material surfaces; a model may have "
+            f"{MAX_SURFACES}. Choose another model."
+        )
+    points, faces = np.vstack(points), np.vstack(faces)
+    hulls = collision_hulls(points, faces, time.monotonic() + deadline_seconds)
+    meshes = [hull_mesh(thin(*hull)[0]) for hull in hulls]
+    geometry = validate_geometry(
+        MeshGeometry(
+            visual=proxy_mesh(meshes),
+            colliders=tuple(
+                TriangleMesh(vertices=m.vertices.tolist(), faces=m.faces.tolist()) for m in meshes
+            ),
+            surfaces=tuple(surfaces),
+        )
+    )
+    size = tuple(float(v) for v in points.max(axis=0) - points.min(axis=0))
+    name = manifest.get("name") or asset_id
+    result = Converted(
+        geometry=geometry,
+        size=size,
+        volume=float(sum(m.volume for m in meshes)),
+        name=name,
+        matter=matter_of(name, *(manifest.get("tags") or ())).name,
+        credit=(manifest.get("credit") or f"{name} ({license})")[:300],
+        license=license,
+        notes=tuple(notes),
+    )
+    path.write_text(
+        json.dumps(
+            {
+                "geometry": geometry.model_dump(mode="json"),
+                "size": result.size,
+                "volume": result.volume,
+                "name": result.name,
+                "matter": result.matter,
+                "credit": result.credit,
+                "license": result.license,
+                "notes": result.notes,
+            }
+        )
+    )
+    return result
+
+
+def collision_hulls(points, faces, deadline):
+    """Convex shapes for the model's triangles: CoACD pieces merged where they barely
+    change the shape, the smallest folded into one hull past MAX_HULLS."""
+    # Concavities a hand's width deep matter on a world's props (a bowl's hollow, a shelf's
+    # gaps), so pieces from SMALLEST up are cut, to about 2% of the model's size.
+    size = float(np.linalg.norm(points.max(axis=0) - points.min(axis=0)))
+    threshold = min(0.03, max(0.004, 0.02 * size))
+    hulls = part_hulls(
+        points, faces, threshold=threshold, seed=0, deadline=deadline, smallest=SMALLEST
+    )
+    hulls = merge_hulls(hulls, deadline=deadline)
+    if not hulls:
+        whole = hull_of(points)
+        if whole is None:
+            raise ValueError("The model spans no volume to collide with.")
+        return [whole]
+    if len(hulls) > MAX_HULLS:
+        hulls = sorted(hulls, key=lambda hull: hull[1], reverse=True)
+        rest = hull_of(np.vstack([h[0] for h in hulls[MAX_HULLS - 1 :]]))
+        hulls = hulls[: MAX_HULLS - 1] + ([rest] if rest else [])
+    return hulls
+
+
+def publish(geometry: MeshGeometry, asset_id: str, store) -> None:
+    """Copy a converted model's surface files into a project's asset store."""
+    from ..assets import AssetStore
+
+    cache = AssetStore(folder(asset_id) / "workshop-world" / "blobs")
+    for surface in geometry.surfaces:
+        for ref in (surface.mesh, surface.texture, surface.orm):
+            if ref is not None:
+                store.ingest(cache.path(ref), ref)

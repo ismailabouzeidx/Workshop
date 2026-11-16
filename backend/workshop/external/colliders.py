@@ -154,25 +154,27 @@ def clump_hulls(pieces):
     return [h for h in (hull_of(np.vstack(group)) for group in groups.values()) if h]
 
 
-def part_hulls(vertices, faces, *, threshold=0.03, seed=0, deadline=None):
-    """Convex point sets (with volumes) for one object's triangles."""
+def part_hulls(vertices, faces, *, threshold=0.03, seed=0, deadline=None, smallest=MIN_DECOMPOSE):
+    """Convex point sets (with volumes) for one object's triangles. Pieces smaller than
+    `smallest` meters across collide as their hull: a scene's ornaments need no more, but a
+    bowl placed on its own must keep its hollow."""
     mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=True)
     hulls = []
     pieces = [
         (float(np.linalg.norm(piece.extents)), piece) for piece in mesh.split(only_watertight=False)
     ]
     pieces = [(size, piece) for size, piece in pieces if TINY <= size <= MAX_PART_SIZE]
-    small = [piece for size, piece in pieces if size < MIN_DECOMPOSE]
+    small = [piece for size, piece in pieces if size < smallest]
     if len(small) > MANY_PIECES:
         hulls.extend(clump_hulls(small))
-        pieces = [(size, piece) for size, piece in pieces if size >= MIN_DECOMPOSE]
+        pieces = [(size, piece) for size, piece in pieces if size >= smallest]
     for size, piece in pieces:
         hull = hull_of(piece.vertices)
         if hull is None:
             hulls.extend(shell_slabs(piece))  # Flat: a floor, a wall or a pane.
             continue
         late = deadline is not None and time.monotonic() > deadline
-        small = size < MIN_DECOMPOSE
+        small = size < smallest
         if piece.is_watertight and piece.is_winding_consistent and piece.volume > 1e-9:
             # A closed solid facing outward. Closed meshes facing inward (rooms
             # modelled from inside) have negative volume and become shells below.

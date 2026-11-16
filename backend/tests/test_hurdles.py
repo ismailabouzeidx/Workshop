@@ -77,6 +77,8 @@ def test_the_curriculum_moves_robots_that_got_through_to_taller_bars():
     env = ManagerBasedRlEnv(cfg, device="cuda:0")
     try:
         env.reset()
+        # mjlab leaves levels alone on resets before the first step, so take one.
+        env.step(torch.zeros(env.num_envs, env.action_manager.total_action_dim, device=env.device))
         terrain, robot = env.scene.terrain, env.scene["robot"]
         start = terrain.terrain_levels.clone()
         # Half the robots got 5 m out, past every bar; the rest stayed in the middle.

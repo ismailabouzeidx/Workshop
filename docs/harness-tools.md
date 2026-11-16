@@ -10,7 +10,7 @@ Availability also depends on the selected entity, backend, and device.
 |---|---|---|
 | Assets | `list_external_tools`, `list_materials`, `browse_assets`, `search_assets`, `fetch_asset`, `generate_environment`, `environment_status`, `list_environments`, `cancel_environment`, `validate_environment`, `load_environment` | Isolated Blender authorship of whole scenes built in rounds: a catalog to browse, Poly Haven models, textures and skies downloaded on demand, unbaked drafts with layout reports, then a baked finish with managed seed variants, Trimesh/CoACD collision shapes, automatic spawns, physical spawn validation and same-owner loading. |
 | Core | `observe`, `move_joints`, `cancel_action`, `simulate`, `discover_tools` | Read physical state, execute bounded named joint goals, stop an owned movement, advance a bounded physics interval, discover schemas. |
-| World | `create_environment`, `add_object`, `update_object`, `remove_object` | Configure flat, stairs, rough or hurdles terrain; add static or dynamic boxes/spheres; change saved transforms; remove objects or robots. |
+| World | `create_environment`, `add_object`, `update_object`, `remove_object`, `place_model`, `add_structure`, `set_surface`, `add_light`, `set_sky`, `set_atmosphere`, `look`, `critique`, `check_world` | Configure flat, stairs, rough or hurdles terrain; add boxes and spheres; compose worlds from catalog models, structures (rooms, stairs, ramps, spiral ramps), PBR surfaces, lights, an HDRI sky and atmosphere; look at them with the person's renderer; check their physics. See [worlds](#worlds-composed-in-mujoco). |
 | Robots | `list_robots`, `search_robots`, `download_robot`, `spawn_robot`, `select_robot` | Inspect installed models; search Menagerie metadata; wait for a person's selection and install the chosen compatible model; spawn through the existing owner; select an instance or `world`. |
 | Cameras | `add_camera`, `list_cameras`, `capture_camera`, `remove_camera` | Define world/body cameras and save calibrated RGB-D captures from mjlab. A camera placed inside its robot's own body is refused, with that body's extents; image-capable models are shown each capture; the editor draws every scene camera where it looks. |
 | Training | `list_training_tasks`, `describe_training_task`, `list_training_terms`, `validate_training`, `preflight_training`, `start_training`, `training_status`, `list_training_runs`, `cancel_training` | Discover tasks and mjlab terms; write, validate and preflight custom task specs; run and inspect independent learning jobs. |
@@ -61,9 +61,13 @@ existing simulation owner. New robots use stable `robot_N` entity IDs; existing
 Go1/Go2 project IDs remain valid. Default bays use the source root height plus
 clearance; explicit positions describe the root frame in meters.
 
-Compatibility is intentionally bounded: one floating root/body tree, group-2
-visuals, collision geometry, 1–64 named limited hinge joints in radians, and one direct
-source position actuator per joint. Source gains, limits, masses and collisions
+Compatibility is intentionally bounded: one floating root or a base fixed to the world
+(an arm, bolted where it spawns), group-2 visuals, collision geometry, 1–64 named limited
+hinge or slide joints, and one direct source position actuator per actuated joint. A
+gripper whose fingers a joint equality keeps together may be driven through a fixed tendon,
+as the Franka Panda's is: that servo becomes the same servo on its first finger joint (gains
+times the square of the tendon's coefficient sum, control divided by it), as mjlab drives
+the YAM's gripper, and the other finger follows through the equality. Source gains, limits, masses and collisions
 remain authoritative. Fixed bases, torque-only controllers, tendon/mixed control
 and unsupported joints require their own library adapters and physical checks.
 Installation does not imply balance, locomotion, planning or a training task.
@@ -199,8 +203,8 @@ reuses the editor's runtime state or clock.
 batch exactly; the adapter configures RSL-RL's mini-batch count from it. For
 example, 128 environments × 24 steps = 3,072 samples, so a mini-batch size of
 1,024 creates three mini-batches. Defaults are 256 × 24, four mini-batches,
-learning rate 0.001, 1,500 iterations, seed 42. Accepted bounds are 32–512
-environments, 8–64 rollout steps, 10–3,000 iterations, and a finite learning rate
+learning rate 0.001, 1,500 iterations, seed 42. Accepted bounds are 32–4,096
+environments, 8–64 rollout steps, 10–10,000 iterations, and a finite learning rate
 greater than zero and at most 0.01. These are configuration limits, not guarantees
 that every combination learns or fits a particular GPU.
 
@@ -232,6 +236,42 @@ source Go1 settling/motion, transactional edit rollback and cancellation receipt
 calibrated RGB-D without clock advancement, native project saving/reopening, and
 training/replay lifecycle. Live Ollama correctly discovered and read the robot
 catalog; longer scene-building flows use explicit model fixtures with real physics.
+
+## Worlds composed in MuJoCo
+
+The world tools build a world directly in the simulation, as ordinary scene entities, so
+physics, training, selection and every view treat it like anything else
+(`backend/workshop/worlds/`):
+
+- `place_model` converts a fetched catalog model once (trimesh reads glTF, GLB and OBJ;
+  Objaverse's front turn and real size and Google's Z-up scans as the Blender importer
+  read them) into a mesh entity at its real size: one render surface per material with a
+  base color (sRGB) and an occlusion-roughness-metal image at up to 1024 pixels, and
+  convex collision pieces cut by CoACD down to 5 cm parts, so a bowl holds fruit. A
+  movable model weighs its convex volume times its matter's density (fabric, wood, metal,
+  ceramic, produce...), which also sets its friction. `on=` stands a model on another's
+  top; without a height it stands on whatever is under it.
+- `add_structure` builds floors, walls with openings, rooms, platforms, stairs, ramps,
+  spiral ramps and spiral stairs, and columns from a few numbers, as convex solids (boxes
+  become MuJoCo's exact box contacts) with UV-mapped surfaces that tile textures at their
+  real size, upright on walls. `set_surface` covers the ground, a structure's part or a
+  box.
+- `add_light`, `set_sky` and `set_atmosphere` set the scene's look: the sun in lux, lamps
+  in lumens (MuJoCo passes Filament candela; lamps are raised by `look.LAMP_GAIN` so the
+  daylight exposure suits lit rooms), an HDRI sky as image light and background whose sun
+  becomes a shadow-casting light, exposure, fog, bloom and a vignette, with PBR Neutral
+  tone mapping. A scene without its own look gets the studio: a sun over a soft dome.
+- `look` draws the robot's eye, a close view, a corner (kept inside walls by MuJoCo rays)
+  and an overview in a child process with the editor's render model and Filament settings;
+  `critique` asks a blind critic for a score and fixes, as `critique_environment` did with
+  Cycles photos; `check_world` settles the scene on the CPU and reports overlaps (static
+  pairs measured with `mj_geomDistance`, since MuJoCo computes no contacts between them),
+  falls, floating and sunk models, blocked or uneven robot starts and the texture budget.
+
+Textures: a scene may hold 96 million texels (MuJoCo keeps them decoded and Filament on the
+GPU with mipmaps); robot cameras (mujoco_warp, float RGBA) see textures only up to 8
+million and flat colors past that, and `capture_camera` redraws its color with Filament
+from the same camera, keeping the sensor's own frame as `rgb_sensor.png`.
 
 ## Example language tasks
 

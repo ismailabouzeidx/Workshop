@@ -52,8 +52,10 @@ The lifecycle actions are advertised only for a Menagerie Go2/Go1 on mjlab with
 a CUDA device and an injected
 training service. Starting requires a prepared, paused world without an active
 joint movement. Defaults are 1,500 PPO iterations, 256 environments and seed 42.
-The bounded interface allows 10–3,000 iterations and 32–512 environments. An
-explicit small budget is useful for a smoke check; it does not establish walking.
+The bounded interface allows 10–10,000 iterations and 32–4,096 environments. Legged
+robots fit 512–1,024 environments on a 6 GB GPU; a Panda used 3.7 GB at 4,096, and
+grasping needs that many samples. An explicit small budget is useful for a smoke check;
+it does not establish walking.
 While a run's job trains, starting again returns it; once it has finished, the
 run may train another attempt. A project has one training slot; the language client
 cannot supply executable code or file paths.
@@ -521,6 +523,19 @@ gait is a quick trot, 4.5 steps a second per foot, with its right hind knee carr
 low, around 9 cm up. Its run before the planted-foot term trotted at 1.5 steps a
 second. The gates judge timing, not style.
 
+### Arms
+
+A fixed-base robot with a gripper (the Franka Panda, Universal Robots with a gripper, the
+YAM) gets the plan `arm`: `{hand}` is the body its fingers hang from, `{fingers}` the finger
+bodies, `{gripper_joints}` and `{arm_joints}` its joints, and `{grasp}` a site the training
+model adds between the fingertips at the home pose, which mjlab's manipulation terms
+measure to (`manipulation.ee_to_object_distance`, `manipulation.staged_position_reward`).
+A `place` command (`{"type": "place", "object": ..., "target": {...}, "start": {...}}`) is
+mjlab's lifting command: each resample draws a target and puts the object down somewhere in
+`start`; `command.<name>` reads the target measured from the robot's start, like
+`object.<name>.pos`. Task objects may be any catalog model: a mesh object keeps its own
+materials and CoACD pieces down to 5 cm, so a bowl holds what is put in it.
+
 ## Built-in tasks
 
 | Task | Worlds | Passes when |
@@ -533,6 +548,7 @@ second. The gates judge timing, not style.
 | `jump` | flat | 7/8 survive 20 s; at least 7/8 jump with all four feet off the ground and the base above 0.35 m; highest rise at least 0.1 m; drift below 0.3 m/s. |
 | `push-ball` | flat | 7/8 survive; the ball, which resists rolling, goes more than 4 m forward, stays within 1 m of the body, and sits at least 0.35 m ahead of it on average; swings of at least 0.1 s. |
 | `hurdles` | hurdles | 7/8 survive; 7/8 get past every bar with the whole body (`world.last_hurdle` + 0.6 m); more than 6 m forward; each foot in swing for 10–80% of samples; swings of at least 0.1 s; body above the robot's crouch height over the scanned ground. |
+| `place` (arms) | flat | 6/8 hold the object within 5 cm of a target drawn 0.2–0.4 m up in front of the arm, wherever on the floor the object started. |
 
 `turn` extends `walk` with a turn command. `stand-up` replaces `walk`'s rewards
 with getting upright and returning to the home pose. mjlab's `upright` term reads

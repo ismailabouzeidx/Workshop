@@ -340,7 +340,8 @@ def hull_mesh(points):
             continue
         if mesh.is_volume:
             return mesh
-    return mesh
+    # A point, or points that coincide: a small cube where they are.
+    return trimesh.creation.box(extents=(FLAT_HULL,) * 3).apply_translation(points.mean(axis=0))
 
 
 def column_floors(hulls, xs, ys, clearance, grounds=(), obstacles=()):

@@ -124,7 +124,7 @@ def test_native_training_job_and_evaluation_replay(qt_app, tmp_path, monkeypatch
         )
         QTest.mouseClick(training.replay, Qt.MouseButton.LeftButton)
         replay = training._replay
-        wait_for(lambda: replay and replay.view.context() and not replay.view.loading)
+        wait_for(lambda: replay and replay.view.isValid() and not replay.view.loading)
         wait_for(lambda: replay.index > 10)
         assert len(replay.view.states[-1].joints) == 12
         assert len(replay.view.states[-1].bodies) == 13

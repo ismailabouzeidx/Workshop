@@ -161,7 +161,8 @@ class TriangleMesh(BaseModel):
 
 
 MAX_ASSET_BYTES = 16 * 1024 * 1024
-MAX_TEXTURE_SIZE = 2048
+# A sky's cube cross is 4096 x 3072; model and surface images stay at 1024 or 2048.
+MAX_TEXTURE_SIZE = 4096
 
 
 class AssetRef(BaseModel):

@@ -25,7 +25,7 @@ FACES = {
     "U": ((0.0, 0.0, 1.0), (0.0, 1.0, 0.0)),
     "D": ((0.0, 0.0, -1.0), (0.0, -1.0, 0.0)),
 }
-FACE_SIDE = 512
+FACE_SIDE = 1024
 # Lux of the sun at a clear noon, which a sky's own sun is scaled to by default.
 CLEAR_SUN = 60000.0
 # A uniform image light lights a plane this much above pi times its radiance (measured in
@@ -53,7 +53,12 @@ def read(hdri_id):
     manifest = json.loads(path.read_text())
     if manifest.get("kind") != "hdris":
         raise ValueError(f"{hdri_id!r} is not a sky.")
-    files = sorted(folder(hdri_id).glob("*.hdr"), key=lambda p: "_1k." not in p.name)
+    # The sharpest copy fetched: 1024-pixel faces need the 4K image (polyhaven.SHARP).
+    order = ("_4k.", "_2k.", "_1k.")
+    files = sorted(
+        folder(hdri_id).glob("*.hdr"),
+        key=lambda p: next((i for i, size in enumerate(order) if size in p.name), len(order)),
+    )
     if not files:
         raise ValueError(f"Sky {hdri_id!r} has no HDR image; fetch_asset it again.")
     return np.asarray(iio.imread(files[0]), np.float32)[..., :3], manifest

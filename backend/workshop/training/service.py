@@ -376,12 +376,16 @@ class TrainingService:
         # Standing on whatever floor lies under the start, not inside it.
         height = floor_under(snapshot.scene, *start_xy) + standing(bodies.plan(entity.asset_id))
         # Tasks measure progress along +x, where stairs and rough patches lie; a robot
-        # starts facing it, whatever yaw its own model gives it.
-        start = (
-            {"position": entity.position}
-            if source
-            else {"position": (*start_xy, height), "quaternion": facing_x(entity.quaternion)}
-        )
+        # starts facing it, whatever yaw its own model gives it. An arm stays bolted where
+        # it was placed (on the floor or a table), facing +x.
+        from ..robots import robot_asset
+
+        if robot_asset(entity.asset_id).fixed:
+            start = {"position": entity.position, "quaternion": facing_x(entity.quaternion)}
+        elif source:
+            start = {"position": entity.position}
+        else:
+            start = {"position": (*start_xy, height), "quaternion": facing_x(entity.quaternion)}
         entities = tuple(e.model_copy(update=start) if e.id == entity_id else e for e in entities)
         # Vectorized worlds clone static geometry. Other robots/movable props
         # are explicitly excluded and listed in the immutable job receipt.

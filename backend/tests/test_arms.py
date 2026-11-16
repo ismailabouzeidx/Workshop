@@ -120,6 +120,48 @@ def test_a_tendon_gripper_becomes_the_same_servo_on_its_finger(tmp_path):
     assert data.joint("finger_joint2").qpos[0] == pytest.approx(0.01, abs=0.002)
 
 
+def test_arms_install_fixed_and_train_with_a_grasp_site(installed_arm):
+    from workshop.robots import robot_asset
+    from workshop.training import bodies
+    from workshop.training.task import learning_spec
+
+    asset = robot_asset(installed_arm)
+    assert asset.fixed and asset.spawn_height == 0 and asset.home_quaternion == (1, 0, 0, 0)
+    assert [j.name for j in asset.home_joints][-2:] == ["finger_joint1", "finger_joint2"]
+    plan = bodies.plan(installed_arm)
+    assert plan.kinds == ("arm",) and plan.hand == "hand"
+    assert plan.fingers == ("left_finger", "right_finger")
+    assert plan.gripper_joints == "finger_joint1|finger_joint2"
+    model = learning_spec(installed_arm).compile()
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    site = data.site("grasp").xpos
+    tips = [data.body("left_finger").xpos, data.body("right_finger").xpos]
+    assert np.linalg.norm(site - np.mean(tips, axis=0)) < 0.03
+
+
+def test_the_place_task_compiles_for_an_arm(installed_arm):
+    from workshop.training import templates
+    from workshop.training.compile import compile_task
+
+    spec = templates.load("place")
+    cfg = compile_task(spec, asset_id=installed_arm, num_envs=4, seed=1, scene=None)
+    assert list(cfg.commands) == ["target"]
+    command = cfg.commands["target"]
+    assert command.entity_name == "item" and command.difficulty == "dynamic"
+    assert cfg.actions["joint_pos"].scale == {
+        "finger_joint1|finger_joint2": 0.04,
+        "shoulder|elbow": 0.5,
+    }
+    with pytest.raises(ValueError, match="places object 'missing'"):
+        spec.model_validate(
+            {
+                **spec.model_dump(),
+                "commands": {"target": {"type": "place", "object": "missing"}},
+            }
+        )
+
+
 def test_an_arm_spawns_bolted_and_moves_its_gripper_on_cpu_physics(installed_arm):
     from workshop.actions import JointTarget, MoveJoints
     from workshop.contracts import SpawnRobot

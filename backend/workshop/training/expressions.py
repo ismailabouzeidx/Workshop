@@ -299,7 +299,13 @@ class Quantities:
         return self.constant(tuple(value) if isinstance(value, list) else float(value))
 
     def command(self, name):
-        return self.env.command_manager.get_command(name)
+        manager = self.env.command_manager
+        value = manager.get_command(name)
+        term = manager.get_term(name) if hasattr(manager, "get_term") else None
+        if type(term).__name__ == "LiftingCommand":
+            # A place in the world, measured like every position from the robot's start.
+            return value - start(self.env)
+        return value
 
     def scalar(self, name):
         if name == "time":

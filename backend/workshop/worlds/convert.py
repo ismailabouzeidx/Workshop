@@ -246,13 +246,16 @@ def orm_image(material):
     return Image.fromarray(out)
 
 
-def convert(asset_id: str, scale: float = 1.0, *, deadline_seconds=DECOMPOSE_SECONDS) -> Converted:
-    """The catalog model `asset_id` at `scale`, converted once and kept on disk."""
+def convert(
+    asset_id: str, scale: float = 1.0, *, centered=False, deadline_seconds=DECOMPOSE_SECONDS
+) -> Converted:
+    """The catalog model `asset_id` at `scale`, converted once and kept on disk; with
+    `centered`, its middle rather than its base at the origin (as task objects are)."""
     if not 0.05 <= scale <= 20 or not math.isfinite(scale):
         raise ValueError("Scale a model by 0.05 to 20.")
     manifest = manifest_of(asset_id)
     cache = folder(asset_id) / "workshop-world"
-    path = cache / f"v{VERSION}-{scale:.4f}.json"
+    path = cache / f"v{VERSION}-{scale:.4f}{'-centered' if centered else ''}.json"
     if path.is_file():
         stored = json.loads(path.read_text())
         return Converted(
@@ -264,6 +267,10 @@ def convert(asset_id: str, scale: float = 1.0, *, deadline_seconds=DECOMPOSE_SEC
             },
         )
     parts, notes = load(asset_id, manifest)
+    if centered:
+        height = max(float(p.vertices[:, 2].max()) for p in parts)
+        for part in parts:
+            part.vertices = part.vertices - [0.0, 0.0, height / 2]
     blobs = cache / "blobs"
     blobs.mkdir(parents=True, exist_ok=True)
     source = manifest.get("source") or asset_id

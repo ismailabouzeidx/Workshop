@@ -26,6 +26,13 @@ def learning_spec(asset_id):
             setattr(spec.option, name, getattr(defaults, name))
     if body.foot_bodies:
         name_parts(spec, body)  # At the home pose, so before its keyframe goes.
+    if "arm" in body.kinds:
+        from .bodies import grasp_site
+
+        grasp_site(spec, body)
+        for key in list(spec.keys):
+            spec.delete(key)
+        return spec
     for key in list(spec.keys):
         spec.delete(key)
     if not body.foot_bodies:

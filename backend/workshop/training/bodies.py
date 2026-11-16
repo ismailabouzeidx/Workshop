@@ -68,6 +68,13 @@ class BodyPlan:
     # the four corner spheres under a humanoid's sole, and senses contact as that
     # body; "shape": each foot senses contact through its one lowest shape.
     foot_contact: Literal["shape", "body"] = "shape"
+    # Arms: the hand that carries the fingers, a site between the fingertips where it
+    # grasps, the finger bodies, and the arm's and the gripper's joints as expressions.
+    hand: str = ""
+    grasp: str = ""
+    fingers: tuple[str, ...] = ()
+    arm_joints: str = ""
+    gripper_joints: str = ""
 
     @property
     def roles(self):
@@ -81,6 +88,11 @@ class BodyPlan:
             "other_joints": self.other_joints,
             "crouch_height": self.crouch_height,
             "foot_cores": list(self.foot_cores),
+            "hand": self.hand,
+            "grasp": self.grasp,
+            "fingers": list(self.fingers),
+            "arm_joints": self.arm_joints,
+            "gripper_joints": self.gripper_joints,
         }
 
 
@@ -234,8 +246,10 @@ def derived(asset_id):
     from ..robots import robot_spec
 
     model = robot_spec(asset_id).compile()
+    if model.njnt and not np.any(model.jnt_type == mujoco.mjtJoint.mjJNT_FREE):
+        return arm(asset_id, model)
     if model.njnt == 0 or model.jnt_type[0] != mujoco.mjtJoint.mjJNT_FREE:
-        raise ValueError("only robots with a floating base train so far.")
+        raise ValueError("only robots with a floating base or a fixed arm train so far.")
     data = home(model)
     feet, floor = footing(model, data)
     # Each foot's place in the base frame: x forward, y to the left.
@@ -336,3 +350,77 @@ def name_parts(spec, plan):
             geom.name = f"collision_{number}"
     if plan.imu not in {site.name for site in spec.sites}:
         spec.body(plan.base).add_site(name=plan.imu, size=[0.01, 0.01, 0.01], group=5)
+
+
+GRASP = "grasp"
+
+
+def arm(asset_id, model):
+    """A fixed-base arm's plan: its fingers are the bodies its gripper joints (its slide
+    joints, or the joints a joint equality keeps together) move, its hand their common
+    parent, and it grasps at a site between the fingertips (added by grasp_site)."""
+    import mujoco
+    import numpy as np
+
+    from ..robots import coupled
+
+    followers = coupled(model)
+    driven = [model.joint(int(model.actuator_trnid[i, 0])).name for i in range(model.nu)]
+    gripper = {
+        j
+        for j in range(model.njnt)
+        if model.jnt_type[j] == mujoco.mjtJoint.mjJNT_SLIDE or j in followers
+    }
+    gripper |= {followers[j] for j in gripper if j in followers}
+    if not gripper:
+        raise ValueError("this arm has no gripper fingers (slide joints) to grasp with.")
+    fingers = sorted({int(model.jnt_bodyid[j]) for j in gripper})
+    parents = {int(model.body_parentid[b]) for b in fingers}
+    if len(parents) != 1:
+        raise ValueError("its fingers do not hang from one hand.")
+    hand = parents.pop()
+    arm_joints = [model.joint(j).name for j in range(model.njnt) if j not in gripper]
+    gripper_names = [model.joint(j).name for j in sorted(gripper)]
+    forces = model.actuator_forcerange[:, 1]
+    return BodyPlan(
+        asset_id=asset_id,
+        kinds=("arm",),
+        base=model.body(1).name,
+        feet=(),
+        imu="imu",
+        actuators="source",
+        stiffness=None,
+        damping=None,
+        motor_limit="forcerange" if bool(np.all(forces > 0)) else "none",
+        other_joints="",
+        actuated=tuple(map(re.escape, driven)),
+        crouch_height=0.0,
+        hand=model.body(hand).name,
+        grasp=GRASP,
+        fingers=tuple(model.body(b).name for b in fingers),
+        arm_joints="|".join(map(re.escape, arm_joints)),
+        gripper_joints="|".join(map(re.escape, gripper_names)),
+    )
+
+
+def grasp_site(spec, plan):
+    """A site on the hand, midway between the fingertips at the home pose: where the
+    gripper closes, which manipulation terms measure to."""
+    import numpy as np
+
+    model = spec.compile()
+    data = home(model)
+    hand = model.body(plan.hand).id
+    tips = []
+    for name in plan.fingers:
+        body = model.body(name).id
+        shapes = [
+            g
+            for g in range(model.ngeom)
+            if model.geom_bodyid[g] == body and (model.geom_contype[g] or model.geom_conaffinity[g])
+        ]
+        points = [data.geom_xpos[g] for g in shapes] or [data.xpos[body]]
+        tips.append(np.mean(points, axis=0))
+    middle = np.mean(tips, axis=0)
+    local = data.xmat[hand].reshape(3, 3).T @ (middle - data.xpos[hand])
+    spec.body(plan.hand).add_site(name=plan.grasp, pos=local.tolist(), size=[0.01] * 3, group=5)

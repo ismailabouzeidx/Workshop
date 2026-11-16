@@ -9,7 +9,15 @@ from functools import partial
 
 from . import bodies, catalog
 from .expressions import ExpressionTerm, compile_expression
-from .spec import Command, ContactSensor, HeightSensor, ScanSensor, TaskSpec, Termination
+from .spec import (
+    Command,
+    ContactSensor,
+    HeightSensor,
+    PlaceCommand,
+    ScanSensor,
+    TaskSpec,
+    Termination,
+)
 
 # Sensor types each expression namespace reads; contact fields a sensor must record.
 READS = {
@@ -368,9 +376,36 @@ def sensors(spec, plan, scene):
     return tuple(built)
 
 
-def command(value: Command):
+def command(value: Command, origin=(0.0, 0.0, 0.0)):
+    """A spec command as mjlab's: a velocity, or a place for a task object to go (mjlab's
+    lifting command, whose ranges count from each environment's origin, so the robot's
+    start `origin` is added to put them where the spec measures from)."""
     from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg
 
+    if isinstance(value, PlaceCommand):
+        from mjlab.tasks.manipulation.mdp import LiftingCommandCfg
+
+        x, y, _ = origin
+
+        def shifted(ranges, cfg):
+            return cfg(
+                x=tuple(v + x for v in ranges.x),
+                y=tuple(v + y for v in ranges.y),
+                z=ranges.z,
+                **({"yaw": ranges.yaw} if hasattr(cfg(), "yaw") else {}),
+            )
+
+        return LiftingCommandCfg(
+            entity_name=value.object,
+            resampling_time_range=value.resample_seconds,
+            debug_vis=False,
+            difficulty="dynamic",
+            success_threshold=value.success,
+            target_position_range=shifted(value.target, LiftingCommandCfg.TargetPositionRangeCfg),
+            object_pose_range=shifted(value.start, LiftingCommandCfg.ObjectPoseRangeCfg)
+            if value.start is not None
+            else None,
+        )
     return UniformVelocityCommandCfg(
         entity_name="robot",
         resampling_time_range=value.resample_seconds,
@@ -396,6 +431,12 @@ def action_scale(spec, plan):
     quarter radian for motors without one."""
     from ..robots import robot_spec
 
+    if isinstance(spec.control.scale, dict):
+        # Joint patterns may name roles, as "{gripper_joints}" does on any arm.
+        return {
+            str(catalog.substitute(pattern, plan.roles)): value
+            for pattern, value in spec.control.scale.items()
+        }
     if spec.control.scale != "motor":
         return spec.control.scale
     source = robot_spec(plan.asset_id).compile()
@@ -720,7 +761,7 @@ def compile_task(
         rewards=rewards,
         terminations=terminations,
         commands={
-            name: command(value)
+            name: command(value, start(scene))
             for name, value in {
                 **spec.commands,
                 **(spec.evaluation.commands if evaluation else {}),

@@ -205,7 +205,11 @@ def test_specs_extend_built_in_ones_with_merge_patches():
 @pytest.mark.parametrize("task", templates.available())
 @pytest.mark.parametrize("asset", ["unitree_go2", "unitree_go1"])
 def test_every_built_in_task_compiles_in_each_world_it_declares(task, asset):
+    from workshop.training import bodies
+
     spec = templates.load(task)
+    if not set(spec.robots) & set(bodies.plan(asset).kinds):
+        pytest.skip(f"{task} is for {', '.join(spec.robots)} robots")  # test_arms covers arms
     sources = cases()["go2-generated"][2].source_environment
     for world in spec.worlds:
         definition = scene(

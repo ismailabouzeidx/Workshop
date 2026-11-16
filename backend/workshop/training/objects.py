@@ -56,9 +56,25 @@ def triangle_mesh(mesh):
     return TriangleMesh(vertices=mesh.vertices.tolist(), faces=mesh.faces.tolist())
 
 
+# Ids of the catalog's other sources (catalogs.py): Amazon's, Google's scans, Objaverse.
+OTHER_SOURCES = ("abo_", "gso_", "obj_")
+
+
+def polyhaven_model(model):
+    """Whether `model` is one of Poly Haven's (fetched on demand, as before); the other
+    sources' models convert through the world tools' converter."""
+    return not model.startswith(OTHER_SOURCES)
+
+
 def geometry(model, scale=1.0, colliding=False):
-    """The model as Workshop mesh geometry at `scale`. Its colliders are the model's
-    convex parts when `colliding`, otherwise only its overall hull."""
+    """The model as Workshop mesh geometry at `scale`, centered on its middle. Its
+    colliders are the model's convex parts when `colliding`, otherwise only its overall
+    hull. Models from the other catalog sources (Amazon's, Google's scans, Objaverse) keep
+    their own PBR materials and CoACD parts (worlds.convert)."""
+    if not polyhaven_model(model):
+        from ..worlds.convert import convert
+
+        return convert(model, scale, centered=True).geometry
     path = folder(model) / f"{scale:.4f}-{'parts' if colliding else 'look'}.json"
     if path.is_file():
         return MeshGeometry.model_validate_json(path.read_text())
@@ -128,6 +144,11 @@ def publish(model, mesh, store):
     """Copy a model geometry's surface files into a project's asset store."""
     from ..assets import AssetStore
 
+    if not polyhaven_model(model):
+        from ..worlds.convert import publish as converted
+
+        converted(mesh, model, store)
+        return
     cache = AssetStore(folder(model) / "blobs")
     for surface in mesh.surfaces:
         for ref in (surface.mesh, surface.texture):

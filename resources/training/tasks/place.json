@@ -1,0 +1,63 @@
+{
+ "schema_version": 1,
+ "id": "place",
+ "title": "Pick up an object and put it at a target",
+ "description": "An arm reaches the object, grasps it, carries it to the target and holds it there, wherever on the floor in front of it the object starts (after mjlab's lift-cube task). Extend it with the objects and target a request names: fruit as catalog models, a bowl as a second object, the target over the bowl.",
+ "robots": ["arm"],
+ "worlds": ["flat"],
+ "control": {"type": "joint_position", "joints": [".*"], "scale": {"{gripper_joints}": 0.04, "{arm_joints}": 0.5}, "soft_limits": 0.95},
+ "sensors": {
+  "hand_ground": {"type": "contact", "robot": {"mode": "subtree", "pattern": "{hand}"}, "against": "terrain", "fields": ["found", "force"], "reduce": "none", "slots": 1, "history": 4}
+ },
+ "objects": {
+  "item": {"shape": "box", "size": [0.04, 0.04, 0.04], "mass": 0.05, "position": [0.5, 0.0, 0.02], "color": "#c8452f"}
+ },
+ "commands": {
+  "target": {"type": "place", "object": "item", "target": {"x": [0.4, 0.6], "y": [-0.2, 0.2], "z": [0.2, 0.4]}, "start": {"x": [0.4, 0.55], "y": [-0.15, 0.15], "z": [0.02, 0.03], "yaw": [-3.14, 3.14]}, "resample_seconds": [30.0, 30.0], "success": 0.05}
+ },
+ "observations": {
+  "actor": {"terms": {
+   "joint_pos": {"term": "mdp.joint_pos_rel", "noise": 0.01},
+   "joint_vel": {"term": "mdp.joint_vel_rel", "noise": 0.5},
+   "to_object": {"term": "manipulation.ee_to_object_distance", "params": {"object_name": "item", "asset_cfg": {"entity": "robot", "sites": ["{grasp}"]}}, "noise": 0.01},
+   "to_target": {"term": "manipulation.object_to_goal_distance", "params": {"object_name": "item", "command_name": "target"}, "noise": 0.01},
+   "actions": {"term": "mdp.last_action"}
+  }, "noise": true},
+  "critic": {"terms": {
+   "joint_pos": {"term": "mdp.joint_pos_rel"},
+   "joint_vel": {"term": "mdp.joint_vel_rel"},
+   "to_object": {"term": "manipulation.ee_to_object_distance", "params": {"object_name": "item", "asset_cfg": {"entity": "robot", "sites": ["{grasp}"]}}},
+   "to_target": {"term": "manipulation.object_to_goal_distance", "params": {"object_name": "item", "command_name": "target"}},
+   "actions": {"term": "mdp.last_action"}
+  }}
+ },
+ "rewards": {
+  "lift": {"term": "manipulation.staged_position_reward", "params": {"command_name": "target", "object_name": "item", "reaching_std": 0.2, "bringing_std": 0.3, "asset_cfg": {"entity": "robot", "sites": ["{grasp}"]}}, "weight": 1.0},
+  "lift_precise": {"term": "manipulation.bring_object_reward", "params": {"command_name": "target", "object_name": "item", "std": 0.05}, "weight": 1.0},
+  "action_rate_l2": {"term": "mdp.action_rate_l2", "weight": -0.01},
+  "joint_pos_limits": {"term": "mdp.joint_pos_limits", "params": {"asset_cfg": {"entity": "robot", "joints": [".*"]}}, "weight": -10.0},
+  "joint_vel_hinge": {"term": "manipulation.joint_velocity_hinge_penalty", "params": {"max_vel": 0.5, "asset_cfg": {"entity": "robot", "joints": [".*"]}}, "weight": -0.01}
+ },
+ "terminations": {
+  "time_out": {"term": "mdp.time_out", "time_out": true},
+  "hand_ground": {"term": "manipulation.illegal_contact", "params": {"sensor_name": "hand_ground", "force_threshold": 10.0}}
+ },
+ "events": {
+  "reset_robot_joints": {"term": "mdp.reset_joints_by_offset", "params": {"asset_cfg": {"entity": "robot", "joints": [".*"]}, "position_range": [0.0, 0.0], "velocity_range": [0.0, 0.0]}, "mode": "reset"}
+ },
+ "episode_seconds": 10.0,
+ "physics": {"timestep": 0.005, "decimation": 4, "iterations": 10, "line_search_iterations": 20, "cone": "elliptic", "impratio": 10, "disable": [], "ccd_iterations": 50, "contacts": 64, "constraints": 600, "contact_matches": 64},
+ "evaluation": {
+  "environments": 8,
+  "seconds": 10.0,
+  "warmup_seconds": 0.0,
+  "episode_seconds": 12.0,
+  "measures": {
+   "placed": {"title": "Object held at the target", "expression": "norm(object.item.pos - command.target) < 0.05", "over": "final"},
+   "miss": {"title": "Distance from the target at the end", "expression": "norm(object.item.pos - command.target)", "over": "final", "unit": "m"}
+  },
+  "requirements": [
+   {"measure": "placed", "at_least": 0.75}
+  ]
+ }
+}

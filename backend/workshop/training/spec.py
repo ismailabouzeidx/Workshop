@@ -252,7 +252,31 @@ class VelocityCommand(Spec):
     start_moving: float = Field(default=0.0, ge=0, le=1)
 
 
-Command = Annotated[VelocityCommand, Field(discriminator="type")]
+class Place(Spec):
+    """Ranges to draw a position from: x and y from the robot's start, z above the ground."""
+
+    x: Range = (0.4, 0.4)
+    y: Range = (0.0, 0.0)
+    z: Range = (0.2, 0.2)
+    yaw: Range = Field(default=(0.0, 0.0), description="Only an object's start turns.")
+
+
+class PlaceCommand(Spec):
+    """Bring a task object to a target (mjlab's lifting command): at every resample a
+    target is drawn from `target` and, when `start` is given, the object is put down
+    somewhere in `start`. command.<name> is the target, measured from the robot's start."""
+
+    type: Literal["place"]
+    object: Name
+    target: Place = Field(default_factory=Place)
+    start: Place | None = None
+    resample_seconds: Range = (8.0, 12.0)
+    success: float = Field(
+        default=0.05, gt=0, le=1, description="Meters from the target that count as there."
+    )
+
+
+Command = Annotated[VelocityCommand | PlaceCommand, Field(discriminator="type")]
 
 
 Length = Annotated[float, Field(gt=0, le=10)]
@@ -272,7 +296,8 @@ class TaskObject(Spec):
     model: str | None = Field(
         default=None,
         pattern=r"^[A-Za-z0-9_]{1,80}$",
-        description="A Poly Haven model id from search_assets, fitted inside a box or sphere.",
+        description="A catalog model id from search_assets (fetch_asset it first): a mesh "
+        "object takes its shape, size and convex parts; a box or sphere wears its look.",
     )
     scale: float = Field(default=1.0, gt=0, le=10, description="Scales a mesh's model.")
     mass: float = Field(gt=0, le=100)
@@ -498,4 +523,10 @@ class TaskSpec(Spec):
         unknown = set(self.evaluation.commands) - set(self.commands)
         if unknown:
             raise ValueError(f"Evaluation replaces commands the task lacks: {sorted(unknown)}.")
+        for name, command in {**self.commands, **self.evaluation.commands}.items():
+            if isinstance(command, PlaceCommand) and command.object not in self.objects:
+                raise ValueError(
+                    f"Command {name!r} places object {command.object!r}; the task's objects: "
+                    f"{', '.join(self.objects) or 'none'}."
+                )
         return self

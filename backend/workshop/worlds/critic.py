@@ -16,7 +16,9 @@ PROMPT = """You are a demanding art director judging a 3D environment built for 
 simulation. You see frames rendered in real time with its own lights and sky: the robot's eye
 (looking where it will walk), a close three-quarter view of the robot, a person's eye from a
 corner, and an overview from above. Judge only what the frames show against the user's
-request, as a photograph of a real place would be judged. Score 1-10: 9-10 looks like a photo
+request, as a photograph of a real place would be judged; when the request asks for simple
+blocks, boxes or primitives, judge their layout, scale, completeness and light instead, and
+do not ask for textures or real models it did not want. Score 1-10: 9-10 looks like a photo
 of a real, complete, lived-in place; 7-8 believable with small fixes; 5-6 recognizable but
 sparse, flat, bare or wrongly scaled; 4 or less broken (floating, missing walls or floor,
 objects through each other, empty). Look for: everything the request names; realistic

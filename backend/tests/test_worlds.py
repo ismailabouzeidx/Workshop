@@ -406,3 +406,31 @@ def test_language_world_tools_compose_a_lit_room(tmp_path):
     finally:
         runtime.close()
         session.close()
+
+
+def test_hills_rise_beyond_a_flat_middle_and_hold_what_stands_on_them(tmp_path):
+    from workshop.scene import drop_scene
+    from workshop.terrain import add_world_geometry
+    from workshop.worlds.hills import SUNK, hills_entity
+
+    store = AssetStore(tmp_path / "assets")
+    hills = hills_entity(store, "hills", "#6d7a4a", clear=10, height=5, reach=40, seed=3)
+    assert hills.label == "hills" and hills.mesh.heightfield is not None
+    # Under the flat middle the ground plane is the floor; far out the hills stand up.
+    assert compose.support_height((hills,), 0, 0) == 0.0
+    far = compose.support_height((hills,), 30, 5)
+    assert 0.5 < far <= 5 + 1e-6
+    field = hills.mesh.heightfield
+    assert field.center[2] == pytest.approx(-SUNK, abs=1e-3)
+    # A ball dropped far out comes to rest on the slope, at the height placement reads.
+    scene = drop_scene().model_copy(update={"entities": (drop_scene().entities[0], hills)})
+    spec = mujoco.MjSpec()
+    add_world_geometry(spec, scene)
+    body = spec.worldbody.add_body(pos=[30, 5, far + 1.0])
+    body.add_freejoint()
+    body.add_geom(type=mujoco.mjtGeom.mjGEOM_SPHERE, size=[0.2, 0, 0], mass=1)
+    model = spec.compile()
+    data = mujoco.MjData(model)
+    for _ in range(400):
+        mujoco.mj_step(model, data)
+    assert data.qpos[2] - 0.2 == pytest.approx(far, abs=0.35)

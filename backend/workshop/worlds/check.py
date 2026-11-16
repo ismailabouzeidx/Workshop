@@ -137,6 +137,8 @@ def check(scene: SceneDefinition, seconds: float = 2.0) -> dict:
     for entity in statics:
         if not entity.source or entity.source.startswith("structure:") or entity.mesh is None:
             continue
+        if entity.mesh.heightfield is not None:
+            continue  # Ground itself: it rises and falls, but nothing holds it up.
         base = base_height(entity)
         x, y = entity.position[:2]
         under = support_height(scene.entities, x, y, below=base + 0.02, ignore=(entity.id,))

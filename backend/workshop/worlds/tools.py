@@ -91,6 +91,34 @@ class AddStructure(StructureSpec):
     )
 
 
+class AddHills(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    scene_version: int = Field(ge=0)
+    id: str = Field(default="hills", pattern=ID)
+    center: tuple[float, float] = Field(
+        default=(0.0, 0.0), description="Middle of the flat ground the robots keep."
+    )
+    clear: float = Field(
+        default=20.0,
+        ge=3,
+        le=150,
+        description="Meters of flat ground kept around the center, where the ground plane "
+        "stays the floor; past it the hills rise over as far again. Keep the robot's whole "
+        "path inside it.",
+    )
+    height: float = Field(default=6.0, gt=0.2, le=40, description="Meters the tallest rise.")
+    reach: float = Field(
+        default=100.0, ge=20, le=250, description="Meters from the center to the hills' edge."
+    )
+    seed: int = Field(default=0, ge=0, le=1_000_000, description="Another seed, other hills.")
+    look: str | None = Field(
+        default=None,
+        description="A fetched ground texture id or '#rrggbb'; the ground's own surface if unset.",
+    )
+    tile: float | None = Field(default=None, gt=0.05, le=50)
+    matter: str | None = None
+
+
 class SetSurface(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     scene_version: int = Field(ge=0)
@@ -202,6 +230,7 @@ def receipt(snapshot):
         "entities": [
             {
                 "id": e.id,
+                "label": e.label or e.shape,
                 "kind": e.source or e.shape,
                 "position": [round(v, 3) for v in e.position],
                 "size": [round(v, 3) for v in e.size],
@@ -291,6 +320,39 @@ def add_structure(runtime, request: AddStructure):
         "collision_shapes": len(entity.mesh.colliders),
         **receipt,
     }
+
+
+def add_hills(runtime, request: AddHills):
+    from .hills import hills_entity
+
+    snapshot = runtime._observe()
+    look, tile = request.look, request.tile
+    if look is None:
+        ground = next((e for e in snapshot.scene.entities if e.shape == "plane"), None)
+        recipe = json.loads(ground.recipe) if ground is not None and ground.recipe else {}
+        look = (recipe.get("surfaces") or {}).get("ground")
+        tile = tile or recipe.get("tile")
+        if look is None:
+            raise ValueError("Give the hills a look, or set_surface the ground first.")
+    if not isinstance(look, str):
+        raise ValueError("Give the hills a texture id or a '#rrggbb' paint.")
+    entity = hills_entity(
+        assets_of(runtime),
+        request.id,
+        look,
+        center=request.center,
+        clear=request.clear,
+        height=request.height,
+        reach=request.reach,
+        seed=request.seed,
+        tile=tile,
+        matter=request.matter,
+    )
+    if request.id in {e.id for e in snapshot.scene.entities}:
+        receipt = edit(runtime, snapshot, request.scene_version, replace=(entity,))
+    else:
+        receipt = edit(runtime, snapshot, request.scene_version, add=(entity,))
+    return {"hills": request.id, "highest_m": round(entity.size[2], 2), **receipt}
 
 
 def set_surface(runtime, request: SetSurface):
@@ -507,5 +569,6 @@ HANDLERS = {
     "set_atmosphere": (SetAtmosphere, set_atmosphere),
     "check_world": (CheckRequest, check_world),
     "list_objects": (ObjectsRequest, list_objects),
+    "add_hills": (AddHills, add_hills),
 }
 Mode = Literal["edit", "read"]

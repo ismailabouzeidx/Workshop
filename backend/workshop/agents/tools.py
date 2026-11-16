@@ -39,6 +39,7 @@ from ..training.models import (
     TrainingRequest,
 )
 from ..worlds.tools import (
+    AddHills,
     AddLights,
     AddStructure,
     CheckRequest,
@@ -394,6 +395,17 @@ WORLD_CONTRACTS = (
         "starts that are blocked or not level, and the texture and triangle budgets.",
         CheckRequest,
         ("Read-only; changes nothing in the scene.",),
+        None,
+    ),
+    ToolContract(
+        "add_hills",
+        "Add hills around the world",
+        "Rolling hills beyond a flat middle, one exact heightfield covered in the ground's "
+        "texture (or another): outdoors the ground then meets the sky at a horizon of hills "
+        "instead of a straight seam. Trees and rocks placed on them stand on their slopes. "
+        "The same id again replaces them.",
+        AddHills,
+        ("Requires the current scene_version, a paused world and no active movement.",),
         None,
     ),
     ToolContract(

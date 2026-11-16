@@ -316,12 +316,19 @@ def support_height(entities, x, y, below=math.inf, ignore=(), movable=False):
     for entity in entities:
         if (entity.mass and not movable) or entity.id in ignore:
             continue
-        if entity.mesh is None or not entity.mesh.colliders:
+        if entity.mesh is None or not (entity.mesh.colliders or entity.mesh.heightfield):
             continue
         rotation = quaternion_matrix(entity.quaternion)
         origin = np.asarray(entity.position, float)
         local = (np.array([x, y, 0.0]) - origin) @ rotation
         axis = np.array([0.0, 0.0, 1.0]) @ rotation
+        field = entity.mesh.heightfield
+        if field is not None:
+            height = field_top(field, local[0], local[1])
+            if height is not None:
+                height += origin[2] + field.center[2]
+                if best < height <= below + 1e-6:
+                    best = height
         skipped = overhead(entity.recipe)
         for index, mesh in enumerate(entity.mesh.colliders):
             if index in skipped:
@@ -334,6 +341,19 @@ def support_height(entities, x, y, below=math.inf, ignore=(), movable=False):
             if best < height <= below + 1e-6:
                 best = height
     return best
+
+
+def field_top(field, x, y):
+    """A heightfield's height above its center at (x, y) in its entity's frame, as MuJoCo's
+    triangles interpolate it, or None outside it."""
+    from ..meshes import field_heights, grid_heights
+
+    u = (x - field.center[0] + field.half_size[0]) / (2 * field.half_size[0])
+    v = (y - field.center[1] + field.half_size[1]) / (2 * field.half_size[1])
+    if not (0 <= u <= 1 and 0 <= v <= 1):
+        return None
+    heights = field_heights(field)
+    return float(grid_heights(heights, u * (field.columns - 1), v * (field.rows - 1)))
 
 
 def line_top(points, point, axis):

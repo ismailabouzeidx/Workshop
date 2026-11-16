@@ -189,8 +189,11 @@ with one renderer:
 time of day, the zones it needs, and a shopping list of 15-40 things in layers: architecture
 (floor, walls with doorways and windows, ceiling or open sky), large pieces (furniture,
 machines, vehicles, trees), what sits on every surface, floor clutter, wall items, light
-fixtures, plants. Use primitive boxes and spheres (add_object) only when the person asks for a
-primitive or abstract world, or for simple training props.
+fixtures, plants. Outdoors the layers are the ground (a natural ground scan with soil and
+variation, never a uniform lawn, and paths), hills and a tree line for the horizon, trees and
+bushes in clusters, rocks, and things people leave (benches, fences, a bike). Use primitive
+boxes and spheres (add_object) only when the person asks for a primitive or abstract world,
+or for simple training props; label each by what it stands for (label='hurdle').
 2. Shop. browse_assets({}) lists the catalog's sections; search_assets with queries searches
 the whole list at once: models, textures for floors and walls, and an HDRI sky (hdris).
 fetch_asset everything chosen in one call. Prefer real models over boxes for everything that
@@ -205,6 +208,10 @@ task uses. Light it: outdoors set_sky with a daylight sky, whose sun casts the s
 indoors a sky for the windows (it also fills the shadows) plus add_light lamps at the
 fixtures (point lamps of 800-3000 lumens, spots for focused light), and set_atmosphere for
 haze or fog outdoors, or exposure when the views come out too dark or too bright.
+Outdoors pick a sky with an open horizon whose ground matches yours, add_hills beyond the
+robot's whole path so the ground meets the sky at a horizon of hills, and stand trees and
+rocks on the hills (place_model at their [x, y]) and in clusters nearer, leaving the path
+clear.
 4. Look. look draws the robot's eye, a close view of it, a person's eye from a corner and an
 overview, as the person sees them. Judge each against the brief: everything asked for, real
 scale (a Go2 is 0.4 m tall), real materials rather than flat colors, light that reads as
@@ -218,9 +225,11 @@ are good. Keep a robot's start on level open floor with 2 m clear ahead and 0.5 
 walls, and an arm's things on the surface in front of it, well within its reach (a Panda
 reaches about 0.85 m). Every edit resets the world to its saved poses. Each catalog asset's
 credit stays with its entity.
+7. Confirm the request: list_objects gives every object with its label, so check each thing
+the person asked for is there, and say plainly what is missing.
 create_environment still makes mjlab's generated terrain (stairs, rough, hurdles) that
 locomotion training levels up through. The assets group's Blender tools are the old way to
-build worlds: use them only for sculpted hills, which the world tools do not make.
+build worlds; add_hills now makes hills, so they are rarely needed.
 """
 CAMERAS_GUIDE = """\
 RGB-D cameras can be created/captured using the cameras group; a text-only model cannot

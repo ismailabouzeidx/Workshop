@@ -77,7 +77,7 @@ def test_a_composed_worlds_look_brings_its_own_lights_and_air():
     spot = model.light("light/lamp").id
     assert model.light_type[spot] == mujoco.mjtLightType.mjLIGHT_SPOT
     assert model.light_intensity[spot] == pytest.approx(look.candela(lamp))
-    assert model.light_intensity[model.light("light/sun").id] == 80000
+    assert model.light_intensity[model.light("light/sun").id] == pytest.approx(80000 * 1.42)
     # Without a sky, a dim dome fills the shadows.
     assert "workshop_dome_light" in names
     exposure = next(

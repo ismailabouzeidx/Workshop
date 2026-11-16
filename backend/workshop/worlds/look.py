@@ -20,7 +20,7 @@ import mujoco
 import numpy as np
 
 from ..scene import Atmosphere, SceneDefinition
-from .sky import LAYOUT, encode
+from .sky import IMAGE_LIGHT_BOOST, LAYOUT, encode
 
 # Lamps are raised this much over their physical candela to suit daylight exposure: at 350
 # a room lit by an 800 and a 2,500 lumen lamp came out dim and blue under its sky's fill, at
@@ -184,7 +184,10 @@ def apply(spec: mujoco.MjSpec, scene: SceneDefinition, assets=None) -> None:
             castshadow=light.shadows,
         )
         added.diffuse = list(light.color)
-        added.intensity = light.intensity if light.kind == "sun" else candela(light)
+        # The sun is matched to the image light's calibration (sky.IMAGE_LIGHT_BOOST).
+        added.intensity = (
+            light.intensity * IMAGE_LIGHT_BOOST if light.kind == "sun" else candela(light)
+        )
         added.bulbradius = light.radius
         if light.kind == "spot":
             added.cutoff = light.cutoff

@@ -145,5 +145,5 @@ def prepare(hdri_id, rotation_degrees=0.0, sun_lux=CLEAR_SUN):
     Image.fromarray((encode(ldr) * 255 + 0.5).astype(np.uint8)).save(out, "PNG")
     sun = None
     if toward is not None and toward[2] > 0.02:
-        sun = (tuple(float(v) for v in -toward), sun_lux * IMAGE_LIGHT_BOOST)
+        sun = (tuple(float(v) for v in -toward), sun_lux)
     return out.getvalue(), scale * peak / SKY_DISPLAY, sun, manifest

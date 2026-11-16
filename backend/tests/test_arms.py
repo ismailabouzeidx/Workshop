@@ -1,0 +1,172 @@
+"""Fixed-base arms with grippers: installing, spawning, moving and training setup."""
+
+import hashlib
+import time
+
+import mujoco
+import numpy as np
+import pytest
+
+# A small two-joint arm with a Panda-style gripper: two slide fingers a joint equality keeps
+# together, driven through a tendon by one position servo whose control runs 0-255.
+ARM = """
+<mujoco model="test arm">
+  <compiler angle="radian"/>
+  <default>
+    <geom group="2" contype="0" conaffinity="0"/>
+    <default class="collision"><geom group="3" contype="1" conaffinity="1"/></default>
+  </default>
+  <worldbody>
+    <body name="base" pos="0 0 0">
+      <geom type="cylinder" size="0.06 0.05" pos="0 0 0.05" rgba="0.8 0.8 0.8 1"/>
+      <geom class="collision" type="cylinder" size="0.06 0.05" pos="0 0 0.05"/>
+      <body name="link1" pos="0 0 0.1">
+        <joint name="shoulder" axis="0 0 1" range="-2.8 2.8"/>
+        <geom type="capsule" fromto="0 0 0 0 0 0.3" size="0.04"/>
+        <geom class="collision" type="capsule" fromto="0 0 0 0 0 0.3" size="0.04"/>
+        <body name="link2" pos="0 0 0.3">
+          <joint name="elbow" axis="0 1 0" range="-2 2"/>
+          <geom type="capsule" fromto="0 0 0 0.3 0 0" size="0.035"/>
+          <geom class="collision" type="capsule" fromto="0 0 0 0.3 0 0" size="0.035"/>
+          <body name="hand" pos="0.32 0 0">
+            <geom type="box" size="0.02 0.05 0.02"/>
+            <geom class="collision" type="box" size="0.02 0.05 0.02"/>
+            <body name="left_finger" pos="0.04 0 0">
+              <joint name="finger_joint1" type="slide" axis="0 1 0" range="0 0.04"/>
+              <geom type="box" size="0.02 0.005 0.01" pos="0.02 0.01 0"/>
+              <geom class="collision" type="box" size="0.02 0.005 0.01" pos="0.02 0.01 0"/>
+            </body>
+            <body name="right_finger" pos="0.04 0 0">
+              <joint name="finger_joint2" type="slide" axis="0 -1 0" range="0 0.04"/>
+              <geom type="box" size="0.02 0.005 0.01" pos="0.02 -0.01 0"/>
+              <geom class="collision" type="box" size="0.02 0.005 0.01" pos="0.02 -0.01 0"/>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <tendon>
+    <fixed name="split">
+      <joint joint="finger_joint1" coef="0.5"/>
+      <joint joint="finger_joint2" coef="0.5"/>
+    </fixed>
+  </tendon>
+  <equality>
+    <joint joint1="finger_joint1" joint2="finger_joint2" solimp="0.95 0.99 0.001" solref="0.005 1"/>
+  </equality>
+  <actuator>
+    <general name="a_shoulder" joint="shoulder" biastype="affine" gainprm="300"
+      biasprm="0 -300 -30" ctrlrange="-2.8 2.8" forcerange="-40 40"/>
+    <general name="a_elbow" joint="elbow" biastype="affine" gainprm="300"
+      biasprm="0 -300 -30" ctrlrange="-2 2" forcerange="-40 40"/>
+    <general name="a_gripper" tendon="split" biastype="affine" gainprm="0.01568627451"
+      biasprm="0 -100 -10" ctrlrange="0 255" forcerange="-100 100"/>
+  </actuator>
+  <keyframe>
+    <key name="home" qpos="0 0.6 0.04 0.04" ctrl="0 0.6 255"/>
+  </keyframe>
+</mujoco>
+"""
+
+
+@pytest.fixture
+def installed_arm():
+    from workshop.robot_library import InstalledRobot, asset_id, library_root, revision
+
+    identifier = asset_id("test_arm_description")
+    folder = library_root() / "installed" / identifier
+    folder.mkdir(parents=True)
+    (folder / "arm.xml").write_text(ARM)
+    (folder / "LICENSE").write_text("Test fixture.")
+    record = InstalledRobot(
+        asset_id=identifier,
+        description_id="test_arm_description",
+        name="Test Arm",
+        commit=revision(),
+        mjcf="arm.xml",
+        license="Apache-2.0",
+        files={
+            str(p.relative_to(folder)): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in folder.rglob("*")
+            if p.is_file()
+        },
+    )
+    (folder / "robot.json").write_text(record.model_dump_json())
+    return record.asset_id
+
+
+def test_a_tendon_gripper_becomes_the_same_servo_on_its_finger(tmp_path):
+    from workshop.robots import downloaded_spec
+
+    path = tmp_path / "arm.xml"
+    path.write_text(ARM)
+    model = downloaded_spec(path).compile()
+    gripper = model.actuator("a_gripper")
+    assert model.actuator_trntype[gripper.id] == mujoco.mjtTrn.mjTRN_JOINT
+    assert model.joint(int(model.actuator_trnid[gripper.id, 0])).name == "finger_joint1"
+    # Coefficients sum to 1, so the gains stay and 255 counts become 0.04 m.
+    assert model.actuator_gainprm[gripper.id, 0] == pytest.approx(100)
+    assert model.actuator_biasprm[gripper.id, :3] == pytest.approx([0, -100, -10])
+    assert model.actuator_ctrlrange[gripper.id] == pytest.approx([0, 0.04], abs=1e-6)
+    assert model.key_ctrl[0, gripper.id] == pytest.approx(0.04, abs=1e-6)
+    # Held at 0.01 m, the fingers close together.
+    data = mujoco.MjData(model)
+    mujoco.mj_resetDataKeyframe(model, data, 0)
+    data.ctrl[gripper.id] = 0.01
+    for _ in range(2000):
+        mujoco.mj_step(model, data)
+    assert data.joint("finger_joint1").qpos[0] == pytest.approx(0.01, abs=0.002)
+    assert data.joint("finger_joint2").qpos[0] == pytest.approx(0.01, abs=0.002)
+
+
+def test_an_arm_spawns_bolted_and_moves_its_gripper_on_cpu_physics(installed_arm):
+    from workshop.actions import JointTarget, MoveJoints
+    from workshop.contracts import SpawnRobot
+    from workshop.scene import drop_scene
+    from workshop.session import SimulationSession
+
+    scene = drop_scene()
+    session = SimulationSession(
+        device="cpu", scene=scene.model_copy(update={"entities": scene.entities[:1]})
+    )
+    try:
+        session.submit("prepare").result(300)
+        spawned = session.submit(
+            SpawnRobot(scene_version=0, asset_id=installed_arm, position=(0.5, 0, 0))
+        ).result(300)
+        arm = next(e for e in spawned.entities if e.id.startswith("robot"))
+        assert arm.position == pytest.approx((0.5, 0, 0))
+        move = MoveJoints(
+            scene_id=spawned.scene.id,
+            scene_version=spawned.scene.version,
+            episode=spawned.episode,
+            entity_id=arm.id,
+            targets=(
+                JointTarget(name="shoulder", position=0.4),
+                JointTarget(name="finger_joint1", position=0.01),
+            ),
+            minimum_duration=0.5,
+            timeout=10,
+        )
+        session.submit(move).result(30)
+        session.submit("play").result(30)
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            action = session.snapshot().action
+            if action and action.status not in ("queued", "accepted", "running"):
+                break
+            time.sleep(0.2)
+        session.submit("pause").result(30)
+        done = session.snapshot()
+        assert done.action.status == "succeeded"
+        joints = {
+            j.name: j.position for j in next(e for e in done.entities if e.id == arm.id).joints
+        }
+        assert joints["shoulder"] == pytest.approx(0.4, abs=0.02)
+        assert joints["finger_joint2"] == pytest.approx(0.01, abs=0.003)
+        # Bolted: the base never moved.
+        base = next(e for e in done.entities if e.id == arm.id).position
+        assert base == pytest.approx((0.5, 0, 0), abs=1e-6)
+    finally:
+        session.close()

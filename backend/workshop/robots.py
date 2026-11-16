@@ -31,6 +31,8 @@ class RobotAsset(BaseModel):
     spawn_height: float
     home_quaternion: Quaternion
     controller: str
+    # Bolted to the world at its saved position (an arm on a table), not free to fall.
+    fixed: bool = False
 
 
 class JointLimit(BaseModel):
@@ -49,37 +51,103 @@ def robot_spec(asset_id: str) -> mujoco.MjSpec:
 
         _, path = installed_source(asset_id)
         spec = downloaded_spec(path)
-    # Give the original unnamed free joint a stable identity in both models.
+    # Give the original unnamed free joint a stable identity in both models; an arm's base
+    # is bolted to the world and has none.
     free = [joint for joint in spec.joints if joint.type == mujoco.mjtJoint.mjJNT_FREE]
-    if len(free) != 1:
-        raise ValueError("Robot assets must have one floating root.")
-    free[0].name = "root"
+    if len(free) > 1:
+        raise ValueError("Robot assets have one floating root or a fixed base.")
+    if free:
+        free[0].name = "root"
     return spec
 
 
+def coupled(model) -> dict[int, int]:
+    """Joints a joint equality ties to another (a gripper's second finger follows its
+    first), as {follower: leader}."""
+    pairs = {}
+    for i in range(model.neq):
+        if model.eq_type[i] == mujoco.mjtEq.mjEQ_JOINT and model.eq_obj2id[i] >= 0:
+            pairs[int(model.eq_obj2id[i])] = int(model.eq_obj1id[i])
+    return pairs
+
+
+def adapt_grippers(spec: mujoco.MjSpec) -> None:
+    """A position servo on a fixed tendon over fingers a joint equality keeps together (the
+    Panda's "split") as the same servo on its first finger joint, as mjlab drives the YAM's
+    gripper: with every finger at the same opening q, the tendon's length is q times the sum
+    of its coefficients, so the gains scale by that sum squared and the control by its
+    inverse, and the fingers feel the same force. Nothing else changes."""
+    model = spec.compile()
+    followers = coupled(model)
+    for actuator in list(spec.actuators):
+        if actuator.trntype != mujoco.mjtTrn.mjTRN_TENDON:
+            continue
+        tendon = model.tendon(actuator.target)
+        start, count = int(model.tendon_adr[tendon.id]), int(model.tendon_num[tendon.id])
+        if any(model.wrap_type[start + k] != mujoco.mjtWrap.mjWRAP_JOINT for k in range(count)):
+            continue
+        joints = [int(model.wrap_objid[start + k]) for k in range(count)]
+        coefficients = [float(model.wrap_prm[start + k]) for k in range(count)]
+        leader = joints[0]
+        if any(followers.get(j) != leader for j in joints[1:]):
+            continue
+        gain, bias = list(actuator.gainprm), list(actuator.biasprm)
+        if (
+            actuator.gaintype != mujoco.mjtGain.mjGAIN_FIXED
+            or actuator.biastype != mujoco.mjtBias.mjBIAS_AFFINE
+            or gain[0] <= 0
+            or bias[1] >= 0
+            or bias[0] != 0
+        ):
+            continue
+        total = sum(coefficients)
+        stiffness, damping = -bias[1], -bias[2]
+        per_control = gain[0] / stiffness / total
+        actuator.trntype = mujoco.mjtTrn.mjTRN_JOINT
+        actuator.target = model.joint(leader).name
+        actuator.gainprm[0] = stiffness * total * total
+        actuator.biasprm[0], actuator.biasprm[1] = 0.0, -stiffness * total * total
+        actuator.biasprm[2] = -damping * total * total
+        actuator.ctrlrange = [v * per_control for v in actuator.ctrlrange]
+        actuator.forcerange = [v * total for v in actuator.forcerange]
+        index = next(i for i, a in enumerate(spec.actuators) if a.name == actuator.name)
+        for key in spec.keys:
+            if len(key.ctrl) > index:
+                key.ctrl[index] = key.ctrl[index] * per_control
+
+
 def downloaded_spec(path: Path) -> mujoco.MjSpec:
-    """Admit only source position models this adapter can faithfully control today."""
+    """Admit only source position models this adapter can faithfully control today: one
+    floating root or a base bolted to the world (an arm), limited hinge and slide joints,
+    one direct position servo per actuated joint, and fingers a joint equality keeps
+    together (see adapt_grippers)."""
     spec = mujoco.MjSpec.from_file(str(path))
+    adapt_grippers(spec)
     model = spec.compile()
     free = np.flatnonzero(model.jnt_type == mujoco.mjtJoint.mjJNT_FREE)
-    if len(free) != 1 or model.jnt_bodyid[free[0]] != 1 or model.body_parentid[1] != 0:
-        raise ValueError("This robot needs one floating root; fixed bases are not supported yet.")
+    if len(free) > 1 or (
+        len(free) == 1 and (model.jnt_bodyid[free[0]] != 1 or model.body_parentid[1] != 0)
+    ):
+        raise ValueError("This robot needs one floating root or a base fixed to the world.")
     if sum(model.body_parentid[1:] == 0) != 1:
         raise ValueError("Robot packages must contain one root body and no world geometry.")
     if any(model.geom_bodyid == 0):
         raise ValueError("Robot packages must not contain a separate ground or scene.")
-    joints = set(range(model.njnt)) - {int(free[0])}
+    joints = set(range(model.njnt)) - {int(j) for j in free}
     if (
         not joints
         or len(joints) > 64
         or any(
-            model.jnt_type[j] != mujoco.mjtJoint.mjJNT_HINGE
+            int(model.jnt_type[j])
+            not in (int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE))
             or not model.jnt_limited[j]
             or not model.joint(j).name
             for j in joints
         )
     ):
-        raise ValueError("This robot needs 1–64 named, limited hinge joints (radians).")
+        raise ValueError(
+            "This robot needs 1–64 named, limited hinge or slide joints (radians, meters)."
+        )
     if any(not model.body(i).name for i in range(1, model.nbody)):
         raise ValueError("Every robot body needs a source name for shared physical observations.")
     actuated = []
@@ -101,8 +169,15 @@ def downloaded_spec(path: Path) -> mujoco.MjSpec:
                 "control need a dedicated adapter."
             )
         actuated.append(int(model.actuator_trnid[i, 0]))
-    if len(actuated) != len(joints) or set(actuated) != joints:
-        raise ValueError("Every robot joint needs exactly one source position actuator.")
+    followers = coupled(model)
+    if (
+        len(actuated) != len(set(actuated))
+        or set(actuated) | {j for j, leader in followers.items() if leader in actuated} != joints
+    ):
+        raise ValueError(
+            "Every robot joint needs exactly one source position actuator, or a joint "
+            "equality to one."
+        )
     # The viewport and mjlab use visual/collision groups 2/3 consistently.
     if not np.any(model.geom_group == 2) or not np.any(
         (model.geom_contype != 0) | (model.geom_conaffinity != 0)
@@ -121,6 +196,7 @@ def robot_asset(asset_id: str) -> RobotAsset:
     if home >= 0:
         mujoco.mj_resetDataKeyframe(model, data, home)
     mujoco.mj_kinematics(model, data)
+    fixed = not np.any(model.jnt_type == mujoco.mjtJoint.mjJNT_FREE)
     corners = np.array(list(product((-1, 1), repeat=3)))
     points = []
     for index in range(model.ngeom):
@@ -151,9 +227,11 @@ def robot_asset(asset_id: str) -> RobotAsset:
         ),
         bodies=model.nbody - 1,
         body_names=tuple(model.body(i).name for i in range(1, model.nbody)),
-        spawn_height=max(0.55, float(data.qpos[2]) + 0.1),
-        home_quaternion=tuple(data.qpos[3:7]),
+        # A fixed base stands where it is placed; a free one drops from just above.
+        spawn_height=0.0 if fixed else max(0.55, float(data.qpos[2]) + 0.1),
+        home_quaternion=(1.0, 0.0, 0.0, 0.0) if fixed else tuple(data.qpos[3:7]),
         controller="home_hold" if asset_id == "unitree_go2" else "source_position",
+        fixed=fixed,
     )
 
 

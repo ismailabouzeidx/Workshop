@@ -112,13 +112,15 @@ class SceneView(QWidget):
         self.states = snapshot.entities
         self.data.time = snapshot.time
         for entity in snapshot.entities:
+            addresses = self._built.joints.get(entity.id)
+            if addresses is None:
+                continue
             address = self._built.roots.get(entity.id)
-            if address is not None:
+            if address is not None:  # A fixed base has no root to place.
                 self.data.qpos[address : address + 7] = (*entity.position, *entity.quaternion)
                 mujoco.mju_normalize4(self.data.qpos[address + 3 : address + 7])
-                addresses = self._built.joints[entity.id]
-                for joint in entity.joints:
-                    self.data.qpos[addresses[joint.name]] = joint.position
+            for joint in entity.joints:
+                self.data.qpos[addresses[joint.name]] = joint.position
         mujoco.mj_kinematics(self.model, self.data)
         # Kinematics alone leaves lights at the origin with no direction.
         mujoco.mj_comPos(self.model, self.data)

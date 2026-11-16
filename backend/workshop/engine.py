@@ -115,7 +115,8 @@ class MjlabEngine:
         self.sim.reset()
         self.scene.reset()
         for entity in self.scene.entities.values():
-            entity.write_root_state_to_sim(entity.data.default_root_state)
+            if not entity.is_fixed_base:  # An arm's base stays bolted where it stands.
+                entity.write_root_state_to_sim(entity.data.default_root_state)
             if entity.num_joints:
                 entity.write_joint_state_to_sim(
                     entity.data.default_joint_pos, entity.data.default_joint_vel

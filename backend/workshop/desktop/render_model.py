@@ -137,7 +137,9 @@ def compile_render_model(definition: SceneDefinition, assets=None) -> RenderMode
     roots, joints, owners = {}, {}, {}
     for entity in definition.entities:
         if entity.mass:
-            roots[entity.id] = int(model.jnt_qposadr[model.joint(f"{entity.id}/root").id])
+            root = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, f"{entity.id}/root")
+            if root >= 0:  # An arm's base is bolted where the scene puts it.
+                roots[entity.id] = int(model.jnt_qposadr[root])
             joints[entity.id] = {
                 joint.name: int(model.jnt_qposadr[model.joint(f"{entity.id}/{joint.name}").id])
                 for joint in entity.initial_joints

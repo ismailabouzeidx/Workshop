@@ -103,11 +103,12 @@ def pose(built, data, snapshot):
     import mujoco
 
     for entity in snapshot.entities:
-        address = built.roots.get(entity.id)
-        if address is None:
+        if entity.id not in built.joints:
             continue
-        data.qpos[address : address + 7] = (*entity.position, *entity.quaternion)
-        mujoco.mju_normalize4(data.qpos[address + 3 : address + 7])
+        address = built.roots.get(entity.id)
+        if address is not None:  # A fixed base has no root to place.
+            data.qpos[address : address + 7] = (*entity.position, *entity.quaternion)
+            mujoco.mju_normalize4(data.qpos[address + 3 : address + 7])
         for joint in entity.joints:
             data.qpos[built.joints[entity.id][joint.name]] = joint.position
     mujoco.mj_kinematics(built.model, data)

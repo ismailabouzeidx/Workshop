@@ -84,6 +84,10 @@ support, and lint/format tools. To only run the application, install
 `requirements.txt` instead. The core physics versions and PySide6 are pinned;
 upgrade the physics packages together and rerun the physics/desktop checks.
 The remaining dependency ranges are not a complete transitive lockfile.
+An environment that had the full `PySide6` installed needs `PySide6` and
+`PySide6-Addons` uninstalled and then `PySide6-Essentials` reinstalled
+(`pip install --force-reinstall --no-deps PySide6-Essentials==6.11.2`): the
+packages share files, so uninstalling them deletes some of Essentials' own.
 
 Go1/Go2 meshes, licenses, icons, and the editor font are already in this
 repository. Additional robots can be discovered and downloaded from the agent.

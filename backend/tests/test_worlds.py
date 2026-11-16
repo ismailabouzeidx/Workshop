@@ -163,6 +163,8 @@ def test_training_starts_on_a_rooms_floor_and_an_arms_things_on_its_table(tmp_pa
         store, "table", "platform", StructureSpec(size=(1, 0.6), height=0.75), (1, 1, 0), 0, {}
     )
     scene = drop_scene().model_copy(update={"entities": (room, table)})
+    # Segmentation names each structure by its kind.
+    assert (room.label, table.label) == ("room", "platform")
     # A robot stands on the room's floor, never on a table or the ceiling.
     assert floor_under(scene, 0, 0) == pytest.approx(structures.FLOOR_LIFT)
     assert floor_under(scene, 1, 1) == pytest.approx(structures.FLOOR_LIFT)

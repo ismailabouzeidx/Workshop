@@ -179,7 +179,11 @@ class SimulationSession:
                     f"existing IDs: {', '.join(existing)}."
                 )
             entity = EntityDefinition.model_validate(
-                {**operation.model_dump(exclude={"scene_version"}), "name": operation.id}
+                {
+                    **operation.model_dump(exclude={"scene_version"}),
+                    "name": operation.id,
+                    "label": operation.label or {"sphere": "ball"}.get(operation.shape, "box"),
+                }
             )
             entities = (*scene.entities, entity)
         elif isinstance(operation, ComposeWorld):

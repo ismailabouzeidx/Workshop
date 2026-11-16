@@ -127,7 +127,8 @@ MODEL_RULES = (
         "Food & Kitchen/Produce",
         "apple banana potato tomato lettuce fruit vegetable orange_fruit lemon carrot onion pear "
         "pumpkin egg watermelon pineapple peach gourd avocado melon mango grape bell_pepper "
-        "cauliflower broccoli corn mushroom strawberry",
+        "cauliflower broccoli corn mushroom strawberry lime kiwi plum cherry cucumber bread "
+        "croissant",
     ),
     (
         "Food & Kitchen/Prepared Food",
@@ -374,6 +375,36 @@ def section(kind, *fields):
         if found:
             return max(found)[2]
     return OTHER
+
+
+# Catalog terms that read oddly as a label: Amazon's product types.
+SAID = {"stool seating": "stool", "dishware bowl": "bowl", "drinking cup": "cup"}
+
+
+def thing(kind, *fields):
+    """What an asset is, in its fields' own words: the most telling term (a 'coffee table'
+    before a 'table'), from the first field that names one, or None."""
+    terms = _TERMS.get(kind)
+    if terms is None:
+        return None
+    for field in fields:
+        words = _words(field, _VOCABULARY[kind])
+        added = next((i for i, word in enumerate(words) if word in ADDED), len(words))
+        found = _named(terms, words[:added]) or _named(terms, words)
+        if found:
+            term = " ".join(max(found)[2])
+            return SAID.get(term, term)
+    return None
+
+
+def _named(terms, words):
+    """(length, position, term) of each term among the words."""
+    return [
+        (size, start, term)
+        for size in range(1, _LONGEST + 1)
+        for start in range(len(words) - size + 1)
+        if (term := tuple(words[start : start + size])) in terms
+    ]
 
 
 def _found(terms, words):

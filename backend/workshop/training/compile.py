@@ -546,6 +546,7 @@ def floor(scene):
 def object_definitions(spec, scene):
     """The task's movable objects as scene entities, placed from the robot's start and
     resting on whatever floor lies under them."""
+    from ..external.catalogs import label as catalog_label
     from ..scene import EntityDefinition
     from . import objects as models
     from .floors import floor_under, support_under
@@ -571,6 +572,7 @@ def object_definitions(spec, scene):
         placed[name] = EntityDefinition(
             id=name,
             name=name,
+            label=catalog_label(item.model, item.model) if item.model else name,
             shape=item.shape,
             size=size,
             position=(*at, under + item.position[2]),

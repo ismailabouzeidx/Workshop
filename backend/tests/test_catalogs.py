@@ -371,3 +371,18 @@ def test_an_ambientcg_material_is_kept_as_workshops_textures_are(cache):
     shutil.rmtree(folder)
     with pytest.raises(ValueError, match="own host"):
         catalogs.fetch("acg_tiles063", http=AmbientHost(archives, "evil.example"))
+
+
+@pytest.mark.parametrize(
+    ("fields", "said"),
+    [
+        (("Wooden Bowl 01",), "bowl"),
+        (("Dresser/cabinet", "Kitchen Counter Top"), "cabinet"),
+        (("", "Modern Faux Leather Counter-Height Stool", "STOOL_SEATING"), "stool"),
+        (("Food Lime 01",), "lime"),
+        (("Small coffee table with a vase",), "coffee table"),
+        (("Untitled scan 7",), None),
+    ],
+)
+def test_a_model_is_named_by_its_most_telling_catalog_term(fields, said):
+    assert sections.thing("models", *fields) == said

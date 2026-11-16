@@ -359,6 +359,9 @@ class EntityDefinition(BaseModel):
 
     id: str
     name: str
+    # What it is in a word or two ("sofa", "wall", "robot"): the class a camera's
+    # segmentation names its pixels with.
+    label: str | None = Field(default=None, max_length=60)
     shape: Literal["box", "sphere", "plane", "robot", "mesh"]
     size: Vector3  # Full box dimensions; sphere radius in size[0].
     position: Vector3
@@ -529,6 +532,7 @@ def drop_scene() -> SceneDefinition:
             EntityDefinition(
                 id="ground",
                 name="Ground",
+                label="ground",
                 shape="plane",
                 size=(20, 20, 0),
                 position=(0, 0, 0),
@@ -537,6 +541,7 @@ def drop_scene() -> SceneDefinition:
             EntityDefinition(
                 id="cube",
                 name="Drop cube",
+                label="box",
                 shape="box",
                 size=(0.6, 0.6, 0.6),
                 position=(-0.65, 0, 2.4),
@@ -547,6 +552,7 @@ def drop_scene() -> SceneDefinition:
             EntityDefinition(
                 id="sphere",
                 name="Sphere",
+                label="ball",
                 shape="sphere",
                 size=(0.28, 0.28, 0.28),
                 position=(0.65, 0.1, 1.7),

@@ -532,6 +532,34 @@ def source_of(asset_id):
     return SOURCES.get(prefix) if rest else None
 
 
+def label(asset_id, name=""):
+    """What a catalog model is in a word or two ('coffee table', 'bowl'), as a camera's
+    segmentation names it: the most telling term its catalog entry gives, else the last
+    word of its name. Reads only what is on disk."""
+    fields = ()
+    try:
+        source = source_of(asset_id)
+        if source is not None:
+            info = source.index().get(asset_id)
+            fields = source.section_fields(info) if info else ()
+        else:
+            path = polyhaven.cache_root() / "catalog-models.json"
+            info = json.loads(path.read_text()).get(asset_id) if path.is_file() else None
+            if info:
+                fields = (
+                    info.get("name", ""),
+                    " ".join(info.get("categories", ())),
+                    " ".join(info.get("tags", ())),
+                )
+    except (OSError, ValueError):
+        fields = ()
+    found = sections.thing("models", *fields, name)
+    if found:
+        return found
+    words = re.findall(r"[a-z]+", str(name).split(",")[0].lower())
+    return words[-1] if words else "object"
+
+
 def _license(source, asset_id, info):
     return info.get("license") or source.manifest(asset_id, info)["license"]
 

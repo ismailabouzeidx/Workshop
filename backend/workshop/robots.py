@@ -306,6 +306,7 @@ def robot_definition(asset_id: str, entity_id: str, position: Vector3) -> Entity
     return EntityDefinition(
         id=entity_id,
         name=f"{asset.name} · {entity_id.rsplit('_', 1)[-1]}",
+        label="robot",
         shape="robot",
         size=asset.size,
         position=position,

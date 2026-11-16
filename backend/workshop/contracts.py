@@ -56,6 +56,12 @@ class AddObject(SceneOperation):
     quaternion: Quaternion = (1, 0, 0, 0)
     mass: float = Field(default=0, ge=0, le=1000, allow_inf_nan=False)
     color: str = Field(default="#8a9bac", pattern=r"^#[0-9a-fA-F]{6}$")
+    label: str | None = Field(
+        default=None,
+        max_length=60,
+        description="What it stands for ('hurdle', 'step'), the class camera segmentation "
+        "names its pixels with; its shape if unset.",
+    )
 
 
 class UpdateObject(SceneOperation):

@@ -180,6 +180,7 @@ def structure_entity(
     return EntityDefinition(
         id=entity_id,
         name=f"{kind.replace('_', ' ').capitalize()} {entity_id}",
+        label=kind.replace("_", " "),
         shape="mesh",
         size=tuple(float(max(v, 0.01)) for v in high - low),
         position=tuple(float(v) for v in position),
@@ -212,10 +213,13 @@ def model_entity(
     movable: bool = False,
     mass: float | None = None,
     matter: str | None = None,
+    label: str | None = None,
 ):
     """A catalog model as a mesh entity standing at `position`; movable models get a mass
-    from their volume and matter unless `mass` (kilograms) is given. Returns the entity and
-    notes on what the conversion did."""
+    from their volume and matter unless `mass` (kilograms) is given, and a label from the
+    catalog unless `label` names it. Returns the entity and notes on the conversion."""
+    from ..external.catalogs import label as catalog_label
+
     converted = convert(asset_id, scale)
     publish(converted.geometry, asset_id, store)
     # Read from the name each time: conversions keep older guesses.
@@ -228,6 +232,7 @@ def model_entity(
     entity = EntityDefinition(
         id=entity_id,
         name=converted.name[:80],
+        label=label or catalog_label(asset_id, converted.name),
         shape="mesh",
         size=tuple(max(v, 0.01) for v in converted.size),
         position=tuple(float(v) for v in position),

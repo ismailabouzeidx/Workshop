@@ -53,6 +53,12 @@ class ModelPlacement(BaseModel):
         "wood, metal, plastic, ceramic, glass, stone, produce, plant, paper or ground; read "
         "from its name if unset.",
     )
+    label: str | None = Field(
+        default=None,
+        max_length=60,
+        description="What it is in a word or two ('sofa', 'mug'), the class camera "
+        "segmentation names its pixels with; the catalog's own word if unset.",
+    )
 
 
 class PlaceModels(BaseModel):
@@ -243,6 +249,7 @@ def place_models(runtime, request: PlaceModels):
             movable=item.movable,
             mass=item.mass,
             matter=item.matter,
+            label=item.label,
         )
         entities.append(entity)
         added.append(entity)
@@ -250,6 +257,7 @@ def place_models(runtime, request: PlaceModels):
             {
                 "id": entity_id,
                 "name": converted.name,
+                "label": entity.label,
                 "size_m": [round(v, 3) for v in converted.size],
                 "base_z": round(z, 3),
                 "mass_kg": round(entity.mass, 2) if entity.mass else None,

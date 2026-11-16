@@ -8,6 +8,7 @@ none of those files: an entity's convex colliders are inline, as every mesh enti
 import json
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 
 import numpy as np
 
@@ -287,9 +288,23 @@ def box_entity(store, box: EntityDefinition, look_value, tile=None, matter=None)
     )
 
 
+@lru_cache(maxsize=256)
+def overhead(recipe: str | None) -> frozenset[int]:
+    """Which of a structure's convex solids are its ceiling: nothing stands on a roof when
+    it is placed inside the room."""
+    if not recipe:
+        return frozenset()
+    built = json.loads(recipe)
+    if "structure" not in built:
+        return frozenset()
+    spec = structures.StructureSpec.model_validate(built.get("spec") or {})
+    solids = structures.solids(built["structure"], spec)
+    return frozenset(i for i, solid in enumerate(solids) if solid.part == "ceiling")
+
+
 def support_height(entities, x, y, below=math.inf, ignore=()):
     """The highest upward-facing surface of the static entities under (x, y) that lies
-    below `below`, or the ground's 0."""
+    below `below`, or the ground's 0. Ceilings do not count."""
     best = 0.0
     for entity in entities:
         if entity.mass or entity.id in ignore or entity.mesh is None or not entity.mesh.colliders:
@@ -298,7 +313,10 @@ def support_height(entities, x, y, below=math.inf, ignore=()):
         origin = np.asarray(entity.position, float)
         local = (np.array([x, y, 0.0]) - origin) @ rotation
         axis = np.array([0.0, 0.0, 1.0]) @ rotation
-        for mesh in entity.mesh.colliders:
+        skipped = overhead(entity.recipe)
+        for index, mesh in enumerate(entity.mesh.colliders):
+            if index in skipped:
+                continue
             top = line_top(np.asarray(mesh.vertices, float), local, axis)
             if top is None:
                 continue

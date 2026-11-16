@@ -141,6 +141,16 @@ def test_support_heights_stand_models_on_what_is_under_them(tmp_path):
     assert compose.support_height((table,), 2, 0, below=0.5) == 0.0
 
 
+def test_models_stand_on_a_rooms_floor_not_on_its_roof(tmp_path):
+    store = AssetStore(tmp_path / "assets")
+    spec = StructureSpec(size=(5, 4), height=2.6, thickness=0.15, ceiling=True)
+    room = compose.structure_entity(store, "room", "room", spec, (0, 0, 0), 0, {})
+    assert compose.support_height((room,), 0.5, 0.5) == pytest.approx(structures.FLOOR_LIFT)
+    # The walls rise through the ceiling, so no seam lets light in along their tops.
+    walls = [s for s in structures.solids("room", spec) if s.part == "walls"]
+    assert min(s.points[:, 2].max() for s in walls) == pytest.approx(2.6 + 0.15)
+
+
 def test_check_reports_overlaps_floating_props_and_uneven_starts(tmp_path):
     from workshop.robots import robot_definition
     from workshop.scene import EntityDefinition

@@ -25,7 +25,7 @@ from uv_layouts import (
     weld_corners,
 )
 
-# Matches render_look.DEFAULT_SUN, the editor's sun when a scene brings none.
+# Matches terrain.DEFAULT_SUN, the editor's sun when a scene brings none.
 DEFAULT_SUN = (0.3, -0.3, -1.0)
 
 # Texels per meter for the scene's middle and for far geometry, and atlas size limits.

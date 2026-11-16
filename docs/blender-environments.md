@@ -581,10 +581,11 @@ cart's props) do too. The bake took 106 s on the CPU, 16 s of it unwrapping.
 ![Editor view of the cafe with dense models live-lit, and with their own UV layouts in the lightmap](images/workshop-cafe-own-uv.jpg)
 
 MuJoCo's two renderers light surfaces differently, so baked surfaces are calibrated per
-renderer when the scene compiles (`render_look.baked_finish`), from the direction each
+renderer when the scene compiles (`geometry.baked_finish`), from the direction each
 surface group faces:
 
-- **Editor and previews (classic OpenGL)** add emission and the headlight in one pass
+- **The editor** keeps the calibration made for classic OpenGL, which drew it before
+  MuJoCo's Filament renderer: it adds emission and the headlight in one pass
   and the sun in another. Baked surfaces split their brightness between them so lit
   pixels show the baked texel while a robot's live shadow still darkens them, by up to
   45%. Baked geometry and glass never cast live shadows, which would darken the baked

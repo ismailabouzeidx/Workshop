@@ -1,11 +1,8 @@
-"""Shared classic-render look: sky, matte finish and focused sun shadows (no OpenGL)."""
-
-from types import SimpleNamespace
+"""The render model's own look: its sky, matte finish and sun (no OpenGL)."""
 
 import mujoco
 import numpy as np
 from workshop.desktop.render_model import compile_render_model
-from workshop.render_look import SUN_DISTANCE, focus_shadows
 from workshop.robots import robot_definition
 from workshop.scene import drop_scene
 
@@ -36,7 +33,7 @@ def test_render_model_uses_gradient_sky_and_matte_primitives():
     assert robot_mats - {matte}
 
 
-def test_sun_shadows_follow_the_camera_focus_and_planes_cast_none():
+def test_the_scene_sun_is_placed_by_kinematics():
     model = compile_render_model(editor_scene()).model
     data = mujoco.MjData(model)
     mujoco.mj_kinematics(model, data)
@@ -44,27 +41,6 @@ def test_sun_shadows_follow_the_camera_focus_and_planes_cast_none():
     mujoco.mj_camlight(model, data)
     sun = model.light("workshop_sun").id
     assert np.linalg.norm(data.light_xdir[sun]) > 0.99  # placed, not left at the origin
-    scene = mujoco.MjvScene(model, maxgeom=1024)
-    camera = mujoco.MjvCamera()
-    camera.lookat[:] = (3, -2, 0.5)
-    camera.distance = 6
-    mujoco.mjv_updateScene(
-        model, data, mujoco.MjvOption(), None, camera, mujoco.mjtCatBit.mjCAT_ALL, scene
-    )
-    context = SimpleNamespace(shadowClip=0.0)
-    focus_shadows(scene, context, camera.lookat, camera.distance)
-    assert context.shadowClip == 1.1 * 6
-    light = next(scene.lights[i] for i in range(scene.nlight) if not scene.lights[i].headlight)
-    expected = np.array(camera.lookat) - np.array(light.dir) * SUN_DISTANCE
-    np.testing.assert_allclose(light.pos, expected, atol=1e-5)
-    categories = {
-        int(g.type): int(g.category) for g in scene.geoms[: scene.ngeom] if g.objtype == 5
-    }
-    assert categories[mujoco.mjtGeom.mjGEOM_PLANE] == mujoco.mjtCatBit.mjCAT_DECOR
-    assert categories[mujoco.mjtGeom.mjGEOM_BOX] != mujoco.mjtCatBit.mjCAT_DECOR
-    close = SimpleNamespace(shadowClip=0.0)
-    focus_shadows(scene, close, camera.lookat, 0.5)
-    assert close.shadowClip == 2.5  # A close camera keeps a minimum shadow area.
 
 
 def test_generated_worlds_get_a_daylight_sky(tmp_path):

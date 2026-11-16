@@ -79,8 +79,7 @@ validated path; agents never receive engine objects.
 | Controller | `backend/workshop/controller.py` | mjlab PD bound to preserved source motors |
 | Robot actions | `backend/workshop/actions.py`, `execution.py` | Typed goals, execution IDs, convergence, cancellation, timeouts |
 | Reference trajectory | `backend/workshop/motion.py` | Bounded joint trajectories delegated to Ruckig |
-| Render model | `backend/workshop/desktop/render_model.py` | Model compilation and stable body/joint/geometry mappings |
-| Render look | `backend/workshop/render_look.py` | Shared sky, sun shadows, haze and matte finish for classic renders |
+| Render model | `backend/workshop/desktop/render_model.py` | Model compilation, its sky, headlight and matte finish, and stable body/joint/geometry mappings |
 | Render assets | `backend/workshop/assets.py` | Content-addressed project textures and render meshes, verified on read |
 
 The engine is called only from its owner thread. The editor does not contain

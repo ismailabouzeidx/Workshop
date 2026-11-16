@@ -895,7 +895,7 @@ def facing_of(geometry, rows):
 def baked_surfaces(geometry, rows, atlases, center):
     """Lightmapped triangles grouped by atlas and the axis they mostly face.
 
-    Renderers calibrate each group from its average normal (render_look.baked_finish),
+    Renderers calibrate each group from its average normal (geometry.baked_finish),
     so walls facing away from the sun keep their baked brightness too.
     """
     world = geometry["positions"][rows]

@@ -6,8 +6,8 @@ import mujoco
 import numpy as np
 import pytest
 from PIL import Image
+from workshop.desktop.render_model import apply_look, sky_horizon
 from workshop.external.importer import SKY_LAYOUT, sky_texture
-from workshop.render_look import apply_look, sky_horizon
 
 COLORS = {
     "U": (250, 250, 250),

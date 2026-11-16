@@ -12,6 +12,42 @@ import numpy as np
 from .scene import EntityDefinition
 
 logger = logging.getLogger(__name__)
+# The headlight every render model gets (render_model.apply_look), which baked_finish
+# accounts for, and how much a robot's live shadow darkens a baked surface, at most.
+HEADLIGHT_AMBIENT, HEADLIGHT_DIFFUSE = 0.22, 0.3
+BAKED_SHADOW = 0.45
+
+
+def baked_finish(facing, sun, renderer="editor"):
+    """Material color and emission that show a lightmap's texels as baked.
+
+    The editor's calibration was made for MuJoCo's classic OpenGL renderer, which drew the
+    editor before Filament: it adds emission and the headlight in one pass and each
+    shadow-casting light in another, all multiplied by the texture. Splitting the texel's brightness
+    between them keeps lit pixels at the baked value while a robot's shadow, which
+    removes the sun pass, still darkens the surface (by up to BAKED_SHADOW).
+
+    mujoco_warp ignores emission and light intensities: it multiplies the texture by
+    half a sky/ground ambient term plus the sun's cosine, so the color divides that out.
+    Warp colors may exceed 1, which MuJoCo accepts for materials.
+    """
+    from .terrain import SUN_AMBIENT, SUN_DIFFUSE
+
+    normal = np.asarray(facing, float)
+    normal /= max(np.linalg.norm(normal), 1e-9)
+    light = -np.asarray(sun, float)
+    light /= max(np.linalg.norm(light), 1e-9)
+    cosine = max(0.0, float(normal @ light))
+    if renderer == "warp":
+        sky = 0.5 * (normal[2] + 1)
+        ambient = np.array([0.4, 0.4, 0.45]) * sky + np.array([0.1, 0.1, 0.12]) * (1 - sky)
+        return (*(1 / (0.5 * ambient + cosine)), 1.0), 0.0
+    share = SUN_AMBIENT + SUN_DIFFUSE * cosine
+    depth = min(BAKED_SHADOW, 0.9 * share)
+    color = depth / share
+    # The headlight's diffuse part depends on view; average it over typical angles.
+    emission = (1 - depth) / color - (HEADLIGHT_AMBIENT + 0.5 * HEADLIGHT_DIFFUSE)
+    return (color, color, color, 1.0), float(np.clip(emission, 0, 1))
 
 
 def add_geometry(
@@ -21,7 +57,7 @@ def add_geometry(
     *,
     spec=None,
     assets=None,
-    lighting=("classic", (0.3, -0.3, -1.0)),
+    lighting=("editor", (0.3, -0.3, -1.0)),
     ground_spacing=0.0,
     visual=True,
 ) -> bool:
@@ -91,7 +127,7 @@ def add_mesh_geometry(
     entity,
     name,
     assets=None,
-    lighting=("classic", (0.3, -0.3, -1.0)),
+    lighting=("editor", (0.3, -0.3, -1.0)),
     ground_spacing=0.0,
     visual=True,
 ) -> bool:
@@ -209,7 +245,6 @@ def add_heightfield(spec, body, entity, name, color, spacing=0.0):
 
 def add_surfaces(spec, body, entity, name, assets, lighting) -> bool:
     from .assets import MissingAsset
-    from .render_look import baked_finish
 
     try:
         # Read every file first: an entity is drawn either complete or as its proxy.
@@ -245,7 +280,7 @@ def add_surfaces(spec, body, entity, name, assets, lighting) -> bool:
         )
         kind = "surface"
         if surface.lighting == "baked":
-            # The texture already holds the scene's light; see render_look.baked_finish.
+            # The texture already holds the scene's light; see baked_finish.
             rgba, emission = baked_finish(surface.facing, lighting[1], lighting[0])
             specular = shininess = 0.0
             kind = "baked"

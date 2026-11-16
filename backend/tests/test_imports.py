@@ -460,14 +460,8 @@ def test_baked_lighting_becomes_calibrated_lightmapped_surfaces(tmp_path):
 
 
 def test_baked_finish_keeps_lightmap_texels_in_both_renderers():
-    from workshop.render_look import (
-        BAKED_SHADOW,
-        HEADLIGHT_AMBIENT,
-        HEADLIGHT_DIFFUSE,
-        SUN_AMBIENT,
-        SUN_DIFFUSE,
-        baked_finish,
-    )
+    from workshop.geometry import BAKED_SHADOW, HEADLIGHT_AMBIENT, HEADLIGHT_DIFFUSE, baked_finish
+    from workshop.terrain import SUN_AMBIENT, SUN_DIFFUSE
 
     sun = (0.6, 0.2, -0.78)
     light = -np.array(sun) / np.linalg.norm(sun)

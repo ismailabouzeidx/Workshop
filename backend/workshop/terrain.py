@@ -2,6 +2,10 @@
 
 from .scene import SceneDefinition, TerrainDefinition
 
+# The scene's sun when it brings none, and its light, in every view of the scene.
+DEFAULT_SUN = (0.3, -0.3, -1.0)
+SUN_AMBIENT, SUN_DIFFUSE = 0.25, 0.8
+
 
 def hurdle_course(definition: TerrainDefinition):
     """The hurdle patch for a terrain: bars from 3 cm up to its hurdle height."""
@@ -248,11 +252,11 @@ def variant_generator_cfg(scenes, seed=42):
 
 
 def add_world_geometry(
-    spec, scene: SceneDefinition, assets=None, renderer="classic", terrain=True, entities=True
+    spec, scene: SceneDefinition, assets=None, renderer="editor", terrain=True, entities=True
 ) -> tuple[str, ...]:
     """Add world geometry; returns IDs of entities shown without their appearance.
 
-    `renderer` is the one that will draw this model: the editor's classic OpenGL or
+    `renderer` is the one that will draw this model: the editor's (MuJoCo's Filament) or
     the robot cameras' mujoco_warp, which light baked surfaces differently. Without
     `terrain`, mjlab's terrain entity has already added the generated terrain; without
     `entities`, also the scene's own parts (training across world variants).
@@ -260,7 +264,6 @@ def add_world_geometry(
     import mujoco
 
     from .geometry import add_geometry
-    from .render_look import DEFAULT_SUN, SUN_AMBIENT, SUN_DIFFUSE
 
     source = scene.source_environment
     # Imported scenes keep their authored sun, so shadows fall as designed.

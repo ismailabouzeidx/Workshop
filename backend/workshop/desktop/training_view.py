@@ -73,7 +73,7 @@ class TrainingView(QDialog):
             if sample and (self.sample is None or sample.step != self.sample.step):
                 self.view.apply_snapshot(policy_snapshot(self.job, self.scene, sample.model_dump()))
                 if self.follow.isChecked():
-                    self.view.camera.lookat[:] = sample.position
+                    self.view.follow(sample.position)
                 self.sample = sample
                 self.details.setText(
                     f"Environment 0 · Episode {sample.episode + 1} · {sample.time:.2f} sim s · "

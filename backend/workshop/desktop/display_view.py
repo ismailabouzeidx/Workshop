@@ -43,6 +43,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 from ..assets import SUFFIXES
 from ..scene import Snapshot
 from .display_scene import ViewScene, build_view_scene, outline_box, poses
+from .framing import keep_in_sight
 from .render_model import RenderModel, compile_render_model
 
 SCHEME = b"workshop"
@@ -445,6 +446,9 @@ class DisplayView(QWebEngineView):
                 if entity.shape == "plane"
                 else max(entity.size) * (3 if entity.shape == "robot" else 5)
             )
+            root = self._built.roots.get(entity.id)
+            if root is not None:
+                keep_in_sight(self.model, self.data, root, entity.size, self.camera)
 
     def set_orthographic(self, enabled: bool) -> None:
         self.camera.orthographic = enabled

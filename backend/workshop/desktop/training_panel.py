@@ -122,7 +122,7 @@ class EvaluationReplay(QDialog):
         frame = self.frames[self.index]
         self.view.apply_snapshot(self._snapshot(frame))
         if self.follow.isChecked():
-            self.view.camera.lookat[:] = frame["position"]
+            self.view.follow(frame["position"])
         self.time.setText(
             f"{frame['time']:.2f} / {self.job.evaluation.seconds:.2f} s"
             + (" · episode failed" if frame["episode_failed"] else "")

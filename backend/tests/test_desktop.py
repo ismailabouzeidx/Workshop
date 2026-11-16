@@ -950,6 +950,50 @@ def test_viewport_draws_where_each_scene_camera_looks(qt_app):
         view.close()
 
 
+def test_viewport_frames_and_follows_a_robot_from_where_no_wall_hides_it(qt_app):
+    from workshop.desktop.framing import clearance, forward
+    from workshop.desktop.viewport import SceneView
+    from workshop.robots import robot_definition
+    from workshop.scene import EntityDefinition, Snapshot, drop_scene
+
+    base = drop_scene()
+    robot = robot_definition("unitree_go2", "go2_1", (0, 0, 0.3))
+    wall = EntityDefinition(
+        id="wall",
+        name="Wall",
+        shape="box",
+        size=(0.2, 6, 3),
+        position=(-1.2, 0, 1.5),
+        color="#888888",
+    )
+    scene = base.model_copy(update={"entities": (base.entities[0], robot, wall), "next_robot": 2})
+    view = SceneView(
+        Snapshot(device="cpu", scene=scene, entities=scene.initial_states(), ready=True)
+    )
+    camera = view.camera
+
+    def in_sight():
+        way = -forward(camera.azimuth, camera.elevation)
+        root = view._built.roots["go2_1"]
+        seen = clearance(view.model, view.data, root, robot.size, camera.lookat, [way], 10)
+        return seen[0] >= camera.distance
+
+    try:
+        view.set_selection("go2_1")
+        # Looking along +X puts the camera behind the wall.
+        camera.azimuth, camera.elevation = 0, -20
+        view.frame_selection()
+        assert in_sight()
+        framed = (camera.azimuth, camera.elevation, camera.distance)
+        view.follow((0, 0, 0.3))
+        assert (camera.azimuth, camera.elevation, camera.distance) == framed
+        camera.azimuth, camera.elevation = 0, -20
+        view.follow((0, 0, 0.3))
+        assert in_sight()
+    finally:
+        view.close()
+
+
 def test_sidebar_switch_retires_owner_and_restores_project_conversation(qt_app, tmp_path):
     from types import SimpleNamespace
     from uuid import uuid4

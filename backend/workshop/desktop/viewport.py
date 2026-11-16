@@ -11,6 +11,7 @@ from PySide6.QtOpenGLWidgets import QOpenGLWidget
 
 from ..render_look import focus_shadows, scene_flags
 from ..scene import Snapshot
+from .framing import keep_in_sight
 from .render_model import RenderModel, compile_render_model, geom_capacity
 from .selection import MeshOutline
 
@@ -181,7 +182,20 @@ class SceneView(QOpenGLWidget):
                 if entity.shape == "plane"
                 else max(entity.size) * (3 if entity.shape == "robot" else 5)
             )
+            root = self._built.roots.get(entity.id)
+            if root is not None:
+                keep_in_sight(self.model, self.data, root, entity.size, self.camera)
             self.update()
+
+    def follow(self, position) -> None:
+        """Keep the camera on the selected entity, now at `position`; when the scenery comes
+        between them, the camera swings to the nearest clear view."""
+        self.camera.lookat[:] = position
+        entity = next((item for item in self.entities if item.id == self.selected_id), None)
+        root = self._built.roots.get(self.selected_id)
+        if entity is not None and root is not None:
+            keep_in_sight(self.model, self.data, root, entity.size, self.camera, search=False)
+        self.update()
 
     def set_orthographic(self, enabled: bool) -> None:
         self.camera.orthographic = enabled

@@ -96,7 +96,8 @@ class WorkshopWindow(QMainWindow):
         self.agent.select_requested.connect(self.select_entity)
         self.properties.control.requested.connect(self.bridge.submit)
         self.bridge.activity.connect(self.properties.control.activity)
-        self.outliner.select_entity(self.selected_id)
+        # Nothing is outlined until someone picks it.
+        self.select_entity(self.selected_id, highlight=False)
         self._apply_snapshot(self.snapshot)
         self._log(
             "Project opened. Preparing simulation."
@@ -358,13 +359,14 @@ class WorkshopWindow(QMainWindow):
         self.backend_label = QLabel(f"mjlab · {self.snapshot.device}")
         self.statusBar().addPermanentWidget(self.backend_label)
 
-    def select_entity(self, entity_id: str) -> None:
+    def select_entity(self, entity_id: str, *, highlight: bool = True) -> None:
+        """Select an entity, outlined in the view when `highlight` (someone picked it)."""
         if not any(entity.id == entity_id for entity in self.snapshot.scene.entities):
             return
         self.selected_id = entity_id
         with QSignalBlocker(self.outliner):
             self.outliner.select_entity(entity_id)
-        self.view.set_selection(entity_id)
+        self.view.set_selection(entity_id, highlight=highlight)
         definition = next(
             (entity for entity in self.snapshot.scene.entities if entity.id == entity_id), None
         )
@@ -421,7 +423,7 @@ class WorkshopWindow(QMainWindow):
     def _render_model_changed(self) -> None:
         self._viewport_error = None
         self._apply_snapshot(self.snapshot)
-        self.view.set_selection(self.selected_id)
+        self.view.set_selection(self.selected_id, highlight=self.view.highlight)
         if any(
             entity.id == self.selected_id and entity.shape == "robot"
             for entity in self.snapshot.scene.entities
@@ -454,6 +456,8 @@ class WorkshopWindow(QMainWindow):
         previous_ids = {entity.id for entity in self.snapshot.scene.entities}
         changed = snapshot.scene.version != self.snapshot.scene.version
         self.snapshot = snapshot
+        # A refresh keeps the outline as it was; a newly added robot or object is picked.
+        highlight = self.view.highlight
         if changed:
             self.outliner.set_entities(snapshot.scene.entities)
             # A loaded environment's static parts are scenery; keep the robot selected.
@@ -465,11 +469,11 @@ class WorkshopWindow(QMainWindow):
             current_ids = {entity.id for entity in snapshot.scene.entities}
             if added:
                 self.selected_id = added[-1]
+                highlight = True
             elif self.selected_id not in current_ids:
                 self.selected_id = self._initial_selection()
-            self.outliner.select_entity(self.selected_id)
         self.view.apply_snapshot(snapshot)
-        self.select_entity(self.selected_id)
+        self.select_entity(self.selected_id, highlight=highlight)
         self.setWindowModified(self.project_dirty)
         self.agent.update_environment(snapshot)
         self.state_label.setText(

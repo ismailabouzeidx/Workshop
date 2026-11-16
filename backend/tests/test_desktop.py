@@ -138,6 +138,56 @@ def test_save_image_draws_the_view_wider_with_its_own_renderer(qt_app, monkeypat
         window.close()
 
 
+def test_the_editor_outlines_nothing_until_something_is_picked(qt_app):
+    import mujoco
+    from test_session import TestEngine
+    from workshop.desktop.window import WorkshopWindow
+    from workshop.session import SimulationSession
+
+    window = WorkshopWindow(SimulationSession(engine_factory=TestEngine), remember_layout=False)
+
+    def outlined():
+        boxes = [g for g in window.view._decorations() if g.type == mujoco.mjtGeom.mjGEOM_LINEBOX]
+        return bool(boxes) or window.view.perturb.select != 0
+
+    try:
+        window.show()
+        wait_for(lambda: window.view.isValid() and window.view.frame() is not None)
+        assert window.selected_id == "cube" and not outlined()
+        window.outliner.select_entity("sphere")
+        wait_for(lambda: not window.view._dirty)
+        assert window.view.selected_id == "sphere" and outlined()
+    finally:
+        window.close()
+
+
+def test_a_followed_robot_is_not_outlined(qt_app):
+    from workshop.desktop.scene_view import SceneView
+    from workshop.robots import robot_definition
+    from workshop.scene import Snapshot, drop_scene
+
+    base = drop_scene()
+    robot = robot_definition("unitree_go2", "go2_1", (0, 0, 0.4))
+    scene = base.model_copy(update={"entities": (*base.entities, robot), "next_robot": 2})
+    view = SceneView(
+        Snapshot(device="cpu", scene=scene, entities=scene.initial_states(), ready=True)
+    )
+    try:
+        view.resize(480, 320)
+        view.show()
+        # As the training and replay views follow their robot.
+        view.set_selection("go2_1", highlight=False)
+        view.follow((0, 0, 0.4))
+        wait_for(lambda: view.frame() is not None and not view._dirty)
+        assert view.perturb.select == 0
+        view.set_selection("go2_1")
+        wait_for(lambda: not view._dirty)
+        assert view.perturb.select != 0  # Picked in the editor, it is outlined.
+    finally:
+        view.release()
+        view.close()
+
+
 def test_scene_workspace_and_floating_controls_resize(qt_app, monkeypatch, tmp_path):
     from PySide6.QtCore import QSettings, Qt
     from PySide6.QtTest import QTest

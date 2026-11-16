@@ -90,7 +90,8 @@ class EvaluationReplay(QDialog):
         label.setWordWrap(True)
         layout.addWidget(label)
         self.view = SceneView(self._snapshot(self.frames[0]), assets)
-        self.view.set_selection(job.entity_id if job.training_scene else "go2_1")
+        robot = job.entity_id if job.training_scene else "go2_1"
+        self.view.set_selection(robot, highlight=False)  # Followed, not outlined.
         self.view.frame_selection()
         # A followed robot needs ground marks to be seen moving.
         self.view.set_grid(True)

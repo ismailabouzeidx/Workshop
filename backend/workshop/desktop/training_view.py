@@ -31,7 +31,8 @@ class TrainingView(QDialog):
             ),
             assets,
         )
-        self.view.set_selection(self.job.entity_id if self.job.training_scene else "go2_1")
+        robot = self.job.entity_id if self.job.training_scene else "go2_1"
+        self.view.set_selection(robot, highlight=False)  # Followed, not outlined.
         self.view.frame_selection()
         # A followed robot needs ground marks to be seen moving.
         self.view.set_grid(True)

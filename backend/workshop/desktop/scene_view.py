@@ -54,6 +54,8 @@ class SceneView(QWidget):
         self.entities = snapshot.scene.entities
         self.states = snapshot.entities
         self.selected_id = "cube"
+        # Whether the selection is outlined; a view that only follows a robot outlines nothing.
+        self.highlight = False
         self.show_grid = False
         self.show_shadows = True
         self._last_mouse = QPointF()
@@ -136,8 +138,11 @@ class SceneView(QWidget):
         self.model_changed.emit()
 
     # --- what the window calls -------------------------------------------------------
-    def set_selection(self, entity_id: str) -> None:
+    def set_selection(self, entity_id: str, *, highlight: bool = True) -> None:
+        """Select an entity: framing and following keep it in sight, and with `highlight`
+        it is outlined."""
         self.selected_id = entity_id
+        self.highlight = highlight
         self._dirty = True
 
     def reset_camera(self) -> None:
@@ -239,7 +244,7 @@ class SceneView(QWidget):
         scale = self.devicePixelRatioF()
         width = max(1, round(self.width() * scale))
         height = max(1, round(self.height() * scale))
-        self.perturb.select = self._selected_body()
+        self.perturb.select = self._selected_body() if self.highlight else 0
         try:
             if self._frames is None:
                 self._frames = Frames(self.model)
@@ -318,7 +323,8 @@ class SceneView(QWidget):
             extra.append(line(top, top + rotation @ np.array((0, high * 0.5, 0)), color))
         entity = next((item for item in self.entities if item.id == self.selected_id), None)
         state = next((item for item in self.states if item.id == self.selected_id), None)
-        if entity is not None and state is not None and entity.shape not in ("plane", "robot"):
+        outlined = self.highlight and entity is not None and state is not None
+        if outlined and entity.shape not in ("plane", "robot"):
             half = np.array(entity.size) * (1.04 if entity.shape == "sphere" else 0.52)
             rotation = np.zeros(9)
             mujoco.mju_quat2Mat(rotation, np.array(state.quaternion))

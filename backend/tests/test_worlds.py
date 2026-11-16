@@ -296,6 +296,20 @@ def test_language_world_tools_compose_a_lit_room(tmp_path):
                 "set_surface",
                 {"scene_version": 4, "target": "room", "part": "walls", "look": "#c0c8d0"},
             ),
+            call(
+                "add_object",
+                {
+                    "scene_version": 5,
+                    "id": "crate",
+                    "shape": "box",
+                    "size": [0.4, 0.4, 0.4],
+                    "position": [1, 1, 0.2],
+                },
+            ),
+            call(
+                "set_surface",
+                {"scene_version": 6, "target": ["crate", "ground"], "look": "#8a6f50"},
+            ),
             call("check_world", {}),
             AIMessage(content="The room is built and lit."),
         ]
@@ -322,6 +336,12 @@ def test_language_world_tools_compose_a_lit_room(tmp_path):
         assert ground.mesh is not None and ground.mesh.surfaces
         assert [light.id for light in scene.look.lights] == ["ceiling"]
         assert scene.look.atmosphere.exposure == 0.5
+        crate = next(e for e in scene.entities if e.id == "crate")
+        assert crate.mesh.surfaces[0].tint[:3] == ground.mesh.surfaces[0].tint[:3]
+        # Edits answer with a short receipt rather than the whole scene.
+        receipt = record.stages[-2].result
+        assert receipt["targets"] == ["crate", "ground"] and "scene" not in receipt
+        assert {"id": "crate", "kind": "box"}.items() <= receipt["entities"][-1].items()
         report = record.stages[-1].result
         # The playground's drop cube and sphere hang in the air until physics drops them.
         assert any("cube moved" in problem for problem in report["problems"])

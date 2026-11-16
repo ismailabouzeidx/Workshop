@@ -5,6 +5,7 @@ import json
 import logging
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -56,6 +57,32 @@ def worker_environment():
     backend = str(Path(__file__).resolve().parents[2])
     environment["PYTHONPATH"] = backend + os.pathsep + environment.get("PYTHONPATH", "")
     return environment
+
+
+def failure(code, log, num_envs):
+    """Why a worker failed, from the error its log ends with: an agent reads the message,
+    not the log."""
+    try:
+        lines = log.read_text(errors="replace").splitlines()[-200:]
+    except OSError:
+        lines = []
+    error = next(
+        (
+            line.strip()
+            for line in reversed(lines)
+            if re.match(r"\s*[\w.]*(Error|Exception|Interrupt)\b", line)
+        ),
+        None,
+    )
+    message = f"Worker exited with code {code}"
+    if error:
+        message += f": {error[:400]}"
+    if error and re.search(r"out of memory|Failed to allocate", error, re.IGNORECASE):
+        message += (
+            f". The GPU ran out of memory for {num_envs} environments; train fewer "
+            "(memory grows with environments and with the convex pieces of task objects)"
+        )
+    return message.rstrip(".") + ". worker.log has the details."
 
 
 def learning_progress(events):
@@ -603,7 +630,11 @@ class TrainingService:
                     self._update(
                         job_id,
                         status="failed",
-                        message=f"Worker exited with code {process.returncode}. See worker.log.",
+                        message=failure(
+                            process.returncode,
+                            directory / "worker.log",
+                            job.request.num_envs,
+                        ),
                     )
         except Exception as error:
             if process.poll() is None:

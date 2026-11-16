@@ -47,6 +47,26 @@ def test_progress_uses_learning_iterations_not_elapsed_seconds(tmp_path):
     assert "Metrics/slip_velocity_mean" not in metrics
 
 
+def test_a_failed_worker_names_its_error_and_what_to_do_about_memory(tmp_path):
+    from workshop.training.service import failure
+
+    log = tmp_path / "worker.log"
+    log.write_text(
+        "Traceback (most recent call last):\n"
+        '  File "collision_convex.py", line 1320, in convex_narrowphase\n'
+        "RuntimeError: Failed to allocate 2516582400 bytes on device 'cuda:0'\n"
+    )
+    message = failure(1, log, 4096)
+    assert "RuntimeError: Failed to allocate 2516582400 bytes" in message
+    assert "ran out of memory for 4096 environments; train fewer" in message
+    log.write_text("ValueError: Unknown reward term 'reach'.\n")
+    assert failure(1, log, 64) == (
+        "Worker exited with code 1: ValueError: Unknown reward term 'reach'. "
+        "worker.log has the details."
+    )
+    assert failure(-9, tmp_path / "missing.log", 64).startswith("Worker exited with code -9.")
+
+
 def test_task_preserves_source_physics_and_names():
     source, task = robot_spec("unitree_go2").compile(), go2_spec().compile()
     for field in (

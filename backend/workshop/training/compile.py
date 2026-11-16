@@ -722,6 +722,13 @@ def compile_task(
         scene_cfg.spec_fn = partial(
             add_world_geometry, scene=scene, terrain=not gridded, entities=not variants
         )
+    # Contacts a task's movable objects add, as the engine counts its props': mujoco_warp
+    # writes up to four per convex shape against the ground or a neighbour, and a box on a
+    # box makes eight. A bowl of sixteen pieces alone filled the place task's budget.
+    extra = sum(
+        8 * max(1, len(definition.mesh.colliders) if definition.mesh else 1)
+        for definition in object_definitions(spec, scene).values()
+    )
     return ManagerBasedRlEnvCfg(
         decimation=decimation,
         scene=scene_cfg,
@@ -737,8 +744,8 @@ def compile_task(
         events=built_events,
         seed=seed,
         sim=SimulationCfg(
-            nconmax=physics.contacts,
-            njmax=physics.constraints,
+            nconmax=physics.contacts + extra,
+            njmax=physics.constraints + 4 * extra,
             contact_sensor_maxmatch=physics.contact_matches,
             mujoco=MujocoCfg(
                 timestep=timestep,

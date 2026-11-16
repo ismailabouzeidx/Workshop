@@ -434,3 +434,14 @@ def test_hills_rise_beyond_a_flat_middle_and_hold_what_stands_on_them(tmp_path):
     for _ in range(400):
         mujoco.mj_step(model, data)
     assert data.qpos[2] - 0.2 == pytest.approx(far, abs=0.35)
+
+
+def test_a_flat_piece_of_a_model_becomes_a_thin_solid():
+    from workshop.external.colliders import FLAT_HULL, hull_mesh
+
+    # A board's top or a rug: four points in a plane enclose nothing until thickened.
+    square = np.array([[x, y, 0.0] for x in (0, 1) for y in (0, 1)])
+    mesh = hull_mesh(square)
+    assert mesh.is_volume and np.ptp(mesh.vertices[:, 2]) == pytest.approx(FLAT_HULL)
+    # A rod's points in a line are thickened both ways.
+    assert hull_mesh(np.array([[x, 0.0, 0.0] for x in (0, 0.5, 1)])).is_volume

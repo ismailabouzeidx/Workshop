@@ -264,23 +264,31 @@ def place_models(runtime, request: PlaceModels):
             # A thing named to stand on counts though it moves: fruit in a movable bowl.
             z = support_height([target], x, y, movable=True)
             if z <= 0:
-                raise ValueError(f"({x}, {y}) is not over {item.on}'s top.")
+                raise ValueError(
+                    f"{entity_id}: ({x}, {y}) is not over {item.on}'s top. Nothing was placed."
+                )
         elif len(item.position) == 3:
             z = item.position[2]
         else:
             z = support_height(entities, x, y)
-        entity, converted = model_entity(
-            store,
-            entity_id,
-            item.asset_id,
-            (x, y, z + (0.002 if item.movable else 0.0)),
-            item.yaw,
-            scale=item.scale,
-            movable=item.movable,
-            mass=item.mass,
-            matter=item.matter,
-            label=item.label,
-        )
+        try:
+            entity, converted = model_entity(
+                store,
+                entity_id,
+                item.asset_id,
+                (x, y, z + (0.002 if item.movable else 0.0)),
+                item.yaw,
+                scale=item.scale,
+                movable=item.movable,
+                mass=item.mass,
+                matter=item.matter,
+                label=item.label,
+            )
+        except ValueError as error:
+            # A batch fails whole; say which model, so the rest can be placed again.
+            raise ValueError(
+                f"{entity_id} ({item.asset_id}): {error} Nothing was placed."
+            ) from None
         entities.append(entity)
         added.append(entity)
         notes.append(

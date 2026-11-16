@@ -312,9 +312,29 @@ def thin(points, volume, limit=STORED_HULL_VERTICES):
     return hull_of(points[chosen]) or (points, volume)
 
 
+# Thickness given to a hull whose points lie nearly in a plane (a rug, a thin board), so it
+# encloses a volume MuJoCo can collide with.
+FLAT_HULL = 0.004
+
+
 def hull_mesh(points):
-    """A closed, outward-wound triangle mesh of a convex point set."""
-    return trimesh.Trimesh(vertices=points, process=True).convex_hull
+    """A closed, outward-wound triangle mesh of a convex point set. A set flat in one
+    direction or two is first given FLAT_HULL of thickness along them."""
+    points = np.asarray(points, dtype=float)
+    mesh = trimesh.Trimesh(vertices=points, process=True).convex_hull
+    if mesh.is_volume:
+        return mesh
+    _, _, axes = np.linalg.svd(points - points.mean(axis=0), full_matrices=False)
+    for count in (1, 2):
+        offsets = [np.zeros(3)]
+        for axis in axes[3 - count :]:
+            offsets = [o + sign * axis * FLAT_HULL / 2 for o in offsets for sign in (-1, 1)]
+        mesh = trimesh.Trimesh(
+            vertices=np.vstack([points + o for o in offsets]), process=True
+        ).convex_hull
+        if mesh.is_volume:
+            return mesh
+    return mesh
 
 
 def column_floors(hulls, xs, ys, clearance, grounds=(), obstacles=()):

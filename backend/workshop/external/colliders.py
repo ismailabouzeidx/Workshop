@@ -321,17 +321,23 @@ def hull_mesh(points):
     """A closed, outward-wound triangle mesh of a convex point set. A set flat in one
     direction or two is first given FLAT_HULL of thickness along them."""
     points = np.asarray(points, dtype=float)
-    mesh = trimesh.Trimesh(vertices=points, process=True).convex_hull
-    if mesh.is_volume:
-        return mesh
-    _, _, axes = np.linalg.svd(points - points.mean(axis=0), full_matrices=False)
+    try:
+        mesh = trimesh.Trimesh(vertices=points, process=True).convex_hull
+        if mesh.is_volume:
+            return mesh
+    except QhullError:  # Too few points off a line or a plane to start a hull.
+        pass
+    _, _, axes = np.linalg.svd(points - points.mean(axis=0), full_matrices=True)
     for count in (1, 2):
         offsets = [np.zeros(3)]
         for axis in axes[3 - count :]:
             offsets = [o + sign * axis * FLAT_HULL / 2 for o in offsets for sign in (-1, 1)]
-        mesh = trimesh.Trimesh(
-            vertices=np.vstack([points + o for o in offsets]), process=True
-        ).convex_hull
+        try:
+            mesh = trimesh.Trimesh(
+                vertices=np.vstack([points + o for o in offsets]), process=True
+            ).convex_hull
+        except QhullError:
+            continue
         if mesh.is_volume:
             return mesh
     return mesh

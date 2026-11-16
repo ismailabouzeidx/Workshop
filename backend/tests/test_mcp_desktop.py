@@ -187,7 +187,7 @@ def test_sending_to_claude_code_opens_it_beside_the_scene_with_the_project_serve
         ]
         notes = (folder / "CLAUDE.md").read_text()
         assert notes.startswith("# Shared scene\n") and "go2_1 (unitree_go2)" in notes
-        assert "workshop_blender" in notes and "two quiet minutes" in notes
+        assert "place_model" in notes and "two quiet minutes" in notes
         registered = json.loads((folder / "mcp.json").read_text())
         assert registered["mcpServers"]["workshop"]["url"] == panel.hosting.url
         # The dialog's own button opens the agent without a message.

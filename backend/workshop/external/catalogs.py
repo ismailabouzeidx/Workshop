@@ -682,7 +682,7 @@ def fetch(asset_id, http=None):
     if info is None:
         raise ValueError(f"{source.name} has no asset {asset_id!r}; call search_assets first.")
     folder = polyhaven.cache_root() / info["kind"] / asset_id
-    with _lock:
+    with polyhaven.asset_lock(asset_id):
         if (folder / "manifest.json").is_file():
             return polyhaven.summary(polyhaven.verified(info["kind"], asset_id))
         with polyhaven.client() if http is None else polyhaven._borrow(http) as session:

@@ -23,6 +23,8 @@ MAX_REVISIONS = 6
 # Poly Haven downloads per run; already cached assets count too. A furnished room
 # places forty-odd distinct models, plus textures and a sky.
 MAX_FETCHES = 64
+# Downloads that run side by side.
+FETCHING = 4
 
 
 def compact_snapshot(snapshot):
@@ -112,18 +114,28 @@ def invoke_assets(runtime, name, arguments):
                     )
                 runtime._fetches += len(ids)
             fetched, failed = [], []
-            # Downloads take the sources' time, not the run's hour of model time.
-            with runtime.waiting():
-                for asset_id in ids:
-                    try:
-                        fetched.append(catalogs.fetch(asset_id))
-                    except httpx.HTTPError as error:
-                        source = catalogs.source_of(asset_id)
-                        host = source.name if source else "Poly Haven"
-                        failed.append({"id": asset_id, "error": f"{host} unreachable ({error})."})
-                    except (ValueError, KeyError, TypeError) as error:
-                        # One asset a source lists oddly must not end the whole run.
-                        failed.append({"id": asset_id, "error": str(error) or type(error).__name__})
+
+            def one(asset_id):
+                try:
+                    return catalogs.fetch(asset_id), None
+                except httpx.HTTPError as error:
+                    source = catalogs.source_of(asset_id)
+                    host = source.name if source else "Poly Haven"
+                    return None, {"id": asset_id, "error": f"{host} unreachable ({error})."}
+                except (ValueError, KeyError, TypeError) as error:
+                    # One asset a source lists oddly must not end the whole run.
+                    return None, {"id": asset_id, "error": str(error) or type(error).__name__}
+
+            # Downloads take the sources' time, not the run's hour of model time; four go
+            # at once (a room's 36 assets took 21 minutes one by one).
+            from concurrent.futures import ThreadPoolExecutor
+
+            with runtime.waiting(), ThreadPoolExecutor(max_workers=FETCHING) as pool:
+                for found, error in pool.map(one, ids):
+                    if found is not None:
+                        fetched.append(found)
+                    else:
+                        failed.append(error)
             if not fetched:
                 raise ValueError(" ".join(f"{f['id']}: {f['error']}" for f in failed))
             return {

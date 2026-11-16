@@ -41,6 +41,13 @@ SHARP = {"textures": "2k", "hdris": "4k", "models": "2k"}
 
 _lock = threading.Lock()
 _catalogs = threading.RLock()
+# One lock per asset, so different assets download side by side and the same one once.
+_asset_locks: dict[str, threading.Lock] = {}
+
+
+def asset_lock(asset_id):
+    with _lock:
+        return _asset_locks.setdefault(asset_id, threading.Lock())
 _verified: dict[Path, tuple[int, int, int]] = {}
 
 
@@ -272,7 +279,7 @@ def fetch(asset_id, http=None):
     if kind is None:
         raise ValueError(f"Poly Haven has no asset {asset_id!r}; call search_assets first.")
     folder = cache_root() / kind / asset_id
-    with _lock:
+    with asset_lock(asset_id):
         if (folder / "manifest.json").is_file() and not stale(folder, kind):
             return summary(verified(kind, asset_id))
         info = catalog(kind, http)[asset_id]

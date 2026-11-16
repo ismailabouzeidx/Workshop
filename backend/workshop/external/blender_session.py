@@ -22,6 +22,9 @@ import bpy
 import numpy as np
 from mathutils import Vector
 
+# The authoring helpers (workshop_blender) sit beside this runner in the sandbox, as they do
+# for generation; edits import them by name.
+sys.path.insert(0, "/opt/workshop")
 request = json.loads(Path(sys.argv[sys.argv.index("--") + 1]).read_text())
 workspace = Path("/workspace")
 inbox, outbox = workspace / "inbox", workspace / "outbox"

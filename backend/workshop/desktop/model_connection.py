@@ -221,12 +221,10 @@ class ModelConnectionDialog(QDialog):
             "computer; Workshop never sees that login. Sending from the Agent panel opens "
             f"{agent.label} in a terminal beside the scene with your message, this project "
             "served to it over MCP, and the method this app's own agent follows in its notes. "
-            "Its calls show in the Agent panel while your prompt waits. Only "
-            "critique_environment would use a model of Workshop's own; without one the agent "
-            "judges the photos itself."
+            "Its calls show in the Agent panel while your prompt waits."
             if agent is not None
             else "Connect a tool-capable OpenRouter model. Tasks and environment observations, "
-            "including rendered environment previews when the model accepts images, are "
+            "including training pictures and camera images when the model accepts images, are "
             "sent to OpenRouter and the model provider. API usage is billed by OpenRouter."
             if remote
             else "Connect a tool-capable model running in Ollama. "

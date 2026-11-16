@@ -644,7 +644,7 @@ def test_real_blender_imports_blend_and_glb_scenes(tmp_path):
             s.texture.source.startswith("bake/studio.blend#lightmap") for s in baked
         )
         assert any("Lighting baked" in note for note in job.variants[0].notes)
-        assert job.variants[0].previews and service.validate(job.id, 0).passed
+        assert service.validate(job.id, 0).passed
         # The editor's display scene: glTF with a light-only lightmap on the bake mesh.
         display = asset.source.display
         assert display is not None and len(display.lightmaps) == 1, job.variants[0].notes

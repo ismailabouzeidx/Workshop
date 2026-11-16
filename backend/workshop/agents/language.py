@@ -5,7 +5,6 @@ import re
 import time
 from contextlib import suppress
 from pathlib import Path
-from uuid import UUID
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
@@ -204,18 +203,11 @@ room with doorways and windows as solid wall pieces; box(name, size, center) mak
 or block; bounds_of(obj) measures anything. Print measurements instead of guessing: each
 edit returns what it printed and the scene's objects, triangles, bounds and placed models.
 Use seed and random only to vary positions between seeds.
-4. Look. look_at_blender_scene renders quick Cycles views with the scene's own light and a Go2
-for scale, from the robot's eye, a corner, a wide view or cameras you place, in seconds. Judge
-each as a photograph of a real place: missing requested things, bare surfaces and walls, flat
-colors where a texture belongs, wrong scale, floating or buried objects, sparse, evenly spaced
-or clumped placement, a blocked path, the scene's edge or empty space in view. Fix it with
-small edits and look again; looks are cheap, so look after every few edits and from new angles.
-5. Draft. build_blender_scene(draft=true) builds the live scene as a job in about a minute: a
-layout report (floating, sunk, overlapping and stray objects, the heaviest assets) and Cycles
-photos of the first seed. Then call critique_environment: a blind critic scores the photos
-against the request, 1-10, and lists fixes. Fix them in the live scene and draft again (8 jobs
-per run) until the critic accepts (8 or more) or two drafts stop improving.
-6. Finish. build_blender_scene(draft=false, look='baked') (Cycles bakes the lights into the
+4. Draft. build_blender_scene(draft=true) builds the live scene as a job in about a minute and
+returns a layout report: floating, sunk, overlapping and stray objects, and the heaviest
+assets. Fix what it reports in the live scene and draft again (8 jobs per run) until it is
+clean or two drafts stop improving.
+5. Finish. build_blender_scene(draft=false, look='baked') (Cycles bakes the lights into the
 surfaces; minutes per seed), validate_environment each seed, then load_environment with the
 current scene_version. Loading replaces props/terrain (movable objects start where they were
 built) and keeps robots at the validated spawn points.
@@ -334,21 +326,13 @@ REREADS = (
 )
 # Per run. Setting up a world and then a custom training task takes about 30 calls,
 # and each training attempt allows more, to read its report and prepare the next;
-# each environment generation allows a look, a critique and the next draft.
+# each environment generation allows reading its report and the next draft.
 MODEL_CALLS = 48
 TOOL_CALLS = 64
 CALLS_PER_ATTEMPT = 24
 CALLS_PER_GENERATION = 6
-# A look at the live Blender scene earns the edits that answer it.
-CALLS_PER_LOOK = 6
-# Tools that need Blender, and the ones that only make sense for a model that sees images.
-BLENDER_TOOLS = (
-    "generate_environment",
-    "edit_blender_scene",
-    "look_at_blender_scene",
-    "build_blender_scene",
-)
-SEEING_TOOLS = ("preview_environment", "critique_environment", "look_at_blender_scene")
+# Tools that need Blender.
+BLENDER_TOOLS = ("generate_environment", "edit_blender_scene", "build_blender_scene")
 # Lookups that change nothing may run side by side; physical and world-changing
 # tools run one at a time.
 READ_ONLY = frozenset(
@@ -497,8 +481,6 @@ class LanguageTools:
         if self.group == "assets":
             if self.runtime.environments is None:
                 return ()
-            if not self.runtime._vision:
-                contracts = tuple(t for t in contracts if t.name not in SEEING_TOOLS)
             if not self.runtime.environments.available()[0]:
                 return tuple(t for t in contracts if t.name not in BLENDER_TOOLS)
         if self.group == "cameras" and not snapshot.device.startswith("cuda:"):
@@ -639,7 +621,7 @@ class LanguageTools:
             return False
         # The middle second, where a gait or a rhythm of jumps has settled.
         close = contact_sheet(video, CLOSE_UP_SECONDS, start=seconds / 2)
-        self.pending_message = (rollout_message(job, seconds, sheet, close), None)
+        self.pending_message = rollout_message(job, seconds, sheet, close)
         return True
 
     def queue_progress(self, job):
@@ -648,39 +630,8 @@ class LanguageTools:
         if drawn is None:
             return False
         sheet, close, iteration = drawn
-        self.pending_message = (progress_message(job, iteration, sheet, close), None)
+        self.pending_message = progress_message(job, iteration, sheet, close)
         return True
-
-    def queue_previews(self, name, result):
-        """Show ready variants to an image-capable model on its next call: Cycles photos
-        when the job has them, else the editor's previews."""
-        if name in ("generate_environment", "build_blender_scene") and (
-            result.get("status") == "ready"
-        ):
-            job_id, seed, look = result["id"], result["request"]["train_seeds"][0], "photo"
-        elif name == "preview_environment":
-            job_id, seed, look = result["job_id"], result["seed"], result["look"]
-        else:
-            return
-        service = self.runtime.environments
-        variant = next(v for v in service.get(UUID(job_id)).variants if v.seed == seed)
-        if look == "photo" and not variant.photos:
-            look = "editor"
-        shots = variant.photos if look == "photo" else variant.previews
-        read = service.photo if look == "photo" else service.preview
-        try:
-            images = [(p.view, read(UUID(job_id), seed, p.view)) for p in shots]
-        except (ValueError, OSError) as error:
-            # The job itself succeeded; only its pictures cannot be shown.
-            result["previews"] = f"Images unavailable: {error}"
-            return
-        if images:
-            self.pending_message = (preview_message(job_id, seed, look, images), UUID(job_id))
-            result["previews"] = (
-                ("Cycles photos" if look == "photo" else "Editor previews")
-                + " follow as the next message."
-                + (f" {variant.photo_note}" if look == "editor" and variant.photo_note else "")
-            )
 
     def queue_capture(self, result):
         """Show an image-capable model what the camera it captured actually sees."""
@@ -689,7 +640,7 @@ class LanguageTools:
         except (KeyError, OSError) as error:
             result["image"] = f"Image unavailable: {error}"
             return
-        self.pending_message = (capture_message(result["metadata"], data), None)
+        self.pending_message = capture_message(result["metadata"], data)
         result["image"] = "The RGB image follows as the next message."
 
     def reject(self, name, arguments, reason):
@@ -769,14 +720,7 @@ class LanguageTools:
         if name in {t.name for t in ASSET_CONTRACTS}:
             from .asset_tools import invoke_assets
 
-            result = invoke_assets(self.runtime, name, arguments)
-            looked = result.pop("_images", None) if isinstance(result, dict) else None
-            if looked is not None:
-                if self.runtime._vision:
-                    self.pending_message = (look_message(looked), None)
-            elif self.runtime._vision:
-                self.queue_previews(name, result)
-            return result
+            return invoke_assets(self.runtime, name, arguments)
         if name in {t.name for t in EXTENSION_CONTRACTS}:
             from .world_tools import invoke_extension
 
@@ -896,30 +840,6 @@ class LanguageTools:
         )
 
 
-def preview_message(job_id, seed, look, images):
-    import base64
-
-    blocks = [
-        {
-            "type": "text",
-            "text": (
-                f"Cycles photos of job {job_id}, seed {seed}, rendered with the scene's own "
-                "lights and materials (what it can look like; the editor shows a baked "
-                "approximation): "
-                if look == "photo"
-                else f"Rendered previews of job {job_id}, seed {seed}, drawn exactly as "
-                "Workshop shows them: "
-            )
-            + ", then ".join(PREVIEW_CAPTIONS[view] for view, _ in images)
-            + ".",
-        }
-    ]
-    for _, data in images:
-        url = "data:image/jpeg;base64," + base64.b64encode(data).decode()
-        blocks.append({"type": "image_url", "image_url": {"url": url}})
-    return HumanMessage(content=blocks)
-
-
 def jpeg_block(data):
     import base64
 
@@ -973,31 +893,6 @@ def progress_message(job, iteration, overview, close=None):
     return HumanMessage(content=[{"type": "text", "text": text}, *images])
 
 
-def look_message(images):
-    """Views of the live Blender scene, for the model that asked for them."""
-    import base64
-
-    names = ", ".join(LOOK_CAPTIONS.get(view, f"your {view}") for view, _ in images)
-    blocks = [
-        {
-            "type": "text",
-            "text": "Cycles renders of the live Blender scene with its own lights, a Go2 "
-            f"standing at the first spawn for scale: {names}.",
-        }
-    ]
-    for _, data in images:
-        url = "data:image/jpeg;base64," + base64.b64encode(data).decode()
-        blocks.append({"type": "image_url", "image_url": {"url": url}})
-    return HumanMessage(content=blocks)
-
-
-LOOK_CAPTIONS = {
-    "robot": "the robot's eye at the first spawn, looking along +X",
-    "corner": "a person's eye from the far corner",
-    "wide": "a wide view of the whole scene",
-}
-
-
 def capture_message(metadata, data):
     import base64
 
@@ -1016,14 +911,6 @@ def capture_message(metadata, data):
             },
         ]
     )
-
-
-PREVIEW_CAPTIONS = {
-    "overview": "an overview with a Go2 at the first spawn point for scale",
-    "robot": "the view from the first spawn point along +X, where the robot faces",
-    "corner": "a person's eye from the corner across the room, with the Go2 at its spawn",
-    "wide": "a cutaway from above with ceilings and roofs removed, showing the whole layout",
-}
 
 
 def shorten_earlier_code(messages):
@@ -1086,7 +973,6 @@ class CapabilityGate(AgentMiddleware):
             base
             + CALLS_PER_ATTEMPT * len(runtime._trained)
             + CALLS_PER_GENERATION * runtime._generations
-            + CALLS_PER_LOOK * runtime._looks
         )
 
     async def awrap_model_call(self, request, handler):
@@ -1114,10 +1000,7 @@ class CapabilityGate(AgentMiddleware):
         if pending:
             # Only this request carries the images: they are not stored in the
             # conversation, so later calls do not resend them.
-            message, previewed = pending
-            messages = [*messages, message]
-            if previewed is not None:
-                self.toolkit.runtime._previews_shown.add(previewed)
+            messages = [*messages, pending]
         runtime = self.toolkit.runtime
         left = RUN_SECONDS - runtime.working_seconds()
         if runtime.exhausted or left <= 0:

@@ -10,7 +10,6 @@ from pydantic import (
     Discriminator,
     Field,
     Tag,
-    field_validator,
     model_validator,
 )
 from pydantic.json_schema import SkipJsonSchema
@@ -65,7 +64,7 @@ class GenerateEnvironment(BaseModel):
         default=False,
         description=(
             "True for a quick look at the layout, about a minute: no lighting bake and coarse "
-            "collision shapes; a draft returns its layout report and photos but cannot be "
+            "collision shapes; a draft returns its layout report but cannot be "
             "validated or loaded. Generate the accepted scene again with draft=false."
         ),
     )
@@ -161,39 +160,6 @@ class EditScene(BaseModel):
     )
 
 
-class LookCamera(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
-    position: Vector3 = Field(description="Where the camera stands, [x, y, z] in meters.")
-    look_at: Vector3 = Field(description="The point it looks at, [x, y, z] in meters.")
-    fov: float = Field(default=60.0, ge=10, le=120, description="Vertical field of view, degrees.")
-
-
-class LookAtScene(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-    views: tuple[Literal["robot", "corner", "wide"], ...] = Field(
-        default=("robot", "corner", "wide"),
-        max_length=3,
-        description="robot: the Go2's eye at the first spawn along +X; corner: a person's "
-        "eye from the far corner; wide: an overlook of an open scene, or a cutaway from "
-        "above under a roof.",
-    )
-    cameras: tuple[LookCamera, ...] = Field(
-        default=(),
-        max_length=4,
-        description="Your own cameras, e.g. a close look at one corner or along a path.",
-    )
-    quality: Literal["quick", "fine"] = Field(
-        default="quick",
-        description="quick: 640x360 in seconds per view; fine: 960x540 with more samples.",
-    )
-
-    @model_validator(mode="after")
-    def some_views(self):
-        if not 1 <= len(self.views) + len(self.cameras) <= 4:
-            raise ValueError("Ask for one to four views and cameras in all.")
-        return self
-
-
 class BuildScene(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     description: str = Field(min_length=1, max_length=2000)
@@ -207,7 +173,7 @@ class BuildScene(BaseModel):
     look: Literal["baked", "materials"] = "baked"
     draft: bool = Field(
         default=False,
-        description="True for the layout report and photos in about a minute, without a "
+        description="True for the layout report in about a minute, without a "
         "bake or fine collision; build again with draft=false to validate and load.",
     )
 
@@ -336,60 +302,8 @@ class EnvironmentValidation(BaseModel):
     message: str
 
 
-class Preview(BaseModel):
-    """A host-rendered image of a variant: a preview drawn as the editor draws it, or a
-    photo rendered by Cycles with the scene's own lights and materials."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-    view: Literal["overview", "robot", "corner", "wide"]
-    file: str = Field(pattern=r"^[0-9]{1,10}-(overview|robot|corner|wide)\.jpg$")
-    sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
-    width: int = Field(ge=1, le=2048)
-    height: int = Field(ge=1, le=2048)
-
-
-class CritiqueRequest(VariantRequest):
-    """A blind critic's verdict on a variant's photos, against the user's request."""
-
-
-class CritiqueVerdict(BaseModel):
-    """A critic that lists more than fits is still a verdict: lists keep their first
-    dozen entries, the summary its first 600 characters, and a fractional score is
-    rounded, instead of the whole critique being refused."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-    score: int = Field(ge=1, le=10)
-    verdict: Literal["accept", "revise"]
-    missing: tuple[str, ...] = Field(default=(), max_length=12)
-    problems: tuple[str, ...] = Field(default=(), max_length=12)
-    fixes: tuple[str, ...] = Field(default=(), max_length=12)
-    summary: str = Field(default="", max_length=600)
-
-    @field_validator("missing", "problems", "fixes", mode="before")
-    @classmethod
-    def first_dozen(cls, value):
-        if isinstance(value, (list, tuple)):
-            return tuple(str(v)[:300] for v in value)[:12]
-        return value
-
-    @field_validator("summary", mode="before")
-    @classmethod
-    def short_summary(cls, value):
-        return value[:600] if isinstance(value, str) else value
-
-    @field_validator("score", mode="before")
-    @classmethod
-    def whole_score(cls, value):
-        return round(value) if isinstance(value, float) else value
-
-
-class PreviewRequest(VariantRequest):
-    look: Literal["photo", "editor"] = Field(
-        default="photo",
-        description="photo: Cycles renders with the scene's own lights, from the robot's "
-        "eye, a corner at a person's height and a cutaway from above; editor: what Workshop's "
-        "own renderer draws, an overview and the robot's eye.",
-    )
+# Fields of variants saved before Workshop stopped rendering previews and photos.
+RETIRED_VARIANT_FIELDS = ("previews", "preview_note", "photos", "photo_note")
 
 
 class EnvironmentVariant(BaseModel):
@@ -408,16 +322,18 @@ class EnvironmentVariant(BaseModel):
     notes: tuple[str, ...] = ()
     # Library material IDs used by this variant (Poly Haven, CC0).
     textures: tuple[str, ...] = ()
-    previews: tuple[Preview, ...] = ()
-    # Why previews are absent, e.g. no offscreen OpenGL on this host.
-    preview_note: str = ""
-    # Cycles photos of a generated job's first training variant, and why they are absent.
-    photos: tuple[Preview, ...] = ()
-    photo_note: str = ""
     # What the authoring code printed while building this seed (its last 2,000 characters).
     output: str = ""
     layout: LayoutReport | None = None
     validation: EnvironmentValidation | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def without_retired(cls, values):
+        """A job saved with previews or photos still loads, without them."""
+        if isinstance(values, dict):
+            return {k: v for k, v in values.items() if k not in RETIRED_VARIANT_FIELDS}
+        return values
 
 
 class EnvironmentAsset(BaseModel):

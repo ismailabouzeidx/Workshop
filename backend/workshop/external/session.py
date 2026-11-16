@@ -1,8 +1,8 @@
 """A live Blender scene for an agent's whole run, in the external-tool sandbox.
 
-Generation runs an agent's whole script in a fresh Blender for every look, minutes each.
-A session keeps one sandboxed Blender running instead (blender_session.py): edits run
-against the scene in memory and looks render in seconds. The edits, kept in order, are
+Generation runs an agent's whole script in a fresh Blender, minutes each. A session keeps
+one sandboxed Blender running instead (blender_session.py): edits run against the scene in
+memory in seconds. The edits, kept in order, are
 the scene's recipe: `replay_code` turns them into authoring code that ordinary generation
 builds, with every check it applies. When Blender dies, an edit hangs or the session was
 closed for being idle, the next call starts a fresh Blender and replays the edits first,
@@ -11,7 +11,6 @@ so nothing the agent built is lost.
 
 from __future__ import annotations
 
-import io
 import json
 import shutil
 import subprocess
@@ -22,7 +21,6 @@ from uuid import uuid4
 
 START_SECONDS = 180
 EDIT_SECONDS = 600
-LOOK_SECONDS = 900
 # An idle Blender is closed to free its memory; the next call replays the edits.
 IDLE_SECONDS = 1800
 LOG_TAIL = 2000
@@ -48,43 +46,14 @@ def replay_code(edits) -> str:
     )
 
 
-def robot_glb() -> bytes | None:
-    """A Go2 standing at the origin, as the photos show one for scale."""
-    import mujoco
-
-    from ..desktop.render_model import compile_render_model
-    from ..robots import robot_definition
-    from ..scene import SceneDefinition, drop_scene
-    from .photo_scene import entities_glb
-
-    robot = robot_definition("unitree_go2", "go2_1", (0.0, 0.0, 0.27))
-    built = compile_render_model(
-        SceneDefinition(entities=(drop_scene().entities[0], robot), next_robot=2)
-    )
-    data = mujoco.MjData(built.model)
-    address = built.roots[robot.id]
-    data.qpos[address : address + 7] = (*robot.position, *robot.quaternion)
-    for joint in robot.initial_joints:
-        data.qpos[built.joints[robot.id][joint.name]] = joint.position
-    mujoco.mj_kinematics(built.model, data)
-    others = {
-        body
-        for body in range(built.model.nbody)
-        if not built.model.body(body).name.startswith(f"{robot.id}/")
-    }
-    return entities_glb(built.model, data, others)
-
-
 class BlenderSession:
-    def __init__(self, root, provider, *, seed=42, sun=(0.3, -0.3, -1.0), robot=None):
+    def __init__(self, root, provider, *, seed=42, sun=(0.3, -0.3, -1.0)):
         self.id = uuid4()
         self.seed = int(seed)
         self.provider = provider
         self.directory = Path(root) / f"session-{self.id}"
         self.sun = tuple(sun)
-        self.robot = robot
         self.edits: list[str] = []
-        self.looks = 0
         self.restarts = 0
         self._process = None
         self._log = None
@@ -122,49 +91,6 @@ class BlenderSession:
             if note:
                 answer["note"] = note
             return answer
-
-    def look(self, views=(), cameras=(), quality="quick", stop=None):
-        """Render the scene from the named views and cameras; returns the answer and a
-        list of (view, JPEG bytes)."""
-        from PIL import Image
-
-        with self._lock:
-            if not self.edits:
-                raise ValueError("The scene is empty: build it with edit_blender_scene first.")
-            note = self._ensure(stop)
-            command = {
-                "kind": "look",
-                "views": list(views),
-                "cameras": [dict(c) for c in cameras],
-                "quality": quality,
-            }
-            try:
-                answer = self._call(command, LOOK_SECONDS, stop)
-            except TimeoutError:
-                self._stop()
-                raise ValueError(
-                    f"The look took over {LOOK_SECONDS // 60} minutes and was stopped; the "
-                    "scene is kept. Look at fewer views or a lighter scene."
-                ) from None
-            except RuntimeError as error:
-                raise ValueError(
-                    f"Blender stopped while rendering ({error}); the scene is kept and the "
-                    "next call replays it."
-                ) from None
-            if "failed" in answer:
-                raise ValueError(f"The look failed: {answer['failed']}")
-            images = []
-            for shot in answer["shots"]:
-                file = self.directory / "outbox" / shot["file"]
-                buffer = io.BytesIO()
-                with Image.open(file) as image:
-                    image.convert("RGB").save(buffer, format="JPEG", quality=88)
-                file.unlink()
-                images.append((shot["view"], buffer.getvalue()))
-            self.looks += 1
-            if note:
-                answer["note"] = note
-            return answer, images
 
     def replay(self) -> str:
         if not self.edits:
@@ -207,10 +133,8 @@ class BlenderSession:
         (self.directory / "inbox").mkdir(parents=True)
         (self.directory / "outbox").mkdir()
         (self.directory / "request.json").write_text(
-            json.dumps({"seed": self.seed, "sky": "courtyard", "sun": list(self.sun)})
+            json.dumps({"seed": self.seed, "sun": list(self.sun)})
         )
-        if self.robot:
-            (self.directory / "robot.glb").write_bytes(self.robot)
         command = self.provider.command(self.directory, kind="session")
         self._log = (self.directory / "session.log").open("wb")
         self._process = subprocess.Popen(

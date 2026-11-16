@@ -59,7 +59,6 @@ OPEN_WORLD = frozenset(
         "fetch_asset",
         "search_robots",
         "download_robot",
-        "critique_environment",
     }
 )
 INSTRUCTIONS = (
@@ -70,9 +69,9 @@ INSTRUCTIONS = (
     "scene_version and reset every object to its saved pose. Units are meters, Z-up, "
     "quaternions wxyz, joints in radians. The host binds the selected robot: spawn_robot "
     "selects the new one and select_robot rebinds. An error result changed nothing: read "
-    "its reason, correct the arguments and retry. Photos, previews and captures arrive as "
-    "images beside the JSON result. Training needs a trainable robot on a CUDA device and "
-    "scene generation needs Blender; unsupported tools say so when called."
+    "its reason, correct the arguments and retry. Training pictures and camera captures "
+    "arrive as images beside the JSON result. Training needs a trainable robot on a CUDA "
+    "device and scene generation needs Blender; unsupported tools say so when called."
 )
 READY_SECONDS = 600
 # A connected client holds the scene while it calls; after this long without a call it
@@ -357,14 +356,9 @@ class ToolHost:
         """Images a call queued for an image-capable model, as MCP content."""
         import mcp.types as types
 
-        pending, self.tools.pending_message = self.tools.pending_message, None
-        if pending is None:
+        message, self.tools.pending_message = self.tools.pending_message, None
+        if message is None:
             return []
-        message, job_id = pending
-        if job_id is not None:
-            # The connected agent sees these photos now, so it may revise the job; the
-            # built-in loop's gate records the same when it delivers the message.
-            self.runtime._previews_shown.add(job_id)
         blocks = message.content if isinstance(message.content, list) else []
         content = []
         for block in blocks:

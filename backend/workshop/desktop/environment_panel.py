@@ -4,7 +4,6 @@ import threading
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
@@ -46,28 +45,6 @@ class EnvironmentPanel(QWidget):
         self.details.setWordWrap(True)
         self.details.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         layout.addWidget(self.details)
-        self.previews = {}
-        for look, views in (
-            ("editor", (("overview", "Overview preview"), ("robot", "Robot-eye preview"))),
-            (
-                "photo",
-                (
-                    ("robot", "Robot-eye photo (Cycles)"),
-                    ("corner", "Corner photo (Cycles)"),
-                    ("wide", "Cutaway photo (Cycles)"),
-                ),
-            ),
-        ):
-            row = QHBoxLayout()
-            for view, name in views:
-                label = QLabel()
-                label.setAccessibleName(name)
-                label.setToolTip(name)
-                label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-                row.addWidget(label, 1)
-                self.previews[look, view] = label
-            layout.addLayout(row)
-        self._pixmaps = {}
         actions = QHBoxLayout()
         self.import_button = QPushButton("Import scene…")
         self.import_button.setToolTip(
@@ -184,8 +161,6 @@ class EnvironmentPanel(QWidget):
                 text += "\n" + note
             if variant.validation:
                 text += "\n" + variant.validation.message
-            if variant.preview_note:
-                text += "\n" + variant.preview_note
             self.details.setText(text)
         elif variant:
             text = (
@@ -201,8 +176,6 @@ class EnvironmentPanel(QWidget):
                         f"\nSupport Z {probe.settled_position[2]:.3f} m · "
                         f"speed {probe.speed:.4f} m/s · {probe.contacts} contacts"
                     )
-            if variant.preview_note:
-                text += "\n" + variant.preview_note
             self.details.setText(text)
         elif job:
             self.details.setText(f"{job.message}\n{self.service.root / str(job.id)}")
@@ -211,37 +184,6 @@ class EnvironmentPanel(QWidget):
                 "Select a variant to validate or load it. "
                 "Generation never changes the scene automatically."
             )
-
-        self._show_previews(job, variant)
-
-    def _show_previews(self, job, variant):
-        for (look, view), label in self.previews.items():
-            shots = (variant.photos if look == "photo" else variant.previews) if variant else ()
-            preview = next((p for p in shots if p.view == view), None)
-            if preview is None:
-                label.clear()
-                label.setVisible(False)
-                label.setProperty("sha256", None)
-                continue
-            if label.property("sha256") == preview.sha256:
-                continue  # Refresh runs every 250 ms; keep the shown thumbnail.
-            if preview.sha256 not in self._pixmaps:
-                pixmap = QPixmap()
-                read = self.service.photo if look == "photo" else self.service.preview
-                try:
-                    pixmap.loadFromData(read(job.id, variant.seed, view))
-                except (ValueError, OSError):
-                    pass
-                self._pixmaps[preview.sha256] = (
-                    None
-                    if pixmap.isNull()
-                    else pixmap.scaledToWidth(240, Qt.TransformationMode.SmoothTransformation)
-                )
-            thumbnail = self._pixmaps[preview.sha256]
-            label.setVisible(thumbnail is not None)
-            if thumbnail is not None:
-                label.setPixmap(thumbnail)
-                label.setProperty("sha256", preview.sha256)
 
     def _import(self):
         path, _ = QFileDialog.getOpenFileName(

@@ -18,10 +18,10 @@ from workshop.external.models import (
     EnvironmentVariant,
     GenerateEnvironment,
 )
-from workshop.external.providers import BlenderProvider, ProviderRegistry
+from workshop.external.providers import BlenderProvider, ProviderRegistry, gpu_devices
 from workshop.external.service import EnvironmentService
 from workshop.external.validation import validate_asset
-from workshop.external.worker import blender_failure, digest, run_blender, usage
+from workshop.external.worker import blender_failure, digest, run_blender, script_output, usage
 from workshop.meshes import triangle_mesh
 from workshop.projects import create_project, open_project, save_project
 from workshop.scene import (
@@ -661,3 +661,41 @@ def test_job_folder_usage_leaves_out_scratch_and_finds_links(tmp_path):
     assert usage(tmp_path / "gone") == (0, False, 0)  # Removed meanwhile: nothing to count.
     (tmp_path / "variants" / "link").symlink_to(tmp_path / ".scratch" / "tile.exr")
     assert usage(tmp_path, skip=".scratch")[1]
+
+
+def test_what_authoring_code_printed_comes_back_bounded(tmp_path):
+    directory = tmp_path / "job"
+    (directory / "variants" / "42").mkdir(parents=True)
+    assert script_output(directory, 42) == ""
+    (directory / "variants" / "42" / "authoring.txt").write_text("x" * 3000 + "\nbench top 0.94\n")
+    printed = script_output(directory, 42)
+    assert printed.endswith("bench top 0.94\n") and len(printed) == 2000
+    (directory / "variants" / "42" / "authoring.txt").unlink()
+    (directory / "variants" / "42" / "authoring.txt").symlink_to("/etc/hostname")
+    assert script_output(directory, 42) == ""  # Links out of the job are refused.
+
+
+def test_gpu_lighting_bakes_need_an_explicit_opt_in(monkeypatch):
+    monkeypatch.delenv("WORKSHOP_BLENDER_GPU", raising=False)
+    assert gpu_devices() == []
+    monkeypatch.setenv("WORKSHOP_BLENDER_GPU", "1")
+    devices = gpu_devices()
+    assert devices == [] or devices[:2] == ["/dev/nvidiactl", "/dev/nvidia-uvm"]
+
+
+def test_variants_saved_with_previews_and_photos_still_load():
+    from workshop.external.models import EnvironmentVariant
+
+    variant = EnvironmentVariant(
+        seed=42,
+        split="train",
+        content_sha256="0" * 64,
+        manifest_sha256="0" * 64,
+        bounds=((-1, -1, 0), (1, 1, 1)),
+        objects=1,
+        collision_hulls=1,
+    )
+    saved = variant.model_dump(mode="json")
+    shot = {"view": "robot", "file": "42-robot.jpg", "sha256": "0" * 64, "width": 8, "height": 6}
+    saved |= {"previews": [shot], "preview_note": "", "photos": [shot], "photo_note": "No GPU."}
+    assert EnvironmentVariant.model_validate(saved) == variant

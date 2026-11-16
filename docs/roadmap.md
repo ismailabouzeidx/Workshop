@@ -322,3 +322,10 @@ view still looks worse than the editor; more CC0 asset sources, since
 Poly Haven's 520 models thin out beyond workshops, living rooms and parks; HDRI skies in the
 editor; openable doors from tagged hinges; and MuJoCo's Filament renderer for real-time PBR
 lighting in the editor.
+
+Removed on the move to MuJoCo 4 (2026-11-16): the three.js editor view, the classic OpenGL
+view, the variants' previews and Cycles photos, the blind critic, looks at the live Blender
+scene and the editor's Cycles photos. MuJoCo's Filament renderer draws every view, training
+picture, replay and video, and **Save Image…** saves the view's own frame. Next: worlds
+composed directly in MuJoCo, every object physical, with the agent's looks drawn by the same
+renderer; the Blender pipeline goes once they work.

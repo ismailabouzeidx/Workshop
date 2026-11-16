@@ -271,9 +271,7 @@ def test_loopback_server_prefers_its_remembered_port(world):
     assert not first.running and runtime.snapshot() is None
 
 
-def test_pictures_returned_over_mcp_count_as_shown_to_the_agent(world):
-    from uuid import uuid4
-
+def test_queued_pictures_are_returned_over_mcp_once(world):
     from langchain_core.messages import HumanMessage
     from workshop.agents.language import LanguageTools
     from workshop.agents.mcp_server import ToolHost
@@ -281,21 +279,16 @@ def test_pictures_returned_over_mcp_count_as_shown_to_the_agent(world):
     runtime = AgentRuntime(SessionEnvironment(world))
     host = ToolHost(runtime)
     host.tools = LanguageTools(runtime)
-    job_id = uuid4()
-    host.tools.pending_message = (
-        HumanMessage(
-            content=[
-                {"type": "text", "text": "Photos of the draft."},
-                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AAAA"}},
-            ]
-        ),
-        job_id,
+    host.tools.pending_message = HumanMessage(
+        content=[
+            {"type": "text", "text": "The robot in training."},
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AAAA"}},
+        ]
     )
     pictures = host._pictures()
     assert [block.type for block in pictures] == ["text", "image"]
     assert pictures[1].mime_type == "image/jpeg" and pictures[1].data == "AAAA"
-    # A revision of that job is allowed now, as after the built-in loop delivers them.
-    assert runtime._previews_shown == {job_id} and host.tools.pending_message is None
+    assert host.tools.pending_message is None and host._pictures() == []
 
 
 def test_a_tools_question_goes_to_the_connected_clients_user(world, monkeypatch):

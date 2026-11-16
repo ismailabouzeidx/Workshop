@@ -303,7 +303,7 @@ whole list) and `ask_user` (the client has its own user) with its schema, rules 
 read-only/destructive hints, and runs each call through `LanguageTools` on a hosted run of
 the runtime (`AgentRuntime.host`/`release`): the same validation, the same typed commands
 into the one simulation session, and the same record of stages, with no model of its own.
-Calls run one at a time; photos, previews and captures return as image content; the
+Calls run one at a time; training pictures and camera captures return as image content; the
 project's scene is saved when the client disconnects. The transport points fd 1 at stderr
 while serving, so physics and Blender output never reach the protocol stream.
 
@@ -318,9 +318,7 @@ session ends, a 2026-07-28 client (no handshake, no session) holds it by its dec
 identity while it calls, and either hands the scene back after `IDLE_SECONDS` without a call;
 one client at a time. `AgentRuntime.hosted` lets the Agent panel show the client's stages
 live, say who is connected and keep the user's prompt and the playback controls waiting; the
-project's dirty state follows the scene as for any edit. On a hosted run,
-`critique_environment` returns a note instead of failing when no model connection has a key,
-since the connected agent sees the photos itself.
+project's dirty state follows the scene as for any edit.
 
 `backend/workshop/agents/mcp_clients.py` knows the user's own command-line agents, Claude
 Code and Codex: where their executables are, the line that registers Workshop for good, the

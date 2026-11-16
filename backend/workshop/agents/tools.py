@@ -18,7 +18,6 @@ from ..contracts import (
 from ..external.models import (
     BrowseAssets,
     BuildScene,
-    CritiqueRequest,
     EditScene,
     EnvironmentJob,
     EnvironmentRequest,
@@ -26,8 +25,6 @@ from ..external.models import (
     FetchAsset,
     GenerateEnvironment,
     LoadEnvironmentRequest,
-    LookAtScene,
-    PreviewRequest,
     SearchAssets,
     VariantRequest,
 )
@@ -505,12 +502,12 @@ ASSET_CONTRACTS = (
         "(measure with bounds_of and print). Validate before loading.",
         GenerateEnvironment,
         (
-            "Up to eight jobs per run: drafts (draft=true) to look at and revise, failed jobs "
+            "Up to eight jobs per run: drafts (draft=true) to check and revise, failed jobs "
             "corrected, and the accepted scene generated once more baked. No implicit retry. "
             "Stop terminates the owned job.",
             "Identical train/evaluation geometry is rejected. "
             "Seed labels alone do not create unseen worlds.",
-            "A draft takes about a minute plus its photos; a baked seed takes minutes (a "
+            "A draft takes about a minute; a baked seed takes minutes (a "
             "forest of 120 models about 15), and Blender has 45 minutes for all seeds "
             "together, so give a large baked scene few evaluation seeds. The editor draws "
             "the scene's own PBR materials (colour, normal and roughness maps) at full "
@@ -519,7 +516,7 @@ ASSET_CONTRACTS = (
             "Workshop's own physics, and they keep live lighting while the rest is baked. "
             "Models denser than 200,000 triangles are lightened for physics and robot "
             "cameras (solid surfaces collapsed, scattered leaves thinned; triangles= sets "
-            "the budget); photos and the editor draw them whole.",
+            "the budget); the editor draws them whole.",
         ),
         EnvironmentJob,
     ),
@@ -552,33 +549,18 @@ ASSET_CONTRACTS = (
         None,
     ),
     ToolContract(
-        "look_at_blender_scene",
-        "Look at the live scene",
-        "Render quick Cycles views of the live scene with its own lights and sky and a Go2 "
-        "standing at the first spawn for scale: the robot's eye, a corner, a wide view, or "
-        "your own cameras (position, look_at, fov). Seconds per view at quick quality, and "
-        "a look changes nothing. Judge every view as a photograph of the real place, then "
-        "fix what is wrong with edit_blender_scene and look again before building.",
-        LookAtScene,
-        (
-            "Only for models that accept images; the renders follow as images.",
-            "One to four views per look.",
-        ),
-        None,
-    ),
-    ToolContract(
         "build_blender_scene",
         "Build the live scene",
         "Build the live scene as an environment job, as generate_environment builds "
         "authoring code: the session's edits replay in a fresh Blender for each seed, then "
-        "collision shapes, the lighting bake and photos follow. draft=true returns the "
-        "layout report and photos in about a minute; build the accepted scene with "
+        "collision shapes and the lighting bake follow. draft=true returns the "
+        "layout report in about a minute; build the accepted scene with "
         "draft=false and look='baked', validate_environment each seed, then "
         "load_environment. The live scene stays open, so keep editing and build again.",
         BuildScene,
         (
-            "Builds count against the eight generation jobs and six revisions of a run; a "
-            "revision follows a look at the previous job's photos. Stop terminates the job.",
+            "Builds count against the eight generation jobs and six revisions of a run. "
+            "Stop terminates the job.",
             "Seeds other than the session's own replay the same edits, so only what they "
             "place with random differs.",
         ),
@@ -661,38 +643,6 @@ ASSET_CONTRACTS = (
             "cannot be fetched are listed under failed, with the reason; choose another.",
             "Each result names its license; Workshop credits every asset a scene uses, "
             "with its author and license, in the scene's notes.",
-        ),
-        None,
-    ),
-    ToolContract(
-        "preview_environment",
-        "Look at a generated variant",
-        "Show images of a ready variant. look='photo': Cycles renders with the scene's own "
-        "lights and materials, from the robot's eye at the first spawn, a person's eye in "
-        "the corner across the room, and a cutaway from above with the roof removed that "
-        "shows the whole layout. look='editor': what Workshop's own renderer draws, an "
-        "overview with a Go2 for scale and the robot's eye along +X. Images follow as the "
-        "next message.",
-        PreviewRequest,
-        (
-            "Only for models that accept images. A ready job shows its first training "
-            "seed's photos automatically; photos exist for that seed only.",
-            "Judge content from the photos; the editor's baked look is an approximation.",
-        ),
-        None,
-    ),
-    ToolContract(
-        "critique_environment",
-        "Have a critic judge a variant",
-        "A blind critic (the connected model in a fresh context, without your authorship in "
-        "front of it) scores a ready variant's photos against the user's request, 1-10, and "
-        "returns what is missing, what looks wrong and up to eight concrete fixes. Accept at 8 "
-        "or more; otherwise revise and generate again. One verdict per job.",
-        CritiqueRequest,
-        (
-            "Only for models that accept images. Judges the first training seed's photos, or "
-            "the editor's previews when photos are unavailable.",
-            "A verdict is advice from a model, not a physical measurement.",
         ),
         None,
     ),

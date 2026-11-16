@@ -3,7 +3,7 @@
 The sandbox only describes the scene (`import/scene.json`, `import/geometry.npz`,
 images and swatches). Everything here re-checks those values, builds MuJoCo
 collision shapes, splits the scene into a few multi-material static entities and
-writes the same asset, blobs and previews as a generated environment.
+writes the same asset and blobs as a generated environment.
 """
 
 import hashlib
@@ -53,7 +53,6 @@ from .worker import (
     library_license,
     library_surface,
     render_bytes,
-    render_variant_previews,
     run_blender,
     safe_file,
     store_blob,
@@ -1259,7 +1258,7 @@ def blobs_folder(directory):
 
 
 def build(directory, request):
-    """Turn the sandbox's description in `import/` into the job's asset and previews."""
+    """Turn the sandbox's description in `import/` into the job's asset."""
     write_json(
         directory / "phase.json",
         {"status": "processing", "message": "Building collision shapes and surfaces."},
@@ -1270,7 +1269,6 @@ def build(directory, request):
         raise ValueError(
             f"Render data exceeds {MAX_BLOB_BYTES >> 20} MiB; decimate the scene and import again."
         )
-    (variant,) = render_variant_previews(directory, [variant], blobs)
     # The arrays served their purpose; render files live in blobs/.
     (directory / "import" / "geometry.npz").unlink()
     write_json(

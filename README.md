@@ -415,15 +415,14 @@ Try: “Generate a cosy two-room house in Blender — a living room with a sofa,
 and chairs, and a bedroom, joined by an open doorway — with windows, library textures
 on the floor and walls, and warm afternoon sunlight. Validate it and load it.” The agent
 works in rounds: it browses the catalog by section, drafts the scene unbaked in about a
-minute, reads a layout report and looks at Cycles photos of the draft, asks a blind
-critic to score them against the request, revises, and only then bakes the lighting,
+minute, reads a layout report of the draft, revises, and only then bakes the lighting,
 validates and loads. Workshop reads each attempt like an imported file.
 
 To bring in a scene you built yourself, click **Import scene…** in the
 **Environments** tab and choose a `.blend` or `.glb`. Workshop opens it in the same
 sandbox, keeps its materials, sun and evaluated modifiers, builds convex collision
 shapes (tag decoration with a `workshop_collision = False` custom property), finds open
-floor for a robot (or uses an Empty named `workshop_spawn`), and shows previews. With
+floor for a robot (or uses an Empty named `workshop_spawn`). With
 **Bake lighting** (the default), Cycles also bakes the file's own lights into the
 surfaces, so the editor and robot cameras look like Blender's render (about a minute on
 an NVIDIA GPU, a few minutes on the CPU). Then validate and load it like a generated
@@ -593,8 +592,9 @@ without tool support cannot operate the harness. Inference timeouts remain visib
 Workshop's agent tools are also an MCP server, so an outside agent such as Claude Code can
 build scenes, spawn robots and start training through the same validated contracts the
 built-in agent uses. Every tool except `discover_tools` and `ask_user` is listed with its
-schema and rules. Calls run one at a time, photos and previews come back as images, and an
-error result reports the same reason the built-in agent would see and changes nothing.
+schema and rules. Calls run one at a time, training pictures and camera captures come back
+as images, and an error result reports the same reason the built-in agent would see and
+changes nothing.
 Training tools need a CUDA device and a trainable robot; scene generation needs Blender and
 the sandbox described above.
 
@@ -617,15 +617,12 @@ itself modified as the scene changes, so Save works as usual. The agent holds th
 its handshake or first call until it disconnects or has made no call for two minutes; its
 next call opens a new run. One agent connects at a time, requests from any other host or
 origin are refused, and turning the switch off, or closing the project, disconnects the
-agent and closes the port. `critique_environment` asks the model connected in Model setup;
-when no connection has a key, it tells the agent so and asks it to judge the photos it was
-shown itself.
+agent and closes the port.
 
 Scenes are built in a live Blender scene that stays open for the agent's run:
-`edit_blender_scene` runs a small piece of Blender Python against it, `look_at_blender_scene`
-renders Cycles views of it in seconds from any camera, and `build_blender_scene` replays the
-edits through ordinary generation, so the agent can look and correct dozens of times instead
-of waiting minutes per round. An agent that goes quiet and comes back keeps its live scene.
+`edit_blender_scene` runs a small piece of Blender Python against it in seconds, and
+`build_blender_scene` replays the edits through ordinary generation, so the agent can
+measure and correct dozens of times instead of waiting minutes per round. An agent that goes quiet and comes back keeps its live scene.
 See [the live Blender scene](docs/blender-environments.md#the-live-blender-scene).
 
 The shortest path is to pick **Claude Code** or **Codex** as the provider in Model setup.

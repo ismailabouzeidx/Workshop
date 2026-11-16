@@ -54,7 +54,7 @@ class ExternalProvider(Protocol):
 
 
 def gpu_devices():
-    """NVIDIA device nodes for Cycles, when WORKSHOP_BLENDER_GPU=1 opts in.
+    """NVIDIA device nodes for Cycles lighting bakes, when WORKSHOP_BLENDER_GPU=1 opts in.
 
     Rendering on the GPU exposes the graphics driver to the sandboxed Blender, so it
     stays off unless enabled. CUDA and OptiX need only these nodes; their libraries
@@ -81,7 +81,6 @@ def gpu_devices():
 RUNNERS = {
     "generate": ("blender_export.py", 5400, 16 * 1024**3),
     "import": ("blender_import.py", 7200, 16 * 1024**3),
-    "render": ("blender_render.py", 3600, 8 * 1024**3),
     # A live scene runs for a whole agent run: many edits and quick looks.
     "session": ("blender_session.py", 4 * 3600, 8 * 1024**3),
 }
@@ -174,16 +173,16 @@ class BlenderProvider:
             if kind in ("generate", "session") and cache_root().is_dir()
             else []
         )
-        # Imported files and environments to render are read-only in the workspace.
+        # Imported files are read-only in the workspace.
         source = (
             ["--ro-bind", str(Path(directory) / "source"), "/workspace/source"]
-            if kind in ("import", "render") and (Path(directory) / "source").is_dir()
+            if kind == "import" and (Path(directory) / "source").is_dir()
             else []
         )
         gpu = [
             argument
-            # Photos and lighting bakes may use the GPU; generated code never does.
-            for node in (gpu_devices() if kind in ("render", "import") else [])
+            # Lighting bakes of imports may use the GPU; generated code never does.
+            for node in (gpu_devices() if kind == "import" else [])
             for argument in ("--dev-bind", node, node)
         ]
         return [

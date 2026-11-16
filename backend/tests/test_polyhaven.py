@@ -537,7 +537,6 @@ def test_room_stacking_and_decimation_helpers_build_a_judged_draft(haven, tmp_pa
         assert variant.triangles < 6 * 12 + 10 * 12  # The lightened cart lost triangles.
         assert "fake_pendant: the file's origin is 1.00 m above its base" in variant.output
         assert "fake_cart: lightened from 12 to about 6 triangles." in variant.output
-        assert [p.view for p in variant.photos] == ["robot", "corner", "wide"], variant.photo_note
         assert "measured crate [1.25, 1.25, 0.5]" in variant.output
         assert (
             "fake_giant: the file is 0.50 m across but the catalog lists 5.00 m" in variant.output

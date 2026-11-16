@@ -25,12 +25,12 @@ from .models import (
 )
 from .providers import BlenderProvider, ProviderRegistry
 from .validation import validate_asset
-from .worker import AUTHORING_SECONDS, PHOTO_SECONDS, digest
+from .worker import AUTHORING_SECONDS, digest
 
-# Wall-clock budgets per job kind, including Blender, collision shapes and previews.
-# Generation adds half an hour of shapes and previews to Blender's authoring and photos.
+# Wall-clock budgets per job kind, including Blender and collision shapes. Generation adds
+# half an hour of collision shapes to Blender's authoring.
 # An import: Blender's hour (importer.run) and the host's collision shapes after it.
-DEADLINES = {"generate": AUTHORING_SECONDS + PHOTO_SECONDS + 1800, "import": 5400}
+DEADLINES = {"generate": AUTHORING_SECONDS + 1800, "import": 5400}
 WORKERS = {"generate": "workshop.external.worker", "import": "workshop.external.importer"}
 
 
@@ -83,18 +83,12 @@ class EnvironmentService:
     def open_session(self, seed=42):
         """A live Blender scene for one agent run (session.BlenderSession); Blender starts
         on its first edit."""
-        from .session import BlenderSession, robot_glb
+        from .session import BlenderSession
 
         available, reason = self.available()
         if not available:
             raise ValueError(reason)
-        try:
-            robot = robot_glb()
-        except Exception:  # Scale is a courtesy; a session works without the Go2.
-            robot = None
-        return BlenderSession(
-            self.root / "sessions", self.registry.get("blender"), seed=seed, robot=robot
-        )
+        return BlenderSession(self.root / "sessions", self.registry.get("blender"), seed=seed)
 
     def start(self, request: GenerateEnvironment):
         request = GenerateEnvironment.model_validate(request.model_dump())
@@ -384,37 +378,6 @@ class EnvironmentService:
                 )
                 self._update(job.model_copy(update={"variants": variants}))
             return report
-
-    def preview(self, job_id, seed, view) -> bytes:
-        """A variant's rendered preview, checked against its recorded hash."""
-        job = self.get(job_id)
-        variant = next((v for v in job.variants if v.seed == seed), None)
-        preview = next((p for p in variant.previews if p.view == view), None) if variant else None
-        if preview is None:
-            raise ValueError(variant.preview_note if variant else "Unknown variant.")
-        return self._image(self.root / str(job.id) / "previews" / preview.file, preview.sha256)
-
-    def photo(self, job_id, seed, view) -> bytes:
-        """A variant's Cycles photo, checked against its recorded hash."""
-        job = self.get(job_id)
-        variant = next((v for v in job.variants if v.seed == seed), None)
-        photo = next((p for p in variant.photos if p.view == view), None) if variant else None
-        if photo is None:
-            raise ValueError(
-                (variant.photo_note if variant else "")
-                or "This variant has no photos; a generated job photographs its first "
-                "training seed."
-            )
-        return self._image(self.root / str(job.id) / "photos" / photo.file, photo.sha256)
-
-    @staticmethod
-    def _image(path, sha256):
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > 4 * 1024 * 1024:
-            raise ValueError("Invalid image file.")
-        data = path.read_bytes()
-        if hashlib.sha256(data).hexdigest() != sha256:
-            raise ValueError("Image does not match its recorded hash.")
-        return data
 
     def load_command(self, job_id, seed, scene_version):
         asset = self.asset(job_id, seed)

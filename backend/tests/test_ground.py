@@ -411,8 +411,6 @@ def test_real_blender_hills_become_ground_a_go2_stands_on(tmp_path):
         assert top == pytest.approx(ground + 1.0, abs=0.01)  # The block stands on the hills.
         assert float(lines["spawn"].split()[1]) == pytest.approx(0.0, abs=0.01)  # Levelled.
         assert float(lines["log"].split()[1]) > 2.0  # It fell from 6 m onto the hills.
-        answer, images = opened.look(("robot", "corner"), (), "quick")
-        assert len(images) == 2
         job = service.start(
             GenerateEnvironment(
                 description="Hills", authoring_code=opened.replay(), look="materials"

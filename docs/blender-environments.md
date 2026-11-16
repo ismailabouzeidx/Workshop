@@ -96,7 +96,7 @@ use_material(crate, "weathered_brown_planks", scale=1.0, tint=(1.0, 0.9, 0.8))
 
 `list_materials` returns the IDs, names, tile sizes, mean colors and tags.
 `use_material` builds a real Blender material that box-projects the texture in world
-space every `scale` meters, so Cycles sees it when baking lighting or rendering photos,
+space every `scale` meters, so Cycles sees it when baking lighting,
 and records the request on the material. The host checks the ID against the manifest,
 the scale (0.2–20 m per tile) and tint, and maps the texture the same way in the editor,
 so textures continue across neighbouring objects. The texture bytes always come from the
@@ -167,14 +167,14 @@ cart = use_model("tool_cart", location=(1.5, 2.6, 0.0), rotation=1.57)
 use_model("tool_cart", location=(-2.0, 2.6, 0.0))      # shares the first one's meshes
 use_model("hand_truck", location=(0.5, 3.0, 0.0), collision=False)  # decoration only
 use_material(floor, "concrete_floor_worn_001")          # a downloaded texture
-use_sky("kloofendal_48d_partly_cloudy")                 # lights bakes and photos
+use_sky("kloofendal_48d_partly_cloudy")                 # lights the bake
 ```
 
 `use_material(..., variation=0.3)` shades a texture within 30% in slow noise about four
 tiles across, so an 80 m ground stops showing its repeats from above; Cycles and baked
 lighting show it, a live-lit surface in the editor does not. `use_material` also turns a
 downloaded texture's height map into a Cycles bump about 2 cm
-deep per meter of tile, so photos, looks and baked lighting show the relief of litter,
+deep per meter of tile, so baked lighting shows the relief of litter,
 stones and grain that the photo texture alone shows flat at grazing light. The editor
 draws the color map as before; a baked surface carries the bump in its lightmap.
 
@@ -207,7 +207,7 @@ variant's output, and later copies share the lightened meshes (so a park of ten 
 costs one tree's memory). The lightened meshes are what physics, the MuJoCo render
 files and the robot cameras read; each keeps its full mesh beside it, and right after
 physics has read the scene the export puts the full meshes back (thinned leaves
-hidden), so the Cycles photos and the editor's display scene draw every model whole.
+hidden), so the editor's display scene draws every model whole.
 A model whose file is grossly larger or smaller in every
 direction than the size the catalog lists (one shelf's file is ten times its catalog
 size) is scaled to the listed size, and the scaling is printed into the variant's output;
@@ -215,8 +215,8 @@ a single long axis is left alone, since a tree's listing spans the LOD copies in
 first one's meshes, materials and textures, so repeated chairs cost no extra texture
 budget. They collide like any other object unless `collision=False`. A downloaded
 texture becomes a library material: the host takes its color map from the verified
-cache and tiles it at Poly Haven's real-world size. A sky lights the Cycles bake and
-photos. A scene without lamps also gets Workshop's default sun, so the editor has
+cache and tiles it at Poly Haven's real-world size. A sky lights the Cycles bake. A
+scene without lamps also gets Workshop's default sun, so the editor has
 shadows. Each environment's notes credit the Poly Haven assets it uses.
 
 ![A generated garage furnished with Poly Haven models](images/workshop-polyhaven-garage.jpg)
@@ -366,28 +366,9 @@ live scene's edit summary lists the tagged objects. Measured on 2026-11-09:
 
 ## Previews and photos
 
-After a job's variants are imported, the worker renders two JPEG previews of each
-one with Workshop's own MuJoCo renderer (headless EGL), through the same compile path,
-textures and look as the editor: a 768 × 432 overview framed on the variant's bounds,
-with a Go2 at the first spawn point for scale, and a 480 × 360 robot-eye view from that
-spawn looking along +X, the direction a spawned robot faces and walks. They show what
-Workshop will actually draw, not Blender's rendering.
-
-The first training seed of a generated job is also photographed by Cycles, in the same
-sandbox as photos of the editor, from the variant's own packed scene with its lights,
-materials and sky, at 960 × 540 with 48 samples and denoising: the robot's eye at the
-spawn looking along +X, a person's eye from the corner across from the spawn, and a
-layout view: under a roof, a cutaway from above with every mesh that hangs wholly above
-2.2 m (ceilings, roofs, joists) left out, so the whole layout shows; in the open, an
-overlook from the edge of the scene, low enough to keep the sky and the far ground in
-the picture rather than a patch floating in space. Photos use the GPU only when
-`WORKSHOP_BLENDER_GPU=1`, as photos of the editor do, and take about half a minute per
-view on the CPU. They are what the scene can look like; the editor shows a baked
-approximation. Files go into the job's `previews/` and `photos/` folders, created by the
-host after Blender exits, with their SHA-256 on the variant; the service refuses an
-altered file. The **Environments** tab shows all five thumbnails for the selected
-variant. A host without offscreen OpenGL or a working Cycles still gets a ready job,
-with the reason on the variant.
+Workshop no longer renders previews or Cycles photos of generated environments. MuJoCo's
+Filament renderer, which draws every view, is to give the agent its looks at worlds composed
+directly in MuJoCo. Jobs saved with previews or photos still load; the images are ignored.
 
 ## Layout report
 
@@ -417,27 +398,19 @@ a whole script in one job, and the rounds below describe both:
 2. **Shop.** `browse_assets` and `search_assets(queries=[...])` find a real model for
    every object that is not architecture; `fetch_asset` downloads them all.
 3. **Draft.** `generate_environment(draft=true)`: no lighting bake and only 15 seconds of
-   convex decomposition, so a draft takes about a minute plus its photos. Drafts return
-   their layout report and photos but cannot be validated or loaded.
-4. **Look.** For an image-capable model the photos follow the ready result as one user
-   message; `preview_environment(look='photo' | 'editor')` shows them again. Then
-   `critique_environment` asks the connected model, in a fresh context without tools or
-   the author's own code in front of it, to judge the photos against the user's request
-   as a demanding art director: a score from 1 to 10, what the request asked for that is
-   missing, what looks wrong, and up to eight concrete fixes. Scores of 8 or more
-   accept; one verdict per job.
-5. **Revise.** Fix what the report, the critic and the agent's own look found and
-   generate again. A run may make 8 jobs, 6 of them revisions of ready jobs; a model that
-   can see must look before revising, and a text-only model revises from the layout
-   report.
-6. **Finish.** The accepted scene is generated once more with `draft=false` and
+   convex decomposition, so a draft takes about a minute. Drafts return their layout
+   report but cannot be validated or loaded.
+4. **Revise.** Fix what the report found and generate again. A run may make 8 jobs, 6
+   of them revisions of ready jobs.
+5. **Finish.** The accepted scene is generated once more with `draft=false` and
    `look='baked'`, validated and loaded.
 
 At the start of a language run Workshop asks whether the connected model accepts
-images: OpenRouter's public model metadata (`input_modalities`, no key or task content
-sent) or Ollama's `/api/show` capabilities. `WORKSHOP_AGENT_VISION=1` or `0` overrides
-the answer; an unreachable probe means text only. Images ride only on the next model
-call, so they are not resent. Earlier attempts' `authoring_code` is shortened in the
+images (for training pictures and camera captures): OpenRouter's public model metadata
+(`input_modalities`, no key or task content sent) or Ollama's `/api/show` capabilities.
+`WORKSHOP_AGENT_VISION=1` or `0` overrides the answer; an unreachable probe means text
+only. Images ride only on the next model call, so they are not resent. Earlier attempts'
+`authoring_code` is shortened in the
 history; the newest stays in full for the model to revise. Lookups that change nothing
 in the scene (`discover_tools`, `observe`, `browse_assets`, `search_assets`,
 `fetch_asset`, `list_*`) may run side by side; world-changing tools run one at a time. Time spent inside a generation job does not count against the run's
@@ -669,26 +642,13 @@ render files; a Go2 stands on its hall floor. See
 
 **Save Image…** in the viewport header saves what the viewport shows, as it is now: the
 viewport's own Filament renderer draws it 1920 pixels wide, with the same camera and
-without the editor's grid, outlines and camera markers. Generated environments are still
-photographed with Cycles for their author (below).
-
-Environment photos render on the CPU by default. To use an NVIDIA GPU, set
-`WORKSHOP_BLENDER_GPU=1` in `.env`: Workshop then binds `/dev/nvidiactl`,
-`/dev/nvidia-uvm` and `/dev/nvidia0` into the sandbox for photo renders only (CUDA and
-OptiX libraries come from the read-only `/usr`). This exposes the graphics driver to
-the sandboxed Blender, which is why it is off unless you choose it. Measured on an
-RTX 3060 Laptop: the imported house at 1280 × 720 renders in 15 s on the GPU and 54 s
-on four CPU threads.
-
-![Cycles photo of a Go2 in the imported house](images/workshop-photo.jpg)
+without the editor's grid, outlines and camera markers.
 
 ## The live Blender scene
 
-Every look used to cost a whole generation: Blender started, the agent's full script ran,
-the scene was exported and decomposed and three Cycles photos rendered in separate Blender
-processes, about five minutes per round. Realism comes from many small corrections, so
-that loop capped quality. A live session keeps one sandboxed Blender running for the run
-instead (`backend/workshop/external/session.py`, runner `blender_session.py`), with the
+Every change used to cost a whole generation: Blender started, the agent's full script
+ran and the scene was exported and decomposed, minutes per round. A live session keeps one
+sandboxed Blender running for the run instead (`backend/workshop/external/session.py`, runner `blender_session.py`), with the
 same isolation as generation: Bubblewrap with no network, read-only helpers, models and
 textures, 8 GiB of memory, no GPU (the agent's code runs there), and four CPU-hours.
 
@@ -698,17 +658,10 @@ textures, 8 GiB of memory, no GPU (the agent's code runs there), and four CPU-ho
   error with the edit's own frames, and the scene: object counts, triangles before
   modifiers, bounds, placed models, spawn points, lights and sky. Edits that place no
   new model return in well under a second; a 66k-triangle boulder takes about 1.5 s.
-- `look_at_blender_scene(views, cameras, quality)` renders Cycles views with the scene's
-  own lights and sky and a Go2 standing at the first spawn for scale: the photos' robot,
-  corner and wide cameras, or up to four cameras the agent places. Quick quality is
-  640 × 360 at 16 samples with denoising, about 2-3 s per view on a small scene; Cycles
-  keeps its data between looks. A look restores every setting it changes and removes
-  what it adds, and the Go2 lives in its own collection with prefixed names, so the scene
-  an edit sees is never altered by looking.
 - `build_blender_scene(description, draft, look)` replays the edits in order as authoring
   code (an edit that raised in the session raises at the same point in the replay and is
-  passed over) and builds it through ordinary generation, with every check, report,
-  photo and limit `generate_environment` has. The session stays open for more edits.
+  passed over) and builds it through ordinary generation, with every check, report and
+  limit `generate_environment` has. The session stays open for more edits.
 
 Every edit is kept on the host. When Blender crashes, an edit runs past 10 minutes or the
 session idles for 30 minutes, the process stops and the next call starts a fresh Blender
@@ -790,11 +743,8 @@ Physics, validation, training and robot cameras never read it.
 | `browse_assets` | The catalog's sections with their counts, every source filed under Poly Haven's, or one section's assets from every source with ids, real sizes, polycounts, source and license. |
 | `search_assets` | Models, textures or skies from every source matching a query, or each of several queries: IDs, names, sections, tags, real sizes, polygon counts, source and license. |
 | `fetch_asset` | Downloads and verifies up to 24 assets into the cache; returns how authoring code uses each, and lists any that failed. |
-| `preview_environment` | For image-capable models: a ready variant's Cycles photos (robot, corner, cutaway) or editor previews, sent as images on the next call. |
-| `critique_environment` | For image-capable models: a blind critic's score, missing items, problems and fixes for a ready variant, judged from its photos against the request. |
 | `generate_environment` | Managed job UUID, variants with their layout reports, hashes and library versions. Drafts skip the bake. Waits off the GUI thread; Stop cancels its owned job. |
 | `edit_blender_scene` | Runs code in the live Blender scene; returns its output, its error and the scene's counts, triangles, bounds, placed models, movable objects, spawns, lights and sky. |
-| `look_at_blender_scene` | For image-capable models: quick Cycles views of the live scene, sent as images on the next call. |
 | `build_blender_scene` | The live scene's edits replayed and built as a managed job, exactly as `generate_environment` builds authoring code. |
 | `environment_status`, `list_environments` | Actual job status, variant inventory and validation evidence. |
 | `cancel_environment` | Terminates and reaps the generation process, retaining partial artifacts. |
@@ -821,13 +771,13 @@ alone does not create a working tool.
 Blender authorship runs inside Bubblewrap with an empty environment, no network,
 no host home, read-only runtime files and one writable job directory. The host
 processor never executes the author's code. Subprocess groups and Bubblewrap's
-parent lifetime stop descendants on cancellation/closure. A generation job has 90
+parent lifetime stop descendants on cancellation/closure. A generation job has 75
 minutes in total: Blender has 45 minutes and 5400 CPU-seconds to author, export and bake
-every seed, its photos 15 minutes, and collision shapes and previews the rest. A forest of
+every seed, and collision shapes the rest. A forest of
 about 120 downloaded models on flat ground spent 3 minutes authoring and 11 baking (10 of
 them laying out lightmap UVs). Imports have 90 minutes, an hour of them in Blender with 7200
 CPU-seconds and up to 16 GiB of memory, as generation has. Jobs also have data-memory/file limits and monitored export/log budgets. Generation never gets the GPU: the opt-in GPU access
-covers photos and imports only, so model-written code never reaches the driver. The sandbox's `/tmp` is a scratch folder in the job's folder, capped at 16 GiB and removed when Blender exits. These are
+covers imports' lighting bakes only, so model-written code never reaches the driver. The sandbox's `/tmp` is a scratch folder in the job's folder, capped at 16 GiB and removed when Blender exits. These are
 local resource guards, not a distributed job scheduler.
 
 Collision shapes follow how each part is modelled (see Importing scenes): convex

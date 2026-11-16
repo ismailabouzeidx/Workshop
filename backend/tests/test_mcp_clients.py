@@ -41,7 +41,6 @@ def test_the_guide_is_the_loop_method_without_the_loop_mechanics():
     for phrase in (
         "workshop_blender",
         "wait_for_training",
-        "critique_environment",
         "spawn_robot selects the new robot",
         "workshop_spawn",
     ):

@@ -103,8 +103,6 @@ class AgentRuntime:
         self._spent = 0.0
         # Spend at the start of each generation; the deltas are what a draft cycle cost.
         self._cycle_marks: list[float] = []
-        self._previews_shown: set = set()
-        self._critiqued: set = set()
         # None probes the connected model; tests and setup may force it.
         self.vision: bool | None = None
         self._vision = False
@@ -114,10 +112,9 @@ class AgentRuntime:
         self.conversation: tuple[dict[str, str], ...] = ()
         # The outside agent whose run `host` opened, until `release` ends it.
         self._client: str | None = None
-        # The live Blender scene (external.session.BlenderSession) and the looks at it.
+        # The live Blender scene (external.session.BlenderSession).
         self._session = None
         self._session_client: str | None = None
-        self._looks = 0
 
     def snapshot(self) -> AgentRun | None:
         with self._lock:
@@ -225,9 +222,6 @@ class AgentRuntime:
         self._budget = request.budget_usd if language else None
         self._spent = 0.0
         self._cycle_marks = []
-        self._previews_shown = set()
-        self._critiqued = set()
-        self._looks = 0
         if self._session is not None and (hosted_by is None or hosted_by != self._session_client):
             # A live scene belongs to the agent that built it; the same agent coming back
             # after a quiet spell keeps it.

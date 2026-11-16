@@ -47,61 +47,6 @@ def clearance_check(entities, source):
     return obstruction
 
 
-class Sightlines:
-    """Open space and lines of sight in an asset's static geometry, as MuJoCo sees it:
-    where a camera can stand, and what it can see from there. The same world as
-    validation's probes, so a wall stops a sightline exactly where it stops a robot."""
-
-    def __init__(self, entities, source, radius=0.3):
-        spec, probe = probe_spec(entities, source)
-        probe.add_geom(name="eye", type=mujoco.mjtGeom.mjGEOM_SPHERE, size=(radius, 0, 0), mass=1)
-        self.model = spec.compile()
-        self.data = mujoco.MjData(self.model)
-        self.probe = self.model.body("probe").id
-        mujoco.mj_forward(self.model, self.data)
-
-    def open(self, point):
-        """Whether a sphere of the eye's radius at `point` touches nothing."""
-        self.data.qpos[:3] = point
-        self.data.qpos[3:7] = (1, 0, 0, 0)
-        mujoco.mj_forward(self.model, self.data)
-        return self.data.ncon == 0
-
-    def sees(self, eye, target):
-        """Whether nothing stands on the straight line from `eye` to `target`."""
-        eye, target = np.asarray(eye, dtype=float), np.asarray(target, dtype=float)
-        distance = float(np.linalg.norm(target - eye))
-        if distance < 1e-6:
-            return True
-        hit = mujoco.mj_ray(
-            self.model,
-            self.data,
-            eye,
-            (target - eye) / distance,
-            # Every group: an imported world's hulls are in group 5. Its hidden ground
-            # plane is too, but these lines all run above the floor.
-            None,
-            1,
-            self.probe,
-            np.zeros(1, dtype=np.int32),
-        )
-        return hit < 0 or hit >= distance - 0.05
-
-    def covered(self, point, reach=12.0):
-        """Whether something stands overhead within `reach`: indoors, not open air."""
-        hit = mujoco.mj_ray(
-            self.model,
-            self.data,
-            np.asarray(point, dtype=float),
-            np.array((0.0, 0.0, 1.0)),
-            None,
-            1,
-            self.probe,
-            np.zeros(1, dtype=np.int32),
-        )
-        return 0 <= hit <= reach
-
-
 def validate_asset(asset):
     obstruction = clearance_check(asset.entities, asset.source)
     spec, probe = probe_spec(asset.entities, asset.source)

@@ -1,4 +1,4 @@
-"""The live Blender scene: edits kept and replayed, looks, restarts, and its tools."""
+"""The live Blender scene: edits kept and replayed, restarts, and its tools."""
 
 import asyncio
 import json
@@ -21,7 +21,6 @@ FAKE_RUNNER = textwrap.dedent(
     """
     import contextlib, io, json, random, sys, time, traceback
     from pathlib import Path
-    from PIL import Image
 
     workspace = Path(sys.argv[1])
     inbox, outbox = workspace / "inbox", workspace / "outbox"
@@ -52,12 +51,8 @@ FAKE_RUNNER = textwrap.dedent(
                 respond(path.stem, {"ok": error is None, "output": printed.getvalue(),
                                     "error": error, "scene": {"placed": scene}})
             else:
-                shots = []
-                for index, view in enumerate(command["views"] or ["camera 1"], 1):
-                    Image.new("RGB", (64, 36), (40, 90, 30)).save(outbox / f"look-{index}.png")
-                    shots.append({"view": view, "file": f"look-{index}.png"})
-                respond(path.stem, {"shots": shots, "seconds": [0.1] * len(shots),
-                                    "width": 64, "height": 36})
+                scene = sorted(k for k in namespace if k.startswith("placed"))
+                respond(path.stem, {"scene": {"placed": scene}})
         time.sleep(0.01)
     """
 )
@@ -100,15 +95,12 @@ def test_replay_runs_the_edits_as_the_session_did():
     assert len(replayed["placed"]) == 3 and replayed["placed"] == session_side["placed"]
 
 
-def test_edits_looks_and_close(session):
+def test_edits_and_close(session):
     first = session.edit("placed_rock = 1\nprint('rock placed')")
     assert first["ok"] and first["output"].strip() == "rock placed"
     assert first["scene"] == {"placed": ["placed_rock"]}
     failed = session.edit("placed_tree = undefined + 1")
     assert not failed["ok"] and "NameError" in failed["error"]
-    answer, images = session.look(("robot", "wide"), (), "quick")
-    assert [view for view, _ in images] == ["robot", "wide"]
-    assert all(data[:3] == b"\xff\xd8\xff" for _, data in images)  # JPEG
     assert session.edits == ["placed_rock = 1\nprint('rock placed')", "placed_tree = undefined + 1"]
     session.close()
     assert not session.alive and not session.directory.exists()
@@ -130,9 +122,7 @@ def test_a_crash_or_hang_loses_only_that_edit(session, monkeypatch):
     assert session.edit("print(placed_rock + 1)")["output"].strip() == "2"
 
 
-def test_an_empty_scene_cannot_be_looked_at_or_built(session):
-    with pytest.raises(ValueError, match="edit_blender_scene first"):
-        session.look(("robot",))
+def test_an_empty_scene_cannot_be_built(session):
     with pytest.raises(ValueError, match="edit_blender_scene first"):
         session.replay()
 
@@ -171,7 +161,7 @@ class Jobs:
         return self.jobs[job_id]
 
 
-def test_mcp_client_edits_looks_at_and_builds_the_live_scene(world, session):
+def test_mcp_client_edits_and_builds_the_live_scene(world, session):
     from mcp import Client
     from workshop.agents.environment import SessionEnvironment
     from workshop.agents.mcp_server import build_server
@@ -182,31 +172,25 @@ def test_mcp_client_edits_looks_at_and_builds_the_live_scene(world, session):
 
     async def steps(client):
         edited = await client.call_tool("edit_blender_scene", {"code": "placed_floor = 1"})
-        looked = await client.call_tool("look_at_blender_scene", {"views": ["robot"]})
         built = await client.call_tool(
             "build_blender_scene", {"description": "A test floor", "draft": True}
         )
-        return edited, looked, built, runtime.snapshot()
+        return edited, built, runtime.snapshot()
 
     async def go():
         async with Client(build_server(runtime)) as client:
             return await steps(client)
 
-    edited, looked, built, record = asyncio.run(go())
+    edited, built, record = asyncio.run(go())
     assert not edited.is_error and edited.structured_content["scene"] == {
         "placed": ["placed_floor"]
     }
-    assert not looked.is_error
-    body = json.loads(looked.content[0].text)
-    assert body["views"] == ["robot"] and "_images" not in body
-    assert [block.type for block in looked.content[1:]] == ["text", "image"]
     request = service.requests[-1]
     assert request.authoring_code == replay_code(["placed_floor = 1"])
     assert request.train_seeds == (42,) and request.draft and request.look == "materials"
     assert built.structured_content["status"] == "failed"  # The stub never builds.
     titles = [s.title for s in record.stages]
-    assert titles == ["edit_blender_scene", "look_at_blender_scene", "build_blender_scene"]
-    assert runtime._looks == 1
+    assert titles == ["edit_blender_scene", "build_blender_scene"]
 
 
 def test_a_returning_agent_keeps_its_live_scene_and_another_does_not(world, tmp_path):
@@ -248,10 +232,9 @@ def test_a_returning_agent_keeps_its_live_scene_and_another_does_not(world, tmp_
 @pytest.mark.skipif(
     os.getenv("WORKSHOP_TEST_BLENDER") != "1", reason="Requires installed Blender and Bubblewrap"
 )
-def test_real_blender_session_looks_and_builds_what_it_showed(tmp_path):
+def test_real_blender_session_builds_what_its_edits_made(tmp_path):
     import time
 
-    from PIL import Image
     from workshop.external.models import GenerateEnvironment
     from workshop.external.service import EnvironmentService
 
@@ -277,12 +260,6 @@ def test_real_blender_session_looks_and_builds_what_it_showed(tmp_path):
             "use_material(crate, 'no_such_texture', tint=(1.6, 1.5, 1.4))"
         )
         assert not bright["ok"] and "tint" in bright["error"]
-        answer, images = opened.look(("robot",), (), "quick")
-        assert answer["width"] == 640 and len(images) == 1
-        from io import BytesIO
-
-        assert Image.open(BytesIO(images[0][1])).size == (640, 360)
-        # The look left nothing behind: the scene still holds what the edits made.
         assert opened.edit("print(len(bpy.context.scene.objects))")["output"].strip() == "3"
         job = service.start(
             GenerateEnvironment(

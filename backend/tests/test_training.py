@@ -744,10 +744,8 @@ def test_a_finished_jobs_rollout_reaches_the_model_as_two_pictures(tmp_path):
             id="job", task="walk", spec=templates.load("walk"), directory=str(tmp_path)
         )
         assert tools.queue_rollout(job)
-        message, previewed = tools.pending_message
-        assert (
-            previewed is None and "first of 8 test robots over 20 s" in message.content[0]["text"]
-        )
+        message = tools.pending_message
+        assert "first of 8 test robots over 20 s" in message.content[0]["text"]
         assert "its middle second at about 12 per second" in message.content[0]["text"]
         import base64
 
@@ -866,8 +864,8 @@ def test_a_report_on_a_running_job_shows_the_model_its_robot(tmp_path):
         tools = LanguageTools(AgentRuntime(SessionEnvironment(session), training=training))
         job = SimpleNamespace(id="job", request=SimpleNamespace(iterations=100))
         assert tools.queue_progress(job)
-        message, previewed = tools.pending_message
-        assert previewed is None and "at iteration 7 of 100" in message.content[0]["text"]
+        message = tools.pending_message
+        assert "at iteration 7 of 100" in message.content[0]["text"]
         assert "cancel the job and change the task now" in message.content[0]["text"]
         assert "its latest second at about 12 per second" in message.content[0]["text"]
         assert [block["type"] for block in message.content] == ["text", "image_url", "image_url"]

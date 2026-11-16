@@ -145,6 +145,32 @@ def test_support_heights_stand_models_on_what_is_under_them(tmp_path):
     assert compose.support_height((loose,), 2, 0, movable=True) == pytest.approx(0.75)
 
 
+def test_training_starts_on_a_rooms_floor_and_an_arms_things_on_its_table(tmp_path):
+    from workshop.scene import drop_scene
+    from workshop.training.floors import floor_under, support_under
+
+    store = AssetStore(tmp_path / "assets")
+    room = compose.structure_entity(
+        store,
+        "room",
+        "room",
+        StructureSpec(size=(5, 4), height=2.6, ceiling=True),
+        (0, 0, 0),
+        0,
+        {},
+    )
+    table = compose.structure_entity(
+        store, "table", "platform", StructureSpec(size=(1, 0.6), height=0.75), (1, 1, 0), 0, {}
+    )
+    scene = drop_scene().model_copy(update={"entities": (room, table)})
+    # A robot stands on the room's floor, never on a table or the ceiling.
+    assert floor_under(scene, 0, 0) == pytest.approx(structures.FLOOR_LIFT)
+    assert floor_under(scene, 1, 1) == pytest.approx(structures.FLOOR_LIFT)
+    # An arm's things stand on the table under them, up to the arm's own height.
+    assert support_under(scene, 1, 1, below=0.8) == pytest.approx(0.75)
+    assert support_under(scene, 1, 1, below=0.5) == pytest.approx(structures.FLOOR_LIFT)
+
+
 def test_models_stand_on_a_rooms_floor_not_on_its_roof(tmp_path):
     store = AssetStore(tmp_path / "assets")
     spec = StructureSpec(size=(5, 4), height=2.6, thickness=0.15, ceiling=True)

@@ -253,7 +253,8 @@ class VelocityCommand(Spec):
 
 
 class Place(Spec):
-    """Ranges to draw a position from: x and y from the robot's start, z above the ground."""
+    """Ranges to draw a position from: x and y from the robot's start, z above the ground,
+    or above the table or counter an arm is bolted to."""
 
     x: Range = (0.4, 0.4)
     y: Range = (0.0, 0.0)
@@ -302,7 +303,8 @@ class TaskObject(Spec):
     scale: float = Field(default=1.0, gt=0, le=10, description="Scales a mesh's model.")
     mass: float = Field(gt=0, le=100)
     position: tuple[float, float, float] = Field(
-        description="x and y from the robot's starting point, z above the ground."
+        description="x and y from the robot's starting point, z above what it stands on: "
+        "the floor, or for an arm the table or counter under it."
     )
     color: str = Field(default="#d08a3a", pattern=r"^#[0-9a-fA-F]{6}$")
     rolling: float = Field(

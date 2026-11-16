@@ -162,6 +162,42 @@ def test_the_place_task_compiles_for_an_arm(installed_arm):
         )
 
 
+def test_an_arm_on_a_counter_works_from_the_counters_top(installed_arm):
+    from workshop.robots import robot_definition
+    from workshop.scene import EntityDefinition, drop_scene
+    from workshop.training import templates
+    from workshop.training.compile import compile_task, object_definitions
+
+    ground = drop_scene().entities[0]
+    counter = EntityDefinition(
+        id="counter",
+        name="Counter",
+        shape="box",
+        size=(1.2, 0.8, 0.9),
+        position=(0.4, 0, 0.45),
+        color="#8a7a6a",
+    )
+    # A wall cabinet over the counter is no place to set the item down.
+    cabinet = EntityDefinition(
+        id="cabinet",
+        name="Cabinet",
+        shape="box",
+        size=(0.4, 0.8, 0.4),
+        position=(0.5, 0, 1.6),
+        color="#d0d0d0",
+    )
+    arm = robot_definition(installed_arm, "robot_1", (0.0, 0.0, 0.9))
+    scene = drop_scene().model_copy(update={"entities": (ground, counter, cabinet, arm)})
+    spec = templates.load("place")
+    item = object_definitions(spec, scene)["item"]
+    assert item.position == pytest.approx((0.5, 0.0, 0.9 + 0.02))
+    cfg = compile_task(spec, asset_id=installed_arm, num_envs=4, seed=1, scene=scene)
+    command = cfg.commands["target"]
+    assert command.target_position_range.z == pytest.approx((1.1, 1.3))
+    assert command.object_pose_range.z == pytest.approx((0.92, 0.93))
+    assert command.object_pose_range.x == pytest.approx((0.4, 0.55))
+
+
 def test_an_arm_spawns_bolted_and_moves_its_gripper_on_cpu_physics(installed_arm):
     from workshop.actions import JointTarget, MoveJoints
     from workshop.contracts import SpawnRobot

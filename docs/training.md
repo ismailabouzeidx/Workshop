@@ -225,7 +225,8 @@ and column: other calls, other attribute access, comprehensions, lambdas, and
 strings outside part-name patterns. An expression may read only the sensors and
 commands its task declares. Positions are measured from where the robot starts,
 the point a task's objects are placed from, so `x = 4` is 4 m ahead of a robot that
-starts facing +x, as tasks start it; heights are above the ground there. The world
+starts facing +x, as tasks start it; heights are above the ground there, or above the
+table or counter an arm is bolted to, where its task objects stand. The world
 descriptions, such as `world.goal` and the bounds `world.inside` tests, are given in
 the same frame. Events change the simulation, so they must be catalog
 terms. No library covers this: sympy's parser evaluates its input, and numexpr

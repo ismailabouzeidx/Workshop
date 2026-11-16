@@ -37,22 +37,45 @@ def boxes(scene):
         yield e, e.position[2] - reach, e.position[2] + reach, matrix
 
 
+def covers(e, matrix, x, y):
+    """Whether a flat box's footprint covers (x, y)."""
+    dx, dy = x - e.position[0], y - e.position[1]
+    # The point in the box's own horizontal axes: inside when within its half sizes.
+    across = matrix[0][0] * dx + matrix[1][0] * dy, matrix[0][1] * dx + matrix[1][1] * dy
+    return all(abs(d) <= size / 2 for d, size in zip(across, e.size[:2], strict=True))
+
+
 def floors_at(scene, x, y):
     """The flat boxes lying on the ground at (x, y), up to FLOOR high, with their tops."""
     for e, bottom, top, matrix in boxes(scene):
         if bottom > 0.005 or top > FLOOR or abs(matrix[2][2]) < 0.99:
             continue
-        dx, dy = x - e.position[0], y - e.position[1]
-        # The point in the box's own horizontal axes: inside when within its half sizes.
-        across = matrix[0][0] * dx + matrix[1][0] * dy, matrix[0][1] * dx + matrix[1][1] * dy
-        if all(abs(d) <= size / 2 for d, size in zip(across, e.size[:2], strict=True)):
+        if covers(e, matrix, x, y):
             yield e, top
 
 
 def floor_under(scene, x, y):
-    """The floor's height at (x, y): the top of a flat box lying on the ground there, or
+    """The floor's height at (x, y): the top of a flat box lying on the ground there or of
+    a model or structure's floor up to FLOOR high (a room's floor, a rug, a platform), or
     the ground's 0."""
-    return max((top for _, top in floors_at(scene, x, y)), default=0.0)
+    from ..worlds.compose import support_height
+
+    boxes_top = max((top for _, top in floors_at(scene, x, y)), default=0.0)
+    return max(boxes_top, support_height(scene.entities, x, y, below=FLOOR))
+
+
+def support_under(scene, x, y, below):
+    """The top of the highest static thing under (x, y) that lies below `below`: a flat
+    box, a model or a structure (not a ceiling), or the ground's 0. Tables and counters
+    count, as they hold what an arm works with."""
+    from ..worlds.compose import support_height
+
+    tops = (
+        top
+        for e, _, top, matrix in boxes(scene)
+        if abs(matrix[2][2]) >= 0.99 and top <= below + 1e-6 and covers(e, matrix, x, y)
+    )
+    return max(max(tops, default=0.0), support_height(scene.entities, x, y, below=below))
 
 
 def thin_slabs(scene):

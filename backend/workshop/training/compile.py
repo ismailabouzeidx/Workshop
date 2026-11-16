@@ -379,19 +379,20 @@ def sensors(spec, plan, scene):
 def command(value: Command, origin=(0.0, 0.0, 0.0)):
     """A spec command as mjlab's: a velocity, or a place for a task object to go (mjlab's
     lifting command, whose ranges count from each environment's origin, so the robot's
-    start `origin` is added to put them where the spec measures from)."""
+    start `origin` is added to put them where the spec measures from: x and y from the
+    robot, heights from its floor)."""
     from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg
 
     if isinstance(value, PlaceCommand):
         from mjlab.tasks.manipulation.mdp import LiftingCommandCfg
 
-        x, y, _ = origin
+        x, y, z = origin
 
         def shifted(ranges, cfg):
             return cfg(
                 x=tuple(v + x for v in ranges.x),
                 y=tuple(v + y for v in ranges.y),
-                z=ranges.z,
+                z=tuple(v + z for v in ranges.z),
                 **({"yaw": ranges.yaw} if hasattr(cfg(), "yaw") else {}),
             )
 
@@ -531,14 +532,27 @@ def start(scene):
     return next(e for e in scene.entities if e.shape == "robot").position
 
 
+def floor(scene):
+    """The height a task's heights count from: the top an arm is bolted to (a table's or
+    a counter's), or the ground's 0 under a robot that moves."""
+    from ..robots import robot_asset
+
+    if scene is None:
+        return 0.0
+    robot = next(e for e in scene.entities if e.shape == "robot")
+    return float(robot.position[2]) if robot_asset(robot.asset_id).fixed else 0.0
+
+
 def object_definitions(spec, scene):
     """The task's movable objects as scene entities, placed from the robot's start and
     resting on whatever floor lies under them."""
     from ..scene import EntityDefinition
     from . import objects as models
-    from .floors import floor_under
+    from .floors import floor_under, support_under
 
     x, y, _ = start(scene)
+    # An arm's things stand on what it is bolted to (a counter), not on a cabinet above.
+    mount = floor(scene)
     placed = {}
     for name, item in spec.objects.items():
         mesh, size = None, item.size
@@ -548,13 +562,18 @@ def object_definitions(spec, scene):
         elif item.model is not None:
             mesh = models.fitted(item.model, item.shape, item.size)
         at = x + item.position[0], y + item.position[1]
-        floor = floor_under(scene, *at) if scene is not None else 0.0
+        if scene is None:
+            under = 0.0
+        elif mount:
+            under = support_under(scene, *at, below=mount + 0.05)
+        else:
+            under = floor_under(scene, *at)
         placed[name] = EntityDefinition(
             id=name,
             name=name,
             shape=item.shape,
             size=size,
-            position=(*at, floor + item.position[2]),
+            position=(*at, under + item.position[2]),
             color=item.color,
             mass=item.mass,
             mesh=mesh,
@@ -768,7 +787,7 @@ def compile_task(
         rewards=rewards,
         terminations=terminations,
         commands={
-            name: command(value, start(scene))
+            name: command(value, (*start(scene)[:2], floor(scene)))
             for name, value in {
                 **spec.commands,
                 **(spec.evaluation.commands if evaluation else {}),

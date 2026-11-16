@@ -25,7 +25,8 @@ object.<name>.{pos, height, quat, lin_vel, ang_vel} (the task's movable objects,
 velocities in the world frame); command.<name>;
 action; last_action; time. Vectors take .x, .y and
 .z or an index. Positions are measured from where the robot starts, so x = 4 is 4 m
-ahead of a robot a task starts facing +x; heights are above the ground there.
+ahead of a robot a task starts facing +x; heights are above the ground there, or above
+the table or counter an arm is bolted to.
 """
 
 import ast
@@ -109,15 +110,18 @@ def guide():
         "Rewards, terminations and measures reduce to one value per environment with sum, "
         "mean, norm, any, all, count, min or max. Positions are measured from where the robot "
         "starts, so x = 4 is 4 m ahead of a robot a task starts facing +x; heights are above "
-        "the ground there."
+        "the ground there, or above the table or counter an arm is bolted to."
     )
 
 
 def start(env):
-    """Where each environment's robot starts, on the ground: positions are measured
-    from there, as a task's objects are placed."""
+    """Where each environment's robot starts, on its floor: positions are measured from
+    there, as a task's objects are placed. An arm's floor is the top it is bolted to."""
     origin = env.scene.env_origins.clone()
-    origin[:, :2] += robot(env).data.default_root_state[:, :2]
+    root = robot(env).data.default_root_state
+    origin[:, :2] += root[:, :2]
+    if robot(env).is_fixed_base:
+        origin[:, 2] += root[:, 2]
     return origin
 
 

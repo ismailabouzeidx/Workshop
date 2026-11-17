@@ -42,6 +42,7 @@ from ..worlds.tools import (
     AddHills,
     AddLights,
     AddStructure,
+    ArrangeModel,
     CheckRequest,
     CritiqueRequest,
     LookRequest,
@@ -317,6 +318,28 @@ WORLD_CONTRACTS = (
         + (
             "Each model converts once (seconds to a minute for big ones) and is cached; the "
             "receipt lists every placed id, size, mass and number of collision shapes.",
+        ),
+    ),
+    ToolContract(
+        "arrange_model",
+        "Arrange many copies of a model",
+        "Place many copies of one fetched model in one call, as groups whose copies are "
+        "each an object (group#n) with their own segmentation value: a row from start to end "
+        "(an avenue, benches along a wall), a ring around a point or an object (chairs round "
+        "a table, around=<id>), a grid, a natural scatter in a circle, a rectangle or on an "
+        "object's top (flowers in a bed, books on a table: within=<id>), or rows along both "
+        "edges of a path (along=<id>). Copies stand on whatever is under them, keep clear of "
+        "other objects' shapes below 2 m, of robots' starts and of each other (spacing, "
+        "from the model's size if unset). A model set's members are spread over the copies "
+        "for variety. Facing: random, center, outward, along or fixed. Copies keep at most "
+        "four collision shapes; models under 40 cm (flowers, grass) are ground cover that "
+        "robots walk through.",
+        ArrangeModel,
+        SCENE_RULES
+        + (
+            "One call makes up to 8 groups (one per member) and 2,000 copies; the answer "
+            "gives each group's copies and why points were skipped. Copies of one model share "
+            "its memory, so a world holds many more of them than of distinct models.",
         ),
     ),
     ToolContract(

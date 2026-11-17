@@ -7,6 +7,7 @@ Looks and checks change nothing.
 """
 
 import json
+import math
 from pathlib import Path
 from typing import Literal
 
@@ -14,19 +15,41 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..contracts import ComposeWorld
 from ..scene import Atmosphere, LightDefinition, SceneLook, SkyDefinition, Vector3
+from .arrange import ArrangeModel
 from .structures import Kind, StructureSpec
 
 ID = r"^[A-Za-z][A-Za-z0-9_-]{0,63}$"
 MAX_PLACEMENTS = 32
 
 
+class Relative(BaseModel):
+    """Where a model stands from another object's point of view."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    id: str = Field(description="The object (or one copy, group#n) it is placed from.")
+    ahead: float = Field(default=0.0, description="Meters in front of it (behind if negative).")
+    right: float = Field(default=0.0, description="Meters to its right (left if negative).")
+    facing: Literal["toward", "away", "same", "yaw"] = Field(
+        default="toward",
+        description="toward faces that object, away turns its back to it, same faces as "
+        "it does; yaw keeps this placement's yaw.",
+    )
+
+
 class ModelPlacement(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     asset_id: str = Field(description="A model fetched with fetch_asset.")
     id: str | None = Field(default=None, pattern=ID, description="New entity id; made up if unset.")
-    position: tuple[float, float] | tuple[float, float, float] = Field(
+    position: tuple[float, float] | tuple[float, float, float] | None = Field(
+        default=None,
         description="Where its base's middle stands: [x, y] stands it on whatever is under "
-        "that point (the floor, a table); [x, y, z] puts its base at height z."
+        "that point (the floor, a table); [x, y, z] puts its base at height z. Unset with "
+        "relative_to.",
+    )
+    relative_to: Relative | None = Field(
+        default=None,
+        description="Place it from another object's point of view instead: the coffee table "
+        "{id: sofa, ahead: 1.1}, an armchair {id: sofa, ahead: 1.6, right: 1.2}, facing it.",
     )
     yaw: float = Field(
         default=0.0,
@@ -74,6 +97,12 @@ class ModelPlacement(BaseModel):
         description="What it is in a word or two ('sofa', 'mug'), the class camera "
         "segmentation names its pixels with; the catalog's own word if unset.",
     )
+
+    @model_validator(mode="after")
+    def placed(self):
+        if (self.position is None) == (self.relative_to is None):
+            raise ValueError("Give a model either a position or relative_to.")
+        return self
 
 
 class PlaceModels(BaseModel):
@@ -319,7 +348,10 @@ def place_models(runtime, request: PlaceModels):
         if item.id and item.id in {e.id for e in entities}:
             raise ValueError(f"Entity ID '{item.id}' already exists.")
         taken.append(entity_id)
-        x, y = item.position[:2]
+        position, yaw = item.position, item.yaw
+        if item.relative_to is not None:
+            position, yaw = relative_place(entities, item.relative_to, item.yaw)
+        x, y = position[:2]
         if item.on is not None:
             target = next((e for e in entities if e.id == item.on), None)
             if target is None:
@@ -346,8 +378,8 @@ def place_models(runtime, request: PlaceModels):
                 raise ValueError(
                     f"{entity_id}: ({x}, {y}) is not over {item.on}'s top. Nothing was placed."
                 )
-        elif len(item.position) == 3:
-            z = item.position[2]
+        elif len(position) == 3:
+            z = position[2]
         else:
             z = support_height(entities, x, y)
         try:
@@ -356,7 +388,7 @@ def place_models(runtime, request: PlaceModels):
                 entity_id,
                 item.asset_id,
                 (x, y, z + (0.002 if item.movable else 0.0)),
-                item.yaw,
+                yaw,
                 scale=item.scale,
                 triangles=item.triangles,
                 member=item.member,
@@ -387,6 +419,29 @@ def place_models(runtime, request: PlaceModels):
         )
     receipt = edit(runtime, snapshot, request.scene_version, add=tuple(added))
     return {"placed": notes, **receipt}
+
+
+def relative_place(entities, relative, yaw):
+    """(x, y) and yaw of a placement made from another object's point of view. Models and
+    structures face -y at yaw 0, so an object turned θ looks along (sin θ, -cos θ)."""
+    from ..scene import expanded
+
+    target = next((o for o in expanded(entities) if o.id == relative.id), None)
+    if target is None:
+        raise ValueError(f"There is no object {relative.id!r} to place from.")
+    w, x, y, z = target.quaternion
+    turn = math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+    front = (math.sin(turn), -math.cos(turn))
+    right = (-math.cos(turn), -math.sin(turn))  # Facing -y, its right hand is at -x.
+    px = target.position[0] + relative.ahead * front[0] + relative.right * right[0]
+    py = target.position[1] + relative.ahead * front[1] + relative.right * right[1]
+    if relative.facing == "same":
+        yaw = math.degrees(turn)
+    elif relative.facing in ("toward", "away"):
+        dx, dy = target.position[0] - px, target.position[1] - py
+        if math.hypot(dx, dy) > 1e-9:
+            yaw = math.degrees(math.atan2(dx, -dy)) + (180 if relative.facing == "away" else 0)
+    return (px, py), yaw
 
 
 def add_structure(runtime, request: AddStructure):
@@ -691,8 +746,15 @@ def check_world(runtime, request: CheckRequest):
     return check(snapshot.scene, request.seconds)
 
 
+def arrange_model(runtime, request):
+    from .arrange import arrange_models
+
+    return arrange_models(runtime, request)
+
+
 HANDLERS = {
     "place_model": (PlaceModels, place_models),
+    "arrange_model": (ArrangeModel, arrange_model),
     "add_structure": (AddStructure, add_structure),
     "set_surface": (SetSurface, set_surface),
     "add_light": (AddLights, add_lights),

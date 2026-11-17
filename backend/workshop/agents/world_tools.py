@@ -33,6 +33,36 @@ EDIT_TYPES = {
 }
 
 
+def edit_receipt(before, after, request):
+    """An edit's answer: the scene's version for the next edit, every object or camera it
+    added or changed in full, what it removed, and every object in a line. The whole scene
+    after each edit filled a model's context (64 KB in a park of 65 objects); observe and
+    list_objects read it when needed."""
+    scene = after.scene
+    touched = getattr(request, "id", None) or getattr(request, "entity_id", None)
+    entities = {e.id: e for e in before.scene.entities}
+    cameras = {c.id: c for c in before.scene.cameras}
+    kept = {e.id for e in scene.entities}, {c.id for c in scene.cameras}
+    return {
+        "scene_version": scene.version,
+        "revision": after.revision,
+        "status": after.status,
+        "ready": after.ready,
+        "episode": after.episode,
+        "error": after.error,
+        "changed": [
+            e.model_dump(mode="json", exclude={"mesh"})
+            for e in scene.entities
+            if e.id == touched or entities.get(e.id) != e
+        ]
+        + [c.model_dump(mode="json") for c in scene.cameras if cameras.get(c.id) != c],
+        "removed": [i for i in entities if i not in kept[0]]
+        + [i for i in cameras if i not in kept[1]],
+        "objects": [f"{e.id}: {e.label or e.shape}" for e in scene.entities],
+        "cameras": [c.id for c in scene.cameras],
+    }
+
+
 def task_summary(spec, roles=None):
     """A task as an agent chooses it: what it is, where it trains, and what passing needs;
     with a robot's `roles`, bounds such as "{crouch_height}" are that robot's numbers."""
@@ -203,8 +233,7 @@ def invoke_extension(runtime, name, arguments):
         request = EDIT_TYPES[name].model_validate(arguments)
         if name == "remove_object" and request.entity_id == runtime.selected_id:
             raise ValueError("Select another robot or world before removing the selected robot.")
-        snapshot = runtime._edit(request)
-        return compact_snapshot(snapshot)
+        return edit_receipt(snapshot, runtime._edit(request), request)
     if name == "select_robot":
         request = SelectRobotRequest.model_validate(arguments)
         runtime.environment.capabilities(request.entity_id)

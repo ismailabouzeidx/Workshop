@@ -64,14 +64,16 @@ def test_calls_run_through_the_runtime_and_leave_a_record(world):
     assert {t.name for t in listed.tools} >= {"observe", "spawn_robot", "generate_environment"}
     assert not seen.is_error and seen.structured_content["scene_version"] == 1
     assert not spawned.is_error
-    robots = [e for e in spawned.structured_content["scene"]["entities"] if e["shape"] == "robot"]
+    # The new robot in full, every object in a line.
+    (robot,) = spawned.structured_content["changed"]
+    robots = [line for line in spawned.structured_content["objects"] if line.endswith(": robot")]
     assert len(robots) == 2 and spawned.structured_content["scene_version"] == 2
     assert during.active and during.model == "test agent" and during.profile == "language"
     record = runtime.snapshot()
     assert [s.title for s in record.stages] == ["observe", "spawn_robot"]
     assert all(s.status == "succeeded" for s in record.stages)
     assert record.status == "completed" and "disconnected" in record.message
-    assert record.current_identity.entity_id == robots[-1]["id"]
+    assert record.current_identity.entity_id == robot["id"]
     assert world.snapshot().status == "paused" and closed == [True]
 
 

@@ -181,7 +181,10 @@ def test_stopping_during_accepted_scene_edit_retains_its_receipt():
         assert record.status == "cancelled", record.message
         assert record.current_identity.scene_version == 1 and record.request.scene_version == 0
         stage = next(s for s in record.stages if s.title == "add_object")
-        assert stage.status == "succeeded" and stage.result["scene"]["version"] == 1
+        assert stage.status == "succeeded" and stage.result["scene_version"] == 1
+        # A receipt, not the whole scene: the object in full, the rest in a line each.
+        assert [e["id"] for e in stage.result["changed"]] == ["block"]
+        assert "scene" not in stage.result and "block: box" in stage.result["objects"]
         assert session.snapshot().scene.version == 1 and session.snapshot().steps == 0
     finally:
         release.set()

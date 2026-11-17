@@ -279,16 +279,18 @@ DOMAIN_GUIDE = (
 
 def job_record(job):
     """A training job for the model: its task spec by ID and digest rather than in full,
-    and saved scenes without mesh data."""
+    and its saved scenes by what they hold; whole, they made each answer 50 KB in a park."""
     record = job.model_dump(
         mode="json",
-        exclude={
-            "spec": True,
-            "training_scene": {"entities": {"__all__": {"mesh"}}},
-            "evaluation_scene": {"entities": {"__all__": {"mesh"}}},
-            "variant_scenes": True,
-        },
+        exclude={"spec", "training_scene", "evaluation_scene", "variant_scenes"},
     )
+    for name in ("training_scene", "evaluation_scene"):
+        scene = getattr(job, name)
+        record[name] = scene and {
+            "objects": len(scene.entities),
+            "terrain": scene.terrain.kind,
+            "cameras": [c.id for c in scene.cameras],
+        }
     record["spec_id"] = job.spec.id if job.spec else None
     record["variety"] = variety(job)
     return record

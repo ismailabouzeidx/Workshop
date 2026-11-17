@@ -1,5 +1,5 @@
 """Architecture and set pieces from a few numbers: floors, walls, rooms, platforms, stairs,
-ramps, spiral ramps and stairs, and columns.
+ramps, spiral ramps and stairs, columns, paved plazas and planting beds.
 
 A structure is one static entity. Its collision shapes are its convex solids (axis-aligned
 boxes become MuJoCo's exact box contacts), and its render surfaces are the same solids as
@@ -18,6 +18,13 @@ from scipy.spatial import ConvexHull
 
 # A floor's top stands this high, so it never shares a plane with the ground under it.
 FLOOR_LIFT = 0.01
+# A plaza's paving stands this high, and plazas and beds reach this deep: a foot that sinks
+# into a top a centimeter up also touches the ground plane under it (training.floors.SLAB).
+PAVING = 0.04
+DEPTH = 0.1
+# The ring a plaza's curb or a bed's edging is built of, and their width.
+EDGE_SEGMENTS = 24
+EDGE = 0.12
 # Convex solids one structure may have (scene.MeshGeometry.colliders).
 MAX_SOLIDS = 128
 Wall = Literal["+x", "-x", "+y", "-y"]
@@ -43,7 +50,9 @@ class StructureSpec(BaseModel):
     size (x, y), height. stairs: steps, rise, run (tread depth), width, landing. ramp:
     length, width, rise, landing. spiral_ramp: radius (outer), width, turns, rise (total),
     segments (per turn), thickness, rail, column. spiral_stairs: radius, width, turns, rise,
-    steps (per turn), rail, column. column: radius, height.
+    steps (per turn), rail, column. column: radius, height. plaza: shape (round: radius;
+    rect: size), curb (its height above the paving, 0 for none). bed: shape (round: radius;
+    rect: size), rise (the soil's height), curb (the edging's height above the soil).
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
@@ -63,6 +72,12 @@ class StructureSpec(BaseModel):
     segments: int = Field(default=24, ge=6, le=64)
     rail: float = Field(default=0.3, ge=0, le=2, description="Outer rail height; 0 for none.")
     column: bool = True
+    shape: Literal["round", "rect"] = Field(
+        default="round", description="A plaza's or bed's outline: round (radius) or rect (size)."
+    )
+    curb: float = Field(
+        default=0.0, ge=0, le=1, description="A plaza's curb or a bed's edging height; 0 none."
+    )
 
 
 @dataclass(frozen=True)
@@ -269,6 +284,53 @@ def column(spec):
     ]
 
 
+def prism(spec, bottom, top, part):
+    """A plaza's or bed's body from `bottom` to `top`: a 24-gon within the radius, or a box
+    of the size."""
+    if spec.shape == "rect":
+        sx, sy = spec.size
+        return box((-sx / 2, -sy / 2, bottom), (sx / 2, sy / 2, top), part)
+    ring = [
+        (spec.radius * math.cos(a), spec.radius * math.sin(a))
+        for a in np.linspace(0, 2 * math.pi, EDGE_SEGMENTS, endpoint=False)
+    ]
+    return Solid(np.array([(x, y, z) for x, y in ring for z in (bottom, top)], float), part)
+
+
+def edging(spec, top, part):
+    """A ring of curb or edging just inside the outline, from below ground to `top`."""
+    if spec.shape == "rect":
+        sx, sy = spec.size
+        x, y, e = sx / 2, sy / 2, EDGE
+        return [
+            box((-x, -y, -DEPTH), (x, -y + e, top), part),
+            box((-x, y - e, -DEPTH), (x, y, top), part),
+            box((-x, -y + e, -DEPTH), (-x + e, y - e, top), part),
+            box((x - e, -y + e, -DEPTH), (x, y - e, top), part),
+        ]
+    sweep = 2 * math.pi / EDGE_SEGMENTS
+    inner = max(spec.radius - EDGE, 0.05)
+    return [
+        sector(inner, spec.radius, k * sweep, (k + 1) * sweep, -DEPTH, top, -DEPTH, top, part)
+        for k in range(EDGE_SEGMENTS)
+    ]
+
+
+def plaza(spec):
+    """Paving a few centimeters up and solid into the ground, with an optional curb."""
+    solids = [prism(spec, -DEPTH, PAVING, "paving")]
+    if spec.curb:
+        solids += edging(spec, PAVING + spec.curb, "curb")
+    return solids
+
+
+def bed(spec):
+    """A planting bed: soil raised `rise` meters inside an edging `curb` higher (at least
+    5 cm), solid into the ground; plants placed within it stand on the soil."""
+    soil = max(spec.rise, PAVING)
+    return [prism(spec, -DEPTH, soil, "soil"), *edging(spec, soil + max(spec.curb, 0.05), "edge")]
+
+
 KINDS = {
     "floor": (floor, ("floor",)),
     "wall": (wall, ("walls",)),
@@ -279,9 +341,21 @@ KINDS = {
     "spiral_ramp": (lambda spec: spiral(spec, False), ("ramp", "rail", "column")),
     "spiral_stairs": (lambda spec: spiral(spec, True), ("steps", "rail", "column")),
     "column": (column, ("column",)),
+    "plaza": (plaza, ("paving", "curb")),
+    "bed": (bed, ("soil", "edge")),
 }
 Kind = Literal[
-    "floor", "wall", "room", "platform", "stairs", "ramp", "spiral_ramp", "spiral_stairs", "column"
+    "floor",
+    "wall",
+    "room",
+    "platform",
+    "stairs",
+    "ramp",
+    "spiral_ramp",
+    "spiral_stairs",
+    "column",
+    "plaza",
+    "bed",
 ]
 
 

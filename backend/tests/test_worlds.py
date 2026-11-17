@@ -45,6 +45,8 @@ def test_every_structure_is_convex_solids_within_the_collider_limit():
         "spiral_ramp": StructureSpec(radius=2.5, width=1.3, turns=1.5, rise=2.0),
         "spiral_stairs": StructureSpec(radius=2.0, width=1.0, turns=1, rise=1.2, steps=16),
         "column": StructureSpec(radius=0.2, height=3),
+        "plaza": StructureSpec(radius=6, curb=0.1),
+        "bed": StructureSpec(shape="rect", size=(3, 1.5), rise=0.15),
     }
     for kind, spec in specs.items():
         solids = structures.solids(kind, spec)
@@ -569,3 +571,34 @@ def test_check_takes_generated_hurdles_as_one_piece_of_ground():
     report = check(drop_scene().model_copy(update={"terrain": terrain, "entities": ground}), 0.5)
     # The generator's bars meet at each ring's corners; that is no overlap to fix.
     assert report["ok"], report["problems"]
+
+
+def test_plazas_and_beds_stand_up_from_the_ground_and_reach_into_it():
+    from workshop.training.floors import SLAB
+
+    for kind, spec in (
+        ("plaza", StructureSpec(radius=5)),
+        ("plaza", StructureSpec(shape="rect", size=(8, 6), curb=0.12)),
+        ("bed", StructureSpec(radius=1.5, rise=0.2)),
+        ("bed", StructureSpec(shape="rect", size=(4, 1), rise=0.02)),
+    ):
+        solids = structures.solids(kind, spec)
+        top = max(float(s.points[:, 2].max()) for s in solids if s.part in ("paving", "soil"))
+        assert top >= SLAB
+        assert all(float(s.points[:, 2].min()) < 0 for s in solids)
+    beds = structures.solids("bed", StructureSpec(radius=1.5, rise=0.2))
+    soil = next(s for s in beds if s.part == "soil")
+    assert float(soil.points[:, 2].max()) == pytest.approx(0.2)
+    # The edging stands at least 5 cm above the soil all round.
+    edges = [s for s in beds if s.part == "edge"]
+    assert len(edges) == structures.EDGE_SEGMENTS
+    assert min(float(s.points[:, 2].max()) for s in edges) == pytest.approx(0.25)
+
+
+def test_a_model_stands_on_a_bed_s_soil(tmp_path):
+    store = AssetStore(tmp_path / "assets")
+    bed = compose.structure_entity(
+        store, "bed", "bed", StructureSpec(radius=1.5, rise=0.2), (3.0, 0.0, 0.0), 0.0, {}
+    )
+    assert compose.support_height([bed], 3.0, 0.3) == pytest.approx(0.2, abs=1e-3)
+    assert compose.support_height([bed], 6.0, 0.0) == 0.0

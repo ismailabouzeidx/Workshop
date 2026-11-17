@@ -329,7 +329,9 @@ WORLD_CONTRACTS = (
         "+x), ramp (length, width, rise, landing; climbing +x), spiral_ramp and "
         "spiral_stairs (outer radius, width, turns, total rise, segments or steps per turn, "
         "an outer rail and a central column; starting at +x and winding counterclockwise), "
-        "column. Everything collides as convex solids; a floor's top is 1 cm above the "
+        "column, plaza (paving 4 cm up, round by radius or rect by size, optional curb) and "
+        "bed (planting soil raised rise= inside an edging; plants arranged within it stand on "
+        "the soil). Everything collides as convex solids; a floor's top is 1 cm above the "
         "ground.",
         AddStructure,
         SCENE_RULES,

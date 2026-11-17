@@ -270,7 +270,9 @@ physics, training, selection and every view treat it like anything else
   flowers, three firs, six moss rocks); `fetch_asset` lists the members with their sizes
   and `member=` places one, at the size it has in the set.
 - `add_structure` builds floors, walls with openings, rooms, platforms, stairs, ramps,
-  spiral ramps and spiral stairs, and columns from a few numbers, as convex solids (boxes
+  spiral ramps and spiral stairs, columns, paved plazas and planting beds (tops at least
+  3 cm up and solid into the ground, so a sinking foot never meets the ground plane under
+  them) from a few numbers, as convex solids (boxes
   become MuJoCo's exact box contacts) with UV-mapped surfaces that tile textures at their
   real size, upright on walls. `set_surface` covers the ground, a structure's part or a
   box.

@@ -26,11 +26,7 @@ def bounds(scene, ignore_robots=True):
     """The extent of everything static and placed, robots and ground aside; at least 4 m
     across. Hills are ground, and what stands on them past their flat middle is backdrop:
     counted, a corner view would stand out on the hills."""
-    middles = [
-        (np.asarray(e.position[:2], float), json.loads(e.recipe)["hills"]["clear"])
-        for e in grounds(scene)
-        if e.recipe and '"hills"' in e.recipe
-    ]
+    middles = flat_middles(scene)
     low, high = np.full(3, np.inf), np.full(3, -np.inf)
     for entity in scene.entities:
         ground = entity.shape == "plane" or (entity.mesh is not None and entity.mesh.heightfield)
@@ -59,6 +55,15 @@ def bounds(scene, ignore_robots=True):
 def grounds(scene):
     """The heightfield entities, hills and imported ground, that views stand on."""
     return [e for e in scene.entities if e.mesh is not None and e.mesh.heightfield]
+
+
+def flat_middles(scene):
+    """Each hills entity's flat middle: (its center, the radius the hills rise from)."""
+    return [
+        (np.asarray(e.position[:2], float), json.loads(e.recipe)["hills"]["clear"])
+        for e in grounds(scene)
+        if e.recipe and '"hills"' in e.recipe
+    ]
 
 
 def robot_frame(snapshot, entity_id):
@@ -129,13 +134,20 @@ def cameras(snapshot, entity_id, names, ray=None):
             skip = 0.6 * float(max(size))
             found.append(("close", clear_eye(ray, target, eye, skip), target, 45.0))
         elif item == "corner":
-            # A person's eye toward the scene's -x, -y corner, inside any walls on the way
-            # and above the ground there, which on hills rises.
+            # A person's eye toward the scene's -x, -y corner, inside any walls on the way,
+            # and within hills' flat middle: from their rim the edge where they meet the
+            # ground fills the picture.
             from .compose import support_height
 
             target = np.array([*middle[:2], 0.5])
-            ground = support_height(grounds(scene), low[0], low[1])
-            eye = np.array([low[0], low[1], ground + min(1.6, 0.6 * high[2] + 0.4)])
+            corner = low[:2].copy()
+            for center, clear in flat_middles(scene):
+                offset = corner - center
+                inside = max(clear - 1.5, 0.5)
+                if np.linalg.norm(offset) > inside:
+                    corner = center + offset * inside / np.linalg.norm(offset)
+            ground = support_height(grounds(scene), *corner)
+            eye = np.array([*corner, ground + min(1.6, 0.6 * high[2] + 0.4)])
             found.append(("corner", clear_eye(ray, target, eye, 1.0), target, 70.0))
         elif item == "overview":
             span = float(np.linalg.norm(high[:2] - low[:2]))

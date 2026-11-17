@@ -11,6 +11,7 @@ import json
 import numpy as np
 
 from ..external.ground import Ground
+from ..meshes import MAX_REACH
 from ..scene import EntityDefinition, MeshGeometry
 from .compose import appearances, collider, credits, finish, matter_for, mean_color
 
@@ -100,10 +101,10 @@ def hills_entity(
     size = getattr(look, "tile", None) or 4.0
     triangles, normals, uvs = surface(axis, z, size)
     rendered = appearances(store, look, triangles, normals, uvs)
-    # Shown only where the textures are missing; the heightfield is what collides.
-    proxy = collider(
-        [[x, y, h] for x in (-reach, reach) for y in (-reach, reach) for h in (-SUNK, 0)]
-    )
+    # Shown only where the textures are missing, and kept within the reach meshes may have;
+    # the heightfield is what collides.
+    side = min(reach, MAX_REACH / 2)
+    proxy = collider([[x, y, h] for x in (-side, side) for y in (-side, side) for h in (-SUNK, 0)])
     return EntityDefinition(
         id=entity_id,
         name="Hills",

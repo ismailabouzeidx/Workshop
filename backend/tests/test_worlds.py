@@ -415,6 +415,11 @@ def test_hills_rise_beyond_a_flat_middle_and_hold_what_stands_on_them(tmp_path):
 
     store = AssetStore(tmp_path / "assets")
     hills = hills_entity(store, "hills", "#6d7a4a", clear=10, height=5, reach=40, seed=3)
+    # The default reach runs past the 64 m meshes may span; the heightfield may.
+    from workshop.meshes import validate_geometry
+
+    far_hills = hills_entity(store, "far", "#6d7a4a", reach=100)
+    assert validate_geometry(far_hills.mesh).heightfield.half_size == (100.0, 100.0)
     assert hills.label == "hills" and hills.mesh.heightfield is not None
     # Under the flat middle the ground plane is the floor; far out the hills stand up.
     assert compose.support_height((hills,), 0, 0) == 0.0

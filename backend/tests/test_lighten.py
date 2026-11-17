@@ -259,6 +259,31 @@ def test_other_triangles_keep_the_collision_shapes_already_cut(ball_cache, monke
     assert finer.volume == pytest.approx(8 * first.volume)
 
 
+def test_a_model_the_cutter_crashes_on_gets_one_hull_per_piece(ball_cache):
+    found = convert.convert("test_ball", triangles=5000, cut=False)
+    assert len(found.geometry.colliders) == 1
+    assert found.notes[-1] == "collision shapes are one hull per piece: cutting them crashed"
+
+
+def test_a_broken_batch_is_converted_one_model_at_a_time():
+    from workshop.worlds import tools
+
+    calls = []
+    codes = {("cone", True): -6, ("tree", True): -9}
+
+    def run(key, cut):
+        calls.append((key[0], cut))
+        return codes.get((key[0], cut), 0)
+
+    tools.settle([("chair", 1.0, 250_000, ""), ("cone", 1.0, 250_000, "")], run=run)
+    assert calls == [("chair", True), ("cone", True), ("cone", False)]
+    with pytest.raises(RuntimeError, match=r"tree killed, likely out of memory.*fewer triangles="):
+        tools.settle([("tree", 1.0, 250_000, "")], run=run)
+    codes[("cone", False)] = -11
+    with pytest.raises(RuntimeError, match=r"Converting cone \(b\) crashed: choose another"):
+        tools.settle([("cone", 1.0, 250_000, "b")], run=run)
+
+
 def test_a_batch_converts_in_child_processes_ahead_of_placing(ball_cache, monkeypatch):
     from workshop.worlds import tools
 

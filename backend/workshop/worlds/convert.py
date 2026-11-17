@@ -32,7 +32,7 @@ from ..external import polyhaven
 from ..external.colliders import hull_mesh, hull_of, merge_hulls, part_hulls, thin
 from ..external.importer import MAX_SURFACE_TRIANGLES, proxy_mesh, surface_obj
 from ..external.worker import store_blob
-from ..meshes import validate_geometry
+from ..meshes import triangle_mesh, validate_geometry
 from ..scene import MeshAppearance, MeshGeometry, TriangleMesh
 from .lighten import lightened
 from .surfaces import fit, jpeg, matter_of, png
@@ -400,11 +400,13 @@ def convert(
     deadline_seconds=DECOMPOSE_SECONDS,
     triangles: int = MODEL_TRIANGLES,
     member: str | None = None,
+    cut: bool = True,
 ) -> Converted:
     """The catalog model `asset_id` (or one `member` of a model set, members) at `scale`
     with at most about `triangles` triangles, converted once and kept on disk (other scales
     are scaled copies, cached); with `centered`, its middle rather than its base at the
-    origin (as task objects are)."""
+    origin (as task objects are). Without `cut`, for a model CoACD crashed on, its
+    collision shapes are one hull per connected piece."""
     if not 0.05 <= scale <= 20 or not math.isfinite(scale):
         raise ValueError("Scale a model by 0.05 to 20.")
     if not MIN_MODEL_TRIANGLES <= triangles <= MAX_MODEL_TRIANGLES:
@@ -513,8 +515,10 @@ def convert(
     points, faces = np.vstack(points), np.vstack(faces)
     meshes = kept_shapes(asset_id, scale, centered, member)
     if meshes is None:
-        hulls = collision_hulls(points, faces, time.monotonic() + deadline_seconds)
+        hulls = collision_hulls(points, faces, time.monotonic() + deadline_seconds, cut=cut)
         meshes = [hull_mesh(thin(*hull)[0]) for hull in hulls]
+        if not cut:
+            notes.append("collision shapes are one hull per piece: cutting them crashed")
     geometry = validate_geometry(
         MeshGeometry(
             visual=proxy_mesh(meshes),
@@ -652,18 +656,10 @@ def kept_shapes(asset_id, scale, centered, member):
     """The collision shapes of a kept conversion of this model at `scale`, or None. They
     follow its solid parts, not how many triangles its surfaces keep, so another triangles=
     needs no new cut."""
-    import trimesh
-
     for other, path in kept_files(asset_id, scale, centered, member):
         colliders = json.loads(path.read_text())["geometry"]["colliders"]
-        return [
-            trimesh.Trimesh(
-                np.asarray(shape["vertices"], float) * (scale / other),
-                shape["faces"],
-                process=False,
-            )
-            for shape in colliders
-        ]
+        factor = scale / other
+        return [hull_mesh(np.asarray(shape["vertices"], float) * factor) for shape in colliders]
     return None
 
 
@@ -672,8 +668,8 @@ def rescaled(found: Converted, factor: float, blobs) -> Converted:
     the same images, its surfaces' and collision shapes' vertices scaled."""
 
     def grown(mesh):
-        vertices = (np.asarray(mesh.vertices, float) * factor).tolist()
-        return TriangleMesh(vertices=vertices, faces=mesh.faces)
+        # Hulled again: scaled down, points a hair apart merge and leave a shape open.
+        return triangle_mesh(hull_mesh(np.asarray(mesh.vertices, float) * factor))
 
     surfaces = tuple(
         surface.model_copy(
@@ -712,17 +708,24 @@ def scaled_obj(data: bytes, factor: float) -> bytes:
     return ("\n".join(lines) + "\n").encode()
 
 
-def collision_hulls(points, faces, deadline):
+def collision_hulls(points, faces, deadline, cut=True):
     """Convex shapes for the model's triangles: CoACD pieces merged where they barely
-    change the shape, the smallest folded into one hull past MAX_HULLS."""
-    # Concavities a hand's width deep matter on a world's props (a bowl's hollow, a shelf's
-    # gaps), so pieces from SMALLEST up are cut, to about 2% of the model's size.
-    size = float(np.linalg.norm(points.max(axis=0) - points.min(axis=0)))
-    threshold = min(0.03, max(0.004, 0.02 * size))
-    hulls = part_hulls(
-        points, faces, threshold=threshold, seed=0, deadline=deadline, smallest=SMALLEST
-    )
-    hulls = merge_hulls(hulls, deadline=deadline)
+    change the shape, the smallest folded into one hull past MAX_HULLS. Without `cut`, one
+    hull per connected piece of the mesh."""
+    if cut:
+        # Concavities a hand's width deep matter on a world's props (a bowl's hollow, a
+        # shelf's gaps), so pieces from SMALLEST up are cut, to about 2% of the model's size.
+        size = float(np.linalg.norm(points.max(axis=0) - points.min(axis=0)))
+        threshold = min(0.03, max(0.004, 0.02 * size))
+        hulls = part_hulls(
+            points, faces, threshold=threshold, seed=0, deadline=deadline, smallest=SMALLEST
+        )
+        hulls = merge_hulls(hulls, deadline=deadline)
+    else:
+        import trimesh
+
+        pieces = trimesh.Trimesh(points, faces, process=False).split(only_watertight=False)
+        hulls = [hull for piece in pieces if (hull := hull_of(piece.vertices)) is not None]
     if not hulls:
         whole = hull_of(points)
         if whole is None:

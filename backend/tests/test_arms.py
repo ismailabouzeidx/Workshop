@@ -251,3 +251,32 @@ def test_an_arm_spawns_bolted_and_moves_its_gripper_on_cpu_physics(installed_arm
         assert base == pytest.approx((0.5, 0, 0.3), abs=1e-6)
     finally:
         session.close()
+
+
+def test_an_arms_training_world_collides_only_within_its_reach(installed_arm):
+    from workshop.scene import EntityDefinition, MeshGeometry, TriangleMesh
+    from workshop.training import bodies
+    from workshop.training.service import REACH_MARGIN, beyond
+    from workshop.worlds.compose import collider
+
+    # Two links of 0.3 m, the hand and its fingers: under a meter laid end to end.
+    reach = bodies.reach(installed_arm)
+    assert 0.7 < reach < 1.1
+
+    def block(x):
+        mesh = collider([[x + dx, dy, z] for dx in (0, 0.5) for dy in (-0.5, 0.5) for z in (0, 1)])
+        return TriangleMesh(vertices=mesh.vertices, faces=mesh.faces)
+
+    kitchen = EntityDefinition(
+        id="kitchen",
+        name="Kitchen",
+        shape="mesh",
+        size=(6, 1, 1),
+        position=(0, 0, 0),
+        color="#888888",
+        mesh=MeshGeometry(visual=block(0.5), colliders=(block(0.5), block(5.0))),
+    )
+    trained = beyond(kitchen, (0, 0, 0), reach + REACH_MARGIN)
+    # The counter by the arm still collides; the fridge across the room is only drawn.
+    assert [m.vertices for m in trained.mesh.colliders] == [kitchen.mesh.colliders[0].vertices]
+    assert trained.mesh.visual == kitchen.mesh.visual

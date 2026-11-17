@@ -85,6 +85,33 @@ def failure(code, log, num_envs):
     return message.rstrip(".") + ". worker.log has the details."
 
 
+# Meters past an arm's reach that its world keeps colliding: what it holds, or pushes off.
+REACH_MARGIN = 0.4
+
+
+def beyond(entity, point, reach):
+    """A static entity without the collision shapes lying farther than `reach` from `point`,
+    still drawn; heightfield ground stays as it is."""
+    import numpy as np
+
+    from ..worlds.compose import quaternion_matrix
+
+    if entity.mass or entity.mesh is None or not entity.mesh.colliders:
+        return entity
+    rotation = quaternion_matrix(entity.quaternion)
+    kept = []
+    for mesh in entity.mesh.colliders:
+        points = np.asarray(mesh.vertices, float) @ rotation.T + entity.position
+        nearest = np.clip(point, points.min(axis=0), points.max(axis=0))
+        if np.linalg.norm(nearest - np.asarray(point, float)) <= reach:
+            kept.append(mesh)
+    if len(kept) == len(entity.mesh.colliders):
+        return entity
+    return entity.model_copy(
+        update={"mesh": entity.mesh.model_copy(update={"colliders": tuple(kept)})}
+    )
+
+
 def learning_progress(events):
     # A robot whose physics blew up logs NaN in that step's diagnostics before mjlab's
     # nan_detection resets it; one NaN diagnostic is no reason to stop watching a job.
@@ -416,6 +443,13 @@ class TrainingService:
         else:
             start = {"position": (*start_xy, height), "quaternion": facing_x(entity.quaternion)}
         entities = tuple(e.model_copy(update=start) if e.id == entity_id else e for e in entities)
+        if robot_asset(entity.asset_id).fixed:
+            # An arm never touches what lies beyond its reach: that stays drawn but drops its
+            # collision shapes, which every training copy of a staged kitchen would hold.
+            reach = bodies.reach(entity.asset_id) + REACH_MARGIN
+            entities = tuple(
+                beyond(e, entity.position, reach) if e.id != entity_id else e for e in entities
+            )
         # Vectorized worlds clone static geometry. Other robots/movable props
         # are explicitly excluded and listed in the immutable job receipt.
         included_ids = {e.id for e in entities}

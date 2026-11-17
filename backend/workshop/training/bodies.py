@@ -136,6 +136,26 @@ def trainable(asset_id):
     return True
 
 
+@lru_cache(maxsize=32)
+def reach(asset_id):
+    """How far from its root a robot's links can reach at most: its links' lengths laid end
+    to end, plus the far side of the last shape."""
+    import numpy as np
+
+    from ..robots import robot_spec
+
+    model = robot_spec(asset_id).compile()
+    length = np.zeros(model.nbody)
+    for body in range(1, model.nbody):
+        length[body] = length[model.body_parentid[body]] + np.linalg.norm(model.body_pos[body])
+    return float(
+        max(
+            length[model.geom_bodyid[g]] + np.linalg.norm(model.geom_pos[g]) + model.geom_rbound[g]
+            for g in range(model.ngeom)
+        )
+    )
+
+
 def plan(asset_id):
     if asset_id in PLANS:
         return PLANS[asset_id]

@@ -266,6 +266,16 @@ def earthen(body, scene):
         geom.rgba = [*tone, 1.0]
 
 
+def warp_textured(scene) -> bool:
+    """Whether robot cameras (mujoco_warp) can hold the scene's textures: it keeps every
+    texture as float RGBA on the GPU, beside training. Past this budget they see each
+    object in its own color on its own shape, so depth and segmentation still match what
+    the editor draws."""
+    from .projects import scene_textures
+
+    return sum(t.width * t.height for t in scene_textures(scene).values()) <= WARP_TEXELS
+
+
 def add_world_geometry(
     spec, scene: SceneDefinition, assets=None, renderer="editor", terrain=True, entities=True
 ) -> tuple[str, ...]:
@@ -280,21 +290,19 @@ def add_world_geometry(
 
     from .geometry import add_geometry
 
-    if renderer == "warp" and assets is not None:
-        from .projects import scene_textures
-
-        # mujoco_warp keeps every texture as float RGBA on the GPU, beside training: past
-        # this budget robot cameras see each surface's own color instead.
-        if sum(t.width * t.height for t in scene_textures(scene).values()) > WARP_TEXELS:
-            assets = None
+    textured = renderer != "warp" or assets is None or warp_textured(scene)
     source = scene.source_environment
     # Imported scenes keep their authored sun, so shadows fall as designed.
     sun = source.sun_direction if source and source.sun_direction else DEFAULT_SUN
-    baked = assets is not None and any(
-        surface.lighting == "baked"
-        for entity in scene.entities
-        if entity.mesh
-        for surface in entity.mesh.surfaces
+    baked = (
+        textured
+        and assets is not None
+        and any(
+            surface.lighting == "baked"
+            for entity in scene.entities
+            if entity.mesh
+            for surface in entity.mesh.surfaces
+        )
     )
     spec.worldbody.add_light(
         name="workshop_sun",
@@ -339,7 +347,11 @@ def add_world_geometry(
                 assets=assets,
                 lighting=(renderer, sun),
                 ground_spacing=spacing,
+                textured=textured,
+            ) or not (
+                textured or entity.mesh is None or not any(s.texture for s in entity.mesh.surfaces)
             ):
+                # Drawn on its own shape, but without its textures.
                 missing.append(entity.id)
             if entity.shape == "plane" and scene.source_environment:
                 # Imported worlds provide their own physical floor. Retain the

@@ -62,17 +62,26 @@ def add_geometry(
     lighting=("editor", (0.3, -0.3, -1.0)),
     ground_spacing=0.0,
     visual=True,
+    textured=True,
 ) -> bool:
     """Add an entity's geometry; False when its stored appearance could not be shown.
 
     `lighting` is (renderer, sun direction), which baked surfaces are calibrated to;
     `ground_spacing` the finest heightfield cells the scene allows (heightfield_spacing).
     Without `visual`, a mesh entity brings only what collides (training, which draws
-    nothing).
+    nothing); without `textured`, its surfaces keep their shapes in its own color.
     """
     if entity.shape == "mesh":
         return add_mesh_geometry(
-            spec, body, entity, name, assets, lighting, ground_spacing, visual=visual
+            spec,
+            body,
+            entity,
+            name,
+            assets,
+            lighting,
+            ground_spacing,
+            visual=visual,
+            textured=textured,
         )
     kinds = {
         "box": mujoco.mjtGeom.mjGEOM_BOX,
@@ -96,7 +105,7 @@ def add_geometry(
     # A primitive may wear a real model's look and still collide as the primitive;
     # physics-only compiles never load the look.
     if entity.mesh is not None and entity.mesh.surfaces and assets is not None and spec:
-        if add_surfaces(spec, body, entity, f"{name}_look", assets, lighting):
+        if add_surfaces(spec, body, entity, f"{name}_look", assets, lighting, textured):
             primitive.group = 3  # Hidden, as collision shapes are.
     return True
 
@@ -132,13 +141,14 @@ def add_mesh_geometry(
     lighting=("editor", (0.3, -0.3, -1.0)),
     ground_spacing=0.0,
     visual=True,
+    textured=True,
 ) -> bool:
     if spec is None:
         raise ValueError("Mesh geometry needs the shared world specification.")
     surfaces = entity.mesh.surfaces
     shown = bool(surfaces) and assets is not None
     if shown:
-        shown = add_surfaces(spec, body, entity, name, assets, lighting)
+        shown = add_surfaces(spec, body, entity, name, assets, lighting, textured)
     color = [int(entity.color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
     if entity.mesh.heightfield is not None:
         add_heightfield(spec, body, entity, name, color, ground_spacing)
@@ -245,7 +255,9 @@ def add_heightfield(spec, body, entity, name, color, spacing=0.0):
     )
 
 
-def add_surfaces(spec, body, entity, name, assets, lighting) -> bool:
+def add_surfaces(spec, body, entity, name, assets, lighting, textured=True) -> bool:
+    """An entity's render surfaces; without `textured`, each keeps its shape and takes the
+    entity's own color instead of its textures."""
     from .assets import MissingAsset
 
     try:
@@ -254,8 +266,8 @@ def add_surfaces(spec, body, entity, name, assets, lighting) -> bool:
             (
                 surface,
                 assets.read(surface.mesh),
-                surface.texture and (surface.texture, assets.read(surface.texture)),
-                surface.orm and (surface.orm, assets.read(surface.orm)),
+                textured and surface.texture and (surface.texture, assets.read(surface.texture)),
+                textured and surface.orm and (surface.orm, assets.read(surface.orm)),
             )
             for surface in entity.mesh.surfaces
         ]
@@ -290,8 +302,10 @@ def add_surfaces(spec, body, entity, name, assets, lighting) -> bool:
             surface.shininess,
             surface.emission,
         )
+        if surface.texture and not texture:
+            rgba = (*(int(entity.color[i : i + 2], 16) / 255 for i in (1, 3, 5)), rgba[3])
         kind = "surface"
-        if surface.lighting == "baked":
+        if surface.lighting == "baked" and texture:
             # The texture already holds the scene's light; see baked_finish.
             rgba, emission = baked_finish(surface.facing, lighting[1], lighting[0])
             specular = shininess = 0.0
@@ -377,10 +391,11 @@ def volume(mesh) -> float:
     )
 
 
-def entity_spec(entity: EntityDefinition, assets=None, placed=True) -> mujoco.MjSpec:
+def entity_spec(entity: EntityDefinition, assets=None, placed=True, textured=True) -> mujoco.MjSpec:
     """The entity's own model. A robot's root body takes the entity's pose unless not
     `placed`, for physics that places it itself: mjlab bolts a fixed base under a mocap
-    body at that pose, so a placed root would stand twice as far out."""
+    body at that pose, so a placed root would stand twice as far out. Without `textured`,
+    a model's surfaces keep their shapes in its own color (add_geometry)."""
     if entity.shape == "robot":
         from .robots import robot_spec
 
@@ -401,7 +416,7 @@ def entity_spec(entity: EntityDefinition, assets=None, placed=True) -> mujoco.Mj
     spec = mujoco.MjSpec()
     body = spec.worldbody.add_body(name="body", pos=entity.position, quat=entity.quaternion)
     body.add_freejoint(name="root")
-    add_geometry(body, entity, spec=spec, assets=assets)
+    add_geometry(body, entity, spec=spec, assets=assets, textured=textured)
     if tuple(entity.tilt) != (1, 0, 0, 0):
         tilt = np.asarray(entity.tilt, float) / np.linalg.norm(entity.tilt)
         matrix = np.zeros(9)

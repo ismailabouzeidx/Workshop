@@ -22,7 +22,7 @@ class MjlabEngine:
         from .cameras import camera_sensor_cfg
         from .controller import MenageriePdActuatorCfg
         from .geometry import entity_spec
-        from .terrain import add_world_geometry
+        from .terrain import add_world_geometry, warp_textured
 
         self.entities = definition.entities
         entities = definition.entities
@@ -37,14 +37,19 @@ class MjlabEngine:
             for entity in entities
             if entity.mass and entity.shape != "robot"
         )
+        # Robot cameras see movable models on their own shapes too, so depth and
+        # segmentation match what the editor draws.
+        textured = assets is None or warp_textured(definition)
         configs = {}
         for entity in entities:
             if not entity.mass:
                 continue
+            if not textured and entity.mesh and any(s.texture for s in entity.mesh.surfaces):
+                self._missing.append(entity.id)
             configs[entity.id] = EntityCfg(
                 # mjlab bolts a fixed base under a mocap body at the robot's pose itself.
                 spec_fn=lambda definition=entity: entity_spec(
-                    definition, placed=not fixed_base(definition)
+                    definition, assets, placed=not fixed_base(definition), textured=textured
                 ),
                 init_state=EntityCfg.InitialStateCfg(
                     pos=entity.position,

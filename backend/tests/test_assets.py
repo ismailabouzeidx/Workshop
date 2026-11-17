@@ -157,6 +157,27 @@ def test_shared_surfaces_compile_beside_attached_robots(tmp_path):
     assert sum(model.tex_type == mujoco.mjtTexture.mjTEXTURE_2D) >= 1
 
 
+def test_robot_cameras_past_their_texture_budget_keep_every_shape(tmp_path, monkeypatch):
+    import workshop.terrain as terrain
+    from workshop.geometry import entity_spec
+
+    store = AssetStore(tmp_path / "assets")
+    tile = textured_tile(store, tmp_path)
+    scene = tile_scene(tile)
+    monkeypatch.setattr(terrain, "WARP_TEXELS", 0)
+    spec = mujoco.MjSpec()
+    # Drawn without its texture, which is reported, but on its own surface rather than
+    # its proxy, so a camera's depth and segmentation match the editor's picture.
+    assert add_world_geometry(spec, scene, store, renderer="warp") == ("tile",)
+    model = spec.compile()
+    surface = model.geom("tile")
+    assert model.ntex == 0 and model.mesh_texcoordnum[surface.dataid] > 0
+    np.testing.assert_allclose(model.mat_rgba[int(surface.matid[0])][:3], [128 / 255] * 3)
+    # Movable models too.
+    loose = entity_spec(tile.model_copy(update={"mass": 0.5}), store, textured=False).compile()
+    assert loose.ntex == 0 and loose.mesh_texcoordnum[loose.geom("visual").dataid] > 0
+
+
 def test_physics_only_compiles_never_load_appearance(tmp_path):
     store = AssetStore(tmp_path / "assets")
     scene = tile_scene(textured_tile(store, tmp_path))

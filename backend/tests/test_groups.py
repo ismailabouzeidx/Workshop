@@ -101,6 +101,36 @@ def test_scenes_past_the_shape_budget_are_refused(tmp_path):
         save_project(project, scene.model_copy(update={"entities": (*scene.entities, *crowd)}))
 
 
+def test_scenes_hold_many_static_entities_but_fewer_movable_ones(tmp_path):
+    from workshop.scene import MAX_MOVING_ENTITIES, MAX_SCENE_ENTITIES
+
+    project = create_project(tmp_path, "Groups")
+    scene = project.document.scene
+    crate = group([CopyPose(number=1, position=(0, 0, 0))]).model_copy(update={"copies": ()})
+    room = MAX_SCENE_ENTITIES - len(scene.entities)
+
+    def crates(count, **changes):
+        return [
+            crate.model_copy(
+                update={"id": f"crate_{i}", "position": (i % 20, i // 20, 0.1), **changes}
+            )
+            for i in range(count)
+        ]
+
+    save_project(project, scene.model_copy(update={"entities": (*scene.entities, *crates(room))}))
+    with pytest.raises(ValueError, match=f"holds {MAX_SCENE_ENTITIES} entities.*one group"):
+        save_project(
+            project, scene.model_copy(update={"entities": (*scene.entities, *crates(room + 1))})
+        )
+    with pytest.raises(ValueError, match=f"holds {MAX_MOVING_ENTITIES} movable"):
+        save_project(
+            project,
+            scene.model_copy(
+                update={"entities": (*scene.entities, *crates(MAX_MOVING_ENTITIES, mass=1.0))}
+            ),
+        )
+
+
 def world_with(*entities):
     scene = drop_scene()
     return scene.model_copy(update={"entities": (scene.entities[0], *entities)})

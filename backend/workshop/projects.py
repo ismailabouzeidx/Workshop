@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from .scene import MAX_SCENE_ENTITIES, SceneDefinition, drop_scene
+from .scene import MAX_MOVING_ENTITIES, MAX_SCENE_ENTITIES, SceneDefinition, drop_scene
 
 PROJECT_FILENAME = "project.workshop"
 # Version 2 adds content-addressed render assets; version 1 files open unchanged. A scene
@@ -52,10 +52,19 @@ class ProjectDocument(BaseModel):
     @field_validator("scene")
     @classmethod
     def supported_scene(cls, scene: SceneDefinition) -> SceneDefinition:
-        if scene.version < 0 or not 1 <= len(scene.entities) <= MAX_SCENE_ENTITIES:
+        if scene.version < 0 or not scene.entities:
+            raise ValueError("The project needs a scene with entities and a valid version.")
+        if len(scene.entities) > MAX_SCENE_ENTITIES:
             raise ValueError(
-                f"The project needs a scene with 1–{MAX_SCENE_ENTITIES} entities and a valid "
-                "version."
+                f"A scene holds {MAX_SCENE_ENTITIES} entities; this would make "
+                f"{len(scene.entities)}. Place copies of one model as one group (arrange_model; "
+                "members= picks fewer of a set's members), or remove some."
+            )
+        moving = sum(bool(entity.mass) for entity in scene.entities)
+        if moving > MAX_MOVING_ENTITIES:
+            raise ValueError(
+                f"A scene holds {MAX_MOVING_ENTITIES} movable objects and robots; this would "
+                f"make {moving}. Make the ones nothing needs to push static."
             )
         ids = [entity.id for entity in scene.entities]
         if len(ids) != len(set(ids)):

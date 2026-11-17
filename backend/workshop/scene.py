@@ -307,12 +307,14 @@ class MeshGeometry(BaseModel):
 
 
 # Static parts an imported or generated environment may become (importer.MAX_PARTS), the
-# movable objects (workshop_mass) it may hold besides, and the entities a project scene
-# may hold: a whole environment with room for robots and objects.
+# movable objects (workshop_mass) it may hold besides, the entities a project scene may hold
+# (a group counts once; its copies are bounded by MAX_GROUP_COPIES and every scene's shapes
+# by projects.MAX_SCENE_GEOMS), and the movable ones among them, each a body that moves.
 MAX_ENVIRONMENT_PARTS = 64
 MAX_ENVIRONMENT_PROPS = 16
 MAX_ENVIRONMENT_ENTITIES = MAX_ENVIRONMENT_PARTS + MAX_ENVIRONMENT_PROPS
-MAX_SCENE_ENTITIES = MAX_ENVIRONMENT_PARTS + 32
+MAX_SCENE_ENTITIES = 256
+MAX_MOVING_ENTITIES = MAX_ENVIRONMENT_PARTS + 32
 # Copies one group may hold (EntityDefinition.copies), and the separator of a copy's own id.
 MAX_GROUP_COPIES = 1000
 COPY = "#"

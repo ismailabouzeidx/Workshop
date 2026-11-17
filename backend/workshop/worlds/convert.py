@@ -46,6 +46,8 @@ DECOMPOSE_SECONDS = 90.0
 # Pieces at least this many meters across keep their concavities (colliders.part_hulls).
 SMALLEST = 0.05
 MAX_SURFACES = 64
+# Triangles a model may hold; a world's whole budget is 3 million (check.TRIANGLE_BUDGET).
+MAX_MODEL_TRIANGLES = 1_500_000
 
 
 @dataclass(frozen=True)
@@ -148,6 +150,17 @@ def load(asset_id, manifest):
 
     path = model_file(asset_id)
     scene = trimesh.load(path, force="scene", process=False)
+    # Counted with every instance before anything is copied: a catalog's polycount can be far
+    # off (a tree listed at 312k held 3.9M), and converting it took 19 GB.
+    triangles = sum(
+        len(getattr(scene.geometry[scene.graph[node][1]], "faces", ()))
+        for node in scene.graph.nodes_geometry
+    )
+    if triangles > MAX_MODEL_TRIANGLES:
+        raise ValueError(
+            f"{asset_id!r} has {triangles:,} triangles; a model may have "
+            f"{MAX_MODEL_TRIANGLES:,}. Choose a lighter one."
+        )
     parts = []
     for mesh in scene.dump(concatenate=False):
         if not isinstance(mesh, trimesh.Trimesh) or len(mesh.faces) == 0:

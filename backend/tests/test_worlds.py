@@ -541,6 +541,13 @@ def test_a_thing_stands_on_the_lowest_top_it_fits_under(tmp_path):
     # Too tall for the gap under the cabinets, it goes on top of them.
     assert compose.resting_height(counter, 0, 0, 0.6) == pytest.approx(2.0)
     assert compose.resting_height(counter, 3, 0, 0.3) == 0.0
+    # Under a tree a thing stands on the ground, not on the canopy; a log still holds it.
+    canopy = counter.model_copy(
+        update={"id": "tree", "recipe": json.dumps({"model": "tree", "matter": "plant"})}
+    )
+    assert compose.support_height((canopy,), 0, 0) == 0.0
+    log = canopy.model_copy(update={"recipe": json.dumps({"model": "log", "matter": "wood"})})
+    assert compose.support_height((log,), 0, 0) == pytest.approx(2.0)
     table = EntityDefinition(
         id="table",
         name="Table",

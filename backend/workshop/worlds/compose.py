@@ -308,13 +308,25 @@ def overhead(recipe: str | None) -> frozenset[int]:
     return frozenset(i for i, solid in enumerate(solids) if solid.part == "ceiling")
 
 
+@lru_cache(maxsize=4096)
+def recipe_matter(recipe):
+    """The matter a placed model's recipe names, or None."""
+    try:
+        found = json.loads(recipe) if recipe else None
+    except ValueError:
+        return None
+    return found.get("matter") if isinstance(found, dict) else None
+
+
 def support_height(entities, x, y, below=math.inf, ignore=(), movable=False):
     """The highest upward-facing surface of the static entities (and movable ones with
     `movable`) under (x, y) that lies below `below`, or the ground's 0. Ceilings do not
-    count."""
+    count, nor do plants: under a tree a thing stands on the ground, not on its canopy."""
     best = 0.0
     for entity in entities:
         if (entity.mass and not movable) or entity.id in ignore:
+            continue
+        if recipe_matter(entity.recipe) == "plant":
             continue
         if entity.mesh is None or not (entity.mesh.colliders or entity.mesh.heightfield):
             continue

@@ -15,8 +15,11 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .scene import MAX_SCENE_ENTITIES, SceneDefinition, drop_scene
 
 PROJECT_FILENAME = "project.workshop"
-# Version 2 adds content-addressed render assets; version 1 files open unchanged.
+# Version 2 adds content-addressed render assets; version 1 files open unchanged. A scene
+# with groups of copies is saved as version 3, which builds before them refuse to open
+# rather than show each group as one model.
 SCHEMA_VERSION = 2
+GROUPS_SCHEMA_VERSION = 3
 # Memory is bounded by the texels; the count only keeps a scene's textures sensible, far
 # below MuJoCo's own limit of 1000. A cluttered room brings two per downloaded model (its
 # color and its occlusion-roughness-metal image). MuJoCo keeps each decoded (3-4 bytes a
@@ -26,6 +29,11 @@ SCHEMA_VERSION = 2
 MAX_TEXTURES = 256
 MAX_TEXELS = 96 * 1024 * 1024
 MAX_PROJECT_BYTES = 32 * 1024 * 1024
+# The shapes (geoms) a scene may compile to, estimated from its entities (geom_count).
+# mujoco_warp keeps a table of every pair of geoms (io.put_model) and each edit builds the
+# new world beside the old, so memory grows with the square of this, not with triangles.
+MAX_SCENE_GEOMS = 6000
+ROBOT_GEOMS = 150
 Template = Literal["playground", "empty", "go2_check"]
 
 
@@ -33,7 +41,7 @@ class ProjectDocument(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", str_strip_whitespace=True)
 
     format: Literal["workshop-project"]
-    schema_version: Literal[1, 2]
+    schema_version: Literal[1, 2, 3]
     id: UUID = Field(default_factory=uuid4)
     name: str = Field(min_length=1, max_length=80)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
@@ -63,6 +71,17 @@ class ProjectDocument(BaseModel):
                 raise ValueError("Scene rotations need a nonzero quaternion.")
             if not re.fullmatch(r"#[0-9a-fA-F]{6}", entity.color):
                 raise ValueError("Entity colors must be six-digit hex colors.")
+            if entity.copies:
+                if (
+                    entity.shape != "mesh"
+                    or entity.mass
+                    or entity.mesh is None
+                    or entity.mesh.heightfield is not None
+                ):
+                    raise ValueError("Only static models stand as a group of copies.")
+                numbers = [copy.number for copy in entity.copies]
+                if len(numbers) != len(set(numbers)):
+                    raise ValueError("A group's copies need distinct numbers.")
             if entity.shape == "plane":
                 if min(entity.size[:2]) <= 0:
                     raise ValueError("Ground planes need positive dimensions.")
@@ -124,6 +143,13 @@ class ProjectDocument(BaseModel):
                     raise ValueError(f"Saved joint target outside limits: {joint.name}.")
                 if joint.velocity != 0:
                     raise ValueError("Saved starting joint velocities must be zero.")
+        shapes = geom_count(scene)
+        if shapes > MAX_SCENE_GEOMS:
+            raise ValueError(
+                f"The scene would hold about {shapes:,} shapes; a scene supports "
+                f"{MAX_SCENE_GEOMS:,}. Use fewer copies, or models with fewer surfaces and "
+                "collision shapes."
+            )
         textures = scene_textures(scene)
         if (
             len(textures) > MAX_TEXTURES
@@ -143,6 +169,21 @@ class ProjectDocument(BaseModel):
                 if entity is None or camera.body not in robot_asset(entity.asset_id).body_names:
                     raise ValueError("Camera must reference an existing robot body.")
         return scene
+
+
+def geom_count(scene: SceneDefinition) -> int:
+    """About how many geoms the scene compiles to: each object's render surfaces (or its
+    proxy) and collision shapes, every copy of a group, ROBOT_GEOMS a robot."""
+    total = 0
+    for entity in scene.entities:
+        if entity.shape == "robot":
+            total += ROBOT_GEOMS
+            continue
+        shapes = 1
+        if entity.mesh is not None:
+            shapes = max(len(entity.mesh.surfaces), 1) + len(entity.mesh.colliders)
+        total += shapes * max(len(entity.copies), 1)
+    return total
 
 
 def scene_textures(scene: SceneDefinition):
@@ -231,8 +272,10 @@ def open_project(path: Path) -> Project:
 
 
 def save_project(project: Project, scene: SceneDefinition) -> Project:
+    grouped = any(entity.copies for entity in scene.entities)
+    version = GROUPS_SCHEMA_VERSION if grouped else SCHEMA_VERSION
     document = ProjectDocument.model_validate(
-        {**project.document.model_dump(), "scene": scene, "schema_version": SCHEMA_VERSION}
+        {**project.document.model_dump(), "scene": scene, "schema_version": version}
     )
     saved = Project(project.file, document)
     _write(saved)

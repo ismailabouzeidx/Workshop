@@ -1,5 +1,6 @@
 """Scene definitions and immutable physics observations, in meters and Z-up."""
 
+import math
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -312,6 +313,9 @@ MAX_ENVIRONMENT_PARTS = 64
 MAX_ENVIRONMENT_PROPS = 16
 MAX_ENVIRONMENT_ENTITIES = MAX_ENVIRONMENT_PARTS + MAX_ENVIRONMENT_PROPS
 MAX_SCENE_ENTITIES = MAX_ENVIRONMENT_PARTS + 32
+# Copies one group may hold (EntityDefinition.copies), and the separator of a copy's own id.
+MAX_GROUP_COPIES = 1000
+COPY = "#"
 
 
 class EnvironmentSource(BaseModel):
@@ -354,6 +358,16 @@ class EnvironmentSource(BaseModel):
         return self
 
 
+class CopyPose(BaseModel):
+    """One copy of a group (EntityDefinition.copies): where it stands relative to the
+    group's own position and turn, turned `yaw` degrees counterclockwise about z."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    number: int = Field(ge=1)
+    position: Vector3
+    yaw: float = 0.0
+
+
 class EntityDefinition(BaseModel):
     """An asset/primitive and its saved starting configuration; never live state."""
 
@@ -387,6 +401,63 @@ class EntityDefinition(BaseModel):
     # The world tool request that built it as JSON (a structure's numbers and surfaces, a
     # model's scale), so set_surface can rebuild it.
     recipe: str | None = Field(default=None, max_length=8000)
+    # Copies of this static model that stand as one group (an avenue of trees, a bed of
+    # flowers): each is an object of its own, `{id}#{number}` (expanded), sharing this
+    # entity's mesh. Empty for a single object; left out of saved files then.
+    copies: tuple[CopyPose, ...] = Field(
+        default=(), max_length=MAX_GROUP_COPIES, exclude_if=lambda copies: not copies
+    )
+
+
+def copy_id(group: str, number: int) -> str:
+    return f"{group}{COPY}{number}"
+
+
+def group_of(object_id: str) -> str:
+    """The entity an object id belongs to: a copy's group, or the id itself."""
+    return object_id.split(COPY, 1)[0]
+
+
+def expanded(entities) -> list[EntityDefinition]:
+    """Every object the entities make, in order: each entity as it is, and each group as
+    its copies, standalone entities with their own ids and world poses. Every reader that
+    numbers objects (segmentation values, list_objects) or tests them one by one (checks,
+    supports) reads this list, so a copy is an object like any other."""
+    found = []
+    for entity in entities:
+        if not entity.copies:
+            found.append(entity)
+            continue
+        w, x, y, z = entity.quaternion
+        for copy in entity.copies:
+            offset = rotated(entity.quaternion, copy.position)
+            half = math.radians(copy.yaw) / 2
+            c, s = math.cos(half), math.sin(half)
+            # The group's turn, then the copy's own about z (w x y z products).
+            turn = (w * c - z * s, x * c + y * s, y * c - x * s, z * c + w * s)
+            found.append(
+                entity.model_copy(
+                    update={
+                        "id": copy_id(entity.id, copy.number),
+                        "position": tuple(p + o for p, o in zip(entity.position, offset)),
+                        "quaternion": turn,
+                        "copies": (),
+                    }
+                )
+            )
+    return found
+
+
+def rotated(quaternion, vector):
+    """`vector` turned by the unit quaternion (w, x, y, z)."""
+    w, x, y, z = quaternion
+    norm = math.sqrt(w * w + x * x + y * y + z * z) or 1.0
+    w, x, y, z = w / norm, x / norm, y / norm, z / norm
+    vx, vy, vz = vector
+    # v + 2 w (q x v) + 2 q x (q x v)
+    cx, cy, cz = y * vz - z * vy, z * vx - x * vz, x * vy - y * vx
+    dx, dy, dz = y * cz - z * cy, z * cx - x * cz, x * cy - y * cx
+    return (vx + 2 * (w * cx + dx), vy + 2 * (w * cy + dy), vz + 2 * (w * cz + dz))
 
 
 class EntityState(BaseModel):

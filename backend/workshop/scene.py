@@ -368,6 +368,9 @@ class EntityDefinition(BaseModel):
     size: Vector3  # Full box dimensions; sphere radius in size[0].
     position: Vector3
     quaternion: Quaternion = (1, 0, 0, 0)
+    # How a movable thing's shapes turn inside its body: a fruit laid on its side rests so
+    # while its body stays upright, as mjlab's place command keeps the bodies it resets.
+    tilt: Quaternion = (1, 0, 0, 0)
     color: str
     mass: float = 0
     asset_id: str | None = None

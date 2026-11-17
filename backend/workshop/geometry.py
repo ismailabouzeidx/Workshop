@@ -402,4 +402,13 @@ def entity_spec(entity: EntityDefinition, assets=None, placed=True) -> mujoco.Mj
     body = spec.worldbody.add_body(name="body", pos=entity.position, quat=entity.quaternion)
     body.add_freejoint(name="root")
     add_geometry(body, entity, spec=spec, assets=assets)
+    if tuple(entity.tilt) != (1, 0, 0, 0):
+        tilt = np.asarray(entity.tilt, float) / np.linalg.norm(entity.tilt)
+        matrix = np.zeros(9)
+        mujoco.mju_quat2Mat(matrix, tilt)
+        for geom in body.geoms:
+            turned = np.zeros(4)
+            mujoco.mju_mulQuat(turned, tilt, np.asarray(geom.quat, float))
+            geom.quat = turned
+            geom.pos = matrix.reshape(3, 3) @ np.asarray(geom.pos, float)
     return spec

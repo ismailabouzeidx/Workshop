@@ -309,6 +309,12 @@ class TaskObject(Spec):
         "their base."
     )
     color: str = Field(default="#d08a3a", pattern=r"^#[0-9a-fA-F]{6}$")
+    tilt: tuple[float, float] = Field(
+        default=(0.0, 0.0),
+        description="Degrees the object is turned about x, then y, as it rests: (90, 0) lays "
+        "a fruit or a bottle that stands on its end on its side. Resets keep the tilt and turn "
+        "it only about the vertical.",
+    )
     rolling: float = Field(
         default=0.0,
         ge=0,

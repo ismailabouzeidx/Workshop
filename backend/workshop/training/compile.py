@@ -5,6 +5,7 @@ fills in the robot's own part names and motors; the scene supplies the ground an
 obstacles. Evaluation episodes apply the spec's evaluation changes.
 """
 
+import math
 from functools import partial
 
 from . import bodies, catalog
@@ -569,10 +570,19 @@ def object_definitions(spec, scene):
             under = support_under(scene, *at, below=mount + 0.05)
         else:
             under = floor_under(scene, *at)
+        roll, pitch = (math.radians(v) / 2 for v in item.tilt)
+        # About x, then about y: q = q_y * q_x.
+        tilt = (
+            math.cos(pitch) * math.cos(roll),
+            math.cos(pitch) * math.sin(roll),
+            math.sin(pitch) * math.cos(roll),
+            -math.sin(pitch) * math.sin(roll),
+        )
         placed[name] = EntityDefinition(
             id=name,
             name=name,
             label=catalog_label(item.model, item.model) if item.model else name,
+            tilt=tilt,
             shape=item.shape,
             size=size,
             position=(*at, under + item.position[2]),

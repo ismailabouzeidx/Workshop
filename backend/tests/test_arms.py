@@ -1,6 +1,7 @@
 """Fixed-base arms with grippers: installing, spawning, moving and training setup."""
 
 import hashlib
+import math
 import time
 
 import mujoco
@@ -280,3 +281,25 @@ def test_an_arms_training_world_collides_only_within_its_reach(installed_arm):
     # The counter by the arm still collides; the fridge across the room is only drawn.
     assert [m.vertices for m in trained.mesh.colliders] == [kitchen.mesh.colliders[0].vertices]
     assert trained.mesh.visual == kitchen.mesh.visual
+
+
+def test_a_task_object_rests_tilted_inside_an_upright_body(installed_arm):
+    from workshop.geometry import entity_spec
+    from workshop.training import templates
+    from workshop.training.compile import object_definitions
+
+    spec = templates.load("place")
+    item = spec.objects["item"]
+    # A 4 x 4 x 10 cm bottle standing on its end, laid on its side about x.
+    bottle = item.model_copy(update={"size": (0.04, 0.04, 0.1), "tilt": (90.0, 0.0)})
+    spec = spec.model_copy(update={"objects": {"item": bottle}})
+    definition = object_definitions(spec, None)["item"]
+    assert definition.tilt == pytest.approx((math.sqrt(0.5), math.sqrt(0.5), 0, 0))
+    model = entity_spec(definition).compile()
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    # The body stays upright; its box now lies along y, 10 cm long.
+    assert data.qpos[3:7] == pytest.approx((1, 0, 0, 0))
+    box = next(g for g in range(model.ngeom) if model.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX)
+    extent = np.abs(data.geom_xmat[box].reshape(3, 3)) @ model.geom_size[box]
+    assert extent == pytest.approx((0.02, 0.05, 0.02), abs=1e-6)

@@ -1,9 +1,10 @@
-"""warm_library.py: convert every downloaded catalog model once, and each member of a model
-set, so that placing it in a world takes seconds (search_assets marks it ready). Last
-night's living room spent 21 minutes downloading and 8 converting its 36 models. One model
-at a time, each in a process of its own (a tree's conversion takes gigabytes); failures are
-logged and skipped. Run with the Workshop venv and PYTHONPATH=backend; artifacts/density/
-when_free.sh starts it once the machine is free.
+"""warm_library.py: convert every downloaded catalog model once, then each member of a model
+set, so that placing it in a world takes seconds at any scale (search_assets marks it
+ready). Last night's living room spent 21 minutes downloading and 8 converting its 36
+models. One model at a time, each in a process of its own (a tree's conversion takes
+gigabytes); failures are logged and skipped; whole models come first, so a run stopped
+early has warmed what most placements use. Run with the Workshop venv and
+PYTHONPATH=backend; artifacts/density/when_free.sh starts it once the machine is free.
 """
 
 import json
@@ -37,38 +38,40 @@ def main():
         if (d / "manifest.json").is_file()
     )
     LOG.parent.mkdir(parents=True, exist_ok=True)
+    wanted = [(asset_id, None) for asset_id in models]
     for asset_id in models:
         try:
             listed = [m["member"] for m in members(asset_id)]
         except (OSError, ValueError, KeyError, IndexError):
             listed = []
-        for member in [None, *(listed if len(listed) <= MOST_MEMBERS else [])]:
-            try:
-                if cached(asset_id, member=member) is not None:
-                    continue
-            except Exception:
-                pass
-            started = time.time()
-            done = subprocess.run(
-                [sys.executable, __file__, asset_id, member or ""],
-                capture_output=True,
-                text=True,
-                timeout=900,
-            )
-            errors = [line for line in done.stderr.splitlines() if "Error" in line]
-            with open(LOG, "a") as log:
-                log.write(
-                    json.dumps(
-                        {
-                            "asset": asset_id,
-                            "member": member,
-                            "seconds": round(time.time() - started),
-                            "ok": done.returncode == 0,
-                            **({"error": errors[-1][:200]} if errors and done.returncode else {}),
-                        }
-                    )
-                    + "\n"
+        wanted += [(asset_id, member) for member in listed if len(listed) <= MOST_MEMBERS]
+    for asset_id, member in wanted:
+        try:
+            if cached(asset_id, member=member) is not None:
+                continue
+        except Exception:
+            pass
+        started = time.time()
+        done = subprocess.run(
+            [sys.executable, __file__, asset_id, member or ""],
+            capture_output=True,
+            text=True,
+            timeout=900,
+        )
+        errors = [line for line in done.stderr.splitlines() if "Error" in line]
+        with open(LOG, "a") as log:
+            log.write(
+                json.dumps(
+                    {
+                        "asset": asset_id,
+                        "member": member,
+                        "seconds": round(time.time() - started),
+                        "ok": done.returncode == 0,
+                        **({"error": errors[-1][:200]} if errors and done.returncode else {}),
+                    }
                 )
+                + "\n"
+            )
 
 
 if __name__ == "__main__":

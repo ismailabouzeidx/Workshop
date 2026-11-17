@@ -105,6 +105,9 @@ joint action. The owner builds, warms and validates a replacement before install
 it. Failed edits preserve the previous world. Successful edits increment scene
 version and episode and reset **all objects to their saved starting poses**.
 `update_object` is a scene editing operation, not a physically executed movement.
+An edit answers with a receipt: the new `scene_version`, every object or camera it added
+or changed in full, what it removed, and each object in a line; `observe` and
+`list_objects` read the rest of the scene.
 An accepted GPU build finishes even if the model is stopped; its completed edit
 receipt remains in the trace. Stop prevents further model actions. It does not
 undo an accepted world transaction or interrupt an in-progress GPU compile.
@@ -138,9 +141,13 @@ camera pose, resolution and a 3×3 intrinsic matrix. Files are RGB PNG, optional
 float32 metric depth NPY, a 16-bit segmentation PNG (each pixel the scene object it
 shows, numbered as the receipt's `objects` list them with their ids and labels; 0 is
 the sky) with a colored preview, and JSON metadata under
-`<project>/.workshop/captures/<capture UUID>/`. The native **Cameras** tab displays
-the most recent RGB capture. The project permits 128 saved captures; agents do
-not choose output paths.
+`<project>/.workshop/captures/<capture UUID>/`. The RGB picture is redrawn with the
+editor's renderer; depth and segmentation come from the camera's own (mujoco_warp)
+render of the same shapes. Past that render's texture budget (8 M texels) its own picture
+is untextured, but every model keeps its real mesh, so depth and segmentation still match
+the picture; the receipt's `appearance_complete` is then false. The native **Cameras**
+tab displays the most recent RGB capture. The project permits 128 saved captures;
+agents do not choose output paths.
 
 These are single-frame observations. Continuous camera recording, demonstration
 datasets and a vision-model input adapter still require their own integration.

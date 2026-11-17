@@ -681,6 +681,9 @@ def test_language_custom_task_is_looked_up_validated_and_started(tmp_path):
         assert "No term 'velocity.stand_tall' in the catalog" in stages[4].message
         assert stages[5].result["task"]["task"] == "walk-tall"
         assert "tall" in stages[5].result["task"]["rewards"]
+        # Bounds named after body parts read as this robot's own numbers.
+        passes = stages[5].result["task"]["passes_when"]
+        assert any(p.startswith("Body height ≥ 0.") for p in passes), passes
         job = service.jobs()[0]
         assert job.spec.id == "walk-tall" and job.spec.rewards["tall"].weight == 0.5
         assert job.request.spec == custom and job.spec_sha256 == job.spec.sha256

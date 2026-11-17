@@ -33,9 +33,11 @@ EDIT_TYPES = {
 }
 
 
-def task_summary(spec):
-    """A task as an agent chooses it: what it is, where it trains, and what passing needs."""
+def task_summary(spec, roles=None):
+    """A task as an agent chooses it: what it is, where it trains, and what passing needs;
+    with a robot's `roles`, bounds such as "{crouch_height}" are that robot's numbers."""
     evaluation = spec.evaluation
+    requirements = [r.resolved(roles) if roles else r for r in evaluation.requirements]
     return {
         "task": spec.id,
         "title": spec.title,
@@ -43,7 +45,7 @@ def task_summary(spec):
         "robots": list(spec.robots),
         "worlds": list(spec.worlds),
         "rewards": list(spec.rewards),
-        "passes_when": [requirement(r, evaluation.measures) for r in evaluation.requirements],
+        "passes_when": [requirement(r, evaluation.measures) for r in requirements],
     }
 
 
@@ -268,7 +270,7 @@ def invoke_extension(runtime, name, arguments):
             "valid": True,
             "asset_id": entity.asset_id,
             "robot_start": entity.position,
-            "task": task_summary(spec),
+            "task": task_summary(spec, bodies.plan(entity.asset_id).roles),
             "environment": scene.terrain.model_dump(mode="json"),
             "static_objects": [e.id for e in scene.entities if not e.mass],
             "excluded_entities": excluded,

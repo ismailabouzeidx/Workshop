@@ -439,6 +439,15 @@ def test_hills_rise_beyond_a_flat_middle_and_hold_what_stands_on_them(tmp_path):
     for _ in range(400):
         mujoco.mj_step(model, data)
     assert data.qpos[2] - 0.2 == pytest.approx(far, abs=0.35)
+    # A rock set on the slope sits into the uphill side, as on real ground: no overlap.
+    from workshop.worlds.check import check
+
+    rock = compose.structure_entity(
+        store, "rock", "platform", StructureSpec(size=(1, 1), height=0.6), (30, 5, far - 0.2), 0, {}
+    )
+    ground = drop_scene().entities[0]
+    report = check(drop_scene().model_copy(update={"entities": (ground, hills, rock)}), 0.2)
+    assert not any("overlap" in problem for problem in report["problems"]), report["problems"]
 
 
 def test_a_flat_piece_of_a_model_becomes_a_thin_solid():

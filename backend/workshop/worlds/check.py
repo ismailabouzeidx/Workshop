@@ -62,14 +62,16 @@ def owner(model, geom):
     return body
 
 
-def overlaps(model, data):
+def overlaps(model, data, grounds=()):
     """Entities pressed into one another at the start, with the deepest overlap. MuJoCo
     computes no contacts between two static geoms, so those pairs are measured directly
-    (mj_geomDistance) where their bounding boxes meet."""
+    (mj_geomDistance) where their bounding boxes meet. Things set into the ground or into
+    `grounds` (hills) are not overlaps: on a slope a rock or a tree sits into it."""
     found = {}
+    grounds = {"ground", *grounds}
 
     def note(a, b, depth):
-        if a == b or "ground" in (a, b) or depth <= OVERLAP:
+        if a == b or grounds & {a, b} or depth <= OVERLAP:
             return
         key = tuple(sorted((a, b)))
         found[key] = max(found.get(key, 0.0), depth)
@@ -107,7 +109,8 @@ def check(scene: SceneDefinition, seconds: float = 2.0) -> dict:
     model = physics_spec(scene).compile()
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
-    for (a, b), depth in sorted(overlaps(model, data).items(), key=lambda item: -item[1]):
+    hills = {e.id for e in scene.entities if e.mesh is not None and e.mesh.heightfield}
+    for (a, b), depth in sorted(overlaps(model, data, hills).items(), key=lambda item: -item[1]):
         problems.append(f"{a} and {b} overlap by {100 * depth:.0f} cm at the start.")
     start = {}
     for entity in movables:

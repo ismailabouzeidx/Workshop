@@ -103,6 +103,18 @@ def grid(center, spacing=0.5, reach=6.0):
     return lines
 
 
+def lit_azimuth(scene, default=130.0, aside=35.0):
+    """A camera azimuth with the world's sun behind the camera, `aside` degrees off its
+    line, so the robot is seen from its lit side rather than against the light."""
+    import math
+
+    look = scene.look
+    sun = next((light for light in (look.lights if look else ()) if light.kind == "sun"), None)
+    if sun is None or math.hypot(sun.direction[0], sun.direction[1]) < 1e-3:
+        return default
+    return math.degrees(math.atan2(sun.direction[1], sun.direction[0])) + aside
+
+
 def pose(built, data, snapshot):
     """Place every moving entity of a snapshot in the render model, as the viewport does."""
     import mujoco
@@ -151,7 +163,7 @@ def filmed(job, frames, label, *, evaluation=True, size=(WIDTH, HEIGHT), follow=
     try:
         options, camera = mujoco.MjvOption(), mujoco.MjvCamera()
         options.geomgroup[3] = options.geomgroup[5] = 0
-        camera.distance, camera.elevation, camera.azimuth = 2.2, -15.0, 130.0
+        camera.distance, camera.elevation, camera.azimuth = 2.2, -15.0, lit_azimuth(scene)
         focus = np.array(frames[0]["position"], dtype=float)
         # Height follows slowly so jumps stay visible.
         rate = np.array((follow, follow, follow / 5))

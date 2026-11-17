@@ -896,3 +896,15 @@ def test_a_report_on_a_running_job_shows_the_model_its_robot(tmp_path):
         assert tools.pending_message is None
     finally:
         session.close()
+
+
+def test_videos_film_the_robot_from_its_sunlit_side():
+    from workshop.scene import LightDefinition, SceneLook, drop_scene
+    from workshop.training.video import lit_azimuth
+
+    scene = drop_scene()
+    assert lit_azimuth(scene) == 130.0  # The studio keeps its view.
+    # Sunlight traveling toward +y: the camera looks along it, 35 degrees aside.
+    sun = LightDefinition(id="sun", kind="sun", direction=(0.0, 0.6, -0.8), intensity=60000)
+    lit = scene.model_copy(update={"look": SceneLook(lights=(sun,))})
+    assert lit_azimuth(lit) == pytest.approx(90.0 + 35.0)

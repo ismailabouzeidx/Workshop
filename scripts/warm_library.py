@@ -1,16 +1,18 @@
-"""warm_library.py: convert every downloaded catalog model once, then each member of a model
-set, so that placing it in a world takes seconds at any scale (search_assets marks it
-ready). Last night's living room spent 21 minutes downloading and 8 converting its 36
-models. One model at a time, each in a process of its own (a tree's conversion takes
-gigabytes); failures are logged and skipped; whole models come first, so a run stopped
-early has warmed what most placements use. Run with the Workshop venv and
-PYTHONPATH=backend; artifacts/density/when_free.sh starts it once the machine is free.
+"""warm_library.py [WORKERS]: convert every downloaded catalog model once, then each member of
+a model set, so that placing it in a world takes seconds at any scale (search_assets marks
+it ready). Last night's living room spent 21 minutes downloading and 8 converting its 36
+models. Each conversion runs in a process of its own (a tree's takes gigabytes), WORKERS
+(default 1) at a time; failures are logged and skipped; whole models come first, so a run
+stopped early has warmed what most placements use. Run with the Workshop venv and
+PYTHONPATH=backend under a memory cap; artifacts/density/when_free.sh starts it once the
+machine is free.
 """
 
 import json
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -25,10 +27,41 @@ def one(asset_id, member):
         convert(asset_id, member=member)
 
 
+def warm(asset_id, member):
+    """Convert one model (or member) in a process of its own and log how it went."""
+    started = time.time()
+    try:
+        done = subprocess.run(
+            [sys.executable, __file__, asset_id, member or ""],
+            capture_output=True,
+            text=True,
+            timeout=900,
+        )
+        errors = [line for line in done.stderr.splitlines() if "Error" in line]
+        failed = errors[-1][:200] if errors and done.returncode else None
+        ok = done.returncode == 0
+    except subprocess.TimeoutExpired:
+        ok, failed = False, "took over 15 minutes"
+    with open(LOG, "a") as log:
+        log.write(
+            json.dumps(
+                {
+                    "asset": asset_id,
+                    "member": member,
+                    "seconds": round(time.time() - started),
+                    "ok": ok,
+                    **({"error": failed} if failed else {}),
+                }
+            )
+            + "\n"
+        )
+
+
 def main():
     if len(sys.argv) == 3:  # A child: one conversion.
         one(sys.argv[1], sys.argv[2] or None)
         return
+    workers = int(sys.argv[1]) if len(sys.argv) == 2 else 1
     from workshop.external import polyhaven
     from workshop.worlds.convert import cached, members
 
@@ -45,33 +78,17 @@ def main():
         except (OSError, ValueError, KeyError, IndexError):
             listed = []
         wanted += [(asset_id, member) for member in listed if len(listed) <= MOST_MEMBERS]
+    pending = []
     for asset_id, member in wanted:
         try:
             if cached(asset_id, member=member) is not None:
                 continue
         except Exception:
             pass
-        started = time.time()
-        done = subprocess.run(
-            [sys.executable, __file__, asset_id, member or ""],
-            capture_output=True,
-            text=True,
-            timeout=900,
-        )
-        errors = [line for line in done.stderr.splitlines() if "Error" in line]
-        with open(LOG, "a") as log:
-            log.write(
-                json.dumps(
-                    {
-                        "asset": asset_id,
-                        "member": member,
-                        "seconds": round(time.time() - started),
-                        "ok": done.returncode == 0,
-                        **({"error": errors[-1][:200]} if errors and done.returncode else {}),
-                    }
-                )
-                + "\n"
-            )
+        pending.append((asset_id, member))
+    print(f"{len(pending)} of {len(wanted)} to convert, {workers} at a time", flush=True)
+    with ThreadPoolExecutor(workers) as pool:
+        list(pool.map(lambda job: warm(*job), pending))
 
 
 if __name__ == "__main__":

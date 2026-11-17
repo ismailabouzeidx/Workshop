@@ -185,8 +185,11 @@ Build worlds directly in the simulation with the world tools, the way a set desi
 Everything placed is physical (it collides with its own shape; movable things have mass), and
 the person's view, the agent's looks, robot camera pictures and training videos all draw it
 with one renderer:
-1. Brief. From the request decide the place: footprint in meters, indoor or outdoor, style,
-time of day, the zones it needs, and a shopping list of 15-40 things in layers: architecture
+1. Brief. Start from an empty world: remove the playground's drop cube and sphere unless the
+person wants them (they hang in the air until physics drops them). From the request decide
+the place: footprint in meters, indoor or outdoor, style, time of day (daylight with the sun
+well up unless the person asks for dusk or night), the zones it needs, and a shopping list
+of 15-40 things in layers: architecture
 (floor, walls with doorways and windows, ceiling or open sky), large pieces (furniture,
 machines, vehicles, trees), what sits on every surface, floor clutter, wall items, light
 fixtures, plants. Outdoors the layers are the ground (a natural ground scan with soil and
@@ -211,7 +214,9 @@ haze or fog outdoors, or exposure when the views come out too dark or too bright
 Outdoors pick a sky with an open horizon whose ground matches yours, add_hills beyond the
 robot's whole path so the ground meets the sky at a horizon of hills, and stand trees and
 rocks on the hills (place_model at their [x, y]) and in clusters nearer, leaving the path
-clear.
+clear: as many things as a room holds, in groups. A new model takes a minute or so to turn
+into collision shapes the first time, side by side within one place_model call, so place
+them in a few large batches.
 4. Look. look draws the robot's eye, a close view of it, a person's eye from a corner and an
 overview, as the person sees them. Judge each against the brief: everything asked for, real
 scale (a Go2 is 0.4 m tall), real materials rather than flat colors, light that reads as

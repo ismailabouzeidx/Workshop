@@ -9,7 +9,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 from .bodies import plan
-from .compile import compile_task, fitted, measures
+from .compile import compile_task, environment, fitted, measures
 from .evaluation import Meter, Touching
 from .files import write_json
 from .models import Check, EpisodeEnding, Measurement, TaskEvaluation, TrainingJob
@@ -19,7 +19,6 @@ from .video import render
 
 def evaluate(job, checkpoint, *, seed, capture=False):
     import torch
-    from mjlab.envs import ManagerBasedRlEnv
     from mjlab.managers import RecorderTermCfg
     from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
 
@@ -40,7 +39,7 @@ def evaluate(job, checkpoint, *, seed, capture=False):
     cfg.recorders["touching"] = RecorderTermCfg(
         func=Touching, params={"feet": plan(job.asset_id).feet}
     )
-    env = RslRlVecEnvWrapper(ManagerBasedRlEnv(cfg, device=device))
+    env = RslRlVecEnvWrapper(environment(cfg, device))
     try:
         runner = MjlabOnPolicyRunner(env, runner_cfg(seed=seed, request=job.request), device=device)
         runner.load(str(checkpoint))
@@ -143,7 +142,6 @@ def evaluate(job, checkpoint, *, seed, capture=False):
 
 def run(job):
     import torch
-    from mjlab.envs import ManagerBasedRlEnv
     from mjlab.managers import RecorderTermCfg
     from mjlab.rl import MjlabOnPolicyRunner, RslRlVecEnvWrapper
     from mjlab.utils.os import dump_yaml
@@ -185,7 +183,7 @@ def run(job):
     )
     dump_yaml(directory / "params" / "env.yaml", asdict(cfg))
     dump_yaml(directory / "params" / "agent.yaml", agent)
-    env = RslRlVecEnvWrapper(ManagerBasedRlEnv(cfg, device=job.device))
+    env = RslRlVecEnvWrapper(environment(cfg, job.device))
     try:
         runner = MjlabOnPolicyRunner(env, agent, str(directory), job.device)
         if job.start_checkpoint:

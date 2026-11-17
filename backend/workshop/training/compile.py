@@ -808,3 +808,20 @@ def compile_task(
         metrics=metrics,
         curriculum=curriculum,
     )
+
+
+def environment(cfg, device):
+    """mjlab's environment for `cfg`, without MuJoCo Warp's print each time a world's solver
+    or its line search uses every iteration the task allows. Tasks cap those for speed, as
+    mjlab's own do, and the prints (one per world and step) filled a job's log with hundreds
+    of megabytes. Overflows that drop contacts or constraints still print."""
+    from mjlab.envs import ManagerBasedRlEnv
+    from mujoco_warp import OverflowType
+
+    env = ManagerBasedRlEnv(cfg, device=device)
+    opt = env.sim.wp_model.opt
+    capped = OverflowType.ITERATIONS | OverflowType.LS_ITERATIONS
+    opt.warn_overflow = int(opt.warn_overflow) & ~int(capped)
+    # The step's CUDA graph keeps the warnings it was captured with.
+    env.sim.create_graph()
+    return env

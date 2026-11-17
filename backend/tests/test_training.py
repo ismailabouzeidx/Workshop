@@ -454,6 +454,8 @@ def test_real_training_job_checkpoint_evaluation_and_cancellation(tmp_path):
             job.message + "\n" + (Path(job.directory) / "worker.log").read_text()[-2000:]
         )
         assert job.iteration == 10 and job.checkpoint
+        # Solver iterations are capped by design; a print at every capped step filled logs.
+        assert "iterations limit reached" not in (Path(job.directory) / "worker.log").read_text()
         assert job.evaluation and job.baseline and not job.evaluation.passed
         assert job.evaluation.seconds == 20 and job.evaluation.environments == 8
         directory = Path(job.directory)
@@ -599,6 +601,31 @@ def test_preflight_steps_the_real_task_and_reports_problems(tmp_path):
     finally:
         service.close()
         session.close()
+
+
+@pytest.mark.skipif(
+    os.getenv("WORKSHOP_TEST_PHYSICS") != "1" or os.getenv("WORKSHOP_DEVICE") == "cpu",
+    reason="Requires CUDA physics",
+)
+def test_jobs_print_overflows_but_not_every_capped_solver_step():
+    import torch
+    from mujoco_warp import OverflowType
+    from workshop.training.compile import environment
+
+    cfg = compile_task(templates.load("walk"), asset_id="unitree_go2", num_envs=4, seed=0)
+    env = environment(cfg, "cuda:0")
+    try:
+        flags = env.sim.wp_model.opt.warn_overflow
+        assert not flags & (OverflowType.ITERATIONS | OverflowType.LS_ITERATIONS)
+        # Dropped contacts or constraints still say so.
+        assert flags & OverflowType.NEFC and flags & OverflowType.NARROWPHASE
+        env.reset()
+        hold = torch.zeros((env.num_envs, env.action_manager.total_action_dim), device=env.device)
+        for _ in range(5):
+            env.step(hold)  # The step graph captured again still runs.
+        assert torch.isfinite(env.scene["robot"].data.root_link_pos_w).all()
+    finally:
+        env.close()
 
 
 def test_previews_fit_any_robot_within_their_viewing_limits():

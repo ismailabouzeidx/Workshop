@@ -12,7 +12,7 @@ import math
 from pathlib import Path
 
 from .bodies import plan
-from .compile import compile_task, fitted, held, measures
+from .compile import compile_task, environment, fitted, held, measures
 from .evaluation import Meter
 from .files import write_json
 from .models import Preflight, PreflightRequest, TermRange
@@ -37,7 +37,6 @@ def summary(kind, name, values):
 
 def preflight(request: PreflightRequest) -> Preflight:
     import torch
-    from mjlab.envs import ManagerBasedRlEnv
 
     spec = fitted(request.spec, plan(request.asset_id))
     cfg = compile_task(
@@ -49,7 +48,7 @@ def preflight(request: PreflightRequest) -> Preflight:
         variants=request.variants,
     )
     programs, described = measures(spec, held(request.scene))
-    env = ManagerBasedRlEnv(cfg, device=request.device)
+    env = environment(cfg, request.device)
     try:
         env.reset()
         rewards, terminations = env.reward_manager, env.termination_manager

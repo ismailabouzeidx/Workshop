@@ -53,7 +53,7 @@ DECOMPOSE_SECONDS = 90.0
 SMALLEST = 0.05
 MAX_SURFACES = 64
 # Triangles a model keeps unless its placement asks for more or fewer, and the most it may
-# ask for; a world's whole budget is 3 million (check.TRIANGLE_BUDGET).
+# ask for; a world's distinct models hold 3 million (check.TRIANGLE_BUDGET).
 MODEL_TRIANGLES = 250_000
 MIN_MODEL_TRIANGLES = 1_000
 MAX_MODEL_TRIANGLES = 1_500_000

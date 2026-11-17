@@ -297,8 +297,9 @@ physics, training, selection and every view treat it like anything else
   pairs measured with `mj_geomDistance`, since MuJoCo computes no contacts between them),
   falls, floating and sunk models (a group's copies counted together), blocked or uneven
   robot starts, the texture and triangle budgets (3 million in distinct models, copies
-  counted once; a note past 8 million drawn) and the largest open patches with nothing on
-  them, so an agent can fill what is not a deliberate clearing.
+  counted once; a note past 20 million drawn, where the editor's view falls below about 30
+  frames a second) and the largest open patches with nothing on them, so an agent can fill
+  what is not a deliberate clearing.
 
 Textures: a scene may hold 96 million texels (MuJoCo keeps them decoded and Filament on the
 GPU with mipmaps); robot cameras (mujoco_warp, float RGBA) see textures only up to 8

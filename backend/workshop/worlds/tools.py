@@ -71,8 +71,9 @@ class ModelPlacement(BaseModel):
         ge=1_000,
         le=1_500_000,
         description="The most triangles the model keeps: heavier ones (trees hold millions) "
-        "are simplified to about this. A world holds 3,000,000 in all, so ask fewer for many "
-        "copies of a heavy model.",
+        "are simplified to about this. A world keeps 3,000,000 of distinct models (copies "
+        "share theirs) and draws 20,000,000 smoothly, every copy counted, so ask fewer for "
+        "many copies of a heavy model.",
     )
     movable: bool = Field(
         default=False,

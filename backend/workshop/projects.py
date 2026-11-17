@@ -32,7 +32,9 @@ MAX_PROJECT_BYTES = 32 * 1024 * 1024
 # The shapes (geoms) a scene may compile to, estimated from its entities (geom_count).
 # mujoco_warp keeps a table of every pair of geoms (io.put_model) and each edit builds the
 # new world beside the old, so memory grows with the square of this, not with triangles.
-MAX_SCENE_GEOMS = 6000
+# Measured (scripts/measure_density.py): a park of 2,365 objects in 4,724 geoms rebuilt in
+# 2.3 s with old and new worlds at 3.6 GB, its 1,024-env training at 20,800 steps/s.
+MAX_SCENE_GEOMS = 5000
 ROBOT_GEOMS = 150
 Template = Literal["playground", "empty", "go2_check"]
 

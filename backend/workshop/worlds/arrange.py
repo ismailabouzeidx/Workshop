@@ -86,7 +86,13 @@ class ArrangeModel(BaseModel):
         max_length=MAX_GROUPS,
         description="Which members of a model set to spread over the copies; all if unset.",
     )
-    triangles: int = Field(default=250_000, ge=1_000, le=1_500_000)
+    triangles: int = Field(
+        default=250_000,
+        ge=1_000,
+        le=1_500_000,
+        description="The most triangles the model keeps. Every copy is drawn: a world draws "
+        "20,000,000 smoothly, so 100 trees want 100,000 or fewer each.",
+    )
     matter: str | None = None
     label: str | None = Field(default=None, max_length=60)
     clearance: float = Field(

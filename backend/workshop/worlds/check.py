@@ -33,9 +33,10 @@ OPEN_CELL = 0.5
 OPEN_ACROSS = 4.0
 OPEN_LISTED = 3
 # Triangles of distinct models (copies share theirs), which memory holds once, and
-# triangles drawn every frame, every copy counted: past it the view slows.
+# triangles drawn every frame, every copy counted: past it the editor's view drops below
+# about 30 frames a second (29 ms at 20 M on the RTX 3060, scripts/measure_density.py).
 TRIANGLE_BUDGET = 3_000_000
-DRAWN_TRIANGLES = 8_000_000
+DRAWN_TRIANGLES = 20_000_000
 
 
 def physics_spec(scene: SceneDefinition):
@@ -227,7 +228,8 @@ def check(scene: SceneDefinition, seconds: float = 2.0) -> dict:
     if drawn > DRAWN_TRIANGLES:
         notes.append(
             f"{drawn:,} triangles are drawn every frame, every copy counted; past "
-            f"{DRAWN_TRIANGLES:,} the view slows (use fewer copies of the heaviest models)."
+            f"{DRAWN_TRIANGLES:,} the view slows (use fewer copies of the heaviest models, or "
+            "fewer triangles= for them)."
         )
     patches = open_ground(scene, objects)
     if patches:

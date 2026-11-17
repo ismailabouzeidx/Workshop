@@ -172,7 +172,10 @@ def check(scene: SceneDefinition, seconds: float = 2.0) -> dict:
             f"Textures take {texels / 1e6:.0f} M texels; the budget is {MAX_TEXELS / 1e6:.0f} M."
         )
     if triangles > TRIANGLE_BUDGET:
-        problems.append(f"{triangles:,} triangles; keep a world under {TRIANGLE_BUDGET:,}.")
+        problems.append(
+            f"{triangles:,} triangles; keep a world under {TRIANGLE_BUDGET:,} (place heavy "
+            "models, such as trees, with fewer triangles=)."
+        )
     if not scene.look:
         notes.append("No lights or sky set: the studio look applies (add_light, set_sky).")
     return {

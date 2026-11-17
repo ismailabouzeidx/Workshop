@@ -37,6 +37,14 @@ class ModelPlacement(BaseModel):
         default=None, description="An entity id to stand it on, at (x, y) on its top surface."
     )
     scale: float = Field(default=1.0, ge=0.05, le=20)
+    triangles: int = Field(
+        default=250_000,
+        ge=1_000,
+        le=1_500_000,
+        description="The most triangles the model keeps: heavier ones (trees hold millions) "
+        "are simplified to about this. A world holds 3,000,000 in all, so ask fewer for many "
+        "copies of a heavy model.",
+    )
     movable: bool = Field(
         default=False,
         description="A free body that falls, slides and is pushed (crates, chairs, balls, "
@@ -255,13 +263,14 @@ def prepare(models):
 
     from .convert import convert
 
-    wanted = sorted({(item.asset_id, item.scale) for item in models})
+    wanted = sorted({(item.asset_id, item.scale, item.triangles) for item in models})
     if len(wanted) < 2:
         return
 
     def attempt(key):
+        asset_id, scale, triangles = key
         try:
-            convert(*key)
+            convert(asset_id, scale, triangles=triangles)
         except ValueError:
             pass
 
@@ -296,7 +305,7 @@ def place_models(runtime, request: PlaceModels):
             elif target.mesh is not None and target.mesh.colliders:
                 from .convert import convert
 
-                height = convert(item.asset_id, item.scale).size[2]
+                height = convert(item.asset_id, item.scale, triangles=item.triangles).size[2]
                 z = resting_height(target, x, y, height)
             else:
                 z = support_height([target], x, y, movable=True)
@@ -316,6 +325,7 @@ def place_models(runtime, request: PlaceModels):
                 (x, y, z + (0.002 if item.movable else 0.0)),
                 item.yaw,
                 scale=item.scale,
+                triangles=item.triangles,
                 movable=item.movable,
                 mass=item.mass,
                 matter=item.matter,

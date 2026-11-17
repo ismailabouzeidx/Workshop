@@ -259,7 +259,14 @@ physics, training, selection and every view treat it like anything else
   convex collision pieces cut by CoACD down to 5 cm parts, so a bowl holds fruit. A
   movable model weighs its convex volume times its matter's density (fabric, wood, metal,
   ceramic, produce...), which also sets its friction. `on=` stands a model on another's
-  top; without a height it stands on whatever is under it.
+  top; without a height it stands on whatever is under it. A model holding more than
+  250,000 triangles (Poly Haven's trees hold one to seven million) is lightened to that,
+  or to the placement's `triangles` (up to 1.5 million), as the Blender importer lightens
+  one: solid surfaces by quadric edge collapse (fast-simplification), each leaf as two
+  triangles between four of its own outline's vertices at its own size and texture, and
+  twigs, and leaves past their share, thinned whole with the survivors enlarged. Those
+  leaves and twigs draw without colliding, so the trunk collides and a robot passes under
+  the branches.
 - `add_structure` builds floors, walls with openings, rooms, platforms, stairs, ramps,
   spiral ramps and spiral stairs, and columns from a few numbers, as convex solids (boxes
   become MuJoCo's exact box contacts) with UV-mapped surfaces that tile textures at their
@@ -275,7 +282,8 @@ physics, training, selection and every view treat it like anything else
   `critique` asks a blind critic for a score and fixes, as `critique_environment` did with
   Cycles photos; `check_world` settles the scene on the CPU and reports overlaps (static
   pairs measured with `mj_geomDistance`, since MuJoCo computes no contacts between them),
-  falls, floating and sunk models, blocked or uneven robot starts and the texture budget.
+  falls, floating and sunk models, blocked or uneven robot starts and the texture and
+  triangle (3 million) budgets.
 
 Textures: a scene may hold 96 million texels (MuJoCo keeps them decoded and Filament on the
 GPU with mipmaps); robot cameras (mujoco_warp, float RGBA) see textures only up to 8

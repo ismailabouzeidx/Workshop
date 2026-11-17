@@ -17,7 +17,7 @@ from ..external.importer import MAX_SURFACE_TRIANGLES, surface_obj
 from ..meshes import validate_geometry
 from ..scene import EntityDefinition, MeshAppearance, MeshGeometry, TriangleMesh
 from . import structures
-from .convert import convert, publish
+from .convert import MODEL_TRIANGLES, convert, publish
 from .surfaces import BY_NAME, DEFAULT, Surface, matter_of, surface
 
 
@@ -210,17 +210,19 @@ def model_entity(
     yaw: float,
     *,
     scale: float = 1.0,
+    triangles: int = MODEL_TRIANGLES,
     movable: bool = False,
     mass: float | None = None,
     matter: str | None = None,
     label: str | None = None,
 ):
-    """A catalog model as a mesh entity standing at `position`; movable models get a mass
-    from their volume and matter unless `mass` (kilograms) is given, and a label from the
-    catalog unless `label` names it. Returns the entity and notes on the conversion."""
+    """A catalog model as a mesh entity standing at `position`, with at most about
+    `triangles` triangles; movable models get a mass from their volume and matter unless
+    `mass` (kilograms) is given, and a label from the catalog unless `label` names it.
+    Returns the entity and notes on the conversion."""
     from ..external.catalogs import label as catalog_label
 
-    converted = convert(asset_id, scale)
+    converted = convert(asset_id, scale, triangles=triangles)
     publish(converted.geometry, asset_id, store)
     # Read from the name each time: conversions keep older guesses.
     kind = matter_of(name=matter) if matter else matter_of(converted.name)

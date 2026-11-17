@@ -305,7 +305,9 @@ WORLD_CONTRACTS = (
         "put in it, a shelf has room on it). [x, y] stands a model on whatever is under that "
         "point (floor, table); [x, y, z] sets its base height; on=<id> stands it on that "
         "entity's top. At yaw 0 a model faces -y. Static unless movable, which gives it a "
-        "mass from its size and matter (or mass= kilograms) so it falls and can be pushed.",
+        "mass from its size and matter (or mass= kilograms) so it falls and can be pushed. "
+        "A model over 250,000 triangles (a realistic tree holds millions) is simplified to "
+        "that, or to triangles=; its leaves and twigs then draw without colliding.",
         PlaceModels,
         SCENE_RULES
         + (

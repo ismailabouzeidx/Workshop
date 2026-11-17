@@ -11,6 +11,9 @@ importer followed: Objaverse's recorded front turn and real size, Google's Z-up 
   shelf has room on it, at most MAX_HULLS a model;
 - the volume of those shapes, from which a movable model's mass comes.
 
+A model holding more than the triangles asked for (MODEL_TRIANGLES unless a placement asks)
+is lightened to them first (lighten.lightened): Poly Haven's trees hold one to seven million.
+
 trimesh reads every format. A model is converted once per scale and kept beside the
 catalog's download; placing it copies its files into the project's asset store, as
 training/objects.publish does for task objects.
@@ -29,6 +32,7 @@ from ..external.importer import MAX_SURFACE_TRIANGLES, proxy_mesh, surface_obj
 from ..external.worker import store_blob
 from ..meshes import validate_geometry
 from ..scene import MeshAppearance, MeshGeometry, TriangleMesh
+from .lighten import lightened
 from .surfaces import fit, jpeg, matter_of, png
 
 # Bumped whenever converted files change, so old conversions are made again.
@@ -46,8 +50,13 @@ DECOMPOSE_SECONDS = 90.0
 # Pieces at least this many meters across keep their concavities (colliders.part_hulls).
 SMALLEST = 0.05
 MAX_SURFACES = 64
-# Triangles a model may hold; a world's whole budget is 3 million (check.TRIANGLE_BUDGET).
+# Triangles a model keeps unless its placement asks for more or fewer, and the most it may
+# ask for; a world's whole budget is 3 million (check.TRIANGLE_BUDGET).
+MODEL_TRIANGLES = 250_000
+MIN_MODEL_TRIANGLES = 1_000
 MAX_MODEL_TRIANGLES = 1_500_000
+# Files heavier than this are refused rather than lightened: loading one takes gigabytes.
+MAX_SOURCE_TRIANGLES = 8_000_000
 
 
 @dataclass(frozen=True)
@@ -117,6 +126,8 @@ def material_of(visual) -> dict:
         "mr": None,
         "occlusion": None,
         "cutout": False,
+        # The file draws it see-through (Poly Haven's leaves blend, even with JPEG colors).
+        "blend": False,
     }
     if material is None:
         colors = getattr(visual, "vertex_colors", None)
@@ -134,7 +145,7 @@ def material_of(visual) -> dict:
         found["roughness"] = material.roughnessFactor
         found["mr"] = material.metallicRoughnessTexture
         found["occlusion"] = material.occlusionTexture
-        found["cutout"] = (material.alphaMode or "OPAQUE") != "OPAQUE"
+        found["cutout"] = found["blend"] = (material.alphaMode or "OPAQUE") != "OPAQUE"
     else:  # An OBJ's material: a diffuse color and image.
         found["color"] = getattr(material, "image", None)
         diffuse = getattr(material, "diffuse", None)
@@ -145,21 +156,23 @@ def material_of(visual) -> dict:
     return found
 
 
-def load(asset_id, manifest):
+def load(asset_id, manifest, triangles=MODEL_TRIANGLES):
+    """The model's parts, Z up at its real size, lightened to about `triangles`, and notes on
+    what was changed."""
     import trimesh
 
     path = model_file(asset_id)
     scene = trimesh.load(path, force="scene", process=False)
     # Counted with every instance before anything is copied: a catalog's polycount can be far
-    # off (a tree listed at 312k held 3.9M), and converting it took 19 GB.
-    triangles = sum(
+    # off (a tree listed at 312k held 3.9M), and converting it whole took 19 GB.
+    held = sum(
         len(getattr(scene.geometry[scene.graph[node][1]], "faces", ()))
         for node in scene.graph.nodes_geometry
     )
-    if triangles > MAX_MODEL_TRIANGLES:
+    if held > MAX_SOURCE_TRIANGLES:
         raise ValueError(
-            f"{asset_id!r} has {triangles:,} triangles; a model may have "
-            f"{MAX_MODEL_TRIANGLES:,}. Choose a lighter one."
+            f"{asset_id!r} has {held:,} triangles; models over {MAX_SOURCE_TRIANGLES:,} are "
+            "too heavy to lighten here. Choose a lighter one."
         )
     parts = []
     for mesh in scene.dump(concatenate=False):
@@ -197,6 +210,14 @@ def load(asset_id, manifest):
     shift = np.array([(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2]])
     for part in parts:
         part.vertices = (part.vertices - shift) * ratio
+    if held > triangles:  # In meters now: pieces are told apart by distances.
+        parts = lightened(parts, triangles)
+        kept = sum(len(part.faces) for part in parts)
+        heavier = f" ({triangles:,} asked: it would not go lower without breaking its branches)"
+        notes.append(
+            f"simplified from {held:,} to {kept:,} triangles"
+            + (heavier if kept > 1.05 * triangles else "")
+        )
     return parts, notes
 
 
@@ -263,26 +284,43 @@ def orm_image(material):
 
 
 def convert(
-    asset_id: str, scale: float = 1.0, *, centered=False, deadline_seconds=DECOMPOSE_SECONDS
+    asset_id: str,
+    scale: float = 1.0,
+    *,
+    centered=False,
+    deadline_seconds=DECOMPOSE_SECONDS,
+    triangles: int = MODEL_TRIANGLES,
 ) -> Converted:
-    """The catalog model `asset_id` at `scale`, converted once and kept on disk; with
-    `centered`, its middle rather than its base at the origin (as task objects are)."""
+    """The catalog model `asset_id` at `scale` with at most about `triangles` triangles,
+    converted once and kept on disk; with `centered`, its middle rather than its base at the
+    origin (as task objects are)."""
     if not 0.05 <= scale <= 20 or not math.isfinite(scale):
         raise ValueError("Scale a model by 0.05 to 20.")
+    if not MIN_MODEL_TRIANGLES <= triangles <= MAX_MODEL_TRIANGLES:
+        raise ValueError(
+            f"Keep {MIN_MODEL_TRIANGLES:,} to {MAX_MODEL_TRIANGLES:,} triangles of a model."
+        )
     manifest = manifest_of(asset_id)
     cache = folder(asset_id) / "workshop-world"
-    path = cache / f"v{VERSION}-{scale:.4f}{'-centered' if centered else ''}.json"
-    if path.is_file():
+    stem = f"v{VERSION}-{scale:.4f}{'-centered' if centered else ''}"
+    # A model within the triangles asked for is kept whole, once for every request.
+    whole, light = cache / f"{stem}.json", cache / f"{stem}-{triangles}.json"
+    for path in (whole, light):
+        if not path.is_file():
+            continue
         stored = json.loads(path.read_text())
-        return Converted(
-            geometry=MeshGeometry.model_validate(stored["geometry"]),
-            **{
-                k: (tuple(v) if isinstance(v, list) else v)
-                for k, v in stored.items()
-                if k != "geometry"
-            },
-        )
-    parts, notes = load(asset_id, manifest)
+        geometry = MeshGeometry.model_validate(stored["geometry"])
+        if path == light or sum(s.triangles for s in geometry.surfaces) <= triangles:
+            return Converted(
+                geometry=geometry,
+                **{
+                    k: (tuple(v) if isinstance(v, list) else v)
+                    for k, v in stored.items()
+                    if k != "geometry"
+                },
+            )
+    parts, notes = load(asset_id, manifest, triangles)
+    path = light if any(note.startswith("simplified") for note in notes) else whole
     if centered:
         height = max(float(p.vertices[:, 2].max()) for p in parts)
         for part in parts:
@@ -310,6 +348,8 @@ def convert(
         return images[key]
 
     surfaces, points, faces, offset = [], [], [], 0
+    # A lightened tree's leaves and twigs draw but do not collide: its trunk does.
+    colliding = [part for part in parts if not part.material.get("foliage")] or parts
     for part in parts:
         vertices = part.vertices * scale
         m = part.material
@@ -364,7 +404,8 @@ def convert(
                 )
             )
         points.append(vertices)
-        faces.append(part.faces + offset)
+        if any(part is solid for solid in colliding):
+            faces.append(part.faces + offset)
         offset += len(vertices)
     if len(surfaces) > MAX_SURFACES:
         raise ValueError(

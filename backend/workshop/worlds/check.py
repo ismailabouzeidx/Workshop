@@ -27,6 +27,11 @@ FLOATING = 0.03
 SUNK = 0.04
 # Overlapping pairs listed by name; the rest are counted.
 MAX_LISTED = 12
+# Open ground: the grid it is found on, the narrowest patch reported (meters across), and how
+# many patches are named.
+OPEN_CELL = 0.5
+OPEN_ACROSS = 4.0
+OPEN_LISTED = 3
 # Triangles of distinct models (copies share theirs), which memory holds once, and
 # triangles drawn every frame, every copy counted: past it the view slows.
 TRIANGLE_BUDGET = 3_000_000
@@ -224,6 +229,15 @@ def check(scene: SceneDefinition, seconds: float = 2.0) -> dict:
             f"{drawn:,} triangles are drawn every frame, every copy counted; past "
             f"{DRAWN_TRIANGLES:,} the view slows (use fewer copies of the heaviest models)."
         )
+    patches = open_ground(scene, objects)
+    if patches:
+        notes.append(
+            "Open ground with nothing on it: "
+            + "; ".join(
+                f"{2 * radius:.0f} m across at ({x:.1f}, {y:.1f})" for (x, y), radius in patches
+            )
+            + ". Fill what is not a deliberate clearing (a lawn the robot crosses, a plaza)."
+        )
     if not scene.look:
         notes.append("No lights or sky set: the studio look applies (add_light, set_sky).")
     return {
@@ -243,7 +257,71 @@ def check(scene: SceneDefinition, seconds: float = 2.0) -> dict:
             "entities": len(scene.entities),
             "objects": len(objects),
         },
+        "open_ground": [
+            {"center": [round(x, 2), round(y, 2)], "across_m": round(2 * radius, 1)}
+            for (x, y), radius in patches
+        ],
     }
+
+
+def open_ground(scene, objects):
+    """The largest circles of the world's open floor or ground with nothing on them,
+    ((x, y), radius), at least OPEN_ACROSS meters across, largest first. The world is the
+    extent views frame (inside hills' flat middle); a model covers the circle its size spans,
+    a structure its shapes (a room its walls, not its floor; paths, plazas and beds are
+    designed space), and a robot's start and the 2 m ahead of it are kept clear."""
+    from scipy import ndimage
+
+    from .views import bounds, flat_middles
+
+    low, high = bounds(scene)
+    shape = np.maximum(np.ceil((high[:2] - low[:2]) / OPEN_CELL).astype(int), 1)
+    xs = low[0] + (np.arange(shape[0]) + 0.5) * OPEN_CELL
+    ys = low[1] + (np.arange(shape[1]) + 0.5) * OPEN_CELL
+    gx, gy = np.meshgrid(xs, ys, indexing="ij")
+    free = np.ones(shape, bool)
+    for center, clear in flat_middles(scene):
+        free &= np.hypot(gx - center[0], gy - center[1]) <= clear
+    for entity in objects:
+        if entity.shape == "plane" or (entity.mesh is not None and entity.mesh.heightfield):
+            continue
+        if entity.shape == "robot":
+            heading = math.atan2(
+                2 * (entity.quaternion[0] * entity.quaternion[3]),
+                1 - 2 * entity.quaternion[3] ** 2,
+            )
+            for step in np.linspace(0, 2.0, 5):
+                x = entity.position[0] + step * math.cos(heading)
+                y = entity.position[1] + step * math.sin(heading)
+                free &= np.hypot(gx - x, gy - y) > 0.8
+            continue
+        if entity.source and entity.source.startswith("structure:") and entity.mesh:
+            rotation = quaternion_matrix(entity.quaternion)
+            for mesh in entity.mesh.colliders:
+                points = np.asarray(mesh.vertices, float) @ rotation.T + entity.position
+                if entity.source == "structure:room" and points[:, 2].max() < 0.1:
+                    continue  # A room's floor is open floor.
+                (x0, y0), (x1, y1) = points[:, :2].min(axis=0), points[:, :2].max(axis=0)
+                free &= ~((gx >= x0) & (gx <= x1) & (gy >= y0) & (gy <= y1))
+            continue
+        radius = 0.5 * math.hypot(entity.size[0], entity.size[1])
+        if entity.shape == "sphere":
+            radius = entity.size[0]
+        free &= np.hypot(gx - entity.position[0], gy - entity.position[1]) > radius
+    found = []
+    for _ in range(OPEN_LISTED):
+        if not free.any():
+            break
+        # The world's edge bounds a patch as an object does.
+        padded = np.pad(free, 1, constant_values=False)
+        distance = ndimage.distance_transform_edt(padded)[1:-1, 1:-1] * OPEN_CELL
+        i, j = np.unravel_index(int(np.argmax(distance)), distance.shape)
+        radius = float(distance[i, j])
+        if 2 * radius < OPEN_ACROSS:
+            break
+        found.append(((float(xs[i]), float(ys[j])), radius))
+        free &= np.hypot(gx - xs[i], gy - ys[j]) > radius
+    return found
 
 
 def base_height(entity):

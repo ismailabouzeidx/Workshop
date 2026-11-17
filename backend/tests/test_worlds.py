@@ -602,3 +602,21 @@ def test_a_model_stands_on_a_bed_s_soil(tmp_path):
     )
     assert compose.support_height([bed], 3.0, 0.3) == pytest.approx(0.2, abs=1e-3)
     assert compose.support_height([bed], 6.0, 0.0) == 0.0
+
+
+def test_the_check_names_the_largest_open_ground():
+    from workshop.scene import EntityDefinition
+    from workshop.worlds.check import open_ground
+
+    def rock(name, x, y):
+        return EntityDefinition(
+            id=name, name=name, shape="box", size=(1, 1, 1), position=(x, y, 0.5), color="#777777"
+        )
+
+    corners = [rock(f"rock{i}", x, y) for i, (x, y) in enumerate(((-10, -10), (10, 10)))]
+    scene = scene_with(*corners)
+    ((x, y), radius), *_ = open_ground(scene, list(scene.entities))
+    assert math.hypot(x, y) < 1.5 and radius == pytest.approx(10, abs=1.0)
+    crowded = scene_with(*corners, rock("middle", 0, 0))
+    ((x, y), smaller), *_ = open_ground(crowded, list(crowded.entities))
+    assert smaller < radius and math.hypot(x, y) > 2

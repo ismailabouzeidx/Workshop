@@ -23,7 +23,10 @@ of a real, complete, lived-in place; 7-8 believable with small fixes; 5-6 recogn
 sparse, flat, bare or wrongly scaled; 4 or less broken (floating, missing walls or floor,
 objects through each other, empty). Look for: everything the request names; realistic
 materials and textures rather than flat colors; density and variety, with things on
-surfaces, walls and floors as in real places; real scale (a Go2 robot is 0.4 m tall);
+surfaces, walls and floors as in real places; composition: each zone built around a focal
+point (a fountain on a plaza, a sofa facing a rug and table), furniture in usable groups,
+planting in layers (trees, shrubs, flowers and grass), no large bare patches that are not a
+deliberate clearing; real scale (a Go2 robot is 0.4 m tall);
 lighting and shadows that read as the requested time and place, neither washed out nor
 murky; nothing floating, sunk, intersecting or outside; an open path ahead of the robot.
 Answer with JSON only: {"score": n, "verdict": "accept" or "revise", "missing": [what the
@@ -32,7 +35,9 @@ request asked for that is absent], "problems": [what looks wrong, naming objects
 retexture and where], "summary": "one or two sentences"}. Accept only at 8 or more."""
 CRITERIA = (
     "everything the request names; realistic materials and textures rather than flat colors; "
-    "density and variety, with things on surfaces, walls and floors as in real places; real "
+    "density and variety, with things on surfaces, walls and floors as in real places; zones "
+    "built around focal points, furniture in usable groups, planting in layers, no large bare "
+    "patches that are not a deliberate clearing; real "
     "scale (a Go2 robot is 0.4 m tall); lighting and shadows that read as the requested time "
     "and place, neither washed out nor murky; nothing floating, sunk, intersecting or "
     "outside; an open path ahead of the robot. Score 1-10 and accept at 8 or more; otherwise "

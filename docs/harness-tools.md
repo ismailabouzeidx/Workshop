@@ -10,7 +10,7 @@ Availability also depends on the selected entity, backend, and device.
 |---|---|---|
 | Assets | `list_external_tools`, `list_materials`, `browse_assets`, `search_assets`, `fetch_asset`, `generate_environment`, `environment_status`, `list_environments`, `cancel_environment`, `validate_environment`, `load_environment` | Isolated Blender authorship of whole scenes built in rounds: a catalog to browse, Poly Haven models, textures and skies downloaded on demand, unbaked drafts with layout reports, then a baked finish with managed seed variants, Trimesh/CoACD collision shapes, automatic spawns, physical spawn validation and same-owner loading. |
 | Core | `observe`, `move_joints`, `cancel_action`, `simulate`, `discover_tools` | Read physical state, execute bounded named joint goals, stop an owned movement, advance a bounded physics interval, discover schemas. |
-| World | `create_environment`, `add_object`, `update_object`, `remove_object`, `place_model`, `add_structure`, `set_surface`, `add_light`, `set_sky`, `set_atmosphere`, `add_hills`, `look`, `critique`, `check_world`, `list_objects` | Configure flat, stairs, rough or hurdles terrain; add boxes and spheres; compose worlds from catalog models, structures (rooms, stairs, ramps, spiral ramps), PBR surfaces, lights, an HDRI sky and atmosphere, and rolling hills (one exact heightfield) beyond a flat middle; look at them with the person's renderer; check their physics; list every object with its label, source, pose, size, mass and material (also saved as JSON). Every object carries a label, the class camera segmentation names. See [worlds](#worlds-composed-in-mujoco). |
+| World | `create_environment`, `add_object`, `update_object`, `remove_object`, `place_model`, `arrange_model`, `add_structure`, `set_surface`, `add_light`, `set_sky`, `set_atmosphere`, `add_hills`, `look`, `critique`, `check_world`, `list_objects` | Configure flat, stairs, rough or hurdles terrain; add boxes and spheres; compose worlds from catalog models, structures (rooms, stairs, ramps, spiral ramps), PBR surfaces, lights, an HDRI sky and atmosphere, and rolling hills (one exact heightfield) beyond a flat middle; look at them with the person's renderer; check their physics; list every object with its label, source, pose, size, mass and material (also saved as JSON). Every object carries a label, the class camera segmentation names. See [worlds](#worlds-composed-in-mujoco). |
 | Robots | `list_robots`, `search_robots`, `download_robot`, `spawn_robot`, `select_robot` | Inspect installed models; search Menagerie metadata; wait for a person's selection and install the chosen compatible model; spawn through the existing owner; select an instance or `world`. |
 | Cameras | `add_camera`, `list_cameras`, `capture_camera`, `remove_camera` | Define world/body cameras and save calibrated RGB-D captures from mjlab. A camera placed inside its robot's own body is refused, with that body's extents; image-capable models are shown each capture; the editor draws every scene camera where it looks. |
 | Training | `list_training_tasks`, `describe_training_task`, `list_training_terms`, `validate_training`, `preflight_training`, `start_training`, `training_status`, `list_training_runs`, `cancel_training` | Discover tasks and mjlab terms; write, validate and preflight custom task specs; run and inspect independent learning jobs. |
@@ -269,6 +269,15 @@ physics, training, selection and every view treat it like anything else
   the branches. Poly Haven lays a set's variants side by side in one file (eight gazania
   flowers, three firs, six moss rocks); `fetch_asset` lists the members with their sizes
   and `member=` places one, at the size it has in the set.
+- `place_model`'s `relative_to` places a model from another object's point of view (the
+  coffee table 1.1 m ahead of the sofa, facing it). `arrange_model` places many copies in
+  one call (`worlds/arrange.py`): rows, rings around a point or an object, grids, scatter
+  over an area or an object's top with scipy's Poisson disk, and rows along both edges of a
+  path. Copies stand on what is under them, keep clear of collision shapes below 2 m and of
+  robots' starts, and form groups: one entity per model (and set member) whose copies are
+  each an object (`group#n`) with its own segmentation value and `list_objects` row, sharing
+  one mesh in memory. Arranged models keep four collision shapes at most; ground cover
+  under 40 cm keeps none, and robots walk through it.
 - `add_structure` builds floors, walls with openings, rooms, platforms, stairs, ramps,
   spiral ramps and spiral stairs, columns, paved plazas and planting beds (tops at least
   3 cm up and solid into the ground, so a sinking foot never meets the ground plane under
@@ -286,8 +295,10 @@ physics, training, selection and every view treat it like anything else
   `critique` asks a blind critic for a score and fixes, as `critique_environment` did with
   Cycles photos; `check_world` settles the scene on the CPU and reports overlaps (static
   pairs measured with `mj_geomDistance`, since MuJoCo computes no contacts between them),
-  falls, floating and sunk models, blocked or uneven robot starts and the texture and
-  triangle (3 million) budgets.
+  falls, floating and sunk models (a group's copies counted together), blocked or uneven
+  robot starts, the texture and triangle budgets (3 million in distinct models, copies
+  counted once; a note past 8 million drawn) and the largest open patches with nothing on
+  them, so an agent can fill what is not a deliberate clearing.
 
 Textures: a scene may hold 96 million texels (MuJoCo keeps them decoded and Filament on the
 GPU with mipmaps); robot cameras (mujoco_warp, float RGBA) see textures only up to 8

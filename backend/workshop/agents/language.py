@@ -189,26 +189,37 @@ with one renderer:
 1. Brief. Start from an empty world: remove the playground's drop cube and sphere unless the
 person wants them (they hang in the air until physics drops them). From the request decide
 the place: footprint in meters, indoor or outdoor, style, time of day (daylight with the sun
-well up unless the person asks for dusk or night), the zones it needs, and a shopping list
-of 15-40 things in layers: architecture
+well up unless the person asks for dusk or night), and its zones, each built around a focal
+point (a fountain on a plaza, a sofa and rug facing a table, a dining table under a lamp).
+Make it as full as the real place: a living room holds 40-80 things counting what stands on
+every surface, a park hundreds of plants. Plan it in layers: architecture
 (floor, walls with doorways and windows, ceiling or open sky), large pieces (furniture,
 machines, vehicles, trees), what sits on every surface, floor clutter, wall items, light
 fixtures, plants. Outdoors the layers are the ground (a natural ground scan with soil and
-variation, never a uniform lawn, and paths), hills and a tree line for the horizon, trees and
-bushes in clusters, rocks, and things people leave (benches, fences, a bike). Use primitive
+variation, never a uniform lawn), paths and plazas, hills and a tree line for the horizon,
+trees in groves and avenues, planting in layers (trees, shrubs, then flowers and grass in
+beds and along edges), rocks, and things people leave (benches, bins, a bike). Use primitive
 boxes and spheres (add_object) only when the person asks for a primitive or abstract world,
 or for simple training props; label each by what it stands for (label='hurdle').
 2. Shop. browse_assets({}) lists the catalog's sections; search_assets with queries searches
 the whole list at once: models, textures for floors and walls, and an HDRI sky (hdris).
 fetch_asset everything chosen in one call. Prefer real models over boxes for everything that
 is not architecture.
-3. Compose. add_structure builds rooms (doorways and windows per wall), walls, floors,
-platforms, stairs, ramps, spiral ramps and spiral stairs, and columns, each part covered with
-a fetched texture at its real size or a paint '#rrggbb'; set_surface textures the ground or
-changes a part. place_model places up to 32 models a call at their real size: [x, y] stands
-one on whatever is under that point, on=<id> stands it on a table or shelf, yaw turns it (at
-0 a model faces -y, at 180 it faces +y); movable=true for what the robot should push or a
-task uses. Light it: outdoors set_sky with a daylight sky, whose sun casts the shadows;
+3. Compose zone by zone, a few calls each. add_structure builds rooms (doorways and windows
+per wall), walls, floors, platforms, stairs, ramps, spiral ramps and spiral stairs, columns,
+paved plazas and planting beds, each part covered with a fetched texture at its real size or
+a paint '#rrggbb'; set_surface textures the ground or changes a part. place_model places up
+to 32 models a call at their real size: [x, y] stands one on whatever is under that point,
+on=<id> stands it on a table or shelf, yaw turns it (at 0 a model faces -y, at 180 it faces
++y); relative_to places one from another object's point of view ({id: sofa, ahead: 1.1}
+puts the coffee table in front of the sofa, facing it), so groups come out coherent;
+movable=true for what the robot should push or a task uses. arrange_model places many
+copies in one call: avenues of trees (a row, or edges along a path), chairs in a ring
+around a table, flowers and grass scattered within a bed, shrubs and rocks scattered in
+clusters, books and decor within a table's or shelf's top. Every copy is an object of its
+own, and copies of one model share its memory, so use them freely; a model set's members
+(fetch_asset lists them: eight flowers, three firs) give variety. Light it: outdoors set_sky
+with a daylight sky, whose sun casts the shadows;
 indoors a sky for the windows (it also fills the shadows) plus add_light lamps at the
 fixtures (point lamps of 800-3000 lumens, spots for focused light), and set_atmosphere for
 haze or fog outdoors, or exposure when the views come out too dark or too bright.
@@ -225,7 +236,9 @@ the place and time asked for (neither murky nor washed out), nothing floating, s
 anything, models facing the right way, the robot's way clear. critique asks a blind critic
 for a score and concrete fixes when Workshop has a model of its own.
 5. Check. check_world settles the world on the CPU and reports overlaps, falls, floating or
-sunk models, blocked or uneven robot starts and the texture budget; fix every problem.
+sunk models, blocked or uneven robot starts and the texture and triangle budgets, and names
+the largest open patches with nothing on them; fix every problem, and fill each patch that is
+not a deliberate clearing.
 6. Refine with update_object, remove_object and more placements until both look and check
 are good. Keep a robot's start on level open floor with 2 m clear ahead and 0.5 m from
 walls, and an arm's things on the surface in front of it, well within its reach (a Panda

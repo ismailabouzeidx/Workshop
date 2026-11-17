@@ -244,7 +244,7 @@ def receipt(snapshot):
 
 
 def place_models(runtime, request: PlaceModels):
-    from .compose import model_entity, support_height
+    from .compose import box_top, model_entity, resting_height, support_height
 
     snapshot = runtime._observe()
     store = assets_of(runtime)
@@ -261,8 +261,18 @@ def place_models(runtime, request: PlaceModels):
             target = next((e for e in entities if e.id == item.on), None)
             if target is None:
                 raise ValueError(f"There is no entity '{item.on}' to stand {entity_id} on.")
-            # A thing named to stand on counts though it moves: fruit in a movable bowl.
-            z = support_height([target], x, y, movable=True)
+            # A thing named to stand on counts though it moves: fruit in a movable bowl. It
+            # stands on the lowest top it fits on: a counter's worktop, not the cabinets
+            # above it.
+            if target.shape == "box":
+                z = box_top(target, x, y)
+            elif target.mesh is not None and target.mesh.colliders:
+                from .convert import convert
+
+                height = convert(item.asset_id, item.scale).size[2]
+                z = resting_height(target, x, y, height)
+            else:
+                z = support_height([target], x, y, movable=True)
             if z <= 0:
                 raise ValueError(
                     f"{entity_id}: ({x}, {y}) is not over {item.on}'s top. Nothing was placed."

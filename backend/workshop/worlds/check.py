@@ -193,14 +193,20 @@ def base_height(entity):
     return lowest
 
 
+# Half the width of an arm's base, the footprint it stands on.
+ARM_BASE = 0.12
+
+
 def spawn_problems(scene, robot):
     """A robot's start blocked by anything static, or on ground that is not level."""
     from ..robots import robot_asset
 
     found = []
     x, y = robot.position[:2]
-    size = np.asarray(robot_asset(robot.asset_id).size, float)
-    reach = 0.5 * float(max(size[0], size[1]))
+    asset = robot_asset(robot.asset_id)
+    size = np.asarray(asset.size, float)
+    # An arm stands on its base alone; its size spans the reach of its links.
+    reach = ARM_BASE if asset.fixed else 0.5 * float(max(size[0], size[1]))
     heights = [
         support_height(scene.entities, x + dx, y + dy, below=robot.position[2])
         for dx, dy in ((reach, 0), (-reach, 0), (0, reach), (0, -reach), (0, 0))

@@ -359,6 +359,13 @@ def field_top(field, x, y):
 def line_top(points, point, axis):
     """Where the line through `point` along `axis` leaves the convex hull of `points`, as a
     distance along the axis from the point's height 0, or None if it misses."""
+    span = line_span(points, point, axis)
+    return None if span is None else span[1]
+
+
+def line_span(points, point, axis):
+    """Where the line through `point` along `axis` enters and leaves the convex hull of
+    `points`, as distances along the axis, or None if it misses."""
     from scipy.spatial import ConvexHull
 
     hull = ConvexHull(points)
@@ -378,7 +385,40 @@ def line_top(points, point, axis):
             low = max(low, t)
     if low > high:
         return None
-    return high
+    return low, high
+
+
+def resting_height(entity, x, y, clearance):
+    """The lowest top of `entity` under (x, y) with `clearance` meters free above it in the
+    entity itself: a counter's worktop rather than the cabinets over it, a shelf's lowest
+    level a thing fits on. 0 if no top is there."""
+    rotation = quaternion_matrix(entity.quaternion)
+    origin = np.asarray(entity.position, float)
+    local = (np.array([x, y, 0.0]) - origin) @ rotation
+    axis = np.array([0.0, 0.0, 1.0]) @ rotation
+    spans = [
+        span
+        for mesh in entity.mesh.colliders
+        if (span := line_span(np.asarray(mesh.vertices, float), local, axis)) is not None
+    ]
+    for _, top in sorted(spans, key=lambda span: span[1]):
+        if top <= 0:
+            continue
+        if not any(low < top + clearance and high > top + 1e-3 for low, high in spans):
+            return top
+    return 0.0
+
+
+def box_top(entity, x, y):
+    """The top of a level box primitive over (x, y), or 0 off it."""
+    from ..training.floors import covers, rows
+
+    matrix = rows(entity.quaternion)
+    if abs(matrix[2][2]) < 0.99 or not covers(entity, matrix, x, y):
+        return 0.0
+    return entity.position[2] + sum(
+        abs(a) * s / 2 for a, s in zip(matrix[2], entity.size, strict=True)
+    )
 
 
 def quaternion_matrix(q):

@@ -445,3 +445,45 @@ def test_a_flat_piece_of_a_model_becomes_a_thin_solid():
     assert mesh.is_volume and np.ptp(mesh.vertices[:, 2]) == pytest.approx(FLAT_HULL)
     # A rod's points in a line are thickened both ways.
     assert hull_mesh(np.array([[x, 0.0, 0.0] for x in (0, 0.5, 1)])).is_volume
+
+
+def test_a_thing_stands_on_the_lowest_top_it_fits_under(tmp_path):
+    from workshop.scene import EntityDefinition, MeshGeometry, TriangleMesh
+
+    def block(low, high):
+        corners = [
+            [x, y, z]
+            for x in (low[0], high[0])
+            for y in (low[1], high[1])
+            for z in (low[2], high[2])
+        ]
+        mesh = compose.collider(corners)
+        return TriangleMesh(vertices=mesh.vertices, faces=mesh.faces)
+
+    # A counter run: the worktop at 0.9 m and wall cabinets from 1.4 m to 2.0 m over it.
+    counter = EntityDefinition(
+        id="counter",
+        name="Counter",
+        shape="mesh",
+        size=(2, 0.6, 2),
+        position=(0, 0, 0),
+        color="#888888",
+        mesh=MeshGeometry(
+            visual=block((-1, -0.3, 0), (1, 0.3, 0.9)),
+            colliders=(block((-1, -0.3, 0), (1, 0.3, 0.9)), block((-1, -0.3, 1.4), (1, 0.3, 2.0))),
+        ),
+    )
+    assert compose.resting_height(counter, 0, 0, 0.3) == pytest.approx(0.9)
+    # Too tall for the gap under the cabinets, it goes on top of them.
+    assert compose.resting_height(counter, 0, 0, 0.6) == pytest.approx(2.0)
+    assert compose.resting_height(counter, 3, 0, 0.3) == 0.0
+    table = EntityDefinition(
+        id="table",
+        name="Table",
+        shape="box",
+        size=(1, 1, 0.75),
+        position=(2, 0, 0.375),
+        color="#888888",
+    )
+    assert compose.box_top(table, 2.2, 0.1) == pytest.approx(0.75)
+    assert compose.box_top(table, 0, 0) == 0.0

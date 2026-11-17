@@ -301,26 +301,13 @@ def convert(
             f"Keep {MIN_MODEL_TRIANGLES:,} to {MAX_MODEL_TRIANGLES:,} triangles of a model."
         )
     manifest = manifest_of(asset_id)
-    cache = folder(asset_id) / "workshop-world"
-    stem = f"v{VERSION}-{scale:.4f}{'-centered' if centered else ''}"
-    # A model within the triangles asked for is kept whole, once for every request.
-    whole, light = cache / f"{stem}.json", cache / f"{stem}-{triangles}.json"
-    for path in (whole, light):
-        if not path.is_file():
-            continue
-        stored = json.loads(path.read_text())
-        geometry = MeshGeometry.model_validate(stored["geometry"])
-        if path == light or sum(s.triangles for s in geometry.surfaces) <= triangles:
-            return Converted(
-                geometry=geometry,
-                **{
-                    k: (tuple(v) if isinstance(v, list) else v)
-                    for k, v in stored.items()
-                    if k != "geometry"
-                },
-            )
+    found = cached(asset_id, scale, centered=centered, triangles=triangles)
+    if found is not None:
+        return found
+    whole, light = cache_files(asset_id, scale, centered, triangles)
     parts, notes = load(asset_id, manifest, triangles)
     path = light if any(note.startswith("simplified") for note in notes) else whole
+    cache = path.parent
     if centered:
         height = max(float(p.vertices[:, 2].max()) for p in parts)
         for part in parts:
@@ -451,6 +438,34 @@ def convert(
         )
     )
     return result
+
+
+def cache_files(asset_id, scale, centered, triangles):
+    """Where a conversion is kept: whole (it fits any request it is within) and lightened
+    to `triangles`."""
+    cache = folder(asset_id) / "workshop-world"
+    stem = f"v{VERSION}-{scale:.4f}{'-centered' if centered else ''}"
+    return cache / f"{stem}.json", cache / f"{stem}-{triangles}.json"
+
+
+def cached(asset_id, scale=1.0, *, centered=False, triangles=MODEL_TRIANGLES):
+    """The kept conversion that answers this request, or None."""
+    whole, light = cache_files(asset_id, scale, centered, triangles)
+    for path in (whole, light):
+        if not path.is_file():
+            continue
+        stored = json.loads(path.read_text())
+        geometry = MeshGeometry.model_validate(stored["geometry"])
+        if path == light or sum(s.triangles for s in geometry.surfaces) <= triangles:
+            return Converted(
+                geometry=geometry,
+                **{
+                    k: (tuple(v) if isinstance(v, list) else v)
+                    for k, v in stored.items()
+                    if k != "geometry"
+                },
+            )
+    return None
 
 
 def collision_hulls(points, faces, deadline):

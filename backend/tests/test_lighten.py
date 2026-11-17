@@ -5,7 +5,6 @@ import numpy as np
 import pytest
 import trimesh
 from PIL import Image
-from workshop.external import polyhaven
 from workshop.worlds import convert, lighten
 from workshop.worlds.convert import Part
 
@@ -190,7 +189,8 @@ def ball_cache(tmp_path, monkeypatch):
         '{"id": "test_ball", "kind": "models", "name": "Test Ball", "license": "CC0-1.0", '
         '"source": "https://polyhaven.com/a/test_ball", "files": {}}'
     )
-    monkeypatch.setattr(polyhaven, "cache_root", lambda: tmp_path)
+    # Through the environment, so converters in child processes find it too.
+    monkeypatch.setenv("WORKSHOP_ASSET_CACHE", str(tmp_path))
     return folder
 
 
@@ -206,6 +206,23 @@ def test_a_heavy_model_is_simplified_to_the_triangles_asked_and_says_so(ball_cac
     # The whole conversion serves every request it fits, without converting again.
     assert convert.convert("test_ball", triangles=30_000).geometry == whole.geometry
     assert not (ball_cache / "workshop-world" / f"v{convert.VERSION}-1.0000-30000.json").exists()
+
+
+def test_a_batch_converts_in_child_processes_ahead_of_placing(ball_cache, monkeypatch):
+    from workshop.worlds import tools
+
+    def inline(*args, **kwargs):
+        raise AssertionError("prepare converted in the server's own process")
+
+    monkeypatch.setattr(convert, "convert", inline)
+    batch = [
+        tools.ModelPlacement(asset_id="test_ball", position=(0, 0), triangles=count)
+        for count in (5000, 8000, 5000)
+    ]
+    tools.prepare(batch)
+    assert convert.cached("test_ball", triangles=5000) is not None
+    assert convert.cached("test_ball", triangles=8000) is not None
+    tools.prepare(batch)  # All kept: nothing to convert, no process started.
 
 
 def test_files_too_heavy_to_load_are_refused(ball_cache, monkeypatch):

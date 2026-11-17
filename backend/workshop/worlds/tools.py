@@ -257,25 +257,41 @@ CONVERTING = 3
 
 
 def prepare(models):
-    """Convert a batch's models side by side, so placing them finds each one ready; one
-    that fails here fails again, by name, as it is placed."""
-    from concurrent.futures import ThreadPoolExecutor
+    """Convert a batch's models ahead of placing them, side by side and each in a process
+    of its own: converting a tree takes gigabytes, which a long-lived server keeps once it
+    has them (a park's server held 12.9 GB when it was killed), and a child gives them back
+    as it ends. Conversions are kept on disk, so placing finds each one ready; one that
+    fails here fails again, by name, as it is placed."""
+    import multiprocessing
+    from concurrent.futures import ProcessPoolExecutor
+    from concurrent.futures.process import BrokenProcessPool
 
-    from .convert import convert
+    from .convert import cached
 
     wanted = sorted({(item.asset_id, item.scale, item.triangles) for item in models})
-    if len(wanted) < 2:
+    wanted = [key for key in wanted if cached(key[0], key[1], triangles=key[2]) is None]
+    if not wanted:
         return
+    workers = min(CONVERTING, len(wanted))
+    try:
+        with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn")) as pool:
+            list(pool.map(convert_quietly, wanted))
+    except BrokenProcessPool:
+        raise RuntimeError(
+            "A model's conversion was killed, likely out of memory: place the heaviest "
+            "models (trees) a few at a time. Nothing was placed."
+        ) from None
 
-    def attempt(key):
-        asset_id, scale, triangles = key
-        try:
-            convert(asset_id, scale, triangles=triangles)
-        except ValueError:
-            pass
 
-    with ThreadPoolExecutor(min(CONVERTING, len(wanted))) as pool:
-        list(pool.map(attempt, wanted))
+def convert_quietly(key):
+    """One model of prepare's batch, converted in a child process."""
+    from .convert import convert
+
+    asset_id, scale, triangles = key
+    try:
+        convert(asset_id, scale, triangles=triangles)
+    except ValueError:
+        pass
 
 
 def place_models(runtime, request: PlaceModels):

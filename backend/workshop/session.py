@@ -119,11 +119,15 @@ class SimulationSession:
         if isinstance(operation, SpawnRobot):
             asset = robot_asset(operation.asset_id)
             occupied = {entity.position[:2] for entity in scene.entities if entity.shape == "robot"}
+            edge = scene.terrain.size / 2 + 0.6
             bays = (
                 scene.source_environment.spawn_points
                 if scene.source_environment
-                else tuple((-scene.terrain.size / 2 - 0.6, y, 0.55) for y in (0, 1.5, -1.5, 3))
+                else tuple((-edge, y, 0.55) for y in (0, 1.5, -1.5, 3))
                 if scene.terrain.kind == "stairs"
+                # The first robot in the middle of the hurdle rings, others outside them.
+                else ((0.0, 0.0, 0.55), *((-edge, y, 0.55) for y in (0, 1.5, -1.5)))
+                if scene.terrain.kind == "hurdles"
                 else SPAWN_BAYS
             )
             bay = operation.position or next((p for p in bays if p[:2] not in occupied), None)

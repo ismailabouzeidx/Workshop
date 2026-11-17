@@ -8,6 +8,7 @@ blocked or not level, and the scene's texture and triangle budgets.
 """
 
 import math
+import re
 
 import mujoco
 import numpy as np
@@ -55,6 +56,8 @@ def owner(model, geom):
         return body.split("/", 1)[0]
     if body in ("world", "terrain", ""):
         name = model.geom(geom).name
+        if re.fullmatch(r"terrain_\d+", name):
+            return "terrain"  # Generated terrain's pieces (hurdle bars meeting at corners).
         return name.split("_collision")[0] if name else "ground"
     return body
 

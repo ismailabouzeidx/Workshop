@@ -908,3 +908,18 @@ def test_videos_film_the_robot_from_its_sunlit_side():
     sun = LightDefinition(id="sun", kind="sun", direction=(0.0, 0.6, -0.8), intensity=60000)
     lit = scene.model_copy(update={"look": SceneLook(lights=(sun,))})
     assert lit_azimuth(lit) == pytest.approx(90.0 + 35.0)
+
+
+def test_a_cancelled_job_names_its_last_finished_checkpoint(tmp_path):
+    import os
+    import time
+
+    from workshop.training.service import last_checkpoint
+
+    for iteration, age in ((100, 60), (1000, 30), (1500, 0)):
+        path = tmp_path / f"model_{iteration}.pt"
+        path.write_bytes(b"x")
+        os.utime(path, (time.time() - age, time.time() - age))
+    # By iteration, not name order; the one written this instant may still be open.
+    assert last_checkpoint(tmp_path).name == "model_1000.pt"
+    assert last_checkpoint(tmp_path / "none") is None

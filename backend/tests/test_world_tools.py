@@ -308,6 +308,23 @@ def test_terrain_first_spawns_use_distinct_approaches():
         session.close()
 
 
+def test_a_robot_first_spawns_in_the_middle_of_hurdle_rings():
+    session = SimulationSession(engine_factory=TestEngine)
+    try:
+        state = session.submit(
+            CreateEnvironment(scene_version=0, terrain=TerrainDefinition(kind="hurdles"))
+        ).result(5)
+        for _ in range(2):
+            state = session.submit(
+                SpawnRobot(asset_id="unitree_go2", scene_version=state.scene.version)
+            ).result(5)
+        positions = [e.position[:2] for e in state.scene.entities if e.shape == "robot"]
+        # Not on a ring's bars: the first in the middle platform, the next outside the rings.
+        assert positions[0] == (0.0, 0.0) and positions[1][0] == -4.6
+    finally:
+        session.close()
+
+
 def test_training_scene_copies_static_geometry_and_reports_exclusions():
     session = SimulationSession(engine_factory=TestEngine)
     try:

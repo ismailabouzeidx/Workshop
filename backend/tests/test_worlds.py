@@ -492,3 +492,14 @@ def test_a_thing_stands_on_the_lowest_top_it_fits_under(tmp_path):
     )
     assert compose.box_top(table, 2.2, 0.1) == pytest.approx(0.75)
     assert compose.box_top(table, 0, 0) == 0.0
+
+
+def test_check_takes_generated_hurdles_as_one_piece_of_ground():
+    from workshop.scene import TerrainDefinition, drop_scene
+    from workshop.worlds.check import check
+
+    ground = drop_scene().entities[:1]
+    terrain = TerrainDefinition(kind="hurdles", hurdle_height=0.25)
+    report = check(drop_scene().model_copy(update={"terrain": terrain, "entities": ground}), 0.5)
+    # The generator's bars meet at each ring's corners; that is no overlap to fix.
+    assert report["ok"], report["problems"]

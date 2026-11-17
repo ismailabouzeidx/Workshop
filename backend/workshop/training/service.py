@@ -85,6 +85,17 @@ def failure(code, log, num_envs):
     return message.rstrip(".") + ". worker.log has the details."
 
 
+def last_checkpoint(directory):
+    """A job folder's latest finished checkpoint (model_<iteration>.pt), or None; one written
+    in the last second may still be open."""
+    found = [
+        path
+        for path in Path(directory).glob("model_*.pt")
+        if path.stem.split("_")[1].isdigit() and time.time() - path.stat().st_mtime > 1.0
+    ]
+    return max(found, key=lambda path: int(path.stem.split("_")[1]), default=None)
+
+
 # Meters past an arm's reach that its world keeps colliding: what it holds, or pushes off.
 REACH_MARGIN = 0.4
 
@@ -685,10 +696,20 @@ class TrainingService:
             job = self.get(job_id)
             if not job.active:
                 return job
+            saved = last_checkpoint(job.directory)
             job = self._update(
                 job.id,
                 status="cancelled",
-                message="Training cancelled; existing checkpoints and logs retained.",
+                message="Training cancelled; existing checkpoints and logs retained."
+                + (f" The last checkpoint is {saved.name}." if saved else ""),
+                **(
+                    {
+                        "checkpoint": str(saved),
+                        "checkpoint_sha256": hashlib.sha256(saved.read_bytes()).hexdigest(),
+                    }
+                    if saved
+                    else {}
+                ),
             )
             process = self._process
             if process and process.poll() is None:

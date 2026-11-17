@@ -243,6 +243,32 @@ def receipt(snapshot):
     }
 
 
+# Models converted at once ahead of a placement: CoACD's decompositions take seconds to
+# minutes each, and a batch of trees and boulders took 12 minutes one by one.
+CONVERTING = 3
+
+
+def prepare(models):
+    """Convert a batch's models side by side, so placing them finds each one ready; one
+    that fails here fails again, by name, as it is placed."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from .convert import convert
+
+    wanted = sorted({(item.asset_id, item.scale) for item in models})
+    if len(wanted) < 2:
+        return
+
+    def attempt(key):
+        try:
+            convert(*key)
+        except ValueError:
+            pass
+
+    with ThreadPoolExecutor(min(CONVERTING, len(wanted))) as pool:
+        list(pool.map(attempt, wanted))
+
+
 def place_models(runtime, request: PlaceModels):
     from .compose import box_top, model_entity, resting_height, support_height
 
@@ -251,6 +277,7 @@ def place_models(runtime, request: PlaceModels):
     scene = snapshot.scene
     added, notes, taken = [], [], []
     entities = list(scene.entities)
+    prepare(request.models)
     for item in request.models:
         entity_id = item.id or fresh_id(scene, item.asset_id.removeprefix("obj_")[:24], taken)
         if item.id and item.id in {e.id for e in entities}:

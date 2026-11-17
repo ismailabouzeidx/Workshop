@@ -29,12 +29,13 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1] / "artifacts" / "density"
 PROJECT = ROOT / "project"
 SIDE = 60.0
-# (asset, scale, triangles, member, label, copies at scale 1, spacing in meters, hulls kept)
+# (asset, scale, triangles, member, label, copies at scale 1, spacing among its own kind,
+# body radius others keep clear of, hulls kept)
 KINDS = [
-    ("tree_small_02", 1.7, 120_000, None, "tree", 150, 4.0, 4),
-    ("searsia_lucida", 1.0, 100_000, None, "shrub", 60, 2.5, 4),
-    *(("flower_gazania", 1.0, 250_000, m, "flower", 125, 0.25, 0) for m in "abcdefgh"),
-    ("boulder_01", 1.0, 15_000, None, "rock", 40, 3.0, 4),
+    ("tree_small_02", 1.7, 120_000, None, "tree", 150, 4.0, 0.5, 4),
+    ("searsia_lucida", 1.0, 100_000, None, "shrub", 60, 2.5, 0.8, 4),
+    *(("flower_gazania", 1.0, 250_000, m, "flower", 125, 0.25, 0.1, 0) for m in "abcdefgh"),
+    ("boulder_01", 1.0, 15_000, None, "rock", 40, 3.0, 1.0, 4),
 ]
 
 
@@ -82,9 +83,10 @@ def project():
     return create_project(ROOT, "project", "go2_check")
 
 
-def spread(count, spacing, rng, taken):
-    """`count` points over the square, at least `spacing` from each other and from the
-    points already `taken` with theirs, and 3 m clear of the Go2 at the origin."""
+def spread(count, spacing, body, label, rng, taken):
+    """`count` points over the square: `spacing` from their own kind, their `body` clear of
+    other kinds' bodies (flowers under a tree's crown, not in its trunk), and 3 m clear of
+    the Go2 at the origin. `taken` holds every earlier point's (x, y), label and body."""
     found = []
     for _ in range(count * 60):
         if len(found) == count:
@@ -92,9 +94,13 @@ def spread(count, spacing, rng, taken):
         point = rng.uniform(-SIDE / 2, SIDE / 2, 2)
         if math.hypot(*point) < 3.0:
             continue
-        if all(np.hypot(*(point - p)) >= max(spacing, s) for p, s in taken[-400:]):
-            found.append(point)
-            taken.append((point, spacing))
+        if taken:
+            points = np.array([t[0] for t in taken])
+            need = np.array([spacing if t[1] == label else t[2] + body for t in taken])
+            if np.any(np.hypot(*(points - point).T) < need):
+                continue
+        found.append(point)
+        taken.append((point, label, body))
     return found
 
 
@@ -108,7 +114,9 @@ def park(scale):
     store = base.assets()
     rng = np.random.default_rng(7)
     taken, entities = [], list(base.document.scene.entities)
-    for index, (asset, size, triangles, member, label, count, spacing, hulls) in enumerate(KINDS):
+    for index, (asset, size, triangles, member, label, count, spacing, body, hulls) in enumerate(
+        KINDS
+    ):
         entity, _ = model_entity(
             store,
             f"{label}_{index}",
@@ -121,7 +129,7 @@ def park(scale):
             label=label,
         )
         colliders = sorted(entity.mesh.colliders, key=volume, reverse=True)[:hulls]
-        points = spread(max(1, round(count * scale)), spacing, rng, taken)
+        points = spread(max(1, round(count * scale)), spacing, body, label, rng, taken)
         copies = tuple(
             CopyPose(number=n + 1, position=(float(x), float(y), 0.0), yaw=float(yaw))
             for n, ((x, y), yaw) in enumerate(zip(points, rng.uniform(0, 360, len(points))))
@@ -188,7 +196,7 @@ def engine_phase(scene, store):
         ngeom=int(model.ngeom),
         nmesh=int(model.nmesh),
         nmeshface=int(model.nmeshface),
-        collision_pairs=int(len(getattr(warp, "nxn_pairid_filtered", ()))),
+        collision_pairs=int(getattr(warp, "nxn_pairid_filtered").shape[0]),
         broadphase=str(getattr(warp.opt, "broadphase", "?")),
     )
     started = time.time()

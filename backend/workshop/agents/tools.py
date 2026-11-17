@@ -285,7 +285,8 @@ WORLD_CONTRACTS = (
         "update_object",
         "Edit an object's saved pose",
         "Reposition an object or robot while editing. This resets physics; use "
-        "move_joints for a physical movement.",
+        "move_joints for a physical movement. A group's id moves all its copies; one copy "
+        "(group#n) moves alone, turning about z only.",
         UpdateObject,
         SCENE_RULES,
     ),
@@ -293,7 +294,8 @@ WORLD_CONTRACTS = (
         "remove_object",
         "Remove a scene object",
         "Remove an object or unselected robot and its attached cameras. Ground and the "
-        "currently selected robot cannot be removed.",
+        "currently selected robot cannot be removed. A group's id removes all its copies; "
+        "one copy (group#n) goes alone and the others keep their numbers.",
         RemoveObject,
         SCENE_RULES,
     ),
@@ -416,7 +418,9 @@ WORLD_CONTRACTS = (
         "Every object in the world: its id, label (what it is, as camera segmentation names "
         "it) and name, the catalog asset or structure it came from, its pose now, size, "
         "mass, whether it moves, what it is made of, friction and collision shapes; also "
-        "saved as a JSON file in the project.",
+        "saved as a JSON file in the project, every copy of every group included. The "
+        "answer gives each group in one line; group= lists its copies (group#n), paged by "
+        "offset and limit.",
         ObjectsRequest,
         ("Read-only; changes nothing in the scene.",),
         None,

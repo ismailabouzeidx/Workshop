@@ -34,7 +34,7 @@ from .contracts import (
 from .engine import MjlabEngine
 from .execution import ActionRunner
 from .robots import check_camera_mount, robot_asset, robot_definition
-from .scene import EntityDefinition, SceneDefinition, Snapshot, TerrainDefinition, drop_scene
+from .scene import COPY, EntityDefinition, SceneDefinition, Snapshot, TerrainDefinition, drop_scene
 
 # Separated spawn bays avoid the primitive drop test and one another.
 SPAWN_BAYS = ((-1.25, 1.5, 0.55), (1.25, 1.5, 0.55), (-1.25, 3.5, 0.55), (1.25, 3.5, 0.55))
@@ -167,6 +167,8 @@ class SimulationSession:
                     for i, e in enumerate(robots)
                 ),
             )
+        elif isinstance(operation, RemoveObject) and COPY in operation.entity_id:
+            entities = edited_copies(scene.entities, operation.entity_id)
         elif isinstance(operation, (RemoveRobot, RemoveObject)):
             entity = next((item for item in scene.entities if item.id == operation.entity_id), None)
             if (
@@ -193,6 +195,10 @@ class SimulationSession:
             entities = (*scene.entities, entity)
         elif isinstance(operation, ComposeWorld):
             entities = composed(scene.entities, operation)
+        elif isinstance(operation, UpdateObject) and COPY in operation.entity_id:
+            entities = edited_copies(
+                scene.entities, operation.entity_id, operation.position, operation.quaternion
+            )
         elif isinstance(operation, UpdateObject):
             entity = next((e for e in scene.entities if e.id == operation.entity_id), None)
             if entity is None or entity.shape == "plane":
@@ -476,6 +482,36 @@ class SimulationSession:
                 self._commands.put((_InternalCommand.CLOSE, None))
         if wait:
             self._thread.join(timeout=15)
+
+
+def edited_copies(entities, object_id, position=None, quaternion=None):
+    """The entities with one copy of a group moved to a world pose (turned about z only),
+    or removed without `position`; numbers stay, and a group losing its last copy goes."""
+    import math
+
+    from .scene import CopyPose, group_of, rotated
+
+    group = next((e for e in entities if e.id == group_of(object_id)), None)
+    number = object_id.split(COPY, 1)[1]
+    copy = next((c for c in group.copies if str(c.number) == number), None) if group else None
+    if copy is None:
+        raise ValueError(f"There is no object {object_id}.")
+    copies = [c for c in group.copies if c is not copy]
+    if position is not None:
+        w, x, y, z = group.quaternion
+        inverse = (w, -x, -y, -z)
+        offset = rotated(inverse, tuple(p - a for p, a in zip(position, group.position)))
+        # The copy's own turn relative to the group's, as a yaw.
+        qw, qx, qy, qz = quaternion
+        rw = w * qw + x * qx + y * qy + z * qz
+        rz = w * qz - x * qy + y * qx - z * qw
+        yaw = math.degrees(2 * math.atan2(rz, rw))
+        copies.append(CopyPose(number=copy.number, position=offset, yaw=yaw))
+        copies.sort(key=lambda c: c.number)
+    if not copies:
+        return tuple(e for e in entities if e.id != group.id)
+    kept = group.model_copy(update={"copies": tuple(copies)})
+    return tuple(kept if e is group else e for e in entities)
 
 
 def composed(entities, operation: ComposeWorld):

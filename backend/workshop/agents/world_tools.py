@@ -14,6 +14,7 @@ from ..contracts import (
     UpdateObject,
 )
 from ..robots import robot_catalog
+from ..scene import group_of
 from ..training import bodies, catalog, templates
 from ..training.compile import compile_task
 from ..training.expressions import guide
@@ -51,14 +52,20 @@ def edit_receipt(before, after, request):
         "episode": after.episode,
         "error": after.error,
         "changed": [
-            e.model_dump(mode="json", exclude={"mesh"})
+            {
+                **e.model_dump(mode="json", exclude={"mesh", "copies"}),
+                **({"copies": len(e.copies)} if e.copies else {}),
+            }
             for e in scene.entities
-            if e.id == touched or entities.get(e.id) != e
+            if e.id == touched or group_of(touched or "") == e.id or entities.get(e.id) != e
         ]
         + [c.model_dump(mode="json") for c in scene.cameras if cameras.get(c.id) != c],
         "removed": [i for i in entities if i not in kept[0]]
         + [i for i in cameras if i not in kept[1]],
-        "objects": [f"{e.id}: {e.label or e.shape}" for e in scene.entities],
+        "objects": [
+            f"{e.id}: {e.label or e.shape}" + (f" ×{len(e.copies)}" if e.copies else "")
+            for e in scene.entities
+        ],
         "cameras": [c.id for c in scene.cameras],
     }
 
@@ -267,7 +274,13 @@ def invoke_extension(runtime, name, arguments):
             if row:
                 item.update(position=row["position"], quaternion=row["quaternion"])
         seen(artifact)
-        return artifact.model_dump(mode="json")
+        answer = artifact.model_dump(mode="json")
+        # capture.json keeps every object's legend; the answer names those in the picture.
+        shown = {item["id"] for item in answer["metadata"].get("visible") or ()}
+        legend = answer["metadata"].get("objects") or []
+        answer["metadata"]["objects"] = [item for item in legend if item["id"] in shown]
+        answer["metadata"]["objects_in_scene"] = len(legend)
+        return answer
     if name == "describe_training_task":
         return templates.load(TaskQuery.model_validate(arguments).task).model_dump(mode="json")
     if name == "list_training_terms":

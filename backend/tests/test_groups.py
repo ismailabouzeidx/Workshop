@@ -252,3 +252,82 @@ def test_an_arm_s_training_world_keeps_only_the_copies_within_its_reach():
     assert [copy.number for copy in near.copies] == [1]
     far = beyond(crates, (20.0, 0.0, 0.5), reach=1.0)
     assert far.copies == crates.copies and far.mesh.colliders == ()
+
+
+def grouped_session(count=3):
+    from test_session import TestEngine
+    from workshop.session import SimulationSession
+
+    crates = group([CopyPose(number=n, position=(2.0 * n, 0, 0)) for n in range(1, count + 1)])
+    return SimulationSession(device="cpu", engine_factory=TestEngine, scene=world_with(crates))
+
+
+def test_one_copy_can_be_removed_or_moved_and_the_others_keep_their_numbers():
+    from workshop.contracts import RemoveObject, UpdateObject
+
+    session = grouped_session()
+    try:
+        removed = session.submit(RemoveObject(scene_version=0, entity_id="crates#2")).result(5)
+        (crates,) = [e for e in removed.scene.entities if e.id == "crates"]
+        assert [c.number for c in crates.copies] == [1, 3]
+        turned = (math.cos(math.pi / 4), 0, 0, math.sin(math.pi / 4))
+        moved = session.submit(
+            UpdateObject(
+                scene_version=1, entity_id="crates#3", position=(1, 5, 0), quaternion=turned
+            )
+        ).result(5)
+        (crates,) = [e for e in moved.scene.entities if e.id == "crates"]
+        assert crates.copies[1].position == pytest.approx((1, 5, 0))
+        assert crates.copies[1].yaw == pytest.approx(90)
+        for object_id in ("crates#1", "crates#3"):
+            last = session.submit(
+                RemoveObject(scene_version=moved.scene.version, entity_id=object_id)
+            )
+            moved = last.result(5)
+        assert "crates" not in {e.id for e in moved.scene.entities}
+    finally:
+        session.close()
+
+
+def test_answers_count_copies_instead_of_listing_them():
+    from workshop.agents.asset_tools import compact_snapshot
+    from workshop.agents.world_tools import edit_receipt
+    from workshop.contracts import RemoveObject
+
+    session = grouped_session(count=300)
+    try:
+        before = session.snapshot()
+        request = RemoveObject(scene_version=0, entity_id="crates#7")
+        after = session.submit(request).result(5)
+    finally:
+        session.close()
+    answer = edit_receipt(before, after, request)
+    (changed,) = answer["changed"]
+    assert changed["id"] == "crates" and changed["copies"] == 299
+    assert "crates: crate ×299" in answer["objects"]
+    assert len(json.dumps(answer)) < 4000
+    observed = compact_snapshot(after)
+    assert observed["groups"] == {"crates": 299}
+    assert "copies" not in json.dumps(observed["scene"]["entities"])
+
+
+def test_list_objects_answers_each_group_in_a_line_and_pages_its_copies(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from workshop.scene import Snapshot
+    from workshop.worlds.tools import ObjectsRequest, list_objects
+
+    monkeypatch.chdir(tmp_path)
+    crates = group([CopyPose(number=n, position=(2.0 * n, 0, 0)) for n in range(1, 301)])
+    scene = world_with(crates)
+    snapshot = Snapshot(device="cpu", scene=scene, entities=scene.initial_states())
+    runtime = SimpleNamespace(_observe=lambda: snapshot)
+    answer = list_objects(runtime, ObjectsRequest())
+    assert [row["id"] for row in answer["objects"]] == ["ground"]
+    (summary,) = answer["groups"]
+    assert summary["group"] == "crates" and summary["copies"] == 300
+    assert summary["values"] == [2, 301]
+    assert len(json.loads(open(answer["file"]).read())["objects"]) == 301
+    page = list_objects(runtime, ObjectsRequest(group="crates", offset=100, limit=50))
+    assert page["copies"] == 300 and len(page["objects"]) == 50
+    assert page["objects"][0]["id"] == "crates#101"

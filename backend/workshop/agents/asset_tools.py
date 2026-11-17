@@ -28,10 +28,15 @@ FETCHING = 4
 
 
 def compact_snapshot(snapshot):
-    # Small models miss the version nested in scene; edits need it at the top.
+    # Small models miss the version nested in scene; edits need it at the top. A group's
+    # copies are counted, not listed (list_objects has each one).
+    groups = {e.id: len(e.copies) for e in snapshot.scene.entities if e.copies}
     return {
         "scene_version": snapshot.scene.version,
-        **snapshot.model_dump(mode="json", exclude={"scene": {"entities": {"__all__": {"mesh"}}}}),
+        **snapshot.model_dump(
+            mode="json", exclude={"scene": {"entities": {"__all__": {"mesh", "copies"}}}}
+        ),
+        **({"groups": groups} if groups else {}),
     }
 
 

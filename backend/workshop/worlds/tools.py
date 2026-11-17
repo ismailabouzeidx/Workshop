@@ -243,6 +243,7 @@ def receipt(snapshot):
                 "position": [round(v, 3) for v in e.position],
                 "size": [round(v, 3) for v in e.size],
                 **({"mass": round(e.mass, 3)} if e.mass else {}),
+                **({"copies": len(e.copies)} if e.copies else {}),
             }
             for e in scene.entities
         ],
@@ -580,6 +581,11 @@ class ObjectsRequest(BaseModel):
     label: str | None = Field(
         default=None, max_length=60, description="Only the objects with this label."
     )
+    group: str | None = Field(
+        default=None, max_length=64, description="Only the copies of this group, one row each."
+    )
+    offset: int = Field(default=0, ge=0, description="Rows to skip (paging a group's copies).")
+    limit: int = Field(default=200, ge=1, le=1000, description="The most rows answered.")
 
 
 def objects_of(snapshot):
@@ -617,10 +623,11 @@ def objects_of(snapshot):
 
 
 def list_objects(runtime, request: ObjectsRequest):
+    """Every object's row, all of them in the file. The answer gives single objects in
+    full and each group in one line (its copies' rows with `group`, paged), so a park of a
+    thousand flowers stays readable."""
     snapshot = runtime._observe()
     rows = objects_of(snapshot)
-    if request.label:
-        rows = [row for row in rows if row["label"] == request.label]
     root = (
         runtime.training.root.parent / "exports"
         if getattr(runtime, "training", None)
@@ -629,7 +636,39 @@ def list_objects(runtime, request: ObjectsRequest):
     root.mkdir(parents=True, exist_ok=True)
     path = root / f"objects-scene-{snapshot.scene.version}.json"
     path.write_text(json.dumps({"scene_version": snapshot.scene.version, "objects": rows}))
-    return {"scene_version": snapshot.scene.version, "file": str(path), "objects": rows}
+    if request.label:
+        rows = [row for row in rows if row["label"] == request.label]
+    if request.group:
+        rows = [row for row in rows if row.get("group") == request.group]
+        page = rows[request.offset : request.offset + request.limit]
+        return {
+            "scene_version": snapshot.scene.version,
+            "file": str(path),
+            "copies": len(rows),
+            "objects": page,
+        }
+    groups = {}
+    for row in rows:
+        if "group" in row:
+            groups.setdefault(row["group"], []).append(row)
+    singles = [row for row in rows if "group" not in row]
+    return {
+        "scene_version": snapshot.scene.version,
+        "file": str(path),
+        "objects": singles[request.offset : request.offset + request.limit],
+        "groups": [
+            {
+                "group": group,
+                "label": members[0]["label"],
+                "kind": members[0]["kind"],
+                "copies": len(members),
+                "values": [members[0]["value"], members[-1]["value"]],
+                "size_m": members[0]["size_m"],
+                "collision_shapes": members[0]["collision_shapes"],
+            }
+            for group, members in groups.items()
+        ],
+    }
 
 
 def check_world(runtime, request: CheckRequest):

@@ -318,19 +318,48 @@ def prepare(models):
         with ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn")) as pool:
             list(pool.map(convert_quietly, wanted))
     except BrokenProcessPool:
-        raise RuntimeError(
-            "A model's conversion was killed, likely out of memory: place the heaviest "
-            "models (trees) a few at a time. Nothing was placed."
-        ) from None
+        # A conversion died (a converter's native crash, or memory) and took the batch
+        # with it: what is left is converted one model at a time.
+        settle([k for k in wanted if cached(k[0], k[1], triangles=k[2], member=k[3]) is None])
 
 
-def convert_quietly(key):
+def settle(keys, run=None):
+    """Convert `keys` one at a time, each in a process of its own: a model whose collision
+    shapes crash the cutter gets one hull per piece instead; one that still dies is named."""
+    run = run or alone
+    for key in keys:
+        code = run(key, True)
+        if code and code != -9:  # Not memory: the cutter crashed on this model.
+            code = run(key, False)
+        if code:
+            asset_id, member = key[0], key[3]
+            name = f"{asset_id} ({member})" if member else asset_id
+            cause = "killed, likely out of memory" if code == -9 else "crashed"
+            raise RuntimeError(
+                f"Converting {name} {cause}: choose another model"
+                + (", or place it with fewer triangles=" if code == -9 else "")
+                + ". Nothing was placed."
+            )
+
+
+def alone(key, cut):
+    """Convert one model in a process of its own; its exit code (negative: the signal that
+    ended it)."""
+    import multiprocessing
+
+    process = multiprocessing.get_context("spawn").Process(target=convert_quietly, args=(key, cut))
+    process.start()
+    process.join()
+    return process.exitcode
+
+
+def convert_quietly(key, cut=True):
     """One model of prepare's batch, converted in a child process."""
     from .convert import convert
 
     asset_id, scale, triangles, member = key
     try:
-        convert(asset_id, scale, triangles=triangles, member=member or None)
+        convert(asset_id, scale, triangles=triangles, member=member or None, cut=cut)
     except ValueError:
         pass
 

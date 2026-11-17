@@ -32,13 +32,16 @@ from ..scene import MeshAppearance, MeshGeometry, TriangleMesh
 from .surfaces import fit, jpeg, matter_of, png
 
 # Bumped whenever converted files change, so old conversions are made again.
-VERSION = 1
+VERSION = 3
 # glTF is Y up; Workshop is Z up (as Blender's glTF importer turns it).
 UP = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])
 # A model's images at most this many pixels on a side: a robot sees props from a meter or
 # more, and MuJoCo keeps every texture decoded in memory.
 TEXTURE_SIDE = 1024
 MAX_HULLS = 32
+# Past MAX_HULLS the smallest pieces are hulled in this many groups of neighbours: one hull
+# around all of them spanned a whole counter run and filled the space over its worktop.
+LEFTOVER_GROUPS = 8
 DECOMPOSE_SECONDS = 90.0
 # Pieces at least this many meters across keep their concavities (colliders.part_hulls).
 SMALLEST = 0.05
@@ -414,9 +417,37 @@ def collision_hulls(points, faces, deadline):
         return [whole]
     if len(hulls) > MAX_HULLS:
         hulls = sorted(hulls, key=lambda hull: hull[1], reverse=True)
-        rest = hull_of(np.vstack([h[0] for h in hulls[MAX_HULLS - 1 :]]))
-        hulls = hulls[: MAX_HULLS - 1] + ([rest] if rest else [])
+        kept = MAX_HULLS - LEFTOVER_GROUPS
+        hulls = hulls[:kept] + neighbours(hulls[kept:], LEFTOVER_GROUPS)
     return hulls
+
+
+def neighbours(pieces, groups):
+    """`pieces` (hull points first) hulled in at most `groups` groups of pieces near one
+    another (k-means on their middles), so each hull stays where its pieces are."""
+    middles = np.array([piece[0].mean(axis=0) for piece in pieces])
+    # Farthest-point seeds, then a few rounds of assigning each piece its nearest seed.
+    seeds = [middles[0]]
+    for _ in range(min(groups, len(pieces)) - 1):
+        gaps = np.min([np.linalg.norm(middles - s, axis=1) for s in seeds], axis=0)
+        seeds.append(middles[int(np.argmax(gaps))])
+    seeds = np.array(seeds)
+    for _ in range(10):
+        nearest = np.argmin(np.linalg.norm(middles[:, None] - seeds[None], axis=2), axis=1)
+        seeds = np.array(
+            [
+                middles[nearest == g].mean(axis=0) if np.any(nearest == g) else seeds[g]
+                for g in range(len(seeds))
+            ]
+        )
+    found = []
+    for group in range(len(seeds)):
+        members = [pieces[i][0] for i in np.flatnonzero(nearest == group)]
+        if members:
+            hull = hull_of(np.vstack(members))
+            if hull is not None:
+                found.append(hull)
+    return found
 
 
 def publish(geometry: MeshGeometry, asset_id: str, store) -> None:

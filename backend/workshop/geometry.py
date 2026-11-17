@@ -286,16 +286,19 @@ def add_surfaces(spec, body, entity, name, assets, lighting, textured=True) -> b
         zip(files, textures, orms, strict=True)
     ):
         # MuJoCo parses OBJ normals and UVs itself; in-memory vertex arrays would
-        # drop per-face normals in 3.8.1. One file per content hash is shared.
+        # drop per-face normals in 3.8.1. One file and one mesh per content hash are
+        # shared by every geom that draws it: a park's nineteen trees are five meshes'
+        # worth of memory, not nineteen (a 3 M triangle park took 3.6 GB to compile).
         mesh_file = f"{surface.mesh.sha256}.obj"
+        mesh_name = f"surface_{surface.mesh.sha256[:24]}"
         if mesh_file not in spec.assets:
             spec.assets = {**spec.assets, mesh_file: mesh}
-        spec.add_mesh(
-            name=f"{entity.id}_surface" + (f"_{index}" if index else ""),
-            file=mesh_file,
-            # Render surfaces are split at UV seams, so they are not closed solids.
-            inertia=mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL,
-        )
+            spec.add_mesh(
+                name=mesh_name,
+                file=mesh_file,
+                # Render surfaces are split at UV seams, so they are not closed solids.
+                inertia=mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL,
+            )
         rgba, specular, shininess, emission = (
             surface.tint,
             surface.specular,
@@ -340,7 +343,7 @@ def add_surfaces(spec, body, entity, name, assets, lighting, textured=True) -> b
         body.add_geom(
             name=name if not index else f"{name}_surface_{index}",
             type=mujoco.mjtGeom.mjGEOM_MESH,
-            meshname=f"{entity.id}_surface" + (f"_{index}" if index else ""),
+            meshname=mesh_name,
             material=material,
             group=1 if surface.overhead else 2,
             contype=0,

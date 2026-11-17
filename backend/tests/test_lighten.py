@@ -210,6 +210,41 @@ def test_a_heavy_model_is_simplified_to_the_triangles_asked_and_says_so(ball_cac
     assert not (ball_cache / "workshop-world" / f"v{convert.VERSION}-1.0000-30000.json").exists()
 
 
+def test_a_model_kept_at_one_scale_is_scaled_rather_than_converted_again(
+    ball_cache, monkeypatch
+):
+    first = convert.convert("test_ball", triangles=5000)
+    whole = convert.convert("test_ball", triangles=50_000)
+
+    def cut(*args, **kwargs):
+        raise AssertionError("converted again")
+
+    monkeypatch.setattr(convert, "collision_hulls", cut)
+    double = convert.convert("test_ball", 2.0, triangles=5000)
+    assert double.size == pytest.approx([2 * v for v in first.size])
+    assert double.volume == pytest.approx(8 * first.volume)
+    assert double.notes == first.notes
+    textures = [s.texture for s in double.geometry.surfaces]
+    assert textures == [s.texture for s in first.geometry.surfaces]
+    blobs = ball_cache / "workshop-world" / "blobs"
+    obj = (blobs / f"{double.geometry.surfaces[0].mesh.sha256}.obj").read_text()
+    top = max(float(line.split()[3]) for line in obj.splitlines() if line.startswith("v "))
+    assert top == pytest.approx(0.8, abs=0.01)  # A 0.4 m ball standing on its base, doubled.
+    assert np.max(np.asarray(double.geometry.colliders[0].vertices)[:, 2]) == pytest.approx(
+        2 * np.max(np.asarray(first.geometry.colliders[0].vertices)[:, 2])
+    )
+    # Kept at this scale too, and as its source was: lightened, or whole for any request.
+    kept = ball_cache / "workshop-world"
+    assert (kept / f"v{convert.VERSION}-2.0000-5000.json").is_file()
+    half = convert.convert("test_ball", 0.5, triangles=30_000)
+    assert sum(s.triangles for s in half.geometry.surfaces) == sum(
+        s.triangles for s in whole.geometry.surfaces
+    )
+    assert (kept / f"v{convert.VERSION}-0.5000.json").is_file()
+    # Triangles kept at no scale still need a conversion.
+    assert convert.cached("test_ball", 2.0, triangles=8000) is None
+
+
 def test_a_batch_converts_in_child_processes_ahead_of_placing(ball_cache, monkeypatch):
     from workshop.worlds import tools
 

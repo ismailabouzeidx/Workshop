@@ -19,6 +19,7 @@ catalog's download; placing it copies its files into the project's asset store, 
 training/objects.publish does for task objects.
 """
 
+import dataclasses
 import json
 import math
 import re
@@ -401,8 +402,9 @@ def convert(
     member: str | None = None,
 ) -> Converted:
     """The catalog model `asset_id` (or one `member` of a model set, members) at `scale`
-    with at most about `triangles` triangles, converted once and kept on disk; with
-    `centered`, its middle rather than its base at the origin (as task objects are)."""
+    with at most about `triangles` triangles, converted once and kept on disk (other scales
+    are scaled copies, cached); with `centered`, its middle rather than its base at the
+    origin (as task objects are)."""
     if not 0.05 <= scale <= 20 or not math.isfinite(scale):
         raise ValueError("Scale a model by 0.05 to 20.")
     if not MIN_MODEL_TRIANGLES <= triangles <= MAX_MODEL_TRIANGLES:
@@ -532,21 +534,23 @@ def convert(
         license=license,
         notes=tuple(notes),
     )
+    keep(path, result)
+    return result
+
+
+def keep(path, result: Converted):
     path.write_text(
         json.dumps(
             {
-                "geometry": geometry.model_dump(mode="json"),
-                "size": result.size,
-                "volume": result.volume,
-                "name": result.name,
-                "matter": result.matter,
-                "credit": result.credit,
-                "license": result.license,
-                "notes": result.notes,
+                "geometry": result.geometry.model_dump(mode="json"),
+                **{
+                    field.name: getattr(result, field.name)
+                    for field in dataclasses.fields(result)
+                    if field.name != "geometry"
+                },
             }
         )
     )
-    return result
 
 
 def ready_models() -> set[str]:
@@ -574,7 +578,31 @@ def cache_files(asset_id, scale, centered, triangles, member=None):
 
 
 def cached(asset_id, scale=1.0, *, centered=False, triangles=MODEL_TRIANGLES, member=None):
-    """The kept conversion that answers this request, or None."""
+    """The kept conversion that answers this request, or None. One kept at another scale
+    answers it scaled about its origin, and is kept at this scale too: converting again would
+    differ only in CoACD's cut, which is a share of the model's size anyway."""
+    path, found = kept(asset_id, scale, centered, triangles, member)
+    if found is not None:
+        return found
+    for other in kept_scales(asset_id, scale, centered, member):
+        path, found = kept(asset_id, other, centered, triangles, member)
+        if found is None:
+            continue
+        try:
+            found = rescaled(found, scale / other, path.parent / "blobs")
+        except ValueError:  # Too large to place, or too small to stay a solid.
+            return None
+        # Kept as its source was: whole (for any request it is within) or lightened.
+        whole, light = cache_files(asset_id, scale, centered, triangles, member)
+        lightened = path == cache_files(asset_id, other, centered, triangles, member)[1]
+        keep(light if lightened else whole, found)
+        return found
+    return None
+
+
+def kept(asset_id, scale, centered, triangles, member):
+    """The conversion kept at `scale` that answers a request for `triangles`, and its file;
+    (None, None) when there is none."""
     whole, light = cache_files(asset_id, scale, centered, triangles, member)
     for path in (whole, light):
         if not path.is_file():
@@ -582,7 +610,7 @@ def cached(asset_id, scale=1.0, *, centered=False, triangles=MODEL_TRIANGLES, me
         stored = json.loads(path.read_text())
         geometry = MeshGeometry.model_validate(stored["geometry"])
         if path == light or sum(s.triangles for s in geometry.surfaces) <= triangles:
-            return Converted(
+            return path, Converted(
                 geometry=geometry,
                 **{
                     k: (tuple(v) if isinstance(v, list) else v)
@@ -590,7 +618,68 @@ def cached(asset_id, scale=1.0, *, centered=False, triangles=MODEL_TRIANGLES, me
                     if k != "geometry"
                 },
             )
-    return None
+    return None, None
+
+
+def kept_scales(asset_id, scale, centered, member):
+    """The other scales this model (or member, centered or not) is kept at, nearest first."""
+    whole, _ = cache_files(asset_id, scale, centered, MODEL_TRIANGLES, member)
+    if not whole.parent.is_dir():
+        return []
+    tail = re.escape(whole.name[len(f"v{VERSION}-{scale:.4f}") : -len(".json")])
+    pattern = re.compile(rf"v{VERSION}-(\d+\.\d{{4}}){tail}(-\d+)?\.json")
+    found = {
+        float(match.group(1))
+        for path in whole.parent.glob("*.json")
+        if (match := pattern.fullmatch(path.name))
+    }
+    found.discard(float(f"{scale:.4f}"))
+    return sorted(found, key=lambda other: abs(math.log(other / scale)))
+
+
+def rescaled(found: Converted, factor: float, blobs) -> Converted:
+    """`found` grown by `factor` about its origin (its base, or its middle when centered):
+    the same images, its surfaces' and collision shapes' vertices scaled."""
+
+    def grown(mesh):
+        vertices = (np.asarray(mesh.vertices, float) * factor).tolist()
+        return TriangleMesh(vertices=vertices, faces=mesh.faces)
+
+    surfaces = tuple(
+        surface.model_copy(
+            update={
+                "mesh": store_blob(
+                    blobs,
+                    scaled_obj((blobs / f"{surface.mesh.sha256}.obj").read_bytes(), factor),
+                    "model/obj",
+                )
+            }
+        )
+        for surface in found.geometry.surfaces
+    )
+    geometry = found.geometry.model_copy(
+        update={
+            "visual": grown(found.geometry.visual),
+            "colliders": tuple(grown(mesh) for mesh in found.geometry.colliders),
+            "surfaces": surfaces,
+        }
+    )
+    return dataclasses.replace(
+        found,
+        geometry=validate_geometry(geometry),
+        size=tuple(v * factor for v in found.size),
+        volume=found.volume * factor**3,
+    )
+
+
+def scaled_obj(data: bytes, factor: float) -> bytes:
+    """An OBJ that surface_obj wrote, its positions scaled by `factor` (normals keep)."""
+    lines = data.decode().splitlines()
+    for index, line in enumerate(lines):
+        if line.startswith("v "):
+            x, y, z = (float(value) * factor for value in line.split()[1:])
+            lines[index] = f"v {x:.5f} {y:.5f} {z:.5f}"
+    return ("\n".join(lines) + "\n").encode()
 
 
 def collision_hulls(points, faces, deadline):

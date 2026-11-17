@@ -1,5 +1,6 @@
 """One simulation owner, validated operations, and immutable published state."""
 
+import gc
 import queue
 import threading
 import time
@@ -400,6 +401,10 @@ class SimulationSession:
                         old_engine, engine = engine, replacement
                         if old_engine:
                             old_engine.close()
+                            # The old world sits in reference cycles (mjlab's configs hold
+                            # callbacks); collected now, an edit's memory is reused at once.
+                            del old_engine
+                            gc.collect()
                         steps = 0
                         snapshot = self._publish(
                             scene=candidate,

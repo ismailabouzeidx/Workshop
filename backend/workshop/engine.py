@@ -108,6 +108,9 @@ class MjlabEngine:
         self.scene.initialize(self.sim.mj_model, self.sim.model, self.sim.data)
         if self.scene.sensor_context:
             self.sim.set_sensor_context(self.scene.sensor_context)
+        # The compiled scene spec keeps its own copy of every mesh (1.4 GB in a park of
+        # 3 M triangles), and nothing reads it once the simulation exists.
+        self.scene._spec = None
         self.reset()
 
     def warmup(self) -> None:

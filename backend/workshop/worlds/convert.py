@@ -511,8 +511,10 @@ def convert(
             f"{MAX_SURFACES}. Choose another model."
         )
     points, faces = np.vstack(points), np.vstack(faces)
-    hulls = collision_hulls(points, faces, time.monotonic() + deadline_seconds)
-    meshes = [hull_mesh(thin(*hull)[0]) for hull in hulls]
+    meshes = kept_shapes(asset_id, scale, centered, member)
+    if meshes is None:
+        hulls = collision_hulls(points, faces, time.monotonic() + deadline_seconds)
+        meshes = [hull_mesh(thin(*hull)[0]) for hull in hulls]
     geometry = validate_geometry(
         MeshGeometry(
             visual=proxy_mesh(meshes),
@@ -621,20 +623,48 @@ def kept(asset_id, scale, centered, triangles, member):
     return None, None
 
 
-def kept_scales(asset_id, scale, centered, member):
-    """The other scales this model (or member, centered or not) is kept at, nearest first."""
+def kept_files(asset_id, scale, centered, member):
+    """Every kept conversion of this model (or member, centered or not), at any scale and
+    triangles, as (scale, file): nearest scale first, then the most detailed (whole, or
+    lightened least)."""
     whole, _ = cache_files(asset_id, scale, centered, MODEL_TRIANGLES, member)
     if not whole.parent.is_dir():
         return []
     tail = re.escape(whole.name[len(f"v{VERSION}-{scale:.4f}") : -len(".json")])
     pattern = re.compile(rf"v{VERSION}-(\d+\.\d{{4}}){tail}(-\d+)?\.json")
-    found = {
-        float(match.group(1))
+    found = [
+        (float(match.group(1)), -int(match.group(2)[1:]) if match.group(2) else -math.inf, path)
         for path in whole.parent.glob("*.json")
         if (match := pattern.fullmatch(path.name))
-    }
-    found.discard(float(f"{scale:.4f}"))
-    return sorted(found, key=lambda other: abs(math.log(other / scale)))
+    ]
+    found.sort(key=lambda item: (abs(math.log(item[0] / scale)), item[1]))
+    return [(other, path) for other, _, path in found]
+
+
+def kept_scales(asset_id, scale, centered, member):
+    """The other scales this model is kept at, nearest first."""
+    here = float(f"{scale:.4f}")
+    kept = kept_files(asset_id, scale, centered, member)
+    return list(dict.fromkeys(other for other, _ in kept if other != here))
+
+
+def kept_shapes(asset_id, scale, centered, member):
+    """The collision shapes of a kept conversion of this model at `scale`, or None. They
+    follow its solid parts, not how many triangles its surfaces keep, so another triangles=
+    needs no new cut."""
+    import trimesh
+
+    for other, path in kept_files(asset_id, scale, centered, member):
+        colliders = json.loads(path.read_text())["geometry"]["colliders"]
+        return [
+            trimesh.Trimesh(
+                np.asarray(shape["vertices"], float) * (scale / other),
+                shape["faces"],
+                process=False,
+            )
+            for shape in colliders
+        ]
+    return None
 
 
 def rescaled(found: Converted, factor: float, blobs) -> Converted:

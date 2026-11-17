@@ -245,6 +245,20 @@ def test_a_model_kept_at_one_scale_is_scaled_rather_than_converted_again(
     assert convert.cached("test_ball", 2.0, triangles=8000) is None
 
 
+def test_other_triangles_keep_the_collision_shapes_already_cut(ball_cache, monkeypatch):
+    first = convert.convert("test_ball", triangles=5000)
+
+    def cut(*args, **kwargs):
+        raise AssertionError("cut again")
+
+    monkeypatch.setattr(convert, "collision_hulls", cut)
+    finer = convert.convert("test_ball", 2.0, triangles=8000)
+    assert 7900 <= sum(s.triangles for s in finer.geometry.surfaces) <= 8000
+    for kept, scaled in zip(first.geometry.colliders, finer.geometry.colliders, strict=True):
+        assert np.asarray(scaled.vertices) == pytest.approx(2 * np.asarray(kept.vertices))
+    assert finer.volume == pytest.approx(8 * first.volume)
+
+
 def test_a_batch_converts_in_child_processes_ahead_of_placing(ball_cache, monkeypatch):
     from workshop.worlds import tools
 

@@ -169,13 +169,23 @@ class ToolHost:
     one client at a time, until its session ends or it goes quiet (`watch`).
     """
 
-    def __init__(self, runtime, *, client: str = "MCP client", on_close=None, training_hours=None):
+    def __init__(
+        self,
+        runtime,
+        *,
+        client: str = "MCP client",
+        on_close=None,
+        on_call=None,
+        training_hours=None,
+    ):
         # An AgentRuntime, or a zero-argument callable that builds one once serving has
         # started (so a project's physics loads after stdout is the protocol's).
         self._source = runtime
         self.runtime: AgentRuntime | None = runtime if isinstance(runtime, AgentRuntime) else None
         self.client = client
         self.on_close = on_close
+        # Run after every call, in a worker thread (the stdio server saves its project).
+        self.on_call = on_call
         # The GPU time the hosted run's training attempts may take; the request's default
         # when the editor's preference is not known.
         self.training_hours = training_hours
@@ -346,6 +356,8 @@ class ToolHost:
             finally:
                 self.runtime.relay_question = None
             pictures = self._pictures()
+            if self.on_call is not None:
+                await asyncio.to_thread(self.on_call)
         self._last_call = time.monotonic()
         text = json.dumps(result, default=str)
         return types.CallToolResult(
@@ -393,6 +405,7 @@ def build_server(
     name: str = SERVER_NAME,
     client: str = "MCP client",
     on_close=None,
+    on_call=None,
     host: ToolHost | None = None,
     per_client: bool = False,
 ):
@@ -406,7 +419,7 @@ def build_server(
     import mcp.types as types
     from mcp.server.lowlevel import Server
 
-    host = host or ToolHost(runtime, client=client, on_close=on_close)
+    host = host or ToolHost(runtime, client=client, on_close=on_close, on_call=on_call)
 
     @asynccontextmanager
     async def lifespan(server):
@@ -591,6 +604,30 @@ async def serve(runtime, *, wire=None, **options):
         await server.run(read_stream, write_stream, server.create_initialization_options())
 
 
+def saving(project, session):
+    """A call hook that saves `project` whenever a call changed its scene, so a server
+    killed midway (its machine out of memory) loses that call, not every edit since it
+    started. `session()` gives the project's simulation session once one is built."""
+    from ..projects import save_project
+
+    saved = {"scene": (project.document.scene.id, project.document.scene.version)}
+
+    def after_call():
+        current = session()
+        if current is None:
+            return
+        scene = current.snapshot().scene
+        if (scene.id, scene.version) == saved["scene"]:
+            return
+        try:
+            save_project(project, scene)
+            saved["scene"] = (scene.id, scene.version)
+        except Exception as error:
+            print(f"Could not save the project: {error}", file=sys.stderr)
+
+    return after_call
+
+
 def claim_stdout():
     """The protocol owns the original stdout. Everything else this process prints,
     before, during and after serving (warp kernel loads, MuJoCo warnings at exit), goes
@@ -681,7 +718,8 @@ def main(argv=None) -> int:
         if session is not None:
             session.close()
 
-    asyncio.run(serve(build, wire=wire, on_close=close))
+    keep = saving(project, lambda: state.get("session"))
+    asyncio.run(serve(build, wire=wire, on_close=close, on_call=keep))
     return 0
 
 

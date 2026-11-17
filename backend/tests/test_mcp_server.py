@@ -1,13 +1,20 @@
 """The MCP server lists the agent's tool contracts and runs them through its runtime."""
 
 import asyncio
+import json
 import time
 
 import pytest
 from test_session import TestEngine, control
 from workshop.agents.environment import SessionEnvironment
 from workshop.agents.language import LanguageTools
-from workshop.agents.mcp_server import HIDDEN, build_server, open_or_create, tool_definitions
+from workshop.agents.mcp_server import (
+    HIDDEN,
+    build_server,
+    open_or_create,
+    saving,
+    tool_definitions,
+)
 from workshop.agents.runtime import AgentRuntime
 from workshop.agents.tools import ALL_TOOL_CONTRACTS
 from workshop.contracts import SpawnRobot
@@ -115,6 +122,25 @@ def test_a_second_agent_cannot_take_over_a_connected_runtime(world):
 
     assert not drive(runtime, steps).is_error
     assert runtime.snapshot().status == "completed"
+
+
+def test_the_stdio_server_saves_its_project_after_each_call_that_changes_the_scene(world, tmp_path):
+    project = open_or_create(tmp_path / "demo")
+    keep = saving(project, lambda: world)
+    keep()  # The world's scene is not the new project's yet.
+    assert load_scene(project) == (world.snapshot().scene.id, 1)
+    written = project.file.stat().st_mtime_ns
+    keep()  # Nothing changed: nothing is written.
+    assert project.file.stat().st_mtime_ns == written
+    spawn = SpawnRobot(scene_version=1, asset_id="unitree_go2")
+    world.submit(spawn).result(timeout=120)
+    keep()
+    assert load_scene(project) == (world.snapshot().scene.id, 2)
+
+
+def load_scene(project):
+    scene = json.loads(project.file.read_text())["scene"]
+    return scene["id"], scene["version"]
 
 
 def test_open_or_create_makes_a_project_folder(tmp_path):

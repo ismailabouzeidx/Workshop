@@ -120,7 +120,7 @@ def start(env):
     origin = env.scene.env_origins.clone()
     root = robot(env).data.default_root_state
     origin[:, :2] += root[:, :2]
-    if robot(env).is_fixed_base:
+    if getattr(robot(env), "is_fixed_base", False):
         origin[:, 2] += root[:, 2]
     return origin
 

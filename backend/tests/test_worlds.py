@@ -467,6 +467,39 @@ def test_hills_rise_beyond_a_flat_middle_and_hold_what_stands_on_them(tmp_path):
     assert slope > 0.3 and eye[2] > slope + 0.5
 
 
+def test_a_model_on_a_slope_is_judged_from_the_base_it_stands_on(tmp_path):
+    from workshop.scene import EntityDefinition, MeshGeometry, TriangleMesh
+    from workshop.worlds.hills import hills_entity
+
+    store = AssetStore(tmp_path / "assets")
+    hills = hills_entity(store, "hills", "#6d7a4a", clear=10, height=5, reach=40, seed=3)
+    slope = compose.support_height((hills,), 30, 5)
+    assert slope > 0.5
+
+    def tree(entity_id, z):
+        # Its convex parts bulge 5 cm below its base, as a decomposed trunk's flare does.
+        corners = [[x, y, h] for x in (-0.3, 0.3) for y in (-0.3, 0.3) for h in (-0.05, 3.0)]
+        mesh = compose.collider(corners)
+        part = TriangleMesh(vertices=mesh.vertices, faces=mesh.faces)
+        return EntityDefinition(
+            id=entity_id,
+            name="Tree",
+            shape="mesh",
+            size=(0.6, 0.6, 3.0),
+            position=(30, 5, z),
+            color="#556b2f",
+            mesh=MeshGeometry(visual=part, colliders=(part,)),
+            source="test:tree",
+            recipe=json.dumps({"model": "test:tree"}),
+        )
+
+    ground = drop_scene().entities[0]
+    for entity, found in ((tree("standing", slope), []), (tree("high", slope + 0.5), ["floats"])):
+        scene = drop_scene().model_copy(update={"entities": (ground, hills, entity)})
+        problems = [p for p in check(scene, 0.2)["problems"] if p.startswith(entity.id)]
+        assert [word for word in ("floats", "sunk") if any(word in p for p in problems)] == found
+
+
 def test_a_flat_piece_of_a_model_becomes_a_thin_solid():
     from workshop.external.colliders import FLAT_HULL, hull_mesh
 

@@ -192,12 +192,17 @@ def check(scene: SceneDefinition, seconds: float = 2.0) -> dict:
 
 
 def base_height(entity):
-    """The lowest point of a static mesh entity's collision shapes, in the world."""
+    """The lowest point of a static mesh entity's collision shapes, in the world. An upright
+    catalog model stands on its base at its position: convex parts that bulge a few
+    centimeters past it do not lower it, or on a slope the ground it stands on would be
+    taken for something above it."""
     rotation = quaternion_matrix(entity.quaternion)
     lowest = math.inf
     for mesh in entity.mesh.colliders or (entity.mesh.visual,):
         points = np.asarray(mesh.vertices, float) @ rotation.T + entity.position
         lowest = min(lowest, float(points[:, 2].min()))
+    if abs(rotation[2, 2] - 1) < 1e-6 and entity.recipe and '"model"' in entity.recipe:
+        lowest = max(lowest, float(entity.position[2]))
     return lowest
 
 

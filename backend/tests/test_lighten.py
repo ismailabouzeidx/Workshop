@@ -299,3 +299,10 @@ def test_a_set_lists_its_members_and_converts_one_at_the_set_s_scale(set_cache):
 
 def test_a_single_model_has_no_members(ball_cache):
     assert convert.members("test_ball") == []
+
+
+def test_converted_models_are_ready_to_place(ball_cache):
+    assert "test_ball" not in convert.ready_models()
+    convert.convert("test_ball", triangles=5000)
+    assert "test_ball" in convert.ready_models()
+

@@ -549,6 +549,20 @@ def convert(
     return result
 
 
+def ready_models() -> set[str]:
+    """The downloaded models with a conversion kept: placing one takes seconds, where a
+    new one takes a download and a minute or more of collision shapes."""
+    root = polyhaven.cache_root() / "models"
+    if not root.is_dir():
+        return set()
+    return {
+        folder.name
+        for folder in root.iterdir()
+        if (folder / "workshop-world").is_dir()
+        and any((folder / "workshop-world").glob(f"v{VERSION}-*.json"))
+    }
+
+
 def cache_files(asset_id, scale, centered, triangles, member=None):
     """Where a conversion is kept: whole (it fits any request it is within) and lightened
     to `triangles`."""

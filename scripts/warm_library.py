@@ -1,0 +1,75 @@
+"""warm_library.py: convert every downloaded catalog model once, and each member of a model
+set, so that placing it in a world takes seconds (search_assets marks it ready). Last
+night's living room spent 21 minutes downloading and 8 converting its 36 models. One model
+at a time, each in a process of its own (a tree's conversion takes gigabytes); failures are
+logged and skipped. Run with the Workshop venv and PYTHONPATH=backend; artifacts/density/
+when_free.sh starts it once the machine is free.
+"""
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+LOG = ROOT / "artifacts" / "density" / "warm.jsonl"
+MOST_MEMBERS = 24
+
+
+def one(asset_id, member):
+    from workshop.worlds.convert import cached, convert
+
+    if cached(asset_id, member=member) is None:
+        convert(asset_id, member=member)
+
+
+def main():
+    if len(sys.argv) == 3:  # A child: one conversion.
+        one(sys.argv[1], sys.argv[2] or None)
+        return
+    from workshop.external import polyhaven
+    from workshop.worlds.convert import cached, members
+
+    models = sorted(
+        d.name
+        for d in (polyhaven.cache_root() / "models").iterdir()
+        if (d / "manifest.json").is_file()
+    )
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    for asset_id in models:
+        try:
+            listed = [m["member"] for m in members(asset_id)]
+        except (OSError, ValueError, KeyError, IndexError):
+            listed = []
+        for member in [None, *(listed if len(listed) <= MOST_MEMBERS else [])]:
+            try:
+                if cached(asset_id, member=member) is not None:
+                    continue
+            except Exception:
+                pass
+            started = time.time()
+            done = subprocess.run(
+                [sys.executable, __file__, asset_id, member or ""],
+                capture_output=True,
+                text=True,
+                timeout=900,
+            )
+            errors = [line for line in done.stderr.splitlines() if "Error" in line]
+            with open(LOG, "a") as log:
+                log.write(
+                    json.dumps(
+                        {
+                            "asset": asset_id,
+                            "member": member,
+                            "seconds": round(time.time() - started),
+                            "ok": done.returncode == 0,
+                            **({"error": errors[-1][:200]} if errors and done.returncode else {}),
+                        }
+                    )
+                    + "\n"
+                )
+
+
+if __name__ == "__main__":
+    main()

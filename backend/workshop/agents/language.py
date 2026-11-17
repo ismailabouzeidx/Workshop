@@ -202,8 +202,9 @@ beds and along edges), rocks, and things people leave (benches, bins, a bike). U
 boxes and spheres (add_object) only when the person asks for a primitive or abstract world,
 or for simple training props; label each by what it stands for (label='hurdle').
 2. Shop. browse_assets({}) lists the catalog's sections; search_assets with queries searches
-the whole list at once: models, textures for floors and walls, and an HDRI sky (hdris).
-fetch_asset everything chosen in one call. Prefer real models over boxes for everything that
+the whole list at once: models, textures for floors and walls, and an HDRI sky (hdris);
+results marked ready are downloaded and converted, so they place in seconds: prefer them
+when they fit. fetch_asset everything chosen in one call. Prefer real models over boxes for everything that
 is not architecture.
 3. Compose zone by zone, a few calls each. add_structure builds rooms (doorways and windows
 per wall), walls, floors, platforms, stairs, ramps, spiral ramps and spiral stairs, columns,

@@ -615,12 +615,17 @@ def _collapse(found, limit=None):
 def search(query, kind=None, limit=12, licenses=(), http=None):
     """Assets from every source matching any query word, those matching the most words
     first; `licenses` keeps only those families (CC0, CC-BY, ...) when a person asks."""
+    from ..worlds.convert import ready_models
+
     words = polyhaven.query_words(query)
     allowed = set(licenses)
+    # Among equal matches, models ready to place (downloaded and converted) come first.
+    ready = ready_models()
     found = []
     if not allowed or "CC0" in allowed:
         for matched, score, name, _, asset_id, entry in polyhaven.scored(words, kind, http):
-            found.append(((-matched, -score, 0, name, asset_id), _polyhaven(entry)))
+            key = (-matched, asset_id not in ready, -score, 0, name, asset_id)
+            found.append((key, _polyhaven(entry)))
     # On equal matches Poly Haven's curated CC0 models come first, then each source.
     for rank, source in enumerate(SOURCES.values(), 1):
         for asset_id, info in source.index().items():
@@ -632,9 +637,13 @@ def search(query, kind=None, limit=12, licenses=(), http=None):
                 entry = _entry(source, asset_id, info)
                 if allowed and license_family(entry["license"]) not in allowed:
                     continue
-                found.append(((-matched, -score, rank, entry["name"], asset_id), entry))
+                key = (-matched, asset_id not in ready, -score, rank, entry["name"], asset_id)
+                found.append((key, entry))
     found.sort(key=lambda item: item[0])
-    return _collapse((entry for _, entry in found), limit)
+    return [
+        {**entry, "ready": True} if entry["id"] in ready else entry
+        for entry in _collapse((entry for _, entry in found), limit)
+    ]
 
 
 def _filed(kind, licenses, http):

@@ -102,20 +102,32 @@ REACH_MARGIN = 0.4
 
 def beyond(entity, point, reach):
     """A static entity without the collision shapes lying farther than `reach` from `point`,
-    still drawn; heightfield ground stays as it is."""
+    still drawn; heightfield ground stays as it is. A group keeps the copies within reach
+    whole; with none, it keeps none of its shapes."""
     import numpy as np
 
+    from ..scene import copies_of
     from ..worlds.compose import quaternion_matrix
 
     if entity.mass or entity.mesh is None or not entity.mesh.colliders:
         return entity
-    rotation = quaternion_matrix(entity.quaternion)
-    kept = []
-    for mesh in entity.mesh.colliders:
-        points = np.asarray(mesh.vertices, float) @ rotation.T + entity.position
+
+    def near(placed, mesh):
+        rotation = quaternion_matrix(placed.quaternion)
+        points = np.asarray(mesh.vertices, float) @ rotation.T + placed.position
         nearest = np.clip(point, points.min(axis=0), points.max(axis=0))
-        if np.linalg.norm(nearest - np.asarray(point, float)) <= reach:
-            kept.append(mesh)
+        return np.linalg.norm(nearest - np.asarray(point, float)) <= reach
+
+    if entity.copies:
+        kept = tuple(
+            copy
+            for copy, placed in zip(entity.copies, copies_of(entity), strict=True)
+            if any(near(placed, mesh) for mesh in entity.mesh.colliders)
+        )
+        if kept:
+            return entity.model_copy(update={"copies": kept})
+        return entity.model_copy(update={"mesh": entity.mesh.model_copy(update={"colliders": ()})})
+    kept = [mesh for mesh in entity.mesh.colliders if near(entity, mesh)]
     if len(kept) == len(entity.mesh.colliders):
         return entity
     return entity.model_copy(

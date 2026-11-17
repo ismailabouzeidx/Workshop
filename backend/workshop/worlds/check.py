@@ -13,9 +13,9 @@ import re
 import mujoco
 import numpy as np
 
-from ..projects import MAX_TEXELS, scene_textures
-from ..scene import SceneDefinition
-from .compose import quaternion_matrix, support_height
+from ..projects import MAX_SCENE_GEOMS, MAX_TEXELS, geom_count, scene_textures
+from ..scene import SceneDefinition, expanded, group_of
+from .compose import objects_near, quaternion_matrix, recipe_matter, support_height
 
 # Movement while settling that counts as falling, and tilt that counts as toppled.
 MOVED = 0.05
@@ -25,7 +25,12 @@ OVERLAP = 0.01
 # Gaps under a static model that count as floating or sunk.
 FLOATING = 0.03
 SUNK = 0.04
+# Overlapping pairs listed by name; the rest are counted.
+MAX_LISTED = 12
+# Triangles of distinct models (copies share theirs), which memory holds once, and
+# triangles drawn every frame, every copy counted: past it the view slows.
 TRIANGLE_BUDGET = 3_000_000
+DRAWN_TRIANGLES = 8_000_000
 
 
 def physics_spec(scene: SceneDefinition):
@@ -62,16 +67,18 @@ def owner(model, geom):
     return body
 
 
-def overlaps(model, data, grounds=()):
+def overlaps(model, data, grounds=(), plants=()):
     """Entities pressed into one another at the start, with the deepest overlap. MuJoCo
     computes no contacts between two static geoms, so those pairs are measured directly
     (mj_geomDistance) where their bounding boxes meet. Things set into the ground or into
-    `grounds` (hills) are not overlaps: on a slope a rock or a tree sits into it."""
+    `grounds` (hills) are not overlaps: on a slope a rock or a tree sits into it; nor are
+    two `plants` growing into each other."""
     found = {}
     grounds = {"ground", *grounds}
+    plants = set(plants)
 
     def note(a, b, depth):
-        if a == b or grounds & {a, b} or depth <= OVERLAP:
+        if a == b or grounds & {a, b} or depth <= OVERLAP or {a, b} <= plants:
             return
         key = tuple(sorted((a, b)))
         found[key] = max(found.get(key, 0.0), depth)
@@ -110,8 +117,13 @@ def check(scene: SceneDefinition, seconds: float = 2.0) -> dict:
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
     hills = {e.id for e in scene.entities if e.mesh is not None and e.mesh.heightfield}
-    for (a, b), depth in sorted(overlaps(model, data, hills).items(), key=lambda item: -item[1]):
+    objects = expanded(scene.entities)
+    plants = {o.id for o in objects if recipe_matter(o.recipe) == "plant"}
+    found = overlaps(model, data, hills, plants)
+    for (a, b), depth in sorted(found.items(), key=lambda item: -item[1])[:MAX_LISTED]:
         problems.append(f"{a} and {b} overlap by {100 * depth:.0f} cm at the start.")
+    if len(found) > MAX_LISTED:
+        problems.append(f"…and {len(found) - MAX_LISTED} more overlapping pairs.")
     start = {}
     for entity in movables:
         body = model.body(f"{entity.id}/body")
@@ -142,7 +154,8 @@ def check(scene: SceneDefinition, seconds: float = 2.0) -> dict:
                 + (" It is the editor's playground prop: remove it." if playground else "")
             )
         settled.append({"id": entity.id, "moved_m": round(moved, 3), "tilt_deg": round(tilt, 1)})
-    for entity in statics:
+    floating, sunk = {}, {}
+    for entity in expanded(statics):
         if not entity.source or entity.source.startswith("structure:") or entity.mesh is None:
             continue
         if entity.mesh.heightfield is not None:
@@ -152,29 +165,64 @@ def check(scene: SceneDefinition, seconds: float = 2.0) -> dict:
         under = support_height(scene.entities, x, y, below=base + 0.02, ignore=(entity.id,))
         gap = base - under
         if gap > FLOATING:
+            floating.setdefault(group_of(entity.id), []).append((gap, entity))
+        top = support_height(scene.entities, x, y, below=base + 5, ignore=(entity.id,))
+        if top - base > SUNK and top - base < entity.size[2]:
+            sunk.setdefault(group_of(entity.id), []).append((top - base, entity))
+    groups = {e.id: len(e.copies) for e in scene.entities if e.copies}
+    for group, found in floating.items():
+        gap, entity = max(found, key=lambda item: item[0])
+        if group in groups:
+            problems.append(
+                f"{group} ({entity.name}): {len(found)} of {groups[group]} copies float, "
+                f"{entity.id} most, {100 * gap:.0f} cm above what is under it."
+            )
+        else:
             problems.append(
                 f"{entity.id} ({entity.name}) floats {100 * gap:.0f} cm above what is under it "
                 "(fine for a wall or ceiling fixture; otherwise lower it or stand it on=…)."
             )
-        top = support_height(scene.entities, x, y, below=base + 5, ignore=(entity.id,))
-        if top - base > SUNK and top - base < entity.size[2]:
+    for group, found in sunk.items():
+        depth, entity = max(found, key=lambda item: item[0])
+        if group in groups:
             problems.append(
-                f"{entity.id} ({entity.name}) is sunk {100 * (top - base):.0f} cm into what "
-                "is under it."
+                f"{group} ({entity.name}): {len(found)} of {groups[group]} copies are sunk, "
+                f"{entity.id} most, {100 * depth:.0f} cm into what is under it."
+            )
+        else:
+            problems.append(
+                f"{entity.id} ({entity.name}) is sunk {100 * depth:.0f} cm into what is under it."
             )
     for robot in robots:
         problems += spawn_problems(scene, robot)
     textures = scene_textures(scene)
     texels = sum(t.width * t.height for t in textures.values())
-    triangles = sum(s.triangles for e in scene.entities if e.mesh for s in e.mesh.surfaces)
+    # Copies share their model's surfaces (one mesh per file); every copy is drawn.
+    distinct = {
+        s.mesh.sha256: s.triangles for e in scene.entities if e.mesh for s in e.mesh.surfaces
+    }
+    triangles = sum(distinct.values())
+    drawn = sum(
+        s.triangles * max(len(e.copies), 1)
+        for e in scene.entities
+        if e.mesh
+        for s in e.mesh.surfaces
+    )
+    shapes = geom_count(scene)
     if texels > MAX_TEXELS:
         problems.append(
             f"Textures take {texels / 1e6:.0f} M texels; the budget is {MAX_TEXELS / 1e6:.0f} M."
         )
     if triangles > TRIANGLE_BUDGET:
         problems.append(
-            f"{triangles:,} triangles; keep a world under {TRIANGLE_BUDGET:,} (place heavy "
-            "models, such as trees, with fewer triangles=)."
+            f"{triangles:,} triangles in distinct models; keep a world under "
+            f"{TRIANGLE_BUDGET:,} (place heavy models, such as trees, with fewer triangles=; "
+            "copies of one model count once)."
+        )
+    if drawn > DRAWN_TRIANGLES:
+        notes.append(
+            f"{drawn:,} triangles are drawn every frame, every copy counted; past "
+            f"{DRAWN_TRIANGLES:,} the view slows (use fewer copies of the heaviest models)."
         )
     if not scene.look:
         notes.append("No lights or sky set: the studio look applies (add_light, set_sky).")
@@ -189,7 +237,11 @@ def check(scene: SceneDefinition, seconds: float = 2.0) -> dict:
             "texel_budget_million": round(MAX_TEXELS / 1e6, 1),
             "triangles": triangles,
             "triangle_budget": TRIANGLE_BUDGET,
+            "triangles_drawn": drawn,
+            "shapes": shapes,
+            "shape_budget": MAX_SCENE_GEOMS,
             "entities": len(scene.entities),
+            "objects": len(objects),
         },
     }
 
@@ -232,7 +284,7 @@ def spawn_problems(scene, robot):
             f"{robot.id} starts on uneven ground ({100 * (max(heights) - min(heights)):.0f} cm "
             "of rise under it); move it to level floor."
         )
-    for entity in scene.entities:
+    for entity in objects_near(scene.entities, x, y):
         if entity.mass or entity.shape in ("plane", "robot") or entity.mesh is None:
             continue
         rotation = quaternion_matrix(entity.quaternion)

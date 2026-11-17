@@ -26,9 +26,11 @@ def bounds(scene, ignore_robots=True):
     """The extent of everything static and placed, robots and ground aside; at least 4 m
     across. Hills are ground, and what stands on them past their flat middle is backdrop:
     counted, a corner view would stand out on the hills."""
+    from ..scene import expanded
+
     middles = flat_middles(scene)
     low, high = np.full(3, np.inf), np.full(3, -np.inf)
-    for entity in scene.entities:
+    for entity in expanded(scene.entities):
         ground = entity.shape == "plane" or (entity.mesh is not None and entity.mesh.heightfield)
         backdrop = any(
             np.linalg.norm(np.asarray(entity.position[:2], float) - center) > clear

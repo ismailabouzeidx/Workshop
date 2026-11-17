@@ -313,6 +313,10 @@ def place_models(runtime, request: PlaceModels):
             target = next((e for e in entities if e.id == item.on), None)
             if target is None:
                 raise ValueError(f"There is no entity '{item.on}' to stand {entity_id} on.")
+            if target.copies:  # Of a group, the copy under (x, y).
+                from .compose import objects_near
+
+                target = next(iter(objects_near([target], x, y)), target)
             # A thing named to stand on counts though it moves: fruit in a movable bowl. It
             # stands on the lowest top it fits on: a counter's worktop, not the cabinets
             # above it.

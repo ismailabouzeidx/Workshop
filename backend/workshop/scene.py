@@ -425,26 +425,44 @@ def expanded(entities) -> list[EntityDefinition]:
     supports) reads this list, so a copy is an object like any other."""
     found = []
     for entity in entities:
-        if not entity.copies:
+        if entity.copies:
+            found.extend(copies_of(entity))
+        else:
             found.append(entity)
-            continue
-        w, x, y, z = entity.quaternion
-        for copy in entity.copies:
-            offset = rotated(entity.quaternion, copy.position)
-            half = math.radians(copy.yaw) / 2
-            c, s = math.cos(half), math.sin(half)
-            # The group's turn, then the copy's own about z (w x y z products).
-            turn = (w * c - z * s, x * c + y * s, y * c - x * s, z * c + w * s)
-            found.append(
-                entity.model_copy(
-                    update={
-                        "id": copy_id(entity.id, copy.number),
-                        "position": tuple(p + o for p, o in zip(entity.position, offset)),
-                        "quaternion": turn,
-                        "copies": (),
-                    }
-                )
+    return found
+
+
+# Recently expanded groups by identity (entities are immutable): supports and checks
+# expand the same groups many times over.
+_EXPANDED: dict[int, tuple] = {}
+
+
+def copies_of(entity) -> list[EntityDefinition]:
+    """A group's copies as standalone entities (expanded)."""
+    cached = _EXPANDED.get(id(entity))
+    if cached is not None and cached[0] is entity:
+        return cached[1]
+    found = []
+    w, x, y, z = entity.quaternion
+    for copy in entity.copies:
+        offset = rotated(entity.quaternion, copy.position)
+        half = math.radians(copy.yaw) / 2
+        c, s = math.cos(half), math.sin(half)
+        # The group's turn, then the copy's own about z (w x y z products).
+        turn = (w * c - z * s, x * c + y * s, y * c - x * s, z * c + w * s)
+        found.append(
+            entity.model_copy(
+                update={
+                    "id": copy_id(entity.id, copy.number),
+                    "position": tuple(p + o for p, o in zip(entity.position, offset)),
+                    "quaternion": turn,
+                    "copies": (),
+                }
             )
+        )
+    if len(_EXPANDED) > 256:
+        _EXPANDED.clear()
+    _EXPANDED[id(entity)] = (entity, found)
     return found
 
 

@@ -320,13 +320,43 @@ def recipe_matter(recipe):
     return found.get("matter") if isinstance(found, dict) else None
 
 
+def objects_near(entities, x, y):
+    """The objects (scene.expanded) whose shapes may reach over (x, y): every single
+    entity, and those copies of a group whose footprint circle covers the point, found at
+    once among hundreds."""
+    from ..scene import copies_of
+
+    for entity in entities:
+        if not entity.copies:
+            yield entity
+            continue
+        copies = copies_of(entity)
+        # Models are centred over their origin, so their footprint lies within this circle.
+        reach = 0.5 * math.hypot(entity.size[0], entity.size[1]) + 0.05
+        points = np.array([copy.position[:2] for copy in copies])
+        for index in np.flatnonzero(np.hypot(points[:, 0] - x, points[:, 1] - y) <= reach):
+            yield copies[int(index)]
+
+
+@lru_cache(maxsize=8192)
+def hull_planes(mesh):
+    """A collision shape's convex hull planes, kept: a group's copies share their shapes,
+    and supports test them over and over."""
+    from scipy.spatial import ConvexHull
+
+    return ConvexHull(np.asarray(mesh.vertices, float)).equations
+
+
 def support_height(entities, x, y, below=math.inf, ignore=(), movable=False):
     """The highest upward-facing surface of the static entities (and movable ones with
     `movable`) under (x, y) that lies below `below`, or the ground's 0. Ceilings do not
-    count, nor do plants: under a tree a thing stands on the ground, not on its canopy."""
+    count, nor do plants: under a tree a thing stands on the ground, not on its canopy.
+    A group counts as its copies; `ignore` takes object and group ids."""
+    from ..scene import group_of
+
     best = 0.0
-    for entity in entities:
-        if (entity.mass and not movable) or entity.id in ignore:
+    for entity in objects_near(entities, x, y):
+        if (entity.mass and not movable) or {entity.id, group_of(entity.id)} & set(ignore):
             continue
         if recipe_matter(entity.recipe) == "plant":
             continue
@@ -347,11 +377,11 @@ def support_height(entities, x, y, below=math.inf, ignore=(), movable=False):
         for index, mesh in enumerate(entity.mesh.colliders):
             if index in skipped:
                 continue
-            top = line_top(np.asarray(mesh.vertices, float), local, axis)
-            if top is None:
+            span = planes_span(hull_planes(mesh), local, axis)
+            if span is None:
                 continue
             # The line starts at the world's z = 0, so the distance along it is the height.
-            height = top
+            height = span[1]
             if best < height <= below + 1e-6:
                 best = height
     return best
@@ -370,33 +400,19 @@ def field_top(field, x, y):
     return float(grid_heights(heights, u * (field.columns - 1), v * (field.rows - 1)))
 
 
-def line_top(points, point, axis):
-    """Where the line through `point` along `axis` leaves the convex hull of `points`, as a
-    distance along the axis from the point's height 0, or None if it misses."""
-    span = line_span(points, point, axis)
-    return None if span is None else span[1]
-
-
-def line_span(points, point, axis):
-    """Where the line through `point` along `axis` enters and leaves the convex hull of
-    `points`, as distances along the axis, or None if it misses."""
-    from scipy.spatial import ConvexHull
-
-    hull = ConvexHull(points)
-    low, high = -math.inf, math.inf
-    for equation in hull.equations:
-        normal, offset = equation[:3], equation[3]
-        rate = float(normal @ axis)
-        value = float(normal @ point + offset)
-        if abs(rate) < 1e-12:
-            if value > 1e-9:
-                return None
-            continue
-        t = -value / rate
-        if rate > 0:
-            high = min(high, t)
-        else:
-            low = max(low, t)
+def planes_span(equations, point, axis):
+    """Where the line through `point` along `axis` enters and leaves a convex hull given by
+    its planes (scipy's ConvexHull.equations), as distances along the axis, or None if it
+    misses."""
+    rates = equations[:, :3] @ axis
+    values = equations[:, :3] @ point + equations[:, 3]
+    level = np.abs(rates) < 1e-12
+    if np.any(values[level] > 1e-9):
+        return None
+    t = -values[~level] / rates[~level]
+    rising = rates[~level] > 0
+    high = float(t[rising].min()) if rising.any() else math.inf
+    low = float(t[~rising].max()) if (~rising).any() else -math.inf
     if low > high:
         return None
     return low, high
@@ -413,7 +429,7 @@ def resting_height(entity, x, y, clearance):
     spans = [
         span
         for mesh in entity.mesh.colliders
-        if (span := line_span(np.asarray(mesh.vertices, float), local, axis)) is not None
+        if (span := planes_span(hull_planes(mesh), local, axis)) is not None
     ]
     for _, top in sorted(spans, key=lambda span: span[1]):
         if top <= 0:

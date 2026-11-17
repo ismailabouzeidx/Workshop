@@ -183,3 +183,72 @@ def test_a_capture_gives_every_copy_its_own_segmentation_value():
     seen = [int(v) for v in values[::4] if v and v != legend["ground"]["value"]]
     order = list(dict.fromkeys(seen))  # Left to right, each copy once.
     assert order == [legend[f"crates#{n}"]["value"] for n in (1, 2, 3)]
+
+
+def test_things_stand_on_the_copy_under_them_and_nowhere_else():
+    from workshop.worlds.compose import support_height
+
+    crates = group([CopyPose(number=n, position=(2.0 * n, 0, 0)) for n in range(1, 4)])
+    assert support_height([crates], 4.0, 0.1) == pytest.approx(0.4)
+    assert support_height([crates], 3.0, 0.0) == 0.0
+    # A copy's own check ignores itself, by its id or its group's.
+    assert support_height([crates], 4.0, 0.0, ignore=("crates#2",)) == 0.0
+    assert support_height([crates], 4.0, 0.0, ignore=("crates",)) == 0.0
+
+
+def test_the_check_names_a_group_s_floating_copies():
+    from workshop.worlds.check import check
+
+    crates = group(
+        [
+            CopyPose(number=1, position=(0, 0, 0)),
+            CopyPose(number=2, position=(2, 0, 0.1)),
+            CopyPose(number=3, position=(4, 0, 0)),
+        ],
+        source="test_crate",
+        recipe='{"model": "test_crate", "scale": 1.0, "matter": "wood", "yaw": 0}',
+    )
+    report = check(world_with(crates), seconds=0.1)
+    (floating,) = [p for p in report["problems"] if "float" in p]
+    assert "1 of 3 copies float" in floating and "crates#2" in floating and "10 cm" in floating
+    assert report["budgets"]["objects"] == 4 and report["budgets"]["entities"] == 2
+
+
+def test_plants_may_grow_into_each_other_but_rocks_may_not():
+    from workshop.worlds.check import check
+
+    def overlapping(matter):
+        bushes = group(
+            [CopyPose(number=1, position=(0, 0, 0)), CopyPose(number=2, position=(0.2, 0, 0))],
+            recipe=f'{{"model": "m", "scale": 1.0, "matter": "{matter}", "yaw": 0}}',
+        )
+        return [p for p in check(world_with(bushes), seconds=0.1)["problems"] if "overlap" in p]
+
+    assert overlapping("plant") == []
+    assert overlapping("stone") == ["crates#1 and crates#2 overlap by 20 cm at the start."]
+
+
+def test_copies_share_their_triangles_in_memory_and_are_each_drawn():
+    from workshop.scene import AssetRef, MeshAppearance
+    from workshop.worlds.check import check
+
+    surface = MeshAppearance(
+        mesh=AssetRef(sha256="a" * 64, size=100, media_type="model/obj"), triangles=1000
+    )
+    crates = group([CopyPose(number=n, position=(2.0 * n, 0, 0)) for n in range(1, 6)])
+    crates = crates.model_copy(
+        update={"mesh": crates.mesh.model_copy(update={"surfaces": (surface,)})}
+    )
+    budgets = check(world_with(crates), seconds=0.1)["budgets"]
+    assert budgets["triangles"] == 1000 and budgets["triangles_drawn"] == 5000
+    assert budgets["shapes"] >= 5 * 2
+
+
+def test_an_arm_s_training_world_keeps_only_the_copies_within_its_reach():
+    from workshop.training.service import beyond
+
+    crates = group([CopyPose(number=n, position=(2.0 * n, 0, 0)) for n in range(1, 4)])
+    near = beyond(crates, (2.0, 0.0, 0.5), reach=1.0)
+    assert [copy.number for copy in near.copies] == [1]
+    far = beyond(crates, (20.0, 0.0, 0.5), reach=1.0)
+    assert far.copies == crates.copies and far.mesh.colliders == ()

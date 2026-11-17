@@ -59,20 +59,24 @@ def preflight(request: PreflightRequest) -> Preflight:
             name: torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
             for name in terminations.active_terms
         }
+        # When each environment first ended, which tells a start in contact from a slow sag.
+        first = {name: torch.zeros(env.num_envs, device=env.device) for name in ended}
         # Zero actions hold the default pose: targets are offsets from it.
         hold = torch.zeros((env.num_envs, env.action_manager.total_action_dim), device=env.device)
         steps = max(1, round(request.seconds / env.step_dt))
         with torch.inference_mode():
-            for _ in range(steps):
+            for step in range(steps):
                 env.step(hold)
                 for name in rewards.active_terms:
                     term = rewards.get_term_cfg(name)
                     # Called directly: the manager would hide NaN as zero.
                     values.setdefault(("reward", name), []).append(term.func(env, **term.params))
                 for name in terminations.active_terms:
-                    fired = terminations.get_term(name)
+                    # A copy: the manager overwrites the same tensor every step.
+                    fired = terminations.get_term(name).clone()
                     values.setdefault(("termination", name), []).append(fired)
                     if not terminations.get_term_cfg(name).time_out:
+                        first[name][fired & ~ended[name]] = (step + 1) * env.step_dt
                         ended[name] |= fired
                 for group, names in observations.active_terms.items():
                     for name in names:
@@ -89,7 +93,8 @@ def preflight(request: PreflightRequest) -> Preflight:
             if not t.finite
         ]
         problems += [
-            f"Termination {name} ended every episode while the robot held its default pose."
+            f"Termination {name} ended every episode while the robot held its default pose, "
+            f"each within {float(first[name].max()):.2f} s of its start."
             for name, fired in ended.items()
             if bool(fired.all())
         ]

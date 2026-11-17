@@ -3,6 +3,7 @@
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from uuid import uuid4
@@ -586,7 +587,9 @@ def test_preflight_steps_the_real_task_and_reports_problems(tmp_path):
         report = service.preflight(TrainingRequest(), snapshot, "go2_1", spec=broken)
         assert not report.passed
         assert any(p.startswith("reward nan is not finite") for p in report.problems)
-        assert any(p.startswith("Termination always ended every episode") for p in report.problems)
+        ended = next(p for p in report.problems if p.startswith("Termination always ended"))
+        # It ends on the first step, so the report says so.
+        assert float(re.search(r"each within ([\d.]+) s", ended).group(1)) <= 0.05
         unbuildable = templates.resolve(
             {
                 "extends": "walk",

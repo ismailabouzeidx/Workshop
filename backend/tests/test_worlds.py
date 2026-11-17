@@ -590,7 +590,7 @@ def test_plazas_and_beds_stand_up_from_the_ground_and_reach_into_it():
     soil = next(s for s in beds if s.part == "soil")
     assert float(soil.points[:, 2].max()) == pytest.approx(0.2)
     # The edging stands at least 5 cm above the soil all round.
-    edges = [s for s in beds if s.part == "edge"]
+    edges = [s for s in beds if s.part == "edging"]
     assert len(edges) == structures.EDGE_SEGMENTS
     assert min(float(s.points[:, 2].max()) for s in edges) == pytest.approx(0.25)
 

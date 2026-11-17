@@ -328,7 +328,7 @@ def bed(spec):
     """A planting bed: soil raised `rise` meters inside an edging `curb` higher (at least
     5 cm), solid into the ground; plants placed within it stand on the soil."""
     soil = max(spec.rise, PAVING)
-    return [prism(spec, -DEPTH, soil, "soil"), *edging(spec, soil + max(spec.curb, 0.05), "edge")]
+    return [prism(spec, -DEPTH, soil, "soil"), *edging(spec, soil + max(spec.curb, 0.05), "edging")]
 
 
 KINDS = {
@@ -342,7 +342,7 @@ KINDS = {
     "spiral_stairs": (lambda spec: spiral(spec, True), ("steps", "rail", "column")),
     "column": (column, ("column",)),
     "plaza": (plaza, ("paving", "curb")),
-    "bed": (bed, ("soil", "edge")),
+    "bed": (bed, ("soil", "edging")),
 }
 Kind = Literal[
     "floor",

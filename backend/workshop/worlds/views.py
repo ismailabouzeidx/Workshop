@@ -23,10 +23,22 @@ SIZE = (1280, 720)
 
 
 def bounds(scene, ignore_robots=True):
-    """The extent of everything static and placed, robots aside; at least 4 m across."""
+    """The extent of everything static and placed, robots and ground aside; at least 4 m
+    across. Hills are ground, and what stands on them past their flat middle is backdrop:
+    counted, a corner view would stand out on the hills."""
+    middles = [
+        (np.asarray(e.position[:2], float), json.loads(e.recipe)["hills"]["clear"])
+        for e in grounds(scene)
+        if e.recipe and '"hills"' in e.recipe
+    ]
     low, high = np.full(3, np.inf), np.full(3, -np.inf)
     for entity in scene.entities:
-        if entity.shape in ("plane",) or (ignore_robots and entity.shape == "robot"):
+        ground = entity.shape == "plane" or (entity.mesh is not None and entity.mesh.heightfield)
+        backdrop = any(
+            np.linalg.norm(np.asarray(entity.position[:2], float) - center) > clear
+            for center, clear in middles
+        )
+        if ground or backdrop or (ignore_robots and entity.shape == "robot"):
             continue
         half = np.asarray(entity.size, float) / 2
         center = np.asarray(entity.position, float)
@@ -42,6 +54,11 @@ def bounds(scene, ignore_robots=True):
     low, high = middle - span / 2, middle + span / 2
     low[2] = max(low[2], 0.0)
     return low, high
+
+
+def grounds(scene):
+    """The heightfield entities, hills and imported ground, that views stand on."""
+    return [e for e in scene.entities if e.mesh is not None and e.mesh.heightfield]
 
 
 def robot_frame(snapshot, entity_id):
@@ -112,9 +129,13 @@ def cameras(snapshot, entity_id, names, ray=None):
             skip = 0.6 * float(max(size))
             found.append(("close", clear_eye(ray, target, eye, skip), target, 45.0))
         elif item == "corner":
-            # A person's eye toward the scene's -x, -y corner, inside any walls on the way.
+            # A person's eye toward the scene's -x, -y corner, inside any walls on the way
+            # and above the ground there, which on hills rises.
+            from .compose import support_height
+
             target = np.array([*middle[:2], 0.5])
-            eye = np.array([low[0], low[1], min(1.6, 0.6 * high[2] + 0.4)])
+            ground = support_height(grounds(scene), low[0], low[1])
+            eye = np.array([low[0], low[1], ground + min(1.6, 0.6 * high[2] + 0.4)])
             found.append(("corner", clear_eye(ray, target, eye, 1.0), target, 70.0))
         elif item == "overview":
             span = float(np.linalg.norm(high[:2] - low[:2]))

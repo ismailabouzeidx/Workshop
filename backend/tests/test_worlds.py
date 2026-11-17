@@ -448,6 +448,23 @@ def test_hills_rise_beyond_a_flat_middle_and_hold_what_stands_on_them(tmp_path):
     ground = drop_scene().entities[0]
     report = check(drop_scene().model_copy(update={"entities": (ground, hills, rock)}), 0.2)
     assert not any("overlap" in problem for problem in report["problems"]), report["problems"]
+    # Views frame what stands in the flat middle, not the hills or the rock out on them,
+    # and a corner view stands above the slope its corner falls on.
+    from workshop.scene import Snapshot
+    from workshop.worlds.views import bounds, cameras
+
+    benches = tuple(
+        compose.structure_entity(
+            store, f"bench{i}", "platform", StructureSpec(size=(1, 1), height=0.5), (x, y, 0), 0, {}
+        )
+        for i, (x, y) in enumerate(((9.5, 0), (-9.5, 0), (0, -9.5)))
+    )
+    world = drop_scene().model_copy(update={"entities": (ground, hills, rock, *benches)})
+    low, high = bounds(world)
+    assert np.all(np.abs(low[:2]) < 11) and np.all(high[:2] < 11)
+    ((_, eye, _, _),) = cameras(Snapshot(device="cpu", scene=world, entities=()), None, ["corner"])
+    slope = compose.support_height((hills,), eye[0], eye[1])
+    assert slope > 0.3 and eye[2] > slope + 0.5
 
 
 def test_a_flat_piece_of_a_model_becomes_a_thin_solid():

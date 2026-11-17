@@ -54,3 +54,34 @@ def test_a_capture_segments_each_object_with_its_label():
     assert legend["ball"]["value"] in set(right.tolist())
     assert legend["ground"]["value"] in set(middle.tolist())
     assert set(np.unique(values).tolist()) <= {0, *(item["value"] for item in frame.objects)}
+
+
+def test_a_capture_says_what_is_visible_and_saves_a_colored_preview(tmp_path):
+    from workshop.agents.world_tools import seen
+    from workshop.cameras import CameraArtifact
+
+    values = np.zeros((40, 60), np.uint16)
+    values[:, :30] = 1  # The ground fills the left half,
+    values[10:20, 40:50] = 3  # and a ball a small square.
+    Image.fromarray(values).save(tmp_path / "segmentation.png")
+    objects = [
+        {"value": 1, "id": "ground", "label": "ground", "name": "Ground"},
+        {"value": 2, "id": "crate", "label": "crate", "name": "Crate"},
+        {"value": 3, "id": "ball", "label": "ball", "name": "Ball"},
+    ]
+    artifact = CameraArtifact(
+        id="c",
+        metadata={"objects": objects},
+        rgb_path=str(tmp_path / "rgb.png"),
+        depth_path=None,
+        metadata_path=str(tmp_path / "capture.json"),
+        segmentation_path=str(tmp_path / "segmentation.png"),
+    )
+    seen(artifact)
+    assert [(v["id"], v["share"]) for v in artifact.metadata["visible"]] == [
+        ("ground", 0.5),
+        ("ball", round(100 / 2400, 4)),
+    ]
+    preview = np.asarray(Image.open(artifact.metadata["segmentation_preview_path"]))
+    assert preview.shape == (40, 60, 3) and preview[0, 59].tolist() == [0, 0, 0]
+    assert preview[0, 0].tolist() != preview[15, 45].tolist()

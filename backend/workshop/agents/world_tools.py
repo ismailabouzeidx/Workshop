@@ -108,9 +108,7 @@ def seen(artifact):
     # Distinct, stable colors: each object's value spread round the hue circle.
     hues = (np.arange(counts.size) * 0.618034) % 1.0
     palette = np.stack([hues, np.full_like(hues, 0.65), np.full_like(hues, 0.95)], axis=1)
-    rgb = np.asarray(Image.fromarray((palette[None] * 255).astype(np.uint8), "HSV").convert("RGB"))[
-        0
-    ]
+    rgb = np.array(Image.fromarray((palette[None] * 255).astype(np.uint8), "HSV").convert("RGB"))[0]
     rgb[0] = 0
     preview = Path(artifact.segmentation_path).with_name("segmentation_preview.png")
     Image.fromarray(rgb[values]).save(preview)

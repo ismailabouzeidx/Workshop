@@ -49,17 +49,19 @@ def heights(reach, clear, height, seed, samples=SAMPLES):
 def surface(axis, z, tile):
     """The visible hills as triangles split along each cell's diagonal as MuJoCo splits
     them, with smooth normals and texture coordinates `tile` meters apart. They are drawn no
-    lower than the ground plane, which shows the flat middle, so the two meet without a
-    seam; cells wholly at or under it are left out."""
+    lower than just under the ground plane, which shows the flat middle, so the two meet
+    without a seam; cells wholly under it are left out."""
     spacing = float(axis[1] - axis[0])
-    shown = np.maximum(z, 0.0)
+    # Just under the plane where they are below it, so their edge hides beneath it rather
+    # than showing the grid's steps.
+    shown = np.maximum(z, -0.01)
     gy, gx = np.gradient(shown, spacing)
     normal = np.dstack([-gx, -gy, np.ones_like(z)])
     normal /= np.linalg.norm(normal, axis=2, keepdims=True)
     x, y = np.meshgrid(axis, axis)
     points = np.dstack([x, y, shown])
     corners = np.maximum.reduce([z[:-1, :-1], z[:-1, 1:], z[1:, :-1], z[1:, 1:]])
-    rows, columns = np.nonzero(corners > 0.0)
+    rows, columns = np.nonzero(corners > -0.005)
     a = (rows, columns)
     b = (rows, columns + 1)
     c = (rows + 1, columns + 1)

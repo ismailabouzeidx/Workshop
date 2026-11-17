@@ -375,6 +375,8 @@ READ_ONLY = frozenset(
         "list_objects",
     }
 )
+# Training tools that only read earlier jobs.
+TRAINING_READS = frozenset({"list_training_runs", "training_status", "training_report"})
 # The framework's own limits only back these up, above anything attempts can earn.
 CALL_CEILING = 600
 # Thinking tokens a retried reply may use, of its 32,000, after one that thought until the
@@ -523,17 +525,17 @@ class LanguageTools:
             (e for e in snapshot.scene.entities if e.id == self.runtime.selected_id),
             None,
         )
-        return (
-            TRAINING_CONTRACTS
-            if (
-                self.runtime.training is not None
-                and entity
-                and bodies.trainable(entity.asset_id)
-                and snapshot.backend == "mjlab"
-                and snapshot.device.startswith("cuda:")
-            )
-            else ()
-        )
+        if self.runtime.training is None:
+            return ()
+        if (
+            entity
+            and bodies.trainable(entity.asset_id)
+            and snapshot.backend == "mjlab"
+            and snapshot.device.startswith("cuda:")
+        ):
+            return TRAINING_CONTRACTS
+        # Earlier jobs can be read whatever is selected, before any robot is spawned.
+        return tuple(c for c in TRAINING_CONTRACTS if c.name in TRAINING_READS)
 
     def _append(self, name, arguments):
         with self.runtime._lock:

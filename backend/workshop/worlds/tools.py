@@ -581,9 +581,12 @@ class ObjectsRequest(BaseModel):
 def objects_of(snapshot):
     """Every object in the world with what it is, where it is now and its physics: the
     rows a dataset needs. `value` is the number a camera's segmentation gives its pixels."""
+    from ..scene import COPY, expanded, group_of
+
     states = {state.id: state for state in snapshot.entities}
     rows = []
-    for index, e in enumerate(snapshot.scene.entities):
+    # Groups count as their copies, numbered as the engine's legend numbers them.
+    for index, e in enumerate(expanded(snapshot.scene.entities)):
         state = states.get(e.id)
         recipe = json.loads(e.recipe) if e.recipe else {}
         shapes = len(e.mesh.colliders) if e.mesh else int(e.shape in ("box", "sphere"))
@@ -602,6 +605,7 @@ def objects_of(snapshot):
                 "matter": recipe.get("matter"),
                 "friction": list(e.friction) if e.friction else None,
                 "collision_shapes": shapes,
+                **({"group": group_of(e.id)} if COPY in e.id else {}),
                 **({"credit": e.credit} if e.credit else {}),
             }
         )

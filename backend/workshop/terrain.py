@@ -194,7 +194,7 @@ def variant_generator_cfg(scenes, seed=42):
     import numpy as np
     from mjlab.terrains.terrain_generator import SubTerrainCfg, TerrainGeneratorCfg, TerrainOutput
 
-    from .geometry import add_geometry, heightfield_spacing
+    from .geometry import add_geometry, add_group, heightfield_spacing
 
     side = VARIANT_MARGIN + max(
         max(high[0] - low[0], high[1] - low[1])
@@ -230,6 +230,9 @@ def variant_generator_cfg(scenes, seed=42):
                         ),
                     }
                 )
+                if placed.copies:
+                    add_group(spec, terrain, placed, ground_spacing=spacing, visual=False)
+                    continue
                 body = terrain.add_body(name=placed.id, pos=placed.position, quat=placed.quaternion)
                 add_geometry(
                     body, placed, name=placed.id, spec=spec, ground_spacing=spacing, visual=False
@@ -288,7 +291,7 @@ def add_world_geometry(
     """
     import mujoco
 
-    from .geometry import add_geometry
+    from .geometry import add_geometry, add_group
 
     textured = renderer != "warp" or assets is None or warp_textured(scene)
     source = scene.source_environment
@@ -332,23 +335,24 @@ def add_world_geometry(
     spacing = heightfield_spacing(scene.entities)
     for entity in scene.entities if entities else ():
         if not entity.mass:
-            body = (
-                terrain_body
-                if entity.shape == "plane"
-                else terrain_body.add_body(
-                    name=entity.id, pos=entity.position, quat=entity.quaternion
+            options = {
+                "assets": assets,
+                "lighting": (renderer, sun),
+                "ground_spacing": spacing,
+                "textured": textured,
+            }
+            if entity.copies:
+                shown = add_group(spec, terrain_body, entity, **options)
+            else:
+                body = (
+                    terrain_body
+                    if entity.shape == "plane"
+                    else terrain_body.add_body(
+                        name=entity.id, pos=entity.position, quat=entity.quaternion
+                    )
                 )
-            )
-            if not add_geometry(
-                body,
-                entity,
-                name=entity.id,
-                spec=spec,
-                assets=assets,
-                lighting=(renderer, sun),
-                ground_spacing=spacing,
-                textured=textured,
-            ) or not (
+                shown = add_geometry(body, entity, name=entity.id, spec=spec, **options)
+            if not shown or not (
                 textured or entity.mesh is None or not any(s.texture for s in entity.mesh.surfaces)
             ):
                 # Drawn on its own shape, but without its textures.

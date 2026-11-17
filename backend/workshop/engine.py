@@ -2,7 +2,7 @@
 
 import re
 
-from .scene import BodyPose, EntityState, JointPose, SceneDefinition
+from .scene import BodyPose, EntityState, JointPose, SceneDefinition, expanded
 
 
 def fixed_base(entity) -> bool:
@@ -25,6 +25,8 @@ class MjlabEngine:
         from .terrain import add_world_geometry, warp_textured
 
         self.entities = definition.entities
+        # Every object a camera's segmentation numbers: entities, groups as their copies.
+        self.objects = expanded(definition.entities)
         entities = definition.entities
         self._missing: list[str] = []
         self.device = device
@@ -282,7 +284,7 @@ class MjlabEngine:
         0 is nothing (the sky)."""
         return [
             {"value": index + 1, "id": e.id, "label": e.label or e.shape, "name": e.name}
-            for index, e in enumerate(self.entities)
+            for index, e in enumerate(self.objects)
         ]
 
     def instances(self, typed):
@@ -292,12 +294,12 @@ class MjlabEngine:
         import numpy as np
 
         model = self.sim.mj_model
-        numbers = {e.id: index + 1 for index, e in enumerate(self.entities)}
+        numbers = {e.id: index + 1 for index, e in enumerate(self.objects)}
         ground = next((e.id for e in self.entities if e.shape == "plane"), None)
         owners = np.zeros(model.ngeom + 1, np.uint16)
         for geom in range(model.ngeom):
-            # Each object's geoms hang from bodies named after it; the ground's from mjlab's
-            # terrain.
+            # Each object's geoms hang from bodies named after it (a group's copies from
+            # bodies named by each copy's id); the ground's from mjlab's terrain.
             body = model.body(int(model.geom_bodyid[geom])).name.split("/", 1)[0]
             owners[geom] = numbers.get(ground if body == "terrain" else body, 0)
         ids, kinds = typed[..., 0], typed[..., 1]

@@ -7,7 +7,7 @@ import numpy as np
 
 from ..assets import MissingAsset
 from ..geometry import HEADLIGHT_AMBIENT, HEADLIGHT_DIFFUSE, entity_spec
-from ..scene import SceneDefinition
+from ..scene import SceneDefinition, group_of
 from ..terrain import add_world_geometry
 
 # The studio's floor, a light concrete grey under the studio sun.
@@ -155,7 +155,7 @@ def compile_render_model(definition: SceneDefinition, assets=None) -> RenderMode
                 joint.name: int(model.jnt_qposadr[model.joint(f"{entity.id}/{joint.name}").id])
                 for joint in entity.initial_joints
             }
-        else:
+        elif not entity.copies:  # A group's copies are mapped by their bodies below.
             geom_id = model.geom(entity.id).id
             owners[geom_id] = entity.id
             if entity.shape == "plane" and not definition.source_environment:
@@ -170,7 +170,8 @@ def compile_render_model(definition: SceneDefinition, assets=None) -> RenderMode
             owners[index] = name.split("/", 1)[0]
         elif name == "terrain":
             owners[index] = "ground"
-        elif name in static:
-            owners[index] = name  # Every material surface of a static mesh entity.
+        elif group_of(name) in static:
+            # Every material surface of a static mesh entity; picking a copy picks its group.
+            owners[index] = group_of(name)
     baked = frozenset(i for i in range(model.nmat) if model.material(i).name.startswith("baked_"))
     return RenderModel(definition, model, roots, joints, owners, missing, baked)

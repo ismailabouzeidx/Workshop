@@ -99,3 +99,87 @@ def test_scenes_past_the_shape_budget_are_refused(tmp_path):
     ]
     with pytest.raises(ValueError, match="shapes"):
         save_project(project, scene.model_copy(update={"entities": (*scene.entities, *crowd)}))
+
+
+def world_with(*entities):
+    scene = drop_scene()
+    return scene.model_copy(update={"entities": (scene.entities[0], *entities)})
+
+
+def test_copies_are_bodies_of_their_own_that_share_the_group_assets():
+    import mujoco
+    from workshop.terrain import add_world_geometry
+
+    def compiled(count):
+        spec = mujoco.MjSpec()
+        crates = group([CopyPose(number=n, position=(n, 0, 0)) for n in range(1, count + 1)])
+        add_world_geometry(spec, world_with(crates))
+        return spec.compile()
+
+    one, three = compiled(1), compiled(3)
+    assert one.nmesh == three.nmesh  # The copies reuse the first copy's meshes.
+    bodies = [three.body(i).name for i in range(three.nbody)]
+    assert {"crates#1", "crates#2", "crates#3"} <= set(bodies)
+    hull = three.geom("crates#3_collision_1")
+    assert hull.contype == 1 and three.body(int(hull.bodyid[0])).name == "crates#3"
+    assert three.body("crates#3").pos.tolist() == pytest.approx([3, 0, 0])
+
+
+def test_ground_cover_groups_are_left_out_of_models_that_draw_nothing():
+    import mujoco
+    from workshop.terrain import add_world_geometry
+
+    part = cube()
+    flowers = group(
+        [CopyPose(number=n, position=(n, 0, 0)) for n in range(1, 4)],
+        id="flowers",
+        mesh=MeshGeometry(visual=part),
+    )
+    spec = mujoco.MjSpec()
+    add_world_geometry(spec, world_with(flowers))
+    model = spec.compile()
+    assert not any(model.body(i).name.startswith("flowers") for i in range(model.nbody))
+
+
+def test_each_copy_is_a_list_objects_row_of_its_own():
+    from workshop.scene import Snapshot
+    from workshop.worlds.tools import objects_of
+
+    crates = group([CopyPose(number=n, position=(n, 0, 0)) for n in (1, 2, 7)])
+    scene = world_with(crates)
+    rows = objects_of(Snapshot(device="cpu", scene=scene, entities=scene.initial_states()))
+    assert [row["id"] for row in rows] == ["ground", "crates#1", "crates#2", "crates#7"]
+    assert [row["value"] for row in rows] == [1, 2, 3, 4]
+    assert rows[3]["group"] == "crates" and rows[3]["position"] == [7, 0, 0]
+    assert rows[3]["label"] == "crate" and "group" not in rows[0]
+
+
+def test_a_capture_gives_every_copy_its_own_segmentation_value():
+    import io
+
+    import numpy as np
+    from PIL import Image
+    from workshop.contracts import CaptureCamera
+    from workshop.scene import CameraDefinition
+    from workshop.session import SimulationSession
+
+    crates = group(
+        [CopyPose(number=n, position=(x, 0, 0)) for n, x in ((1, -0.7), (2, 0), (3, 0.7))]
+    )
+    # Looking straight down from 3 m: image right is world +x.
+    top = CameraDefinition(
+        id="top", position=(0, 0, 3), quaternion=(1, 0, 0, 0), fovy=60, width=128, height=96
+    )
+    scene = world_with(crates).model_copy(update={"cameras": (top,)})
+    session = SimulationSession("cpu", scene=scene)
+    try:
+        session.submit("prepare").result(300)
+        frame = session.submit(CaptureCamera(scene_version=0, camera_id="top")).result(120)
+    finally:
+        session.close()
+    legend = {item["id"]: item for item in frame.objects}
+    assert {legend[f"crates#{n}"]["label"] for n in (1, 2, 3)} == {"crate"}
+    values = np.asarray(Image.open(io.BytesIO(frame.segmentation_png)))[48]
+    seen = [int(v) for v in values[::4] if v and v != legend["ground"]["value"]]
+    order = list(dict.fromkeys(seen))  # Left to right, each copy once.
+    assert order == [legend[f"crates#{n}"]["value"] for n in (1, 2, 3)]

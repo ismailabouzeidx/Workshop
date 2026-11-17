@@ -110,6 +110,54 @@ def add_geometry(
     return True
 
 
+# The geom fields Workshop sets (add_geometry), copied to each further copy of a group.
+GEOM_FIELDS = (
+    "type",
+    "size",
+    "pos",
+    "quat",
+    "rgba",
+    "mass",
+    "friction",
+    "condim",
+    "margin",
+    "gap",
+    "solref",
+    "solimp",
+    "priority",
+    "group",
+    "contype",
+    "conaffinity",
+    "meshname",
+    "material",
+    "hfieldname",
+)
+
+
+def add_group(spec, parent, entity: EntityDefinition, **options) -> bool:
+    """A group's copies (scene.expanded), each a static body of its own under `parent`
+    named by the copy's id. The first is built as any entity is, which adds the shared
+    meshes, textures and materials once; the others take copies of its geoms, so a park's
+    hundred trees cost one tree's assets. A group with nothing to collide with (ground
+    cover) is left out of models nothing draws (no assets: training, checks). Takes
+    add_geometry's options; False when the appearance could not be shown."""
+    from .scene import expanded
+
+    if options.get("assets") is None and not entity.mesh.colliders:
+        return True
+    first, *others = expanded([entity])
+    template = parent.add_body(name=first.id, pos=first.position, quat=first.quaternion)
+    shown = add_geometry(template, first, name=first.id, spec=spec, **options)
+    for copy in others:
+        body = parent.add_body(name=copy.id, pos=copy.position, quat=copy.quaternion)
+        for geom in template.geoms:
+            body.add_geom(
+                name=copy.id + geom.name[len(first.id) :],
+                **{field: getattr(geom, field) for field in GEOM_FIELDS},
+            )
+    return shown
+
+
 def box_of(mesh):
     """Half-size and centre of a collider that is an axis-aligned box (exactly its eight
     corners), or None. MuJoCo's analytic box contacts are exact and steady where the

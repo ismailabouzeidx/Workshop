@@ -1,6 +1,8 @@
 """Heavy catalog models lightened to the triangles a placement keeps: leaves as quads that keep
 their size and texture, the rest by edge collapse, and the converter's limits."""
 
+import json
+
 import numpy as np
 import pytest
 import trimesh
@@ -231,3 +233,69 @@ def test_files_too_heavy_to_load_are_refused(ball_cache, monkeypatch):
         convert.convert("test_ball")
     with pytest.raises(ValueError, match="1,000 to 1,500,000"):
         convert.convert("test_ball", triangles=10)
+
+
+@pytest.fixture
+def set_cache(tmp_path, monkeypatch):
+    """A model set as Poly Haven ships one: two boxes side by side, each a root node, the
+    second tilted; its catalog size three times the file's, as Objaverse-style files are."""
+    a = trimesh.creation.box(extents=(0.2, 0.1, 0.3))
+    b = trimesh.creation.box(extents=(0.4, 0.2, 0.2))
+    scene = trimesh.Scene()
+    scene.add_geometry(
+        a,
+        node_name="test_set_a_LOD0",
+        transform=trimesh.transformations.translation_matrix((-1, 0, 0)),
+    )
+    tilt = trimesh.transformations.rotation_matrix(0.5, (0, 0, 1))
+    tilt[:3, 3] = (1, 0, 0)
+    scene.add_geometry(b, node_name="test_set_b_LOD0", transform=tilt)
+    folder = tmp_path / "models" / "test_set"
+    folder.mkdir(parents=True)
+    for name, data in scene.export(file_type="gltf").items():
+        (folder / ("test_set_1k.gltf" if name == "model.gltf" else name)).write_bytes(data)
+    # Each member a root of its own, as in Poly Haven's files (trimesh nests them).
+    gltf = json.loads((folder / "test_set_1k.gltf").read_text())
+    (root,) = gltf["scenes"][0]["nodes"]
+    gltf["scenes"][0]["nodes"] = gltf["nodes"][root].get("children", [])
+    (folder / "test_set_1k.gltf").write_text(json.dumps(gltf))
+    extent = scene.extents  # glTF is Y up: x, z, y in Workshop's frame.
+    dims = [3 * float(extent[0]), 3 * float(extent[2]), 3 * float(extent[1])]
+    (folder / "manifest.json").write_text(
+        json.dumps(
+            {
+                "id": "test_set",
+                "kind": "models",
+                "name": "Test Set",
+                "license": "CC0-1.0",
+                "source": "https://polyhaven.com/a/test_set",
+                "files": {},
+                "dimensions_m": dims,
+            }
+        )
+    )
+    monkeypatch.setenv("WORKSHOP_ASSET_CACHE", str(tmp_path))
+    return folder
+
+
+def test_a_set_lists_its_members_and_converts_one_at_the_set_s_scale(set_cache):
+    listed = {m["member"]: m["size_m"] for m in convert.members("test_set")}
+    assert set(listed) == {"a", "b"}
+    turned = trimesh.creation.box(extents=(0.4, 0.2, 0.2))
+    turned.apply_transform(trimesh.transformations.rotation_matrix(0.5, (0, 0, 1)))
+    width, height, depth = turned.extents  # glTF is Y up.
+    assert listed["b"] == pytest.approx([width, depth, height], abs=1e-3)
+    member = convert.convert("test_set", member="b")
+    # The set is a third of its catalog size, so every member grows three times.
+    assert member.size == pytest.approx([3 * width, 3 * depth, 3 * height], abs=2e-3)
+    assert member.name == "Test Set (b)"
+    whole = convert.convert("test_set")
+    assert whole.size[0] > 2 * member.size[0]
+    kept = sorted(p.name for p in (set_cache / "workshop-world").glob("*.json"))
+    assert kept == [f"v{convert.VERSION}-1.0000-b.json", f"v{convert.VERSION}-1.0000.json"]
+    with pytest.raises(ValueError, match="members: a, b"):
+        convert.convert("test_set", member="c")
+
+
+def test_a_single_model_has_no_members(ball_cache):
+    assert convert.members("test_ball") == []

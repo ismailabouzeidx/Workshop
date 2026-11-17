@@ -266,7 +266,9 @@ physics, training, selection and every view treat it like anything else
   triangles between four of its own outline's vertices at its own size and texture, and
   twigs, and leaves past their share, thinned whole with the survivors enlarged. Those
   leaves and twigs draw without colliding, so the trunk collides and a robot passes under
-  the branches.
+  the branches. Poly Haven lays a set's variants side by side in one file (eight gazania
+  flowers, three firs, six moss rocks); `fetch_asset` lists the members with their sizes
+  and `member=` places one, at the size it has in the set.
 - `add_structure` builds floors, walls with openings, rooms, platforms, stairs, ramps,
   spiral ramps and spiral stairs, and columns from a few numbers, as convex solids (boxes
   become MuJoCo's exact box contacts) with UV-mapped surfaces that tile textures at their

@@ -21,6 +21,7 @@ training/objects.publish does for task objects.
 
 import json
 import math
+import re
 import time
 from dataclasses import dataclass
 
@@ -156,37 +157,51 @@ def material_of(visual) -> dict:
     return found
 
 
-def load(asset_id, manifest, triangles=MODEL_TRIANGLES):
-    """The model's parts, Z up at its real size, lightened to about `triangles`, and notes on
-    what was changed."""
+def load(asset_id, manifest, triangles=MODEL_TRIANGLES, member=None):
+    """The model's parts (or one `member` of a model set's), Z up at its real size,
+    lightened to about `triangles`, and notes on what was changed."""
     import trimesh
 
     path = model_file(asset_id)
     scene = trimesh.load(path, force="scene", process=False)
+    chosen = member_nodes(scene, asset_id, member) if member else None
     # Counted with every instance before anything is copied: a catalog's polycount can be far
     # off (a tree listed at 312k held 3.9M), and converting it whole took 19 GB.
     held = sum(
         len(getattr(scene.geometry[scene.graph[node][1]], "faces", ()))
         for node in scene.graph.nodes_geometry
+        if chosen is None or node in chosen
     )
     if held > MAX_SOURCE_TRIANGLES:
         raise ValueError(
             f"{asset_id!r} has {held:,} triangles; models over {MAX_SOURCE_TRIANGLES:,} are "
             "too heavy to lighten here. Choose a lighter one."
         )
-    parts = []
-    for mesh in scene.dump(concatenate=False):
+    turn = float(manifest.get("front_rotation") or 0.0)
+    c, s = math.cos(turn), math.sin(turn)
+    # Z up, then (Objaverse) the recorded turn to the front; Google's scans are Z up already.
+    frame = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+    if path.suffix != ".obj":
+        frame = frame @ UP
+    parts, corners = [], []
+    for node in scene.graph.nodes_geometry:
+        transform, name = scene.graph[node]
+        mesh = scene.geometry[name]
         if not isinstance(mesh, trimesh.Trimesh) or len(mesh.faces) == 0:
             continue
-        vertices = np.asarray(mesh.vertices, float)
-        normals = np.asarray(mesh.vertex_normals, float)
-        if path.suffix != ".obj":  # Google's scans are Z up in meters already.
-            vertices, normals = vertices @ UP.T, normals @ UP.T
+        # The whole set sets the scale, so a member keeps the size it has among the others.
+        box = trimesh.bounds.corners(mesh.bounds)
+        corners.append(trimesh.transform_points(box, transform) @ frame.T)
+        if chosen is not None and node not in chosen:
+            continue
+        mesh = mesh.copy()
+        mesh.apply_transform(transform)
         uv = getattr(mesh.visual, "uv", None)
+        vertices = np.asarray(mesh.vertices, float)
         parts.append(
             Part(
-                vertices,
-                normals,
+                vertices @ frame.T,
+                np.asarray(mesh.vertex_normals, float) @ frame.T,
                 np.asarray(mesh.faces, np.int64),
                 None if uv is None or len(uv) != len(vertices) else np.asarray(uv, float),
                 material_of(mesh.visual),
@@ -196,17 +211,12 @@ def load(asset_id, manifest, triangles=MODEL_TRIANGLES):
         raise ValueError(f"{asset_id!r} holds no triangles.")
     parts = merged(parts)
     notes = []
-    turn = float(manifest.get("front_rotation") or 0.0)
-    if turn:  # Objaverse files face any way; ObjaTHOR records the turn to the front.
-        c, s = math.cos(turn), math.sin(turn)
-        rotation = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
-        for part in parts:
-            part.vertices, part.normals = part.vertices @ rotation.T, part.normals @ rotation.T
-    low = np.min([p.vertices.min(axis=0) for p in parts], axis=0)
-    high = np.max([p.vertices.max(axis=0) for p in parts], axis=0)
-    ratio = catalog_ratio(manifest, high - low)
+    corners = np.vstack(corners)
+    ratio = catalog_ratio(manifest, corners.max(axis=0) - corners.min(axis=0))
     if ratio != 1.0:
         notes.append(f"scaled {ratio:.3g} times to the catalog's {manifest.get('dimensions_m')} m")
+    low = np.min([p.vertices.min(axis=0) for p in parts], axis=0)
+    high = np.max([p.vertices.max(axis=0) for p in parts], axis=0)
     shift = np.array([(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2]])
     for part in parts:
         part.vertices = (part.vertices - shift) * ratio
@@ -219,6 +229,104 @@ def load(asset_id, manifest, triangles=MODEL_TRIANGLES):
             + (heavier if kept > 1.05 * triangles else "")
         )
     return parts, notes
+
+
+def members(asset_id) -> list[dict]:
+    """A model set's members: Poly Haven lays variants side by side in one glTF (8 gazania
+    flowers, 3 firs 6 m apart, 21 grass tufts), each a root node. Their short names and
+    sizes in meters, read from the file without loading its meshes; empty for one model."""
+    path = model_file(asset_id)
+    if path.suffix != ".gltf":
+        return []
+    data = json.loads(path.read_text())
+    nodes = data.get("nodes") or []
+    roots = (data.get("scenes") or [{}])[data.get("scene", 0)].get("nodes") or []
+    if len(roots) < 2:
+        return []
+    found = []
+    for root in roots:
+        points = []
+        stack = [(root, np.eye(4))]
+        while stack:
+            index, parent = stack.pop()
+            node = nodes[index]
+            matrix = parent @ node_matrix(node)
+            if "mesh" in node:
+                for primitive in data["meshes"][node["mesh"]]["primitives"]:
+                    vertices = positions(data, path, primitive["attributes"]["POSITION"])
+                    points.append((vertices @ matrix[:3, :3].T + matrix[:3, 3]) @ UP.T)
+            stack.extend((child, matrix) for child in node.get("children") or ())
+        if points:
+            points = np.vstack(points)
+            size = points.max(axis=0) - points.min(axis=0)
+            found.append(
+                {
+                    "member": short_name(asset_id, nodes[root].get("name") or f"node{root}"),
+                    "size_m": [round(float(v), 3) for v in size],
+                }
+            )
+    return found
+
+
+def positions(data, path, index):
+    """A glTF accessor's vertex positions, read from its buffer file alone (Poly Haven tilts
+    each member, so the accessor's box would overstate its size)."""
+    accessor = data["accessors"][index]
+    view = data["bufferViews"][accessor["bufferView"]]
+    uri = data["buffers"][view["buffer"]].get("uri", "")
+    if accessor.get("componentType") != 5126 or uri.startswith("data:") or not uri:
+        raise ValueError("Only float positions in a buffer file are read.")
+    stride = view.get("byteStride") or 12
+    start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+    raw = np.fromfile(
+        path.parent / uri, dtype=np.uint8, count=stride * accessor["count"], offset=start
+    )
+    rows = np.lib.stride_tricks.as_strided(raw, (accessor["count"], 12), (stride, 1))
+    return np.ascontiguousarray(rows).view(np.float32).reshape(-1, 3).astype(float)
+
+
+def short_name(asset_id, node_name):
+    """A set member's name without its asset's prefix or level-of-detail suffix."""
+    name = node_name.removeprefix(f"{asset_id}_").removesuffix("_LOD0")
+    return re.sub(r"[^A-Za-z0-9_]", "_", name) or "member"
+
+
+def node_matrix(node):
+    """A glTF node's local transform as a 4 x 4 matrix."""
+    if "matrix" in node:
+        return np.asarray(node["matrix"], float).reshape(4, 4).T  # Column-major.
+    x, y, z, w = node.get("rotation") or (0.0, 0.0, 0.0, 1.0)
+    rotation = np.array(
+        [
+            [1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+            [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+            [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
+        ]
+    )
+    matrix = np.eye(4)
+    matrix[:3, :3] = rotation * np.asarray(node.get("scale") or (1.0, 1.0, 1.0), float)
+    matrix[:3, 3] = node.get("translation") or (0.0, 0.0, 0.0)
+    return matrix
+
+
+def member_nodes(scene, asset_id, member):
+    """The geometry nodes of a set's member, found by its short or full root name."""
+    roots = list(scene.graph.transforms.children.get(scene.graph.base_frame, []))
+    root = next(
+        (r for r in roots if member in (r, short_name(asset_id, r))),
+        None,
+    )
+    if root is None:
+        listed = ", ".join(sorted(short_name(asset_id, r) for r in roots)[:24])
+        raise ValueError(f"{asset_id!r} has no member {member!r}; its members: {listed}.")
+    found, stack = set(), [root]
+    geometry = set(scene.graph.nodes_geometry)
+    while stack:
+        node = stack.pop()
+        if node in geometry:
+            found.add(node)
+        stack.extend(scene.graph.transforms.children.get(node, []))
+    return found
 
 
 def merged(parts):
@@ -290,10 +398,11 @@ def convert(
     centered=False,
     deadline_seconds=DECOMPOSE_SECONDS,
     triangles: int = MODEL_TRIANGLES,
+    member: str | None = None,
 ) -> Converted:
-    """The catalog model `asset_id` at `scale` with at most about `triangles` triangles,
-    converted once and kept on disk; with `centered`, its middle rather than its base at the
-    origin (as task objects are)."""
+    """The catalog model `asset_id` (or one `member` of a model set, members) at `scale`
+    with at most about `triangles` triangles, converted once and kept on disk; with
+    `centered`, its middle rather than its base at the origin (as task objects are)."""
     if not 0.05 <= scale <= 20 or not math.isfinite(scale):
         raise ValueError("Scale a model by 0.05 to 20.")
     if not MIN_MODEL_TRIANGLES <= triangles <= MAX_MODEL_TRIANGLES:
@@ -301,11 +410,11 @@ def convert(
             f"Keep {MIN_MODEL_TRIANGLES:,} to {MAX_MODEL_TRIANGLES:,} triangles of a model."
         )
     manifest = manifest_of(asset_id)
-    found = cached(asset_id, scale, centered=centered, triangles=triangles)
+    found = cached(asset_id, scale, centered=centered, triangles=triangles, member=member)
     if found is not None:
         return found
-    whole, light = cache_files(asset_id, scale, centered, triangles)
-    parts, notes = load(asset_id, manifest, triangles)
+    whole, light = cache_files(asset_id, scale, centered, triangles, member)
+    parts, notes = load(asset_id, manifest, triangles, member)
     path = light if any(note.startswith("simplified") for note in notes) else whole
     cache = path.parent
     if centered:
@@ -412,7 +521,7 @@ def convert(
         )
     )
     size = tuple(float(v) for v in points.max(axis=0) - points.min(axis=0))
-    name = manifest.get("name") or asset_id
+    name = (manifest.get("name") or asset_id) + (f" ({member})" if member else "")
     result = Converted(
         geometry=geometry,
         size=size,
@@ -440,17 +549,19 @@ def convert(
     return result
 
 
-def cache_files(asset_id, scale, centered, triangles):
+def cache_files(asset_id, scale, centered, triangles, member=None):
     """Where a conversion is kept: whole (it fits any request it is within) and lightened
     to `triangles`."""
     cache = folder(asset_id) / "workshop-world"
     stem = f"v{VERSION}-{scale:.4f}{'-centered' if centered else ''}"
+    if member:
+        stem += f"-{short_name(asset_id, member)}"
     return cache / f"{stem}.json", cache / f"{stem}-{triangles}.json"
 
 
-def cached(asset_id, scale=1.0, *, centered=False, triangles=MODEL_TRIANGLES):
+def cached(asset_id, scale=1.0, *, centered=False, triangles=MODEL_TRIANGLES, member=None):
     """The kept conversion that answers this request, or None."""
-    whole, light = cache_files(asset_id, scale, centered, triangles)
+    whole, light = cache_files(asset_id, scale, centered, triangles, member)
     for path in (whole, light):
         if not path.is_file():
             continue

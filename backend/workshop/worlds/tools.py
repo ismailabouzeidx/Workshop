@@ -37,6 +37,12 @@ class ModelPlacement(BaseModel):
         default=None, description="An entity id to stand it on, at (x, y) on its top surface."
     )
     scale: float = Field(default=1.0, ge=0.05, le=20)
+    member: str | None = Field(
+        default=None,
+        max_length=64,
+        description="One member of a model set (fetch_asset lists them): a single flower of "
+        "a file of eight, one fir of three.",
+    )
     triangles: int = Field(
         default=250_000,
         ge=1_000,
@@ -269,8 +275,12 @@ def prepare(models):
 
     from .convert import cached
 
-    wanted = sorted({(item.asset_id, item.scale, item.triangles) for item in models})
-    wanted = [key for key in wanted if cached(key[0], key[1], triangles=key[2]) is None]
+    wanted = sorted(
+        {(item.asset_id, item.scale, item.triangles, item.member or "") for item in models}
+    )
+    wanted = [
+        key for key in wanted if cached(key[0], key[1], triangles=key[2], member=key[3]) is None
+    ]
     if not wanted:
         return
     workers = min(CONVERTING, len(wanted))
@@ -288,9 +298,9 @@ def convert_quietly(key):
     """One model of prepare's batch, converted in a child process."""
     from .convert import convert
 
-    asset_id, scale, triangles = key
+    asset_id, scale, triangles, member = key
     try:
-        convert(asset_id, scale, triangles=triangles)
+        convert(asset_id, scale, triangles=triangles, member=member or None)
     except ValueError:
         pass
 
@@ -326,7 +336,9 @@ def place_models(runtime, request: PlaceModels):
             elif target.mesh is not None and target.mesh.colliders:
                 from .convert import convert
 
-                height = convert(item.asset_id, item.scale, triangles=item.triangles).size[2]
+                height = convert(
+                    item.asset_id, item.scale, triangles=item.triangles, member=item.member
+                ).size[2]
                 z = resting_height(target, x, y, height)
             else:
                 z = support_height([target], x, y, movable=True)
@@ -347,6 +359,7 @@ def place_models(runtime, request: PlaceModels):
                 item.yaw,
                 scale=item.scale,
                 triangles=item.triangles,
+                member=item.member,
                 movable=item.movable,
                 mass=item.mass,
                 matter=item.matter,

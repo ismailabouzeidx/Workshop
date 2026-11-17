@@ -211,6 +211,7 @@ def model_entity(
     *,
     scale: float = 1.0,
     triangles: int = MODEL_TRIANGLES,
+    member: str | None = None,
     movable: bool = False,
     mass: float | None = None,
     matter: str | None = None,
@@ -222,7 +223,7 @@ def model_entity(
     Returns the entity and notes on the conversion."""
     from ..external.catalogs import label as catalog_label
 
-    converted = convert(asset_id, scale, triangles=triangles)
+    converted = convert(asset_id, scale, triangles=triangles, member=member)
     publish(converted.geometry, asset_id, store)
     # Read from the name each time: conversions keep older guesses.
     kind = matter_of(name=matter) if matter else matter_of(converted.name)
@@ -245,7 +246,15 @@ def model_entity(
         friction=kind.friction,
         source=asset_id,
         credit=converted.credit,
-        recipe=json.dumps({"model": asset_id, "scale": scale, "matter": kind.name, "yaw": yaw}),
+        recipe=json.dumps(
+            {
+                "model": asset_id,
+                **({"member": member} if member else {}),
+                "scale": scale,
+                "matter": kind.name,
+                "yaw": yaw,
+            }
+        ),
     )
     return entity, converted
 

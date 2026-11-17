@@ -389,10 +389,21 @@ def summary(manifest):
         "blender": f"from workshop_blender import use_model, use_material, use_sky; {blender}",
         **({"dimensions_m": size} if size and kind != "hdris" else {}),
         **({"polycount": manifest["polycount"]} if manifest.get("polycount") else {}),
+        **({"members": found} if kind == "models" and (found := set_members(asset_id)) else {}),
         "source": manifest.get("source_name", "Poly Haven"),
         "license": manifest.get("license", LICENSE),
         **({"credit": manifest["credit"]} if manifest.get("credit") else {}),
     }
+
+
+def set_members(asset_id):
+    """A downloaded model set's members (several models in one file), or none."""
+    from ..worlds.convert import members
+
+    try:
+        return members(asset_id)
+    except (OSError, ValueError, KeyError, IndexError):
+        return []
 
 
 def texture_material(asset_id):

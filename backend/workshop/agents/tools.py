@@ -309,7 +309,9 @@ WORLD_CONTRACTS = (
         "entity's top. At yaw 0 a model faces -y. Static unless movable, which gives it a "
         "mass from its size and matter (or mass= kilograms) so it falls and can be pushed. "
         "A model over 250,000 triangles (a realistic tree holds millions) is simplified to "
-        "that, or to triangles=; its leaves and twigs then draw without colliding.",
+        "that, or to triangles=; its leaves and twigs then draw without colliding. A model "
+        "set (fetch_asset lists its members: 8 flowers, 3 firs, 6 rocks in one file) places "
+        "one with member=.",
         PlaceModels,
         SCENE_RULES
         + (

@@ -20,23 +20,27 @@ LOG = ROOT / "artifacts" / "density" / "warm.jsonl"
 MOST_MEMBERS = 24
 
 
-def one(asset_id, member):
+def one(asset_id, member, cut):
     from workshop.worlds.convert import cached, convert
 
     if cached(asset_id, member=member) is None:
-        convert(asset_id, member=member)
+        convert(asset_id, member=member, cut=cut)
 
 
 def warm(asset_id, member):
     """Convert one model (or member) in a process of its own and log how it went."""
     started = time.time()
     try:
-        done = subprocess.run(
-            [sys.executable, __file__, asset_id, member or ""],
-            capture_output=True,
-            text=True,
-            timeout=900,
-        )
+        for cut in ("cut", "nocut"):
+            done = subprocess.run(
+                [sys.executable, __file__, asset_id, member or "", cut],
+                capture_output=True,
+                text=True,
+                timeout=900,
+            )
+            # Killed by a signal other than memory's: CoACD crashed; hull pieces instead.
+            if not done.returncode < 0 or done.returncode == -9:
+                break
         errors = [line for line in done.stderr.splitlines() if "Error" in line]
         failed = errors[-1][:200] if errors and done.returncode else None
         ok = done.returncode == 0
@@ -58,8 +62,8 @@ def warm(asset_id, member):
 
 
 def main():
-    if len(sys.argv) == 3:  # A child: one conversion.
-        one(sys.argv[1], sys.argv[2] or None)
+    if len(sys.argv) >= 3:  # A child: one conversion, cut unless told otherwise.
+        one(sys.argv[1], sys.argv[2] or None, sys.argv[3:] != ["nocut"])
         return
     workers = int(sys.argv[1]) if len(sys.argv) == 2 else 1
     from workshop.external import polyhaven

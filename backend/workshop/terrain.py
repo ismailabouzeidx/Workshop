@@ -253,6 +253,19 @@ def variant_generator_cfg(scenes, seed=42):
     )
 
 
+def earthen(body, scene):
+    """Generated rough ground and stairs in the color of the ground around them (its
+    texture's mean once surfaced) rather than mjlab's mint and blue; hurdle bars keep theirs."""
+    if scene.terrain.kind == "hurdles":
+        return
+    ground = next((e for e in scene.entities if e.shape == "plane"), None)
+    color = ground.color if ground is not None else "#71736f"
+    tone = [int(color[i : i + 2], 16) / 255 for i in (1, 3, 5)]
+    for geom in body.geoms:
+        geom.material = ""
+        geom.rgba = [*tone, 1.0]
+
+
 def add_world_geometry(
     spec, scene: SceneDefinition, assets=None, renderer="editor", terrain=True, entities=True
 ) -> tuple[str, ...]:
@@ -299,6 +312,7 @@ def add_world_geometry(
 
         TerrainGenerator(terrain_generator_cfg(scene.terrain)).compile(spec)
         terrain_body = spec.body("terrain")
+        earthen(terrain_body, scene)
     elif scene.terrain.kind != "flat":
         terrain_body = spec.body("terrain")
     else:

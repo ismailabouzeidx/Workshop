@@ -130,8 +130,10 @@ def check(scene: SceneDefinition, seconds: float = 2.0) -> dict:
                 why.append(f"tipped {tilt:.0f}°")
             if not why:
                 why.append("slid (a slope, or pushed out of an overlap)")
+            playground = (entity.id, entity.name) in (("cube", "Drop cube"), ("sphere", "Sphere"))
             problems.append(
                 f"{entity.id} moved {100 * moved:.0f} cm while settling: {', '.join(why)}."
+                + (" It is the editor's playground prop: remove it." if playground else "")
             )
         settled.append({"id": entity.id, "moved_m": round(moved, 3), "tilt_deg": round(tilt, 1)})
     for entity in statics:

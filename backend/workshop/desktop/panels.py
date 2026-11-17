@@ -37,7 +37,9 @@ class Outliner(QTreeWidget):
         collection = QTreeWidgetItem(self, ["Scene"])
         collection.setIcon(0, icon("scene"))
         for entity in entities:
-            item = QTreeWidgetItem(collection, [entity.name])
+            # A group is one row: its model's name and how many copies stand.
+            name = f"{entity.name} ×{len(entity.copies)}" if entity.copies else entity.name
+            item = QTreeWidgetItem(collection, [name])
             item.setData(0, Qt.ItemDataRole.UserRole, entity.id)
             item.setIcon(0, icon("cube" if entity.shape in ("box", "mesh") else entity.shape))
             self._items[entity.id] = item

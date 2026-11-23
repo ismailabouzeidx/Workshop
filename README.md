@@ -4,13 +4,14 @@ An agent harness for robotics: environment observations, validated tools, physic
 execution, and measurable feedback. Its native workspace uses Python, Qt (PySide6),
 MuJoCo OpenGL rendering, and mjlab physics.
 
-Projects live in the left sidebar. Open one to work in a **Chat + scene** layout:
-a conversation with a composer at the bottom, beside the live 3D scene. **Scene**
+Workshop opens to a fresh chat. Send the first message to create a project and
+add the conversation to the sidebar. The **Chat + scene** layout puts the
+conversation and its composer beside the live 3D scene. **Scene**
 expands the viewport and reveals entities and their inspector. Both views share
 the same simulation and task. Playback controls float inside the viewport;
 the floor grid starts off and can be enabled from its header.
 
-![Native project sidebar, conversation and live Go2 scene](docs/images/workshop-chat-scene.png)
+![Native sidebar, summary of the Panda reach evaluation and its workbench scene](docs/images/workshop-chat-scene.png)
 
 The empty view groups its rotating greeting, compact composer and starter prompts
 together. The composer grows with longer text and stays at the bottom during a
@@ -106,18 +107,18 @@ For a machine without an NVIDIA GPU, edit `.env` to set
 The launcher sources `.env`, so its values override previously exported values.
 
 `make dev` and `make run` open the same native application. No Node.js, browser,
-or development server is needed. The welcome screen opens first; browsing
-projects does not create a simulation. Creating or opening a project prepares
-physics in the background, including compilation and a playback warmup. The
-viewport stays usable while **Preparing…** is shown; Play becomes available
-when preparation finishes. The project remains paused at time zero. Warp keeps
+or development server is needed. The chat composer opens immediately. Sending
+your first message creates an empty scene and queues the request while physics
+prepares. Opening a saved project also prepares physics in the background.
+The editor accepts input while meshes load. Play becomes available when
+preparation finishes. The project remains paused at time zero. Warp keeps
 compiled kernels in its machine-local cache for later openings.
 
-Choose **New Project**, enter a name and parent location, and select a starting
-scene. **Physics playground** includes a ground plane, drop cube, and sphere;
+To choose a starting scene, open **Workspace → Create project** or press
+**Ctrl+Shift+N** and enter a name and parent location. **Physics playground** includes a ground plane, drop cube, and sphere;
 **Empty scene** includes the ground plane. The default **Go2 agent workflow**
 starts with a ground plane and Unitree Go2, ready for a language task or reference check. **Open Project** selects an existing
-`project.workshop` file. Double-click a recent project to reopen it.
+`project.workshop` file. Click a sidebar chat to reopen its project and transcript.
 
 Optional Linux application-menu registration:
 
@@ -176,7 +177,7 @@ For simulator-specific setup details, see the
 
 ## Projects
 
-![Workshop project hub](docs/images/workshop-projects.png)
+![Workshop opening directly into a new chat with saved chats in the sidebar](docs/images/workshop-projects.png)
 
 Creating a project makes `<location>/<name>/project.workshop`. This JSON file
 stores the project identity, format version, scene definitions, starting poses,
@@ -195,13 +196,14 @@ at time zero with the saved starting poses; this is not a runtime checkpoint.
 Saves replace the file atomically, and unsupported or invalid files are rejected.
 Creating a project never overwrites an existing directory.
 
-**Close Project** (**Ctrl+Shift+W**) returns to the welcome screen. Unsaved scene
-edits offer Save, Discard, or Cancel; a failed save keeps the project open. A
-pending scene operation must finish before closing. Only one editor and physical
-world are active at a time. Recent-project preferences keep the last 12 projects;
-**Remove from Recent** removes the shortcut without deleting files.
+**New chat** (**Ctrl+N**) or **Close Project** (**Ctrl+Shift+W**) opens a fresh composer.
+A draft appears in the sidebar after its first message is sent. Right-click a saved
+chat to rename it or delete its conversation. Deleting a chat keeps its scene,
+assets, and training runs. Unsaved scene edits offer Save, Discard, or Cancel.
+A pending scene operation must finish before closing. Only one editor and
+physical world are active at a time.
 
-An opening project can be closed during preparation. The welcome screen waits
+An opening project can be closed during preparation. Workshop waits
 for that physics owner to stop before opening another project. Compiled kernels
 are a local runtime cache; they are not stored in the portable project file.
 
@@ -371,7 +373,7 @@ Haven's checksums, kept in `artifacts/polyhaven` (or `WORKSHOP_ASSET_CACHE`) and
 credited in the environment's notes. Authoring code places them with
 `use_model("tool_cart", location=(x, y, 0))`, `use_material(obj, id)` and `use_sky(id)`.
 
-The same search also covers four more sources, about 61,000 models and 2,000 materials,
+The same search also covers these sources, about 64,000 models and 2,000 materials,
 once their indexes are built (about 670 MB of their published metadata, ten minutes;
 the indexes kept are 8 MB):
 
@@ -381,6 +383,7 @@ python scripts/fetch_catalogs.py
 
 | Source | What it adds | License |
 |---|---|---|
+| [NVIDIA SimReady](https://huggingface.co/datasets/nvidia/simready-assets) | 2,919 OpenUSD packages, including furniture, appliances and manipulation props | CC BY 4.0 |
 | [Amazon Berkeley Objects](https://amazon-berkeley-objects.s3.amazonaws.com/index.html) | 7,953 artist-made furniture and home products with PBR materials and real sizes | CC BY 4.0 |
 | [Objaverse](https://objaverse.allenai.org), as curated by AI2's ObjaTHOR | 50,092 objects of every kind, each with a description, real size, front and where it goes | each author's Creative Commons license |
 | [Google Scanned Objects](https://app.gazebosim.org/GoogleResearch/fuel/collections/Scanned%20Objects%20by%20Google%20Research) | 1,033 scanned household items for shelves and tables | CC BY 4.0 |
@@ -392,6 +395,42 @@ covers them too: each source's assets are filed under Poly Haven's sections (a s
 Amazon and one from Objaverse both under Furniture/Seating), and a section's pages
 take turns between the sources. Models
 download on first use, checked against each source's published checksum or size.
+
+### NVIDIA OpenUSD models in scenes and training
+
+Workshop discovers installed packages in `artifacts/simready` or `WORKSHOP_SIMREADY_ROOT`
+when it builds its first local index. With the project Python environment active, run
+`python scripts/fetch_catalogs.py simready` to index NVIDIA's full catalog, or add
+`--local-only` to refresh the installed packages offline.
+The Hub client downloads individual packages at the pinned dataset revision on first use.
+The importer verifies the package's bill of materials and file hashes. Blender 5.2.1
+composes its root USD layer with its payloads, transforms, units, UVs and USD Preview
+Surface materials inside the existing Bubblewrap sandbox.
+
+The built-in agent and MCP clients can search for `{"query":"mug","source":"simready"}`,
+call `fetch_asset` with the returned ID, then use it with `place_model` or as a
+`shape="mesh"` training task object. The fetch result includes dimensions in meters.
+Workshop uses each model's visible rest pose and its own convex collision conversion.
+Doors and drawers stay fixed within the model. Native placements keep an object ID
+and label for camera segmentation.
+
+For baked lighting, use fetched models in a Blender environment job with `look="baked"`,
+validate the variant, then load it. Cycles bakes the static room together. Keep each
+object that needs its own mask as a separate `place_model` placement, since the baked
+background is partitioned into static meshes. Training copies static room geometry
+and creates movable targets from the task spec. Set `objects.item.model` to the same
+catalog ID used for the scene prop and match its scale, mass and pose. The training
+receipt lists the scene's excluded movable props.
+
+For a mounted arm, extend the `place` task. It supports flat and generated worlds.
+The training object's horizontal position is relative to the arm, and its height is
+measured from the supporting surface to the object's center. For a quadruped, a
+`walk` request selects terrain-aware walking in a generated world. Validate the
+robot and task in each world before training. Each run records its checkpoint and
+the outcome of the task's evaluation. Locomotion can train over multiple validated
+layout seeds in a job. For manipulation, run each training layout separately.
+
+### Sculpted ground
 
 Ground need not be flat. `terrain((40, 40), relief=2.0, flat=[(0, 0, 3)])` sculpts
 hills, and any large sculpted or displaced ground in a generated or imported scene
@@ -430,8 +469,10 @@ world uses the built-in walking task; environment generation does not invent new
 
 ## Run a language task with OpenRouter
 
-Open **the model button in the composer**, choose **OpenRouter**, enter a tool-capable model ID from
-OpenRouter and your API key, then accept. Enter a task and click **Send**.
+Open the model button in the composer and choose **OpenRouter → Browse models**.
+Search by name or model ID and choose one marked **Chat and tools** to run Workshop
+tasks. The picker loads the current catalog and supports refresh. You can also enter
+an ID directly. Enter your OpenRouter API key and accept. Enter a task and click **Send**.
 The same discovery, world, Blender and training tools are available to either provider.
 Model choices are remembered across projects and launches. The masked API key is
 saved in your system credential store through `keyring` 25.7.0 (MIT, Python ≥3.9).
@@ -730,7 +771,7 @@ and [LangSmith Studio's execution inspection](https://docs.langchain.com/langsmi
 - `backend/workshop/desktop/agent_panel.py`: task configuration, progress, trace, evidence, and export.
 - `backend/workshop/scene.py`: saved scene definitions, live joint/body state, and immutable snapshots.
 - `backend/workshop/projects.py`: versioned project files, scene validation, and atomic saves.
-- `backend/workshop/desktop/workspace.py`: project hub and single-editor lifecycle.
+- `backend/workshop/desktop/workspace.py`: new-chat launch and single-editor lifecycle.
 - `backend/workshop/geometry.py`: common geometry construction.
 - `backend/workshop/robots.py`: allowlisted Menagerie asset metadata and loading.
 - `backend/workshop/controller.py`: source-motor adapter for mjlab's PD actuator.

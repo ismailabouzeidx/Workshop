@@ -52,7 +52,7 @@ validated path; agents never receive engine objects.
 | Contracts | `backend/workshop/contracts.py` | Shared command vocabulary and structural physics interface |
 | Scene/state | `backend/workshop/scene.py` | Saved definitions, scene/episode identity, live joint and body state |
 | Project files | `backend/workshop/projects.py` | Versioned documents, supported scene validation, atomic writes |
-| Project lifecycle | `backend/workshop/desktop/workspace.py` | Welcome screen, project opening, one editor/session at a time |
+| Project lifecycle | `backend/workshop/desktop/workspace.py` | New chat, saved conversations, one editor/session at a time |
 | Physics | `backend/workshop/engine.py` | mjlab construction, stepping, reset, physical transforms |
 | Session | `backend/workshop/session.py` | One owner thread, serialized commands, fixed timestep, publication |
 | Transport | `backend/workshop/app.py` | HTTP validation and WebSocket delivery |
@@ -110,8 +110,9 @@ native viewport uses these conventions without coordinate conversion.
 
 ## Desktop ownership and rendering
 
-The application starts at a native project hub. No simulation owner or GPU
-world is created while browsing projects. Creating a project writes a versioned
+The application starts at a native chat composer. Typing a draft stays local to
+the window. The first send creates an empty project and registers the chat in the
+sidebar. Explicit project creation is also available. Creating a project writes a versioned
 `project.workshop` document inside a new directory. Opening validates it before
 closing an existing project, then injects its saved scene into a new session.
 Format version 2 adds optional render appearance to generated meshes: a UV-mapped
@@ -123,17 +124,19 @@ robot cameras and replays load appearance through the shared compile path
 physics geometry, so textures never use training GPU memory. A missing or altered
 file falls back to the physics proxy with a viewport notice, and camera captures
 record `appearance_complete`. A scene holds at most 16 textures and 8 M texels.
-The editor submits Prepare immediately after showing, keeping compilation and
-controller warmup off the GUI thread. Indeterminate progress and preparation
+The first project starts preparation after the editor appears. On subsequent
+switches the owner can prepare while Qt constructs the destination editor.
+The bridge tracks that same command. The viewport compiles
+furnished scenes on its render-model worker. Indeterminate progress and preparation
 messages explain the wait, with Play disabled until readiness. Warp's normal
 machine-local kernel cache persists across projects and application launches;
 compiled runtime objects are never serialized into project documents.
 The editor asks about unsaved scene edits before closing; failed saves and
 Cancel preserve the open world. Pending scene edits finish before closing.
 Closing during project preparation requests shutdown without joining on the GUI
-thread; the project hub waits for that owner to stop before opening the next
+thread; the workspace waits for that owner to stop before opening the next
 world. GPU compilation already in progress cannot be interrupted safely.
-Other shutdowns use a bounded join and retire the owner in the hub if necessary.
+Other shutdowns use a bounded join and retire the owner in the workspace if necessary.
 
 Project storage is independent of Qt and the physics adapter. It stores scene
 definitions and the next robot ID, preserving removed IDs across reopen. Saves
@@ -146,12 +149,18 @@ project directory. The current file format references bundled robot catalog asse
 static mesh geometry for generated worlds. Format migration remains a later extension.
 
 The application is a native Qt process. A project sidebar uses the existing local
-recent-project registry. Single-click switching follows the existing save/cancel,
+recent-project registry, which also persists chat titles. Rename updates the
+registry. Delete removes the transcript and registry entry while preserving
+the project and simulation assets. Single-click switching follows the existing save/cancel,
 close and worker-retirement lifecycle; a second session starts after the first
 closes. Clicking the current project preserves the owner and active task.
 The default Chat + scene layout places conversation and the live viewport side
 by side. Scene mode hides the chat and reveals entities; its widgets, bridge,
 session and agent runtime remain the same. Each mode retains splitter widths.
+The inspector maps clicks back to entities, individual static copies, and the authored
+object that owns each face of an imported render surface. For older packed worlds
+whose source names were discarded, the render worker finds connected mesh parts
+across materials using trimesh. This index belongs to the viewport.
 Properties and task artifacts open on demand. The floor grid defaults off.
 There is no browser, embedded web engine, Node.js or required HTTP server. Qt owns
 the graphics context and GUI thread; the session owns its physics thread and clock.
@@ -343,6 +352,27 @@ Every invocation revalidates the run identity; movements additionally validate
 selected-robot ownership and the existing `MoveJoints` model. Parallel tool calls
 are rejected before execution. Model/tool-call limits belong to LangChain middleware.
 
+Scene authors can place a catalog group in a local frame or start with an editable
+reading pair, reference bookcase or radio bench through `furnish`. Both authoring paths
+submit one versioned `ComposeWorld` operation. Repeated volumes share a mesh and retain
+individual poses and selection IDs. Numbered shelves use the support's convex collision
+geometry. For worktops and overhanging fixtures, SciPy's linear solver finds the first
+vertical contact between the two sets of convex pieces. MuJoCo measures the resulting
+contacts in `check_world`. Its separate composition notes flag facing, reach and sightlines
+around recognizable coffee tables. Room paneling follows door and window cuts. Text on signs
+is stored as a textured face in the project and appears in the viewport and robot cameras.
+
+A reference photo or sketch enters the project asset store as a resized JPEG. The
+language request carries its hash. The author and critic can each see the image, and an
+MCP client can request it from the same run. Focus views fit the named objects' posed
+MuJoCo render geometry to the requested perspective and aspect ratio.
+
+Custom fixtures use the structure pipeline to publish convex pieces as one rigid
+entity. Separate entities retain their own mass, selection ID and support geometry.
+The optional arm reach check fits the training model's fingertip site to named points
+with MuJoCo's site Jacobian and SciPy bounded least squares. It measures positional
+reach under joint limits. Grasp success and collision-free motion require a rollout.
+
 A call refused before any effect (invalid arguments, a stale scene version, a
 duplicate ID or an undiscovered tool) is recorded as `rejected` and returned to the
 model as an error result, so it can correct the call. Five rejections without
@@ -389,7 +419,8 @@ and reaped by the training-owner thread, never the short-lived agent thread.
 
 Ollama installation, model downloads and server lifetime are external setup. The
 native Model dialog remembers non-secret provider/model choices in QSettings.
-OpenRouter is the default. An entered key is saved with `keyring` 25.7.0
+OpenRouter is the default. The native picker fetches the public model catalog
+asynchronously with Qt Network and shows text and tool support. An entered key is saved with `keyring` 25.7.0
 (MIT; Python ≥3.9) in the OS credential store, separately from QSettings and projects.
 An unavailable/locked store is reported as session-only persistence. Saved choices
 take precedence over `.env`, which also accepts `OPENROUTER_API_KEY`. Ollama remains

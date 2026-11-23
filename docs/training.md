@@ -210,6 +210,47 @@ can be empty on a robot that lacks the part, such as `{foot_cores}` on a robot w
 feet have none. A contact sensor watching an empty role is then left out, together
 with every term, measure and requirement that reads it, so one spec still fits both.
 
+### Link-mounted sensors
+
+Ask the agent, for example, “Mount a 360° LiDAR 15 cm above the Go1 trunk and use
+the ranges in the walking policy.” The task patch for that request is
+
+```json
+{
+  "extends": "walk",
+  "sensors": {
+    "trunk_lidar": {
+      "type": "lidar",
+      "mount": {"link": "trunk", "position": [0, 0, 0.15]},
+      "beams": 360,
+      "max_distance": 10
+    }
+  },
+  "observations": {
+    "actor": {"terms": {"ranges": {"expression": "distance.trunk_lidar"}}},
+    "critic": {"terms": {"ranges": {"expression": "distance.trunk_lidar"}}}
+  }
+}
+```
+
+The beams start at the mount's +X axis and sweep toward +Y through one revolution.
+Each observation contains one distance in meters per beam, with `-1` for a miss
+or a return beyond `max_distance`. The scan follows the link's roll, pitch and yaw.
+It sees Workshop's terrain, primitives and mesh collision geometry. The mount's
+optional position and wxyz quaternion are relative to the named link. Use
+`"link": "{base}"` to mount the same sensor on each robot's base.
+
+For a native gyroscope, declare `{"type":"mujoco","sensor_type":"gyro","mount":{"link":"trunk"}}`
+under a sensor name such as `trunk_gyro`, then use `{"expression":"sensor.trunk_gyro"}`
+in each observation group that needs it. A touch sensor uses the mount's spherical
+site and its `radius` in meters. A joint encoder uses its joint name, for example
+`{"type":"mujoco","sensor_type":"jointpos","attributes":{"joint":"FL_hip_joint"}}`.
+Other native sensors use their MJCF attributes and robot-local reference names.
+The agent can discover the available types with `list_training_tasks` and the
+robot's links with `list_robots`. GPU preflight reports the size and measured range
+of each observation. The job saves its sensor configuration for evaluation and replay.
+[MuJoCo sensor reference](https://mujoco.readthedocs.io/en/stable/XMLreference.html#sensor)
+
 Where no library term fits, a reward, observation, termination or metric can be a
 math expression over named quantities
 ([expressions.py](../backend/workshop/training/expressions.py)):

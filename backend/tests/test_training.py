@@ -372,6 +372,17 @@ def test_an_attempt_continues_an_earlier_policy_only_where_it_fits(tmp_path):
         sensing = TrainingRequest(task="push-ball", continue_from=first.id)
         with pytest.raises(ValueError, match="changes observation group 'actor'"):
             service.start(sensing, session.snapshot(), "go2_1", uuid4())
+        # The term name stays the same but its underlying sensor has changed.
+        changed_scan = follow.model_copy(
+            update={
+                "spec": {
+                    "extends": "walk",
+                    "sensors": {"foot_height_scan": {"max_distance": 2.0}},
+                }
+            }
+        )
+        with pytest.raises(ValueError, match="observed sensor 'foot_height_scan'"):
+            service.start(changed_scan, session.snapshot(), "go2_1", uuid4())
         with pytest.raises(ValueError, match="Unknown training job"):
             service.start(
                 TrainingRequest(continue_from=uuid4()), session.snapshot(), "go2_1", uuid4()
@@ -700,6 +711,8 @@ def test_language_custom_task_is_looked_up_validated_and_started(tmp_path):
         )
         stages = record.stages
         tasks = {task["task"]: task for task in stages[1].result["tasks"]}
+        sensing = stages[1].result["training_sensors"]
+        assert sensing["lidar"]["beams"] == 360 and "touch" in sensing["sensor_types"]
         assert {"walk", "turn", "stairs"} <= set(tasks)
         # What passing needs reads in each measure's unit, so "2" is not taken for meters.
         assert "Ascent ≥ 2 steps" in tasks["stairs"]["passes_when"]

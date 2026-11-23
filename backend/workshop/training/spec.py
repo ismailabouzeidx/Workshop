@@ -230,7 +230,98 @@ class ScanSensor(Spec):
     max_distance: float = Field(default=10.0, gt=0)
 
 
-Sensor = Annotated[ContactSensor | HeightSensor | ScanSensor, Field(discriminator="type")]
+class SensorMount(Spec):
+    """Pose in a robot link's local frame, in meters and wxyz quaternion order."""
+
+    link: str = Field(min_length=1)
+    position: tuple[float, float, float] = (0, 0, 0)
+    quaternion: tuple[float, float, float, float] = (1, 0, 0, 0)
+    radius: float = Field(default=0.01, gt=0, description="Radius of the spherical sensor site.")
+
+    @model_validator(mode="after")
+    def rotation(self):
+        if sum(x * x for x in self.quaternion) < 1e-12:
+            raise ValueError("A sensor mount needs a nonzero quaternion.")
+        return self
+
+
+class LidarSensor(Spec):
+    """One full revolution in the mount's XY plane, counterclockwise from +X."""
+
+    type: Literal["lidar"]
+    mount: SensorMount
+    beams: int = Field(default=360, ge=1, le=4096)
+    max_distance: float = Field(default=10.0, gt=0)
+
+
+# Built-in MJCF sensor elements implemented by the pinned MuJoCo Warp backend.
+NativeSensorType = Literal[
+    "touch",
+    "accelerometer",
+    "velocimeter",
+    "gyro",
+    "force",
+    "torque",
+    "magnetometer",
+    "camprojection",
+    "rangefinder",
+    "jointpos",
+    "jointvel",
+    "tendonpos",
+    "tendonvel",
+    "actuatorpos",
+    "actuatorvel",
+    "actuatorfrc",
+    "jointactuatorfrc",
+    "tendonactuatorfrc",
+    "ballquat",
+    "ballangvel",
+    "jointlimitpos",
+    "jointlimitvel",
+    "jointlimitfrc",
+    "tendonlimitpos",
+    "tendonlimitvel",
+    "tendonlimitfrc",
+    "framepos",
+    "framequat",
+    "framexaxis",
+    "frameyaxis",
+    "framezaxis",
+    "framelinvel",
+    "frameangvel",
+    "framelinacc",
+    "frameangacc",
+    "subtreecom",
+    "subtreelinvel",
+    "subtreeangmom",
+    "insidesite",
+    "distance",
+    "normal",
+    "fromto",
+    "contact",
+    "e_potential",
+    "e_kinetic",
+    "clock",
+    "tactile",
+]
+
+
+class NativeSensor(Spec):
+    """A MuJoCo sensor on the training robot, using its native MJCF attributes."""
+
+    type: Literal["mujoco"]
+    sensor_type: NativeSensorType
+    mount: SensorMount | None = None
+    attributes: dict[
+        Annotated[str, Field(pattern=r"^[a-z][a-z0-9]*$")],
+        str | bool | int | float | tuple[float, ...],
+    ] = Field(default_factory=dict, description="MJCF attributes such as joint, site or cutoff.")
+
+
+Sensor = Annotated[
+    ContactSensor | HeightSensor | ScanSensor | LidarSensor | NativeSensor,
+    Field(discriminator="type"),
+]
 
 
 class VelocityCommand(Spec):
@@ -285,7 +376,7 @@ Length = Annotated[float, Field(gt=0, le=10)]
 
 class TaskObject(Spec):
     """A movable object the task adds to every environment. Its shape and size are its
-    physics; a Poly Haven model gives it a real look, and for shape "mesh" the model's
+    physics; a catalog model gives it a real look, and for shape "mesh" the model's
     convex parts collide as well."""
 
     shape: Literal["box", "sphere", "mesh"]
@@ -524,6 +615,8 @@ class TaskSpec(Spec):
         if taken:
             raise ValueError(f"Objects need names of their own, not {sorted(taken)}.")
         for name, sensor in self.sensors.items():
+            if isinstance(sensor, LidarSensor) and name in {"robot", "terrain"}:
+                raise ValueError(f"LiDAR {name!r} needs a name distinct from the scene entities.")
             against = getattr(sensor, "against", "terrain")
             if against not in {"terrain", "anything", *self.objects}:
                 raise ValueError(

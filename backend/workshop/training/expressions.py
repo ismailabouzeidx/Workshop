@@ -17,6 +17,7 @@ height, lin_vel, ang_vel} and site.{pos, height}, each selectable by a name patt
 such as joint.pos["FL_.*"]; contact.<sensor>.{found, force, air_time, contact_time,
 last_air_time, last_contact_time} (how long the last completed swing or stance lasted);
 height.<sensor> (terrain clearance) and distance.<sensor> (ray lengths, -1 for a miss);
+sensor.<name> (the raw channels of a task-declared MuJoCo sensor);
 ground.<sensor> (ground height under a ray sensor's frame, from its nearest hit);
 world.{goal, step_height, inside, hurdle_height, last_hurdle} (the stairs' top
 platform and step height, whether the base is within the terrain or generated world,
@@ -44,6 +45,7 @@ NAMESPACES = (
     "contact",
     "height",
     "distance",
+    "sensor",
     "ground",
     "world",
     "object",
@@ -104,7 +106,7 @@ def guide():
         f"{', '.join(FUNCTIONS)} (min and max reduce one vector or compare two). Quantities: "
         f"base.{{{', '.join(BASE)}}}; {parts}, each selectable by a name pattern such as "
         f'joint.pos["FL_.*"]; contact.<sensor>.{{{", ".join(CONTACT)}}}; height.<sensor>; '
-        f"distance.<sensor>; ground.<sensor>; world.{{{', '.join(WORLD)}}}; "
+        f"distance.<sensor>; sensor.<name>; ground.<sensor>; world.{{{', '.join(WORLD)}}}; "
         f"object.<name>.{{{', '.join(OBJECT)}}}; command.<name>; "
         f"{', '.join(SCALARS)}; {', '.join(CONSTANTS)}. Vectors take .x .y .z or [index]. "
         "Rewards, terminations and measures reduce to one value per environment with sum, "
@@ -274,6 +276,9 @@ class Quantities:
 
     def distance(self, sensor):
         return self.env.scene[sensor].data.distances
+
+    def sensor(self, name):
+        return self.env.scene[f"robot/{name}"].data
 
     def item(self, name, field):
         data = self.env.scene[name].data
@@ -470,7 +475,7 @@ class Compiler:
             sensor, field = fields
             self.uses.add(("contact", sensor, field))
             return lambda q: q.get(("contact", sensor, field), lambda: q.contact(sensor, field))
-        if root in ("height", "distance", "ground", "command") and len(fields) == 1:
+        if root in ("height", "distance", "sensor", "ground", "command") and len(fields) == 1:
             name, read = fields[0], getattr(Quantities, root)
             self.uses.add((root, name))
             return lambda q: q.get((root, name), lambda: read(q, name))
@@ -521,6 +526,7 @@ class Compiler:
             "contact": "contact.<sensor>.found",
             "height": "height.<sensor>",
             "distance": "distance.<sensor>",
+            "sensor": "sensor.<name>",
             "ground": "ground.<sensor>",
             "world": "world.goal",
             "object": "object.<name>.pos",

@@ -242,10 +242,13 @@ def test_the_service_trains_across_the_validated_train_variants_only(tmp_path):
 
     service = TrainingService(tmp_path, environments=Environments())
     main = worlds[0]
+    marker = main.entities[1].model_copy(update={"id": "staged-marker", "position": (4, 0, 0)})
+    main = main.model_copy(update={"entities": (*main.entities, marker)})
     scenes = service._variant_scenes(TrainingRequest(world_variants=2), main)
     assert [s.source_environment.seed for s in scenes] == [1]
     robot = next(e for e in scenes[0].entities if e.shape == "robot")
     assert robot.position == (1.0, 0.0, 0.55)  # At that variant's spawn point.
+    assert marker in scenes[0].entities
     assert service._variant_scenes(TrainingRequest(), main) == ()
     with pytest.raises(ValueError, match="Validate variant 2"):
         service._variant_scenes(TrainingRequest(world_variants=3), main)

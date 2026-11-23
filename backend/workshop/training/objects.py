@@ -1,4 +1,4 @@
-"""Real-looking task objects from Poly Haven models.
+"""Real-looking task objects from the asset catalog.
 
 A task object's shape and size are its physics, and a model gives it its look. For
 shape "mesh" the model's convex parts collide as well, split the way imported scenes
@@ -12,7 +12,7 @@ import io
 
 import numpy as np
 
-from ..external import polyhaven
+from ..external import catalogs, polyhaven
 from ..external.colliders import hull_mesh, hull_of, merge_hulls, part_hulls, thin
 from ..external.importer import MAX_SURFACE_TRIANGLES, proxy_mesh, surface_obj
 from ..external.worker import store_blob
@@ -56,14 +56,10 @@ def triangle_mesh(mesh):
     return TriangleMesh(vertices=mesh.vertices.tolist(), faces=mesh.faces.tolist())
 
 
-# Ids of the catalog's other sources (catalogs.py): Amazon's, Google's scans, Objaverse.
-OTHER_SOURCES = ("abo_", "gso_", "obj_")
-
-
 def polyhaven_model(model):
     """Whether `model` is one of Poly Haven's (fetched on demand, as before); the other
     sources' models convert through the world tools' converter."""
-    return not model.startswith(OTHER_SOURCES)
+    return catalogs.source_of(model) is None
 
 
 def geometry(model, scale=1.0, colliding=False):
@@ -134,6 +130,10 @@ def geometry(model, scale=1.0, colliding=False):
 
 def extent(model):
     """The model's size along x, y and z in meters."""
+    if not polyhaven_model(model):
+        from ..worlds.convert import convert
+
+        return np.asarray(convert(model, centered=True).size)
     vertices = np.array(geometry(model).visual.vertices)
     return vertices.max(axis=0) - vertices.min(axis=0)
 

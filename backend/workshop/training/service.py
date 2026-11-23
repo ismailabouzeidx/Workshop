@@ -18,7 +18,7 @@ from ..assets import AssetStore
 from ..projects import PROJECT_FILENAME
 from ..scene import SceneDefinition, Snapshot
 from . import bodies, objects, templates
-from .compile import LEVELS, compile_task, object_definitions, standing, terrain_levels
+from .compile import LEVELS, compile_task, object_definitions, reads, standing, terrain_levels
 from .files import write_json
 from .floors import SLAB, floor_under, thin_slabs
 from .models import Preflight, PreflightRequest, TrainingJob, TrainingPreview, TrainingRequest
@@ -360,6 +360,18 @@ class TrainingService:
             for group in sorted({*earlier.spec.observations, *spec.observations})
             if earlier.spec.observations.get(group) != spec.observations.get(group)
         ] + (["the actions"] if earlier.spec.control != spec.control else [])
+        observed = {
+            sensor
+            for task in (earlier.spec, spec)
+            for group in task.observations.values()
+            for term in group.terms.values()
+            for sensor in reads(term, task.sensors)
+        }
+        changed.extend(
+            f"observed sensor '{name}'"
+            for name in sorted(observed)
+            if earlier.spec.sensors.get(name) != spec.sensors.get(name)
+        )
         if changed:
             raise ValueError(
                 f"continue_from loads job {earlier.id}'s networks, which need what it sensed and "
@@ -527,7 +539,7 @@ class TrainingService:
                 f"This world has {len(seeds) + 1} training variants; ask for at most that "
                 "many, or generate it with more train_seeds."
             )
-        robot = next(e for e in scene.entities if e.shape == "robot")
+        original = self.environments.asset(job.id, source.seed)
         scenes = []
         for seed in seeds[: request.world_variants - 1]:
             try:
@@ -536,20 +548,7 @@ class TrainingService:
                 raise ValueError(
                     f"Validate variant {seed} of job {job.id} before training on it: {error}"
                 ) from None
-            entities = (
-                robot.model_copy(update={"position": asset.source.spawn_points[0]}),
-                *(e for e in asset.entities if not e.mass),
-            )
-            scenes.append(
-                SceneDefinition(
-                    id=scene.id,
-                    version=scene.version,
-                    terrain=scene.terrain,
-                    entities=entities,
-                    cameras=(),
-                    source_environment=asset.source,
-                )
-            )
+            scenes.append(self._replace_layout(scene, original, asset))
         return tuple(scenes)
 
     def _evaluation_scene(self, scene, stairs=False):
@@ -576,20 +575,39 @@ class TrainingService:
         if heldout is None:
             return None
         asset = self.environments.asset(job.id, heldout.seed)
+        original = self.environments.asset(job.id, source.seed)
+        return self._replace_layout(scene, original, asset)
+
+    @staticmethod
+    def _replace_layout(scene, original, asset):
+        """Carry editor-staged props and fixed mounts into other training and evaluation seeds."""
+        from ..engine import fixed_base
+
         actor = next(e for e in scene.entities if e.shape == "robot")
-        entities = tuple(e for e in scene.entities if e.shape not in ("robot", "mesh"))
+        replaced = {e.id for e in original.entities}
+        staged = tuple(e for e in scene.entities if e.id not in replaced and e.id != actor.id)
+        layout = tuple(e for e in asset.entities if not e.mass)
+        if {e.id for e in staged} & {e.id for e in layout}:
+            raise ValueError(f"A staged object shares an ID with layout seed {asset.source.seed}.")
+        if fixed_base(actor):
+            from .floors import support_under
+
+            x, y, z = actor.position
+            held = scene.model_copy(update={"entities": (*staged, *layout)})
+            if abs(support_under(held, x, y, below=z + 0.05) - z) > 0.05:
+                raise ValueError(
+                    f"Layout seed {asset.source.seed} needs a supporting surface at the arm mount."
+                )
+            reach = bodies.reach(actor.asset_id) + REACH_MARGIN
+            layout = tuple(beyond(e, actor.position, reach) for e in layout)
+        else:
+            start = {"position": asset.source.spawn_points[0]}
+            if asset.source.split == "evaluation":
+                start["quaternion"] = (1, 0, 0, 0)
+            actor = actor.model_copy(update=start)
         return scene.model_copy(
             update={
-                "entities": (
-                    *entities,
-                    *asset.entities,
-                    actor.model_copy(
-                        update={
-                            "position": asset.source.spawn_points[0],
-                            "quaternion": (1, 0, 0, 0),
-                        }
-                    ),
-                ),
+                "entities": (*staged, *layout, actor),
                 "source_environment": asset.source,
             }
         )

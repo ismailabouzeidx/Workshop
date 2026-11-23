@@ -14,6 +14,8 @@ from .spec import (
     Command,
     ContactSensor,
     HeightSensor,
+    LidarSensor,
+    NativeSensor,
     PlaceCommand,
     ScanSensor,
     TaskSpec,
@@ -24,7 +26,8 @@ from .spec import (
 READS = {
     "contact": ("contact",),
     "height": ("terrain_height",),
-    "distance": ("terrain_height", "ray_scan"),
+    "distance": ("terrain_height", "ray_scan", "lidar"),
+    "sensor": ("mujoco",),
     "ground": ("terrain_height", "ray_scan"),
 }
 RECORDS = {
@@ -133,7 +136,11 @@ def reads(spec_term, sensors):
     if spec_term.expression is not None:
         uses = compile_expression(spec_term.expression).uses
         return {use[1] for use in uses if use[0] in READS}
-    return {value for value in spec_term.params.values() if isinstance(value, str)} & set(sensors)
+    return {
+        value.removeprefix("robot/")
+        for value in spec_term.params.values()
+        if isinstance(value, str)
+    } & set(sensors)
 
 
 def fitted(spec, plan):
@@ -296,6 +303,8 @@ def sensors(spec, plan, scene):
         TerrainHeightSensorCfg,
     )
 
+    from .sensors import PlanarLidarPattern, mount_site
+
     roles = plan.roles
     # Rays see the terrain; in a generated world also its collision shapes (group 5).
     groups = (0, 5) if scene is not None and scene.source_environment else (0,)
@@ -322,7 +331,20 @@ def sensors(spec, plan, scene):
 
     built = []
     for name, sensor in spec.sensors.items():
-        if isinstance(sensor, ContactSensor):
+        if isinstance(sensor, LidarSensor):
+            built.append(
+                RayCastSensorCfg(
+                    name=name,
+                    frame=ObjRef(type="site", name=mount_site(name), entity="robot"),
+                    pattern=PlanarLidarPattern(sensor.beams),
+                    ray_alignment="base",
+                    max_distance=sensor.max_distance,
+                    exclude_parent_body=True,
+                    # Terrain, primitives and Workshop collision meshes.
+                    include_geom_groups=(0, 5),
+                )
+            )
+        elif isinstance(sensor, ContactSensor):
             parts = catalog.substitute(sensor.robot.pattern, roles)
             mode = sensor.robot.mode
             if sensor.robot.pattern == "{feet}" and plan.foot_contact == "body":
@@ -460,6 +482,7 @@ def robot_entity(spec, plan, scene, relative=False):
 
     from ..controller import MenageriePdActuatorCfg
     from ..robots import robot_asset
+    from .sensors import mounted_robot_spec
     from .task import learning_spec
 
     actuator = (
@@ -477,8 +500,11 @@ def robot_entity(spec, plan, scene, relative=False):
             # Across world variants each robot starts at its own world's spawn point,
             # its patch's origin; this is the height above it.
             state["pos"] = (0.0, 0.0, definition.position[2])
-    return EntityCfg(
-        spec_fn=partial(learning_spec, plan.asset_id),
+    mounted = {n: s for n, s in spec.sensors.items() if isinstance(s, (NativeSensor, LidarSensor))}
+    robot = EntityCfg(
+        spec_fn=partial(mounted_robot_spec, plan.asset_id, mounted)
+        if mounted
+        else partial(learning_spec, plan.asset_id),
         init_state=EntityCfg.InitialStateCfg(
             **state,
             joint_pos={j.name: j.position for j in robot_asset(plan.asset_id).home_joints},
@@ -488,6 +514,11 @@ def robot_entity(spec, plan, scene, relative=False):
             actuators=(actuator,), soft_joint_pos_limit_factor=spec.control.soft_limits
         ),
     )
+    if mounted:
+        # Validate the exact training articulation (including mjlab's actuators) on
+        # CPU so a missing link, joint or reference fails before starting a worker.
+        robot.build().spec.compile()
+    return robot
 
 
 def terrain_levels(spec):
@@ -582,6 +613,7 @@ def object_definitions(spec, scene):
             id=name,
             name=name,
             label=catalog_label(item.model, item.model) if item.model else name,
+            source=item.model,
             tilt=tilt,
             shape=item.shape,
             size=size,

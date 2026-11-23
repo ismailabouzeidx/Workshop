@@ -117,3 +117,13 @@ In a separate run, Workshop chat received the sorting reference and an empty pro
 The first pass put a mug on the wheel but placed nine wooden cutting boards on a rack as glaze samples and used a 34 cm floral vase as a brush pot. Two automatic revision attempts failed to correct the scene. The final studio was edited through MCP. The rack now sits beside the wheel and holds nine individually selectable ceramic samples with exposed clay and three glaze finishes. A small brush crock and graduated beaker sit on the bench within reach of the stool. The saved studio passed its physics check. [Open the revised studio](<../artifacts/workcells/Potters Glazing Studio/project.workshop>) · [Inspect the original chat output](<../artifacts/workcells/Pottery First Pass/project.workshop>)
 
 ![Original and revised studio in Workshop. The bench is shown above the detail of each drying rack.](images/workshop-glaze-comparison.jpg)
+
+### Indoor collection for manipulation research
+
+Run the following with Workshop's Python environment and a working native renderer. The generator uses authored briefs and fetches missing catalog assets. Its output directory holds portable projects, two camera views per room, the physics reports, timing measurements and an offline gallery.
+
+```bash
+PYTHONPATH=backend python scripts/generate_indoor_rooms.py artifacts/indoor-collection
+```
+
+Select one brief with `--room "Cycle Service Bay"` or a particular arrangement with `--layout Stockroom`. Each saved project has passed a 1.5-second settling check after reopening. The report lists each movable target and its receiving tray. Stock and furniture retain individual scene identities. The generated projects and downloaded assets live outside version control.

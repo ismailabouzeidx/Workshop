@@ -236,9 +236,9 @@ uses one patch at the terrain's full height.
 The existing Go2 flat policy passed its documented walking gate. New Go1 and
 terrain combinations have real CUDA smoke-training/checkpoint/evaluation checks;
 the short runs **did not** pass locomotion gates. See [training](training.md) and
-[expansion verification](tool-verification.json). Arbitrary Menagerie robots,
-SAC, manipulation, collision-aware planning, demos and VLA control remain future
-adapters selected for concrete tasks.
+[expansion verification](tool-verification.json). Fixed-base arm pose planning
+and physical pick-and-place are available in the robots tool group. Control-rate
+demonstration recording remains open. [Arm tool calls and examples](arm-planning.md)
 
 The final native/CUDA regression suite passed all 94 tests. Verification includes
 source Go1 settling/motion, transactional edit rollback and cancellation receipts,

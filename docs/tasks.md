@@ -127,3 +127,5 @@ PYTHONPATH=backend python scripts/generate_indoor_rooms.py artifacts/indoor-coll
 ```
 
 Select one brief with `--room "Cycle Service Bay"` or a particular arrangement with `--layout Stockroom`. Each saved project has passed a 1.5-second settling check after reopening. The report lists each movable target and its receiving tray. Stock and furniture retain individual scene identities. The generated projects and downloaded assets live outside version control.
+
+The indoor run produced 128 projects across 32 briefs, with 9,164 entities and 796 movable targets. Twenty-four work areas each have five arrangements. Eight more interiors have individually authored layouts. On the development machine with cached assets, the median was 3.59 seconds to build, save, reopen, check and render two views of a project. Individual times ranged from 2.89 to 8.88 seconds. The two earlier chat-authored scenes took 7m 38s and 7m 44s to first save, before review or corrections.

@@ -6,8 +6,9 @@ and configurable library-backed learning jobs are implemented.
 Live local Ollama discovery, training-job selection and a physically evaluated
 Go2 forward-walking policy have been verified.
 Go1/terrain learning paths have smoke verification; learned stair/rough skills
-are not established. Collision-aware planning, demonstrations, vision-model input
-and other simulator adapters remain extensions. See [tools](harness-tools.md).
+are not established. A fixed-base Panda has physically picked and placed objects
+using collision-checked planning. Synchronized demonstration recording and
+other simulator adapters remain extensions. See [tools](harness-tools.md).
 
 ## The central decision
 
@@ -22,8 +23,7 @@ observations; they do not mutate physics objects or advance a second clock.
 
 The drop scene, articulated Go2, and bounded joint commands establish this
 boundary. The local Go2 joint-check workflow now exercises it end to end.
-The language client chooses tools through the same boundary. Collision-aware
-planning and a VLA interface remain future work.
+The language client and arm planner submit movements through the same boundary.
 
 ```mermaid
 flowchart TD
@@ -37,13 +37,12 @@ flowchart TD
     V --> UI
     S --> X[Robot action executor]
     X --> E
-    P[Future motion planner] -. trajectory .-> X
+    P[Arm pose IK and OMPL] -->|planned joint movements| G
     S -. future observations + applied actions .-> R[Demo recorder]
 ```
 
-Dashed connections are future work. The agent submits typed goals through the
-environment port and reads physical results. Planning will use this same
-validated path; agents never receive engine objects.
+The agent submits typed goals through the environment port and reads physical
+results. The dashed connection shows where a demonstration recorder belongs.
 
 ## What exists today
 
@@ -55,6 +54,7 @@ validated path; agents never receive engine objects.
 | Project lifecycle | `backend/workshop/desktop/workspace.py` | New chat, saved conversations, one editor/session at a time |
 | Physics | `backend/workshop/engine.py` | mjlab construction, stepping, reset, physical transforms |
 | Session | `backend/workshop/session.py` | One owner thread, serialized commands, fixed timestep, publication |
+| Arm planning | `backend/workshop/arm_planning.py` | Snapshot-based gripper IK, OMPL path checks and physically verified transfers |
 | Transport | `backend/workshop/app.py` | HTTP validation and WebSocket delivery |
 | Native client | `backend/workshop/desktop/bridge.py` | Nonblocking commands, latest snapshot, session activity |
 | Editor view | `backend/workshop/desktop/scene_view.py` | The scene in a plain Qt widget: camera, selection, decorations; also training and replays |
@@ -558,18 +558,15 @@ The optional headless API exposes `GET /api/robots`, `POST /api/scene/spawn`, an
 `POST /api/scene/remove` through these same operation types. It still requires
 injection of the existing editor session before it can control that editor.
 
-## Planning produces movements; controllers execute them
+## Arm planning and physical execution
 
-Introduce a planner when a robot with verified joint control exists. The
-planner consumes a scene/robot snapshot and a typed goal, then produces a
-time-parameterized trajectory with explicit frames, joint ordering, and limits.
-Choose its implementation against that robot and task.
-
-Planning and model inference must not block the real-time simulation thread.
-The session accepts a completed plan, checks its scene version and starting
-state, and hands it to the action executor. A matching scene version alone does
-not prove a plan is current: moving objects or a changed robot pose can require
-revalidation.
+The planner reads live joint and object poses into a MuJoCo kinematic model.
+SciPy solves a bounded fingertip pose and OMPL checks the joint path against
+the observed scene. The planner runs outside the simulation thread. The owner
+validates the expected step and scene/episode identity before it accepts each
+movement. Ruckig supplies synchronized references along the planned segment.
+The transfer result includes measured finger contact, object lift and final
+placement. [Tool requests and physical acceptance criteria](arm-planning.md)
 
 The controller translates trajectory targets into actuator commands and runs
 inside the simulation/control loop. Human controls, scripted tests, trajectory
@@ -642,8 +639,8 @@ features ahead of working physics.
 Delegate algorithms and infrastructure to established libraries, following
 [the library-first policy](../.cursor/rules/library-first.mdc). Workshop supplies
 domain contracts, validation, lifetime coordination, native UI, and thin adapters.
-Use mjlab's PD implementation and Ruckig's motion generation; choose IK/planning,
-recording, training, and agent libraries against concrete later requirements.
+Use mjlab for control, Ruckig for trajectories, SciPy for bounded pose IK and
+OMPL for arm path search. Choose recording libraries against the dataset needs.
 Pin and verify compatibility and licensing rather than writing replacement
 controllers, solvers, trajectory math, or dataset formats.
 

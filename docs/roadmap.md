@@ -117,11 +117,12 @@ frames, joint states and actions are recorded as a dataset.
    save them in an established dataset format (for example LeRobot's) for VLA
    training.
 
-Gate: a physical movement can be planned, executed, recorded, and replayed;
-recordings reveal failures and dropped samples. Select a planner and dataset
-format against actual requirements, including the user's VLA paper.
-Ruckig already supplies joint reference trajectories; collision-aware planning
-must use a suitable established planner, not a bespoke solver.
+The first two steps have been verified on the Panda with a biscuit packet and a
+calibration weight. SciPy solves fingertip poses, OMPL plans around obstacles and
+Ruckig feeds the physical action executor. Each transfer reports its measured
+phase outcomes. The remaining gate requires control-rate recording, synchronized
+camera observations, replay and verification of dropped samples before exporting
+training data. [Arm planning and pick tools](arm-planning.md)
 
 ## Phase 5 — Agent integration
 

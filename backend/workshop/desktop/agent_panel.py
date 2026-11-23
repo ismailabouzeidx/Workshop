@@ -45,6 +45,7 @@ from .mcp_hosting import McpHosting
 from .model_connection import ModelConnectionDialog
 from .model_preferences import ModelPreferences
 from .prompt_examples import EXAMPLE_SEQUENCE
+from .reference_image import ReferenceButton
 from .tool_inspector import ToolInspector
 from .training_panel import TrainingPanel
 
@@ -93,6 +94,7 @@ def split_assumptions(text):
 
 
 class AgentPanel(QFrame):
+    message_submitted = Signal(str)
     activity_changed = Signal()
     select_requested = Signal(str)
 
@@ -212,6 +214,9 @@ class AgentPanel(QFrame):
         self.model_button.setObjectName("composerModel")
         self.model_button.setMaximumWidth(240)
         context.addWidget(self.model_button)
+        self.reference = ReferenceButton()
+        self.reference.setVisible(session.assets is not None)
+        context.addWidget(self.reference)
         self.robot = QComboBox(self)
         self.robot.setAccessibleName("Task robot")
         self.robot.setPlaceholderText("Scene")
@@ -240,8 +245,9 @@ class AgentPanel(QFrame):
         submission = QHBoxLayout()
         submission.addStretch()
         options.addLayout(submission)
-        self.run_button = QPushButton(icon("send", "#18181b"), "")
+        self.run_button = QPushButton(icon("send", "#ffffff"), "")
         self.run_button.setObjectName("sendButton")
+        self.run_button.setShortcut("Ctrl+Return")
         self.run_button.setFixedSize(30, 30)
         self.run_button.setToolTip("Send message")
         self.run_button.setAccessibleName("Run agent task")
@@ -409,6 +415,13 @@ class AgentPanel(QFrame):
         self.task_layout.addWidget(self.starters)
         self.task_layout.addItem(self._welcome_bottom)
         self.prompt.setPlainText(self.conversation.data.draft)
+        if ref := self.conversation.data.draft_reference:
+            from ..assets import MissingAsset
+
+            try:
+                self.reference.set_image((ref.filename, session.assets.read(ref)))
+            except MissingAsset as error:
+                self.conversation.error = str(error)
         self._mode_changed()
         self.update_environment(self._snapshot)
         self.tool_inspector = ToolInspector(self, training=training, environments=environments)
@@ -598,6 +611,7 @@ class AgentPanel(QFrame):
         self.target.setEnabled(not working)
         self.budget.setEnabled(not working)
         self.prompt.setEnabled(not working)
+        self.reference.setEnabled(not working and language)
         self.mode.setEnabled(not working)
         # Model setup holds the hosting switch, so it stays reachable while an agent is
         # connected; only this app's own work locks it.
@@ -639,15 +653,26 @@ class AgentPanel(QFrame):
 
     def _start(self):
         connection = self.runtime.connection or ModelConnection.from_environment()
+        try:
+            reference = self.reference.store(self.runtime.environments.assets)
+        except (OSError, ValueError) as error:
+            self._start_error = str(error)
+            self._controls()
+            return
         if self.mode.currentIndex() == 0 and connection.hosts_agent:
             # The user's own command-line agent takes the message, in a terminal beside
             # the scene; its calls come back through the hosted run.
             try:
-                self.hosting.launch(connection.provider, self.prompt.toPlainText().strip())
+                self.hosting.launch(
+                    connection.provider, self.prompt.toPlainText().strip(), reference=reference
+                )
             except (OSError, RuntimeError, TimeoutError, ValueError) as error:
                 self._start_error = str(error)
                 self.summary.setText(str(error))
                 return
+            self.message_submitted.emit(self.prompt.toPlainText().strip())
+            self.reference.set_image(None)
+            self.conversation.data.draft_reference = None
             self.prompt.clear()
             self.conversation.save(draft="")
             self.refresh()
@@ -663,6 +688,7 @@ class AgentPanel(QFrame):
                 LanguageRequest(
                     **identity,
                     prompt=self.prompt.toPlainText(),
+                    reference=reference,
                     training_hours=self.preferences.training_hours(),
                     budget_usd=self.budget.value() or None,
                 )
@@ -672,6 +698,9 @@ class AgentPanel(QFrame):
             self.runtime.conversation = self.conversation.context()
             self.runtime.start(request)
             if isinstance(request, LanguageRequest):
+                self.message_submitted.emit(request.prompt)
+                self.reference.set_image(None)
+                self.conversation.data.draft_reference = None
                 self.prompt.clear()
                 self.conversation.save(draft="")
             self.select_requested.emit(request.entity_id)
@@ -864,6 +893,12 @@ class AgentPanel(QFrame):
             and record.id not in self._saved_turns
         ):
             self.conversation.complete(record)
+        try:
+            self.conversation.data.draft_reference = self.reference.store(
+                self.runtime.environments.assets
+            )
+        except (OSError, ValueError) as error:
+            self.conversation.error = str(error)
         self.conversation.save(draft=self.prompt.toPlainText())
         self.activity_dialog.close()
         self.environment_panel.close_service()

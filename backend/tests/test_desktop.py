@@ -83,12 +83,12 @@ def test_failed_viewport_rebuild_can_be_retried_without_replacing_physics(qt_app
     compile_model = scene_view.compile_render_model
     failed_once = False
 
-    def transient_failure(definition, assets=None):
+    def transient_failure(definition, assets=None, **options):
         nonlocal failed_once
         if definition.version == 1 and not failed_once:
             failed_once = True
             raise RuntimeError("Render model temporarily unavailable")
-        return compile_model(definition, assets)
+        return compile_model(definition, assets, **options)
 
     monkeypatch.setattr(scene_view, "compile_render_model", transient_failure)
     session = SimulationSession(engine_factory=TestEngine)
@@ -265,7 +265,7 @@ def test_scene_workspace_and_floating_controls_resize(qt_app, monkeypatch, tmp_p
         restored.close()
 
 
-def test_welcome_creates_saves_and_reopens_projects(qt_app, monkeypatch, tmp_path):
+def test_chat_landing_creates_saves_and_reopens_projects(qt_app, monkeypatch, tmp_path):
     from PySide6.QtCore import QSettings, Qt, QTimer
     from PySide6.QtTest import QTest
     from test_session import TestEngine
@@ -291,7 +291,7 @@ def test_welcome_creates_saves_and_reopens_projects(qt_app, monkeypatch, tmp_pat
     try:
         assert workspace.welcome.isVisible()
         assert not sessions  # Browsing projects must not allocate a physical world.
-        assert workspace.welcome.pages.currentIndex() == 1
+        assert workspace.welcome.prompt.isVisible()
 
         def fill_dialog():
             dialog = qt_app.activeModalWidget()
@@ -302,7 +302,7 @@ def test_welcome_creates_saves_and_reopens_projects(qt_app, monkeypatch, tmp_pat
             QTest.mouseClick(dialog.create_button, Qt.MouseButton.LeftButton)
 
         QTimer.singleShot(0, fill_dialog)
-        QTest.mouseClick(workspace.welcome.new_button, Qt.MouseButton.LeftButton)
+        workspace.new_project()
         editor = workspace.editor
         assert editor is not None and not workspace.welcome.isVisible()
         wait_for(lambda: editor.view.isValid())
@@ -327,24 +327,15 @@ def test_welcome_creates_saves_and_reopens_projects(qt_app, monkeypatch, tmp_pat
         editor.actions["close_project"].trigger()
         assert workspace.editor is None and sessions[0].closed
         assert workspace.welcome.isVisible()
-        assert workspace.welcome.projects.topLevelItemCount() == 1
-        workspace.welcome.search.setText("missing search")
-        assert workspace.welcome.pages.currentIndex() == 1
-        workspace.welcome.search.clear()
-        item = workspace.welcome.projects.topLevelItem(0)
-        rect = workspace.welcome.projects.visualItemRect(item)
-        QTest.mouseClick(
-            workspace.welcome.projects.viewport(), Qt.MouseButton.LeftButton, pos=rect.center()
-        )
-        QTest.mouseDClick(
-            workspace.welcome.projects.viewport(), Qt.MouseButton.LeftButton, pos=rect.center()
-        )
+        # The saved scene is available through Open even without a conversation.
+        assert workspace.welcome.sidebar.projects.count() == 0
+        workspace.open_project(str(file))
         reopened = workspace.editor
         wait_for(lambda: reopened.snapshot.ready and not reopened.bridge.busy)
         assert reopened is not None and reopened.snapshot.steps == 0
         assert reopened.snapshot.scene == open_project(file).document.scene
         assert reopened.snapshot.entities == reopened.snapshot.scene.initial_states()
-        assert len(recent.entries()) == 1  # Reopening updates, rather than duplicates, the row.
+        assert not recent.entries()
         reopened.actions["close_project"].trigger()
         assert all(session.closed for session in sessions)
         assert RecentProjects(preferences).entries() == recent.entries()
@@ -353,7 +344,7 @@ def test_welcome_creates_saves_and_reopens_projects(qt_app, monkeypatch, tmp_pat
         monkeypatch.setattr(
             "workshop.desktop.workspace.QFileDialog.getOpenFileName", lambda *args: ("", "")
         )
-        QTest.mouseClick(workspace.welcome.open_button, Qt.MouseButton.LeftButton)
+        QTest.mouseClick(workspace.welcome.sidebar.open_button, Qt.MouseButton.LeftButton)
         assert workspace.editor is None and len(sessions) == 2
     finally:
         workspace.close()
@@ -398,7 +389,7 @@ def test_project_close_cancellation_save_failure_and_invalid_open(qt_app, monkey
         assert project.file.read_bytes() == initial_file
         workspace.open_project(str(tmp_path / "missing.workshop"))
         assert errors and workspace.editor is editor
-        assert len(recent.entries()) == 1
+        assert not recent.entries()
 
         def disk_failure(*args):
             raise OSError("Disk unavailable")
@@ -566,7 +557,7 @@ def test_busy_project_cannot_close_before_scene_edit_finishes(qt_app, monkeypatc
 
 
 def test_welcome_and_creation_dialog_render(qt_app, tmp_path):
-    from PySide6.QtCore import QSettings
+    from PySide6.QtCore import QSettings, Qt
     from PySide6.QtTest import QTest
     from workshop.desktop.recent import RecentProjects
     from workshop.desktop.welcome import NewProjectDialog, WelcomeWindow
@@ -587,9 +578,35 @@ def test_welcome_and_creation_dialog_render(qt_app, tmp_path):
         window.refresh()
         QTest.qWait(50)
         assert window.grab().save(str(output / "workshop-projects.png"))
+        window.resize(1440, 900)
+        QTest.qWait(30)
+        assert window.sidebar.x() == 0
+        composer = window.prompt.parentWidget()
+        assert composer.width() == 720 and composer.height() < 180
         window.resize(840, 520)
         QTest.qWait(50)
         assert window.grab().save(str(output / "workshop-projects-compact.png"))
+        # Fill the narrow sidebar and verify its last row remains readable and clickable.
+        for index in range(24):
+            chat = create_project(tmp_path, f"Conversation {index:02}", "empty")
+            recent.opened(chat, title=f"Long conversation title about the robot and scene {index}")
+        options = window.sidebar.projects
+        font = options.font()
+        font.setPointSize(17)
+        options.setFont(font)
+        window.refresh()
+        options.scrollToBottom()
+        qt_app.processEvents()
+        assert options.verticalScrollBar().maximum() > 0
+        last = options.item(options.count() - 1)
+        previous = options.item(options.count() - 2)
+        row = options.visualItemRect(last)
+        assert row.top() > options.visualItemRect(previous).bottom()
+        assert row.height() >= options.fontMetrics().height() + 8
+        opened = []
+        window.project_requested.connect(opened.append)
+        QTest.mouseClick(options.viewport(), Qt.MouseButton.LeftButton, pos=row.center())
+        assert opened == [last.data(Qt.ItemDataRole.UserRole)]
         dialog.show()
         QTest.qWait(50)
         assert dialog.grab().save(str(output / "workshop-new-project.png"))
@@ -1077,6 +1094,7 @@ def test_sidebar_switch_retires_owner_and_restores_project_conversation(qt_app, 
     second = create_project(tmp_path, "Second project", "empty")
     recent = RecentProjects(QSettings(str(tmp_path / "recent.ini"), QSettings.Format.IniFormat))
     recent.opened(second)
+    recent.opened(first)
     workspace = DesktopWorkspace(
         qt_app, session_factory=factory, recent=recent, remember_layout=False
     )
@@ -1136,3 +1154,145 @@ def test_sidebar_switch_retires_owner_and_restores_project_conversation(qt_app, 
         if workspace.editor:
             workspace.editor.close()
         workspace.welcome.close()
+
+
+def test_new_chat_first_send_rename_and_delete(qt_app, tmp_path, monkeypatch):
+    from PIL import Image
+    from PySide6.QtCore import QSettings
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QFileDialog
+    from test_session import TestEngine
+    from workshop.desktop.recent import RecentProjects
+    from workshop.desktop.workspace import DesktopWorkspace
+    from workshop.session import SimulationSession
+
+    settings = QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)
+    settings.setValue("project_location", str(tmp_path / "projects"))
+    recent = RecentProjects(settings)
+
+    def launch():
+        return DesktopWorkspace(
+            qt_app,
+            recent=RecentProjects(QSettings(settings.fileName(), QSettings.Format.IniFormat)),
+            remember_layout=False,
+            session_factory=lambda **kw: SimulationSession(engine_factory=TestEngine, **kw),
+        )
+
+    workspace = launch()
+    # Exercise the normal Send button without sending a prompt to an external provider.
+    from workshop.desktop.agent_panel import AgentPanel
+
+    sent = []
+
+    def receive(panel):
+        sent.append(panel.prompt.toPlainText())
+        panel.message_submitted.emit(sent[-1])
+
+    monkeypatch.setattr(AgentPanel, "_start", receive)
+    try:
+        workspace.show()
+        QTest.keyClicks(workspace.welcome.prompt, "Unused")
+        workspace.welcome.close()
+        assert not recent.entries() and not (tmp_path / "projects").exists()
+        workspace.close()
+        workspace = launch()
+        workspace.show()
+        assert workspace.welcome.prompt.toPlainText() == ""
+        assert workspace.welcome.sidebar.projects.count() == 0
+        photo = tmp_path / "layout.png"
+        Image.new("RGB", (30, 20), "green").save(photo)
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a: (str(photo), ""))
+        workspace.welcome.reference.click()
+        QTest.keyClicks(workspace.welcome.prompt, "Build a room")
+        workspace.welcome.send.click()
+        wait_for(lambda: bool(sent))
+        assert sent == ["Build a room"]
+        assert workspace.editor.agent.reference.attachment[0] == "layout.png"
+        project = workspace.editor.project
+        path = str(project.file)
+        assert [i.name for i in recent.entries()] == ["Build a room"]
+        from PySide6.QtWidgets import QInputDialog, QMenu, QMessageBox
+
+        def menu_for(action):
+            sidebar = workspace.editor.sidebar
+            qt_app.processEvents()
+            item = sidebar.projects.item(0)
+            row = sidebar.projects.visualItemRect(item)
+            assert sidebar.projects.itemAt(row.center()) == item, (row, sidebar.projects.geometry())
+            sidebar.projects.customContextMenuRequested.emit(row.center())
+            menu = qt_app.activePopupWidget()
+            assert isinstance(menu, QMenu)
+            choice = next(a for a in menu.actions() if a.text().startswith(action))
+            menu.close()
+            choice.trigger()
+
+        monkeypatch.setattr(QInputDialog, "getText", lambda *a, **kw: ("Reading room", True))
+        menu_for("Rename")
+        assert recent.entries()[0].name == workspace.editor.project_button.text() == "Reading room"
+        assert workspace.editor.close()
+        workspace.welcome.close()
+        workspace.close()
+        workspace = launch()
+        workspace.open_project(path)
+        assert workspace.editor.agent.reference.attachment[0] == "layout.png"
+        workspace.editor.agent.reference.click()
+        assert workspace.editor.agent.reference.attachment is None
+        assert workspace.editor.sidebar.projects.item(0).text() == "Reading room"
+        transcript = project.file.parent / ".workshop" / "conversation.json"
+        assert transcript.is_file()
+        monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Yes)
+        menu_for("Delete")
+        assert project.file.is_file() and not transcript.exists()
+        assert workspace.editor is None and workspace.welcome.prompt.isVisible()
+        assert not RecentProjects(settings).entries()
+    finally:
+        workspace.close()
+        workspace.welcome.close()
+
+
+def test_can_select_two_copies_independently_after_reopen(qt_app, tmp_path):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from test_groups import group, world_with
+    from test_session import TestEngine
+    from workshop.desktop.window import WorkshopWindow
+    from workshop.filament import free_camera
+    from workshop.projects import create_project, open_project, save_project
+    from workshop.scene import CopyPose, drop_scene
+    from workshop.session import SimulationSession
+
+    seats = group(
+        [CopyPose(number=1, position=(-1, 0, 0)), CopyPose(number=2, position=(1, 0, 0))],
+        id="chairs",
+        name="Chair",
+    )
+    table = drop_scene().entities[1].model_copy(update={"id": "table", "name": "Table"})
+    project = create_project(tmp_path, "Chairs")
+    save_project(project, world_with(seats, table))
+    scene = open_project(project.file).document.scene
+    editor = WorkshopWindow(
+        SimulationSession(scene=scene, engine_factory=TestEngine), remember_layout=False
+    )
+    try:
+        editor.show()
+        wait_for(lambda: editor.view.isValid() and not editor.view.loading)
+        for number, x in ((1, -1), (2, 1)):
+            identifier = f"chairs#{number}"
+            geom = editor.view.model.geom(f"{identifier}_collision_1")
+            assert editor.view._built.geom_entities[geom.id] == identifier
+            editor.view.camera = free_camera((x, -1.5, 1.0), (x, 0, 0.2))
+            QTest.mouseClick(
+                editor.view, Qt.MouseButton.LeftButton, pos=editor.view.rect().center()
+            )
+            assert editor.view.selected_id == identifier
+            definition, state = editor.view.object_state(editor.snapshot, identifier)
+            center, half_size = editor.view._object_bounds(definition, state)
+            assert center == pytest.approx((x, 0, 0.2), abs=1e-5)
+            assert half_size == pytest.approx((0.2, 0.2, 0.2), abs=1e-5)
+            assert editor.outliner.currentItem().text(0) == f"Chair #{number}"
+            assert editor.properties.fields["x"].text() == f"{x:.3f}"
+            assert editor.view.highlight and editor.view.selected_id == identifier
+        editor.outliner.select_entity("table")
+        assert editor.properties.name.text() == "Table" and editor.view.selected_id == "table"
+    finally:
+        editor.close()

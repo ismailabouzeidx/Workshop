@@ -36,13 +36,14 @@ class SessionBridge(QObject):
             self._revision = snapshot.revision
             self.snapshot_changed.emit(snapshot)
 
-    def submit(self, command: Operation) -> None:
+    def submit(self, command: Operation, *, pending: Future | None = None) -> None:
+        """Track a command through completion. Project opening may have queued Prepare already."""
         if self.busy or self._closing:
             return
         self.busy = True
         self.preparing = command == Command.PREPARE
         self.busy_changed.emit(True)
-        future = self.session.submit(command)
+        future = self.session.submit(command) if pending is None else pending
         if isinstance(command, Command):
             label = command.value
         elif isinstance(command, MoveJoints):
@@ -78,6 +79,6 @@ class SessionBridge(QObject):
     def close(self) -> None:
         self._closing = True
         self._timer.stop()
-        # Compilation cannot be interrupted safely. The project hub retires
+        # Compilation cannot be interrupted safely. The workspace retires
         # that owner in the background before allowing another world to open.
         self.session.close(wait=not self.preparing)

@@ -7,10 +7,13 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
+    QMessageBox,
     QPushButton,
     QToolButton,
     QVBoxLayout,
@@ -20,6 +23,8 @@ from .icons import icon
 
 
 class ProjectSidebar(QFrame):
+    delete_requested = Signal(str)
+    renamed = Signal(str, str)
     new_requested = Signal()
     open_requested = Signal()
     project_requested = Signal(str)
@@ -42,7 +47,7 @@ class ProjectSidebar(QFrame):
         brand.addStretch()
         layout.addLayout(brand)
         layout.addSpacing(24)
-        self.new_button = QPushButton(icon("add"), "New project")
+        self.new_button = QPushButton(icon("add"), "New chat")
         self.new_button.setObjectName("sidebarAction")
         self.new_button.clicked.connect(self.new_requested)
         layout.addWidget(self.new_button)
@@ -51,12 +56,12 @@ class ProjectSidebar(QFrame):
         self.open_button.clicked.connect(self.open_requested)
         layout.addWidget(self.open_button)
         layout.addSpacing(18)
-        label = QLabel("Projects")
+        label = QLabel("Chats")
         label.setObjectName("sidebarSection")
         layout.addWidget(label)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Find a project…")
-        self.search.setAccessibleName("Find a project in sidebar")
+        self.search.setPlaceholderText("Find a chat…")
+        self.search.setAccessibleName("Find a chat in sidebar")
         self.search.addAction(icon("search"), QLineEdit.ActionPosition.LeadingPosition)
         self.search.textChanged.connect(self.refresh)
         layout.addWidget(self.search)
@@ -67,10 +72,13 @@ class ProjectSidebar(QFrame):
         self.projects.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.projects.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.projects.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.projects.setSpacing(2)
+        self.projects.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.projects.customContextMenuRequested.connect(self._chat_menu)
         self.projects.itemClicked.connect(self._open)
         self.projects.itemActivated.connect(self._open)
         layout.addWidget(self.projects, 1)
-        self.empty = QLabel("Create your first project to start.")
+        self.empty = QLabel()
         self.empty.setObjectName("muted")
         self.empty.setWordWrap(True)
         layout.addWidget(self.empty)
@@ -94,14 +102,43 @@ class ProjectSidebar(QFrame):
                 continue
             path = Path(entry.file)
             item = QListWidgetItem(icon("chat"), entry.name, self.projects)
+            item.setSizeHint(QSize(0, max(36, self.projects.fontMetrics().height() + 16)))
             item.setData(Qt.ItemDataRole.UserRole, entry.file)
-            item.setToolTip(str(path.parent) + ("\nFile missing" if not path.is_file() else ""))
-            if not path.is_file():
-                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled)
+            item.setToolTip(f"{entry.name}\n{path.parent}\nRight-click to rename or delete.")
             if self.current and path == self.current.file:
                 self.projects.setCurrentItem(item)
         self.empty.setVisible(self.projects.count() == 0)
-        self.empty.setText("No matching projects." if query else "Create a project to start.")
+        self.empty.setText("No matching chats." if query else "Your chats will appear here.")
+
+    def _chat_menu(self, point):
+        item = self.projects.itemAt(point)
+        if item is None:
+            return
+        file = item.data(Qt.ItemDataRole.UserRole)
+        name = item.text()
+        menu = QMenu(self)
+        menu.addAction("Rename chat…", lambda: self._rename(file, name))
+        menu.addAction("Delete chat…", lambda: self._confirm_delete(file, name))
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(self.projects.viewport().mapToGlobal(point))
+
+    def _rename(self, file, name):
+        title, accepted = QInputDialog.getText(self, "Rename chat", "Chat name", text=name)
+        if accepted and title.strip():
+            self.recent.rename(file, title.strip())
+            self.refresh()
+            self.renamed.emit(file, title.strip())
+
+    def _confirm_delete(self, file, name):
+        answer = QMessageBox.question(
+            self,
+            "Delete chat?",
+            f"Delete the conversation “{name}”? The scene and project files are kept.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        if answer == QMessageBox.StandardButton.Yes:
+            self.delete_requested.emit(file)
 
     def _open(self, item):
         file = item.data(Qt.ItemDataRole.UserRole)

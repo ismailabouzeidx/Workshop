@@ -62,7 +62,12 @@ class ModelConnectionDialog(QDialog):
         self.agent_status = QLabel()
         self.agent_status.setWordWrap(True)
         self.form.addRow("Provider", self.provider)
-        self.form.addRow("Model", self.model)
+        self.model_row = QHBoxLayout()
+        self.model_row.addWidget(self.model)
+        self.browse = QPushButton("Browse models…")
+        self.browse.clicked.connect(self._browse_models)
+        self.model_row.addWidget(self.browse)
+        self.form.addRow("Model", self.model_row)
         self.form.addRow("Ollama server", self.endpoint)
         self.form.addRow("API key", self.api_key)
         self.form.addRow("Agent", self.agent_status)
@@ -199,11 +204,20 @@ class ModelConnectionDialog(QDialog):
         self.error.clear()
         self._update_fields()
 
+    def _browse_models(self):
+        from .model_catalog import ModelCatalog
+
+        picker = ModelCatalog(self.model.text(), self)
+        if picker.exec() == QDialog.DialogCode.Accepted:
+            self.model.setText(picker.selected_id)
+        picker.deleteLater()
+
     def _update_fields(self):
         provider = self.provider.currentData()
         agent = mcp_clients.CLIENTS.get(provider)
         remote = provider == "openrouter"
-        self.form.setRowVisible(self.model, agent is None)
+        self.form.setRowVisible(self.model_row, agent is None)
+        self.browse.setVisible(remote)
         self.form.setRowVisible(self.endpoint, agent is None and not remote)
         self.form.setRowVisible(self.api_key, remote)
         self.form.setRowVisible(self.agent_status, agent is not None)

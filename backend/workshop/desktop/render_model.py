@@ -9,6 +9,7 @@ from ..assets import MissingAsset
 from ..geometry import HEADLIGHT_AMBIENT, HEADLIGHT_DIFFUSE, entity_spec
 from ..scene import SceneDefinition, group_of
 from ..terrain import add_world_geometry
+from .picking import ObjectIndex, index_objects
 
 # The studio's floor, a light concrete grey under the studio sun.
 FLOOR = (0.44, 0.45, 0.47)
@@ -103,6 +104,7 @@ class RenderModel:
     missing: tuple[str, ...] = ()
     # Materials whose textures hold baked lighting; they never cast live shadows.
     baked: frozenset[int] = frozenset()
+    object_index: ObjectIndex | None = None
 
 
 def painted(spec):
@@ -115,7 +117,7 @@ def painted(spec):
             material.roughness = float(min(0.85, max(0.4, 1.0 - material.shininess)))
 
 
-def compile_render_model(definition: SceneDefinition, assets=None) -> RenderModel:
+def compile_render_model(definition: SceneDefinition, assets=None, *, picking=False) -> RenderModel:
     spec = mujoco.MjSpec()
     for entity in definition.entities:
         if entity.mass:
@@ -137,6 +139,16 @@ def compile_render_model(definition: SceneDefinition, assets=None) -> RenderMode
                 fovy=camera.fovy,
             )
     missing = add_world_geometry(spec, definition, assets)
+    if (
+        definition.terrain.kind == "stairs"
+        and not definition.source_environment
+        and any(e.shape == "plane" for e in definition.entities)
+    ):
+        # mjlab's stair borders are buried boxes with their tops flush with the ground.
+        # Draw the ground once and keep those boxes available for collision inspection.
+        for geom in spec.body("terrain").geoms:
+            if geom.type == mujoco.mjtGeom.mjGEOM_BOX and abs(geom.pos[2] + geom.size[2]) < 1e-8:
+                geom.group = 3
     apply_look(spec, definition, assets)
     painted(spec)
     model = spec.compile()
@@ -171,7 +183,8 @@ def compile_render_model(definition: SceneDefinition, assets=None) -> RenderMode
         elif name == "terrain":
             owners[index] = "ground"
         elif group_of(name) in static:
-            # Every material surface of a static mesh entity; picking a copy picks its group.
-            owners[index] = group_of(name)
+            # Each static copy owns its own MuJoCo body and material surfaces.
+            owners[index] = name
     baked = frozenset(i for i in range(model.nmat) if model.material(i).name.startswith("baked_"))
-    return RenderModel(definition, model, roots, joints, owners, missing, baked)
+    objects = index_objects(definition, model) if picking else None
+    return RenderModel(definition, model, roots, joints, owners, missing, baked, objects)

@@ -84,7 +84,7 @@ class McpHosting:
             except (OSError, RuntimeError, TimeoutError):
                 pass
 
-    def launch(self, key, prompt=""):
+    def launch(self, key, prompt="", *, reference=None):
         """Open Claude Code or Codex in a terminal beside the scene: this project is served
         to it for that run, and its notes (the project, the scene now, the method) wait in
         the folder it starts in. Returns the agent's own command line."""
@@ -101,11 +101,22 @@ class McpHosting:
         else:
             blender = (False, "this project has no environment service")
         notes = mcp_clients.project_notes(key, name, project, snapshot, blender)
+        if reference:
+            notes += (
+                "\nThe user attached a scene reference. Before staging, call look with "
+                "include_reference=true and views=[]. Compare the finished scene with critique.\n"
+            )
         mcp_clients.write_context(folder, self.url, notes)
         argv = mcp_clients.command(key, folder, self.url, prompt)
         line = mcp_clients.terminal_command(argv, folder)
         start = self.starter or QProcess.startDetached
-        started = start(line[0], line[1:], str(folder))
+        self.server.host.reference = reference
+        try:
+            started = start(line[0], line[1:], str(folder))
+        except Exception:
+            self.server.host.reference = None
+            raise
         if not (started[0] if isinstance(started, tuple) else started):
+            self.server.host.reference = None
             raise RuntimeError(f"Could not open a terminal: {shlex.join(line)}")
         return argv

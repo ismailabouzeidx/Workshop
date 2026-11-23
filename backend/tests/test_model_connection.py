@@ -119,3 +119,88 @@ def test_locked_credential_store_keeps_connection_session_only(monkeypatch, tmp_
     settings.sync()
     assert "api_key" not in (tmp_path / "settings.ini").read_text()
     assert model_preferences.ModelPreferences(settings).load().api_key == "key"
+
+
+@pytest.mark.skipif(os.getenv("WORKSHOP_TEST_DESKTOP") != "1", reason="Native Qt check")
+def test_catalog_search_select_refresh_failure_and_saved_request(qt_app, tmp_path, monkeypatch):
+    import json
+    import time
+    from urllib.parse import quote
+
+    import langchain_openrouter
+    from PySide6.QtCore import QSettings
+    from workshop.desktop import model_catalog
+    from workshop.desktop.model_connection import ModelConnectionDialog
+    from workshop.desktop.model_preferences import ModelPreferences
+
+    rows = [
+        {
+            "id": "maker/agent",
+            "name": "Toolsmith",
+            "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+            "supported_parameters": ["tools"],
+        },
+        {"id": "maker/embed", "architecture": {"output_modalities": ["embeddings"]}},
+        {
+            "id": "maker/chat",
+            "architecture": {"input_modalities": ["text"], "output_modalities": ["text"]},
+        },
+    ]
+    rows.append(rows[0].copy())
+
+    def wait_for_catalog(dialog):
+        until = time.monotonic() + 2
+        while not dialog.refresh.isEnabled() and time.monotonic() < until:
+            qt_app.processEvents()
+        assert dialog.refresh.isEnabled()
+
+    monkeypatch.setattr(
+        model_catalog, "CATALOG", "data:application/json," + quote(json.dumps({"data": rows}))
+    )
+    settings_file = str(tmp_path / "picker.ini")
+    preferences = ModelPreferences(QSettings(settings_file, QSettings.Format.IniFormat))
+    setup = ModelConnectionDialog(ModelConnection(model="maker/chat"), preferences=preferences)
+    try:
+
+        def select(picker):
+            wait_for_catalog(picker)
+            items = {
+                picker.models.topLevelItem(i).text(1): picker.models.topLevelItem(i)
+                for i in range(picker.models.topLevelItemCount())
+            }
+            assert set(items) == {r["id"] for r in rows}
+            assert [items[r].text(2) for r in ("maker/agent", "maker/chat", "maker/embed")] == [
+                "Chat and tools",
+                "Chat only",
+                "No text chat",
+            ]
+            for query in ("toolsmith", "maker/agent"):
+                picker.search.setText(query)
+                assert [key for key, item in items.items() if not item.isHidden()] == [
+                    "maker/agent"
+                ]
+            picker.models.setCurrentItem(items["maker/agent"])
+            monkeypatch.setattr(model_catalog, "CATALOG", "file:///missing-workshop-catalog")
+            picker.refresh.click()
+            wait_for_catalog(picker)
+            assert "Could not refresh" in picker.status.text()
+            assert picker.choose.isEnabled() and items["maker/agent"].isSelected()
+            picker.choose.click()
+            return picker.result()
+
+        monkeypatch.setattr(model_catalog.ModelCatalog, "exec", select)
+        setup.browse.click()
+        assert setup.model.text() == "maker/agent"
+        setup.api_key.setText("test-secret")
+        setup._accept()
+        assert setup.result()
+        ModelPreferences._session_key = ""
+        saved = ModelPreferences(QSettings(settings_file, QSettings.Format.IniFormat)).load()
+        captured = []
+        monkeypatch.setattr(
+            langchain_openrouter, "ChatOpenRouter", lambda **kw: captured.append(kw)
+        )
+        saved.build()
+        assert captured[0]["model"] == "maker/agent"
+    finally:
+        setup.close()

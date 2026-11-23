@@ -28,7 +28,7 @@ from ..contracts import Command, RemoveRobot, SpawnRobot
 from ..projects import Project, save_project
 from ..robot_library import catalog_revision
 from ..robots import robot_catalog
-from ..scene import Snapshot
+from ..scene import COPY, Snapshot
 from ..session import SimulationSession
 from .agent_panel import AgentPanel
 from .bridge import SessionBridge
@@ -127,8 +127,12 @@ class WorkshopWindow(QMainWindow):
 
     def _create_actions(self) -> None:
         if self.project is not None:
+            self._action("new_chat", "New Chat", self.close, shortcut="Ctrl+N")
             self._action(
-                "new_project", "New Project…", self.new_project_requested.emit, shortcut="Ctrl+N"
+                "new_project",
+                "New Project…",
+                self.new_project_requested.emit,
+                shortcut="Ctrl+Shift+N",
             )
             self._action(
                 "open_project", "Open Project…", self.open_project_requested.emit, shortcut="Ctrl+O"
@@ -233,7 +237,7 @@ class WorkshopWindow(QMainWindow):
         title = QLabel("Entities")
         title.setObjectName("railHeading")
         layout.addWidget(title)
-        self.outliner = Outliner(self.snapshot.scene.entities)
+        self.outliner = Outliner(self.snapshot.scene.entities, self.view.imported)
         self.outliner.setObjectName("entityList")
         layout.addWidget(self.outliner, 1)
         self.entity_info = QLabel()
@@ -279,7 +283,8 @@ class WorkshopWindow(QMainWindow):
         shell_layout.setContentsMargins(0, 0, 0, 0)
         shell_layout.setSpacing(0)
         self.sidebar = ProjectSidebar(self.recent, current=self.project)
-        self.sidebar.new_requested.connect(self.new_project_requested)
+        self.sidebar.new_requested.connect(self.close)
+        self.sidebar.renamed.connect(self.set_chat_title)
         self.sidebar.open_requested.connect(self.open_project_requested)
         self.sidebar.project_requested.connect(self.project_requested)
         shell_layout.addWidget(self.sidebar)
@@ -311,6 +316,7 @@ class WorkshopWindow(QMainWindow):
         toolbar.setIconSize(QSize(18, 18))
         project_menu = QMenu(self)
         for key in (
+            "new_chat",
             "new_project",
             "open_project",
             "save_project",
@@ -324,6 +330,7 @@ class WorkshopWindow(QMainWindow):
         self.sidebar.menu_button.setMenu(project_menu)
         self.sidebar.menu_button.show()
         project_button = QToolButton()
+        self.project_button = project_button
         project_button.setText(self.project.name if self.project else "Untitled scene")
         project_button.setIcon(icon("folder"))
         project_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -353,6 +360,15 @@ class WorkshopWindow(QMainWindow):
             toolbar.addWidget(button)
         self.workspace_layout.insertWidget(0, toolbar)
 
+    def set_chat_title(self, file: str, title: str) -> None:
+        if self.project is None or str(self.project.file) != file:
+            return
+        self.setWindowTitle(f"{title}[*] — Workshop")
+        self.project_button.setText(
+            self.project_button.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, 220)
+        )
+        self.project_button.setToolTip(str(self.project.file))
+
     def _create_status(self) -> None:
         self.state_label = QLabel()
         self.statusBar().addWidget(self.state_label)
@@ -361,23 +377,23 @@ class WorkshopWindow(QMainWindow):
 
     def select_entity(self, entity_id: str, *, highlight: bool = True) -> None:
         """Select an entity, outlined in the view when `highlight` (someone picked it)."""
-        if not any(entity.id == entity_id for entity in self.snapshot.scene.entities):
+        definition, state = self.view.object_state(self.snapshot, entity_id)
+        if definition is None or state is None:
             return
         self.selected_id = entity_id
         with QSignalBlocker(self.outliner):
             self.outliner.select_entity(entity_id)
         self.view.set_selection(entity_id, highlight=highlight)
-        definition = next(
-            (entity for entity in self.snapshot.scene.entities if entity.id == entity_id), None
+        self.properties.update_entity(definition, state)
+        self.properties.control.update_state(definition, state, self.snapshot)
+        title = definition.name
+        if COPY in entity_id and not entity_id.startswith("@"):
+            title = f"{title} #{entity_id.split(COPY)[1]}"
+            self.properties.name.setText(title)
+        self.entity_info.setText(
+            f"{title}\n{definition.shape.capitalize()} · {definition.mass:g} kg"
         )
-        state = next((entity for entity in self.snapshot.entities if entity.id == entity_id), None)
-        if definition is not None and state is not None:
-            self.properties.update_entity(definition, state)
-            self.properties.control.update_state(definition, state, self.snapshot)
-            self.entity_info.setText(
-                f"{definition.name}\n{definition.shape.capitalize()} · {definition.mass:g} kg"
-            )
-            self.agent.select_robot(entity_id)
+        self.agent.select_robot(entity_id)
         self._update_controls()
 
     def _initial_selection(self) -> str:
@@ -422,6 +438,7 @@ class WorkshopWindow(QMainWindow):
 
     def _render_model_changed(self) -> None:
         self._viewport_error = None
+        self.outliner.set_entities(self.snapshot.scene.entities, self.view.imported)
         self._apply_snapshot(self.snapshot)
         self.view.set_selection(self.selected_id, highlight=self.view.highlight)
         if any(
@@ -458,21 +475,20 @@ class WorkshopWindow(QMainWindow):
         self.snapshot = snapshot
         # A refresh keeps the outline as it was; a newly added robot or object is picked.
         highlight = self.view.highlight
+        self.view.apply_snapshot(snapshot)
         if changed:
-            self.outliner.set_entities(snapshot.scene.entities)
+            self.outliner.set_entities(snapshot.scene.entities, self.view.imported)
             # A loaded environment's static parts are scenery; keep the robot selected.
             added = [
                 entity.id
                 for entity in snapshot.scene.entities
                 if entity.id not in previous_ids and entity.shape != "mesh"
             ]
-            current_ids = {entity.id for entity in snapshot.scene.entities}
             if added:
                 self.selected_id = added[-1]
                 highlight = True
-            elif self.selected_id not in current_ids:
+            elif self.view.object_state(snapshot, self.selected_id)[0] is None:
                 self.selected_id = self._initial_selection()
-        self.view.apply_snapshot(snapshot)
         self.select_entity(self.selected_id, highlight=highlight)
         self.setWindowModified(self.project_dirty)
         self.agent.update_environment(snapshot)
@@ -545,6 +561,7 @@ class WorkshopWindow(QMainWindow):
             and self.snapshot.status != "error",
             active,
         )
+        self.actions["photo"].setEnabled(not self.view.loading)
         self.actions["spawn"].setEnabled(editable)
         self.actions["remove"].setEnabled(editable and robot)
         self.robot_choice.setEnabled(editable)

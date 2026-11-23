@@ -1,33 +1,36 @@
-"""Native project hub and project creation dialog."""
+"""New chat landing and explicit project creation dialog."""
 
-from datetime import datetime
+from __future__ import annotations
+
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QSize, QStandardPaths, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QIcon, QKeySequence
+from PySide6.QtCore import QStandardPaths, Qt, Signal
+from PySide6.QtGui import QAction, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMenu,
+    QPlainTextEdit,
     QPushButton,
-    QStackedWidget,
-    QTreeWidget,
-    QTreeWidgetItem,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from ..projects import Project, create_project
+if TYPE_CHECKING:
+    from ..projects import Project
 from .icons import icon
 from .project_sidebar import ProjectSidebar
 from .recent import RecentProjects
+from .reference_image import ReferenceButton
 
 
 class NewProjectDialog(QDialog):
@@ -104,6 +107,8 @@ class NewProjectDialog(QDialog):
             self.location.setText(folder)
 
     def _create(self):
+        from ..projects import create_project
+
         try:
             self.project = create_project(
                 Path(self.location.text()), self.name.text(), self.template.currentData()
@@ -124,50 +129,77 @@ class WelcomeWindow(QWidget):
     open_requested = Signal()
     project_requested = Signal(str)
 
+    submitted = Signal(str)
+
     def __init__(self, recent: RecentProjects):
         super().__init__()
         self.recent = recent
-        self.setWindowTitle("Workshop — Projects")
-        self.setWindowIcon(icon("viewport", "#b8c9df"))
+        self.setWindowTitle("New chat — Workshop")
+        self.setWindowIcon(icon("viewport"))
         self.resize(1120, 720)
-        self.setMinimumSize(840, 520)
-        self.setObjectName("welcome")
+        self.setMinimumSize(720, 480)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         self.sidebar = ProjectSidebar(recent)
-        self.sidebar.new_requested.connect(self.new_requested)
+        self.sidebar.new_requested.connect(self.reset_draft)
         self.sidebar.open_requested.connect(self.open_requested)
         self.sidebar.project_requested.connect(self.project_requested)
         layout.addWidget(self.sidebar)
 
-        content = QWidget()
-        main = QVBoxLayout(content)
-        main.setContentsMargins(36, 36, 36, 24)
-        main.setSpacing(24)
-        heading = QHBoxLayout()
-        titles = QVBoxLayout()
-        titles.setSpacing(8)
-        projects = QLabel("Projects")
-        projects.setObjectName("hubHeading")
-        titles.addWidget(projects)
-        description = QLabel("Your simulation workspaces.")
-        description.setObjectName("muted")
-        titles.addWidget(description)
-        heading.addLayout(titles)
-        heading.addStretch()
-        self.open_button = QPushButton(icon("folder"), "Open Project…")
-        self.open_button.setObjectName("hubButton")
-        self.open_button.clicked.connect(self.open_requested)
-        self.new_button = QPushButton(icon("add", "#18181b"), "New Project")
-        self.new_button.setObjectName("primaryButton")
-        self.new_button.clicked.connect(self.new_requested)
-        for button in (self.open_button, self.new_button):
-            button.setIconSize(QSize(16, 16))
-            heading.addWidget(button)
-        self.shortcuts = []
+        body = QWidget()
+        body.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        layout.addWidget(body, 1)
+        outer = QHBoxLayout(body)
+        outer.setContentsMargins(32, 24, 32, 24)
+        column = QWidget()
+        column.setMaximumWidth(720)
+        outer.addWidget(column)
+        center = QVBoxLayout(column)
+        center.setContentsMargins(0, 0, 0, 0)
+        center.addStretch()
+        title = QLabel("What would you like to build?")
+        title.setObjectName("agentWelcomeTitle")
+        title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        center.addWidget(title)
+        center.addSpacing(12)
+        composer = QFrame()
+        composer.setObjectName("agentComposer")
+        composer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        compose = QVBoxLayout(composer)
+        self.prompt = QPlainTextEdit()
+        self.prompt.setAccessibleName("New chat message")
+        self.prompt.setObjectName("taskPrompt")
+        self.prompt.setPlaceholderText("Describe a scene or a robot task…")
+        self.prompt.setFixedHeight(72)
+        compose.addWidget(self.prompt)
+        self.send = QPushButton(icon("send", "#ffffff"), "")
+        self.send.setObjectName("sendButton")
+        self.send.setFixedSize(32, 32)
+        self.send.setAccessibleName("Send message")
+        self.send.setToolTip("Send message (Ctrl+Enter)")
+        self.send.clicked.connect(lambda: self.submitted.emit(self.prompt.toPlainText().strip()))
+        options = QHBoxLayout()
+        model = QPushButton("Model settings…")
+        model.setObjectName("composerModel")
+        model.clicked.connect(self._configure_model)
+        options.addWidget(model)
+        self.reference = ReferenceButton()
+        options.addWidget(self.reference)
+        options.addStretch()
+        options.addWidget(self.send)
+        compose.addLayout(options)
+        center.addWidget(composer)
+        center.addStretch()
+        self._closing = False
+        self.prompt.textChanged.connect(self._update_send)
+        self._update_send()
+        self.setFocusProxy(self.prompt)
+        self.prompt.setFocus()
         for shortcut, callback in (
-            ("Ctrl+N", self.new_requested.emit),
+            ("Ctrl+Return", self.send.click),
+            ("Ctrl+N", self.reset_draft),
+            ("Ctrl+Shift+N", self.new_requested.emit),
             ("Ctrl+O", self.open_requested.emit),
             ("Ctrl+Q", self.close),
         ):
@@ -175,95 +207,27 @@ class WelcomeWindow(QWidget):
             action.setShortcut(QKeySequence(shortcut))
             action.triggered.connect(callback)
             self.addAction(action)
-            self.shortcuts.append(action)
-        main.addLayout(heading)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Search projects")
-        self.search.setAccessibleName("Search recent projects")
-        self.search.addAction(icon("search"), QLineEdit.ActionPosition.LeadingPosition)
-        self.search.textChanged.connect(self.refresh)
-        main.addWidget(self.search)
-        self.pages = QStackedWidget()
-        self.projects = QTreeWidget()
-        self.projects.setObjectName("projectList")
-        self.projects.setAccessibleName("Recent projects")
-        self.projects.setHeaderLabels(["Project", "Location", "Last opened"])
-        self.projects.setRootIsDecorated(False)
-        self.projects.setUniformRowHeights(True)
-        self.projects.setColumnWidth(0, 230)
-        self.projects.header().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.projects.header().setStretchLastSection(False)
-        self.projects.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        self.projects.itemActivated.connect(
-            lambda item, column: self.project_requested.emit(item.data(0, Qt.ItemDataRole.UserRole))
-        )
-        self.projects.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.projects.customContextMenuRequested.connect(self._recent_menu)
-        self.pages.addWidget(self.projects)
-        empty = QWidget()
-        empty_layout = QVBoxLayout(empty)
-        empty_layout.addStretch()
-        empty_icon = QLabel()
-        empty_icon.setPixmap(icon("folder", "#63778f").pixmap(56, 56))
-        empty_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_layout.addWidget(empty_icon)
-        self.empty_title = QLabel()
-        self.empty_title.setObjectName("emptyHeading")
-        self.empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_layout.addWidget(self.empty_title)
-        self.empty_hint = QLabel()
-        self.empty_hint.setObjectName("muted")
-        self.empty_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty_hint.setWordWrap(True)
-        empty_layout.addWidget(self.empty_hint)
-        empty_layout.addStretch()
-        self.pages.addWidget(empty)
-        main.addWidget(self.pages, 1)
-        self.footer = QLabel(
-            "Double-click a project to open it. Projects are stored on this computer."
-        )
-        self.footer.setObjectName("muted")
-        self.footer.setWordWrap(True)
-        main.addWidget(self.footer)
-        layout.addWidget(content, 1)
-        self.refresh()
+        menu = QMenu(self)
+        menu.addAction("Create project…", self.new_requested.emit)
+        self.sidebar.menu_button.setMenu(menu)
+        self.sidebar.menu_button.show()
+
+    def _configure_model(self):
+        from .model_connection import ModelConnectionDialog
+        from .model_preferences import ModelPreferences
+
+        preferences = ModelPreferences()
+        dialog = ModelConnectionDialog(preferences.load(), self, preferences=preferences)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def reset_draft(self):
+        self.reference.set_image(None)
+        self.prompt.clear()
+        self.prompt.setFocus()
 
     def refresh(self):
         self.sidebar.refresh()
-        entries = self.recent.entries()
-        self.search.setVisible(bool(entries))
-        query = self.search.text().casefold()
-        self.projects.clear()
-        today = datetime.now().astimezone().date()
-        for entry in entries:
-            if query not in f"{entry.name} {entry.file}".casefold():
-                continue
-            path = Path(entry.file)
-            try:
-                date = datetime.fromisoformat(entry.opened_at).astimezone().date()
-                opened = "Today" if date == today else date.strftime("%d %b %Y")
-            except ValueError:
-                opened = "—"
-            item = QTreeWidgetItem([entry.name, str(path.parent), opened])
-            if path.parent.is_relative_to(Path.home()):
-                item.setText(1, "~/" + str(path.parent.relative_to(Path.home())))
-            item.setIcon(0, icon("folder"))
-            item.setData(0, Qt.ItemDataRole.UserRole, entry.file)
-            item.setToolTip(0, entry.file)
-            item.setToolTip(1, str(path.parent))
-            if not path.is_file():
-                item.setText(2, "Missing")
-                for column in range(3):
-                    item.setForeground(column, QColor("#748294"))
-            self.projects.addTopLevelItem(item)
-        found = self.projects.topLevelItemCount() > 0
-        self.pages.setCurrentIndex(0 if found else 1)
-        self.empty_title.setText("No matching projects" if entries else "No recent projects")
-        self.empty_hint.setText(
-            "Try a different name or folder."
-            if entries
-            else "Create a project or open an existing .workshop file."
-        )
 
     def default_location(self) -> Path:
         documents = QStandardPaths.writableLocation(
@@ -272,23 +236,8 @@ class WelcomeWindow(QWidget):
         return self.recent.location(str(Path(documents or Path.home()) / "Workshop"))
 
     def set_closing(self, closing: bool):
-        self.sidebar.setEnabled(not closing)
-        for widget in (self.new_button, self.open_button, self.projects):
-            widget.setEnabled(not closing)
-        for action in self.shortcuts[:2]:
-            action.setEnabled(not closing)
-        self.footer.setText(
-            "Closing the previous simulation…"
-            if closing
-            else "Double-click a project to open it. Projects are stored on this computer."
-        )
+        self._closing = closing
+        self._update_send()
 
-    def _recent_menu(self, point):
-        item = self.projects.itemAt(point)
-        if item is None:
-            return
-        menu = QMenu(self)
-        remove = menu.addAction("Remove from Recent")
-        if menu.exec(self.projects.viewport().mapToGlobal(point)) is remove:
-            self.recent.remove(item.data(0, Qt.ItemDataRole.UserRole))
-            self.refresh()
+    def _update_send(self):
+        self.send.setEnabled(bool(self.prompt.toPlainText().strip()) and not self._closing)

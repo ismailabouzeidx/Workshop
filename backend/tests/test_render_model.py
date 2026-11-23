@@ -59,6 +59,35 @@ def test_the_scene_sun_is_placed_by_kinematics():
     assert np.linalg.norm(data.light_xdir[sun]) > 0.99  # placed, not left at the origin
 
 
+@pytest.mark.parametrize("patches", [1, 4])
+def test_stair_render_draws_the_ground_once_and_keeps_the_raised_treads(patches):
+    from workshop.scene import TerrainDefinition
+    from workshop.worlds.check import physics_spec
+
+    scene = drop_scene().model_copy(
+        update={"terrain": TerrainDefinition(kind="stairs", patches=patches)}
+    )
+    physical = physics_spec(scene).compile()
+    drawn = compile_render_model(scene).model
+    boxes = [
+        i
+        for i in range(physical.ngeom)
+        if physical.body(int(physical.geom_bodyid[i])).name == "terrain"
+        and physical.geom_type[i] == mujoco.mjtGeom.mjGEOM_BOX
+    ]
+    borders = []
+    for i in boxes:
+        geom = drawn.geom(physical.geom(i).name)
+        if abs(physical.geom_pos[i, 2] + physical.geom_size[i, 2]) < 1e-8:
+            borders.append(i)
+            assert geom.group == 3
+            assert physical.geom_contype[i]
+        else:
+            assert geom.group == 0
+    assert len(borders) == 4 * patches and len(boxes) > len(borders)
+    assert drawn.geom("ground").group == 0
+
+
 def test_a_composed_worlds_look_brings_its_own_lights_and_air():
     from workshop.scene import Atmosphere, LightDefinition, SceneLook
     from workshop.worlds import look

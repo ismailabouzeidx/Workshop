@@ -13,6 +13,8 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QTextDocument
 from PySide6.QtWidgets import QFrame, QTextBrowser
 
+from ..scene import SceneReference
+
 
 class Turn(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -21,6 +23,7 @@ class Turn(BaseModel):
     response: str = Field(max_length=8000)
     status: str = Field(max_length=32)
     summary: str = Field(max_length=2000)
+    reference: SceneReference | None = None
 
 
 class Transcript(BaseModel):
@@ -28,6 +31,7 @@ class Transcript(BaseModel):
     version: int = Field(default=1, ge=1, le=1)
     turns: tuple[Turn, ...] = Field(default=(), max_length=40)
     draft: str = Field(default="", max_length=4000)
+    draft_reference: SceneReference | None = None
 
 
 class Conversation:
@@ -66,6 +70,7 @@ class Conversation:
             response=(record.model_response or "")[:8000],
             status=record.status,
             summary=record.message[:2000],
+            reference=getattr(record.request, "reference", None),
         )
         self.data.turns = (*tuple(t for t in self.data.turns if t.id != turn.id), turn)[-40:]
         self.save()
@@ -115,7 +120,15 @@ class ConversationView(QTextBrowser):
         rows = []
         for turn in turns:
             if record is None or turn.id != record.id:
-                rows.append(self._turn(turn.prompt, turn.response, turn.status, turn.summary))
+                rows.append(
+                    self._turn(
+                        turn.prompt,
+                        turn.response,
+                        turn.status,
+                        turn.summary,
+                        reference=turn.reference,
+                    )
+                )
         if record is not None and record.profile == "language":
             response, self.assumed = split_assumptions(record.model_response or "")
             summary = (
@@ -126,7 +139,14 @@ class ConversationView(QTextBrowser):
                 else record.message
             )
             rows.append(
-                self._turn(record.request.prompt, response, record.status, summary, activity=True)
+                self._turn(
+                    record.request.prompt,
+                    response,
+                    record.status,
+                    summary,
+                    activity=True,
+                    reference=record.request.reference,
+                )
             )
             if self.assumed:
                 rows.append(
@@ -143,14 +163,19 @@ class ConversationView(QTextBrowser):
         scrollbar.setValue(scrollbar.maximum() if follow else position)
 
     @staticmethod
-    def _turn(prompt, response, status, summary, *, activity=False):
+    def _turn(prompt, response, status, summary, *, activity=False, reference=None):
         document = QTextDocument()
         document.setMarkdown(response)
         prose = document.toHtml().split("<body", 1)[-1].split(">", 1)[-1].rsplit("</body>", 1)[0]
+        attachment = (
+            "<br><small>Attached image · " + html.escape(reference.filename) + "</small>"
+            if reference
+            else ""
+        )
         return (
             "<table width='100%' cellspacing='0' cellpadding='12'><tr>"
-            "<td bgcolor='#2b2b2e'><span style='color:#a1a1aa;font-size:11px'>You</span>"
-            f"<p>{html.escape(prompt).replace(chr(10), '<br>')}</p></td></tr></table>"
+            "<td bgcolor='#1e1e1e'><span style='color:#a1a1aa;font-size:11px'>You</span>"
+            f"<p>{html.escape(prompt).replace(chr(10), '<br>')}{attachment}</p></td></tr></table>"
             "<p style='color:#a1a1aa;font-size:11px;margin-top:26px'>Workshop</p>"
             + prose
             + f"<p style='color:#a1a1aa;font-size:12px'>{html.escape(summary)}"

@@ -4,9 +4,10 @@ import pytest
 
 
 @pytest.fixture(autouse=True)
-def isolated_robot_library(monkeypatch, tmp_path):
-    """Never discover or alter the user's installed robot packages during tests."""
+def isolated_installed_packages(monkeypatch, tmp_path):
+    """Use test-owned folders for installed robots and OpenUSD packages."""
     monkeypatch.setenv("WORKSHOP_ROBOT_CACHE", str(tmp_path / "robots"))
+    monkeypatch.setenv("WORKSHOP_SIMREADY_ROOT", str(tmp_path / "simready"))
 
 
 @pytest.fixture(scope="session")

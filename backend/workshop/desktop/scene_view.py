@@ -15,8 +15,9 @@ from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QWidget
 
 from ..filament import Frames, line, outline_box
-from ..scene import Snapshot
+from ..scene import Snapshot, inspected_object
 from .framing import keep_in_sight
+from .picking import hit_object
 from .render_model import RenderModel, compile_render_model, geom_capacity
 
 FRAME_MS = 16  # The view draws at most this often, and only when something changed.
@@ -34,6 +35,7 @@ class SceneView(QWidget):
         self.setMinimumSize(400, 250)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self.imported = {}
         self._latest = snapshot
         self.assets = assets
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workshop-render")
@@ -50,7 +52,11 @@ class SceneView(QWidget):
         self.options.flags[mujoco.mjtVisFlag.mjVIS_CAMERA] = True  # Show where cameras look.
         self.camera = mujoco.MjvCamera()
         self.perturb = mujoco.MjvPerturb()
-        self._use(compile_render_model(snapshot.scene, assets))
+        self._built = None
+        # A furnished project's textures and meshes can take seconds to compile.
+        # Use the same worker as subsequent scene edits for its initial render model.
+        if not any(e.mesh for e in snapshot.scene.entities):
+            self._use(compile_render_model(snapshot.scene, assets, picking=True))
         self.entities = snapshot.scene.entities
         self.states = snapshot.entities
         self.selected_id = "cube"
@@ -68,6 +74,8 @@ class SceneView(QWidget):
 
     def _use(self, built: RenderModel) -> None:
         self._built = built
+        self._mesh_bounds = {}
+        self.imported = built.object_index.objects
         self.model = built.model
         self.data = mujoco.MjData(self.model)
         # Picking reads the scene's camera; only its camera is kept current.
@@ -79,24 +87,33 @@ class SceneView(QWidget):
 
     @property
     def missing_appearance(self) -> tuple[str, ...]:
-        return self._built.missing
+        return self._built.missing if self._built else ()
 
     @property
     def definition(self):
         """The scene the view currently draws."""
-        return self._built.definition
+        return self._built.definition if self._built else self._latest.scene
 
     @property
     def loading(self) -> bool:
-        return self._built.definition.version != self._latest.scene.version
+        return self._built is None or self._built.definition.version != self._latest.scene.version
+
+    def object_state(self, snapshot, object_id):
+        if object_id in self.imported:
+            return self.imported[object_id]
+        return inspected_object(snapshot, object_id)
 
     def apply_snapshot(self, snapshot: Snapshot) -> None:
+        if snapshot.scene.version != self._latest.scene.version:
+            self.imported = {}
         self._latest = snapshot
-        if snapshot.scene.version != self._built.definition.version:
+        if self.loading:
             # A released view (its window is closing) builds nothing more.
             if self._loading_version != snapshot.scene.version and not self._closing:
                 self._loading_version = snapshot.scene.version
-                future = self._executor.submit(compile_render_model, snapshot.scene, self.assets)
+                future = self._executor.submit(
+                    compile_render_model, snapshot.scene, self.assets, picking=True
+                )
 
                 def completed(result):
                     try:
@@ -128,7 +145,7 @@ class SceneView(QWidget):
         self._dirty = True
 
     def _accept_model(self, built: RenderModel | None, error: str, version: int) -> None:
-        if version != self._latest.scene.version:
+        if self._closing or version != self._latest.scene.version:
             return  # A newer scene arrived while this one compiled.
         if error:
             self._failed = True
@@ -165,16 +182,16 @@ class SceneView(QWidget):
         self._dirty = True
 
     def frame_selection(self) -> None:
-        entity = next((item for item in self.entities if item.id == self.selected_id), None)
-        state = next((item for item in self.states if item.id == self.selected_id), None)
+        entity, state = self.object_state(self._latest, self.selected_id)
         if entity is not None and state is not None:
-            self.camera.lookat[:] = state.position
+            center, _ = self._object_bounds(entity, state)
+            self.camera.lookat[:] = center
             self.camera.distance = (
                 5
                 if entity.shape == "plane"
                 else max(entity.size) * (3 if entity.shape == "robot" else 5)
             )
-            root = self._built.roots.get(entity.id)
+            root = self._built.roots.get(entity.id) if self._built else None
             if root is not None:
                 keep_in_sight(self.model, self.data, root, entity.size, self.camera)
             self._dirty = True
@@ -184,7 +201,7 @@ class SceneView(QWidget):
         between them, the camera swings to the nearest clear view."""
         self.camera.lookat[:] = position
         entity = next((item for item in self.entities if item.id == self.selected_id), None)
-        root = self._built.roots.get(self.selected_id)
+        root = self._built.roots.get(self.selected_id) if self._built else None
         if entity is not None and root is not None:
             keep_in_sight(self.model, self.data, root, entity.size, self.camera, search=False)
         self._dirty = True
@@ -216,6 +233,8 @@ class SceneView(QWidget):
     def still(self, width: int) -> np.ndarray:
         """What the view shows now, RGB (height, width, 3) at the view's shape: the same
         renderer and camera, without the editor's grid, outlines and camera markers."""
+        if self._built is None:
+            raise RuntimeError("The scene is still loading.")
         height = max(2, round(width * self.height() / max(self.width(), 1) / 2) * 2)
         options = mujoco.MjvOption()
         options.geomgroup[:] = self.options.geomgroup
@@ -238,7 +257,13 @@ class SceneView(QWidget):
 
     # --- drawing ---------------------------------------------------------------------
     def _tick(self) -> None:
-        if self._dirty and not self._failed and not self._closing and self.isVisible():
+        if (
+            self._built
+            and self._dirty
+            and not self._failed
+            and not self._closing
+            and self.isVisible()
+        ):
             self._dirty = False
             self._draw()
 
@@ -292,6 +317,35 @@ class SceneView(QWidget):
                 return body
         return 0
 
+    def _object_bounds(self, entity, state):
+        half = np.array(entity.size) * (1 if entity.shape == "sphere" else 0.5)
+        if self._built is None or entity.shape != "mesh" or not entity.mesh or entity.mass:
+            return state.position, half
+        if entity.id not in self._mesh_bounds:
+            # Asset origins can be at a chair's feet or a table's corner. Bound the
+            # visible vertices in body space, including MuJoCo's mesh centering.
+            low, high = np.full(3, np.inf), np.full(3, -np.inf)
+            for geom, owner in self._built.geom_entities.items():
+                if owner != entity.id or self.model.geom_group[geom] not in (0, 1, 2):
+                    continue
+                if self.model.geom_type[geom] != mujoco.mjtGeom.mjGEOM_MESH:
+                    continue
+                mesh = self.model.geom_dataid[geom]
+                start = self.model.mesh_vertadr[mesh]
+                vertices = self.model.mesh_vert[start : start + self.model.mesh_vertnum[mesh]]
+                matrix = np.zeros(9)
+                mujoco.mju_quat2Mat(matrix, self.model.geom_quat[geom])
+                points = vertices @ matrix.reshape(3, 3).T + self.model.geom_pos[geom]
+                low = np.minimum(low, points.min(axis=0))
+                high = np.maximum(high, points.max(axis=0))
+            self._mesh_bounds[entity.id] = (
+                ((low + high) / 2, (high - low) / 2) if np.isfinite(low[0]) else (np.zeros(3), half)
+            )
+        midpoint, half = self._mesh_bounds[entity.id]
+        matrix = np.zeros(9)
+        mujoco.mju_quat2Mat(matrix, np.array(state.quaternion))
+        return matrix.reshape(3, 3) @ midpoint + state.position, half
+
     def _decorations(self) -> list:
         extra = []
         if self.show_grid:
@@ -323,14 +377,13 @@ class SceneView(QWidget):
                 extra.append(line(corner, corners[(number + 1) % 4], color))
             top = (corners[2] + corners[3]) / 2
             extra.append(line(top, top + rotation @ np.array((0, high * 0.5, 0)), color))
-        entity = next((item for item in self.entities if item.id == self.selected_id), None)
-        state = next((item for item in self.states if item.id == self.selected_id), None)
+        entity, state = self.object_state(self._latest, self.selected_id)
         outlined = self.highlight and entity is not None and state is not None
         if outlined and entity.shape not in ("plane", "robot"):
-            half = np.array(entity.size) * (1.04 if entity.shape == "sphere" else 0.52)
+            center, half = self._object_bounds(entity, state)
             rotation = np.zeros(9)
             mujoco.mju_quat2Mat(rotation, np.array(state.quaternion))
-            extra.append(outline_box(state.position, half, rotation, (1, 0.52, 0.13)))
+            extra.append(outline_box(center, half * 1.04, rotation, (0.38, 0.64, 1)))
         return extra
 
     # --- input -----------------------------------------------------------------------
@@ -340,7 +393,9 @@ class SceneView(QWidget):
         self._press_mouse = event.position()
 
     def mouseMoveEvent(self, event) -> None:
-        if not event.buttons() & (Qt.MouseButton.MiddleButton | Qt.MouseButton.RightButton):
+        if self._built is None or not event.buttons() & (
+            Qt.MouseButton.MiddleButton | Qt.MouseButton.RightButton
+        ):
             return
         delta = event.position() - self._last_mouse
         self._last_mouse = event.position()
@@ -359,7 +414,7 @@ class SceneView(QWidget):
         self._dirty = True
 
     def mouseReleaseEvent(self, event) -> None:
-        if event.button() != Qt.MouseButton.LeftButton:
+        if self._built is None or event.button() != Qt.MouseButton.LeftButton:
             return
         if (event.position() - self._press_mouse).manhattanLength() > 4:
             return
@@ -380,11 +435,13 @@ class SceneView(QWidget):
             skin,
         )
         if geom[0] >= 0:
-            entity_id = self._built.geom_entities.get(int(geom[0]))
+            entity_id = hit_object(self._built, self.data, int(geom[0]), point)
             if entity_id:
                 self.selected.emit(entity_id)
 
     def wheelEvent(self, event) -> None:
+        if self._built is None:
+            return
         mujoco.mjv_moveCamera(
             self.model, mujoco.mjtMouse.mjMOUSE_ZOOM, 0, -event.angleDelta().y() / 1200, self.camera
         )

@@ -50,3 +50,30 @@ def test_ruckig_adapter_preserves_joint_order_and_untouched_targets():
     final, velocity = motion.sample(motion.trajectory.duration)
     assert final[motion.names.index("FR_hip_joint")] == pytest.approx(0.08)
     assert max(abs(value) for value in velocity) < 1e-8
+
+
+def test_planned_move_stays_on_its_collision_checked_joint_line():
+    import numpy as np
+    from workshop.scene import SceneDefinition
+
+    robot = robot_definition("unitree_go2", "go2_1", (0, 0, 0.45))
+    scene = SceneDefinition(entities=(robot,))
+    state = scene.initial_states()[0]
+    request = MoveJoints(
+        entity_id=robot.id,
+        scene_id=scene.id,
+        scene_version=0,
+        episode=0,
+        straight_path=True,
+        targets=(
+            JointTarget(name="FR_hip_joint", position=0.19),
+            JointTarget(name="FL_hip_joint", position=-0.07),
+        ),
+    )
+    trajectory = JointMotion(request, robot, state)
+    index = [trajectory.names.index(t.name) for t in request.targets]
+    start = np.array(trajectory.sample(0)[0])[index]
+    delta = np.array([t.position for t in request.targets]) - start
+    for t in np.linspace(0, trajectory.trajectory.duration, 21):
+        fractions = (np.array(trajectory.sample(t)[0])[index] - start) / delta
+        assert fractions[0] == pytest.approx(fractions[1], abs=1e-8)

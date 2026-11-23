@@ -47,6 +47,7 @@ ARM = """
       </body>
     </body>
   </worldbody>
+  <contact><exclude body1="base" body2="link1"/></contact>
   <tendon>
     <fixed name="split">
       <joint joint="finger_joint1" coef="0.5"/>
@@ -392,3 +393,51 @@ def test_scene_reach_uses_the_placed_arm_and_rotated_target(installed_arm):
     near, far = measure(scene_with(robot, item), req)["targets"]
     assert near["world_m"] == pytest.approx(tip, abs=0.0001) and near["within_1cm"]
     assert far["error_m"] > 2 and not far["within_1cm"]
+
+
+def test_pose_planner_uses_measured_target_and_rejects_a_blocked_fingertip(installed_arm):
+    from scipy.spatial.transform import Rotation
+    from workshop.actions import ArmPose
+    from workshop.arm_planning import ArmPlanner, point
+    from workshop.robots import robot_definition
+    from workshop.scene import EntityDefinition, Snapshot, drop_scene
+
+    base = drop_scene()
+    robot = robot_definition(installed_arm, "robot_1", (0.4, 0, 0.7))
+    scene = base.model_copy(update={"entities": (base.entities[0], robot)})
+    snapshot = Snapshot(scene=scene, device="cpu", entities=scene.initial_states())
+    planner = ArmPlanner(snapshot, robot.id)
+    goal_q = planner.data.qpos[planner.addr].copy() + [0.36, -0.22]
+    planner.data.qpos[planner.addr] = goal_q
+    mujoco.mj_kinematics(planner.model, planner.data)
+    tip = planner.data.site_xpos[planner.site].copy()
+    quat = Rotation.from_matrix(planner.data.site_xmat[planner.site].reshape(3, 3)).as_quat(
+        scalar_first=True
+    )
+    route = planner.route(snapshot, tip, 0, quaternion=quat)
+    assert route[-1] == pytest.approx(goal_q, abs=1e-4)
+    block = EntityDefinition(
+        id="obstruction",
+        name="Obstruction",
+        shape="box",
+        size=(0.12, 0.12, 0.12),
+        position=tuple(tip),
+        color="#a88055",
+        mass=0,
+    )
+    blocked = scene.model_copy(update={"entities": (*scene.entities, block)})
+    other = Snapshot(scene=blocked, device="cpu", entities=blocked.initial_states())
+    with pytest.raises(ValueError, match="contact|Contact"):
+        ArmPlanner(other, robot.id).route(other, tip, 0, quaternion=quat)
+    observed = block.model_copy(update={"position": (2, 3, 4)})
+    modified = other.model_copy(
+        update={
+            "entities": (
+                *other.entities[:-1],
+                other.entities[-1].model_copy(update={"position": observed.position}),
+            )
+        }
+    )
+    assert point(modified, block.id, (0, 0, 0.1)).tolist() == pytest.approx([2, 3, 4.1])
+    with pytest.raises(ValueError):
+        ArmPose(object=block.id, offset=(0, 0, 0), quaternion=(0, 0, 0, 0))

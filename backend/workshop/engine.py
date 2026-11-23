@@ -31,7 +31,9 @@ class MjlabEngine:
         self._missing: list[str] = []
         self.device = device
         self.timestep = timestep
-        robot_count = sum(entity.shape == "robot" for entity in entities)
+        robots = [entity for entity in entities if entity.shape == "robot"]
+        robot_count = len(robots)
+        arm_workcell = bool(robots) and all(fixed_base(robot) for robot in robots)
         # Contacts movable objects add: mujoco_warp writes up to four per convex shape
         # against a heightfield or a neighbour, and a box on a box makes eight.
         props = sum(
@@ -99,11 +101,13 @@ class MjlabEngine:
                     timestep=timestep,
                     integrator="implicitfast",
                     iterations=50 if robot_count else 20,
-                    ls_iterations=10,
+                    ls_iterations=40 if arm_workcell else 10,
                     cone="elliptic" if robot_count else "pyramidal",
                     impratio=100 if robot_count else 1,
                     # Preserve Go2 margins using MJWarp's supported legacy CCD.
-                    disableflags=("multiccd", "nativeccd") if robot_count else (),
+                    disableflags=("multiccd", "nativeccd")
+                    if robot_count and not arm_workcell
+                    else (),
                 ),
             ),
         )

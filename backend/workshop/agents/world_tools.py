@@ -221,6 +221,13 @@ def invoke_extension(runtime, name, arguments):
         from ..worlds.furnishing import Furnish, furnish
 
         return furnish(runtime, Furnish.model_validate(arguments))
+    if name in ("plan_arm_motion", "pick_place"):
+        from ..actions import ArmPose, PickPlace
+        from ..arm_planning import pick_place, plan_arm_motion
+
+        if name == "plan_arm_motion":
+            return plan_arm_motion(runtime, ArmPose.model_validate(arguments))
+        return pick_place(runtime, PickPlace.model_validate(arguments))
     if name in world.HANDLERS:
         model, handler = world.HANDLERS[name]
         return handler(runtime, model.model_validate(arguments))

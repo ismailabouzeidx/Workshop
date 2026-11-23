@@ -22,6 +22,8 @@ class ActionRunner:
             or request.episode != snapshot.episode
         ):
             raise ActionRejected("Scene or episode changed. Refresh before commanding the robot.")
+        if request.expected_step is not None and request.expected_step != step:
+            raise ActionRejected("The scene moved after planning. Observe it again.")
         definition = next(
             (entity for entity in snapshot.scene.entities if entity.id == request.entity_id), None
         )

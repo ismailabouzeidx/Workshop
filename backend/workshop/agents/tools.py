@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel
 
-from ..actions import CancelAction, MoveJoints
+from ..actions import ArmPose, CancelAction, MoveJoints, PickPlace
 from ..cameras import CameraArtifact
 from ..contracts import (
     AddCamera,
@@ -491,6 +491,25 @@ WORLD_CONTRACTS = (
     ),
 )
 ROBOT_CONTRACTS = (
+    ToolContract(
+        "plan_arm_motion",
+        "Plan a gripper pose",
+        "Solve pose IK with a world quaternion or downward yaw and check a joint path. "
+        "Return the ordered joint angles without moving. Offsets are local to the named object.",
+        ArmPose,
+        ("Read-only. The reported motion describes the observed starting step.",),
+        None,
+    ),
+    ToolContract(
+        "pick_place",
+        "Pick and place an object",
+        "Use the selected fixed-base gripper to physically pick a movable item and release it on a "
+        "named receiver. Give local grasp and release offsets in meters and downward yaw in "
+        "degrees. Returns the measured lift, joint states and placement outcome.",
+        PickPlace,
+        ("Starts paused. The owner executes collision-checked joint paths and pauses.",),
+        None,
+    ),
     ToolContract(
         "list_robots",
         "Discover robot profiles",

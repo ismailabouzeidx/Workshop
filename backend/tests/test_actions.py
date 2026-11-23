@@ -64,6 +64,7 @@ def test_invalid_and_conflicting_actions_preserve_the_world(robot_session):
         request(before).model_copy(update={"scene_version": 0}),
         request(before).model_copy(update={"scene_id": uuid4()}),
         request(before).model_copy(update={"episode": 0}),
+        request(before).model_copy(update={"expected_step": before.steps + 1}),
         request(before).model_copy(update={"entity_id": "cube"}),
         request(before).model_copy(update={"targets": (JointTarget(name="root", position=0),)}),
         request(before, position=0.5, minimum_duration=0.1, timeout=0.5),

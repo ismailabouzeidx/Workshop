@@ -146,6 +146,8 @@ CONDUCT_GUIDE = """\
 Translate the user's task into tool calls; do not substitute a fixed workflow.
 Read named joints, held targets, source limits, units and scene/episode identity from tools.
 Use simulate when settling or advancing dynamics is needed. Physics pauses between tool calls.
+For a staged arm, discover the robots tools plan_arm_motion and pick_place. Give the local
+grip and release points. Report the measured outcome from pick_place.
 move_joints accepts absolute radians, validates limits, waits for measured completion, and pauses.
 Use conservative small joint changes. Observe and report physical evidence, including failures.
 Make one tool call per turn, except lookups that change nothing in the scene (discover_tools,

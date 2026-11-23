@@ -147,7 +147,11 @@ def structure_entity(
     """One structure as a static mesh entity; `surfaces` maps each of its parts (or "all")
     to a texture id or '#rrggbb', with optional (tile, matter) as {"look", "tile", "matter"}."""
     solids = structures.solids(kind, spec)
-    parts = structures.parts(kind)
+    parts = (
+        tuple(dict.fromkeys(s.part for s in solids))
+        if kind == "fixture"
+        else structures.parts(kind)
+    )
     unknown = set(surfaces) - {*parts, "all"}
     if unknown:
         raise ValueError(
@@ -168,8 +172,15 @@ def structure_entity(
         look = looks[part]
         tile = look.tile if isinstance(look, Surface) else 1.0
         rendered += appearances(
-            store, look, *structures.surface_triangles(mine, tile), overhead=part == "ceiling"
+            store,
+            look,
+            *structures.surface_triangles(mine, tile),
+            overhead=kind == "room" and part == "ceiling",
         )
+    if kind == "sign":
+        from .signs import lettering
+
+        rendered.append(lettering(store, spec))
     colliders = tuple(collider(s.points) for s in solids)
     low, high = structures.extent(solids)
     largest = max(colliders, key=lambda c: np.ptp(np.asarray(c.vertices), axis=0).prod())
@@ -177,16 +188,17 @@ def structure_entity(
         MeshGeometry(visual=largest, colliders=colliders, surfaces=tuple(rendered))
     )
     main = looks[parts[0]]
+    fixture = spec.fixture if kind == "fixture" else None
     return EntityDefinition(
         id=entity_id,
-        name=f"{kind.replace('_', ' ').capitalize()} {entity_id}",
-        label=kind.replace("_", " "),
+        name=fixture.label if fixture else f"{kind.replace('_', ' ').capitalize()} {entity_id}",
+        label=fixture.label if fixture else kind.replace("_", " "),
         shape="mesh",
         size=tuple(float(max(v, 0.01)) for v in high - low),
         position=tuple(float(v) for v in position),
         quaternion=yaw_quaternion(yaw),
         color=mean_color(main),
-        mass=0,
+        mass=fixture.mass if fixture else 0,
         mesh=geometry,
         friction=matter_for(main).friction,
         source=f"structure:{kind}",
@@ -197,9 +209,31 @@ def structure_entity(
                 "spec": spec.model_dump(mode="json", exclude_defaults=True),
                 "surfaces": surfaces,
                 "yaw": yaw,
-            }
+            },
+            separators=(",", ":"),
         ),
     )
+
+
+def bounded_colliders(geometry, size):
+    """Keep convex decomposition inside the visible model. Thin pieces can acquire
+    centimeters of padding from CoACD. Fit each offending axis without flattening faces."""
+    half = np.asarray(size) / 2
+    center = np.array((0, 0, half[2]))
+    low, high = center - half, center + half
+    shapes = []
+    for mesh in geometry.colliders:
+        points = np.asarray(mesh.vertices)
+        a, b = points.min(axis=0), points.max(axis=0)
+        if np.any((a < low - 0.001) | (b > high + 0.001)):
+            # A nearly planar visible surface still needs a positive collision volume.
+            minimum = np.minimum(0.001, b - a)
+            lo = np.clip(a, low, np.maximum(low, high - minimum))
+            hi = np.maximum(lo + minimum, np.minimum(b, high))
+            points = lo + (points - a) * (hi - lo) / np.maximum(b - a, 1e-12)
+            mesh = mesh.model_copy(update={"vertices": tuple(map(tuple, points.tolist()))})
+        shapes.append(mesh)
+    return geometry.model_copy(update={"colliders": tuple(shapes)})
 
 
 def model_entity(
@@ -242,7 +276,7 @@ def model_entity(
         quaternion=yaw_quaternion(yaw),
         color="#8c8c8c",
         mass=weight,
-        mesh=converted.geometry,
+        mesh=bounded_colliders(converted.geometry, converted.size),
         friction=kind.friction,
         source=asset_id,
         credit=converted.credit,
@@ -312,7 +346,7 @@ def overhead(recipe: str | None) -> frozenset[int]:
     if not recipe:
         return frozenset()
     built = json.loads(recipe)
-    if "structure" not in built:
+    if built.get("structure") != "room":
         return frozenset()
     spec = structures.StructureSpec.model_validate(built.get("spec") or {})
     solids = structures.solids(built["structure"], spec)
@@ -356,7 +390,7 @@ def hull_planes(mesh):
     return ConvexHull(np.asarray(mesh.vertices, float)).equations
 
 
-def support_height(entities, x, y, below=math.inf, ignore=(), movable=False):
+def support_height(entities, x, y, below=math.inf, ignore=(), movable=False, crossing=None):
     """The highest upward-facing surface of the static entities (and movable ones with
     `movable`) under (x, y) that lies below `below`, or the ground's 0. Ceilings do not
     count, nor do plants: under a tree a thing stands on the ground, not on its canopy.
@@ -387,7 +421,7 @@ def support_height(entities, x, y, below=math.inf, ignore=(), movable=False):
             if index in skipped:
                 continue
             span = planes_span(hull_planes(mesh), local, axis)
-            if span is None:
+            if span is None or (crossing is not None and span[0] >= crossing):
                 continue
             # The line starts at the world's z = 0, so the distance along it is the height.
             height = span[1]
@@ -427,7 +461,7 @@ def planes_span(equations, point, axis):
     return low, high
 
 
-def resting_height(entity, x, y, clearance):
+def resting_height(entity, x, y, clearance, level=None):
     """The lowest top of `entity` under (x, y) with `clearance` meters free above it in the
     entity itself: a counter's worktop rather than the cabinets over it, a shelf's lowest
     level a thing fits on. 0 if no top is there."""
@@ -440,12 +474,72 @@ def resting_height(entity, x, y, clearance):
         for mesh in entity.mesh.colliders
         if (span := planes_span(hull_planes(mesh), local, axis)) is not None
     ]
-    for _, top in sorted(spans, key=lambda span: span[1]):
-        if top <= 0:
+    # Several convex hulls can describe the same board. Merge touching spans before
+    # numbering shelves so a seam in a tabletop never creates an extra level.
+    boards = []
+    for low, high in sorted(spans):
+        if boards and low <= boards[-1][1] + 1e-3:
+            boards[-1] = (boards[-1][0], max(boards[-1][1], high))
+        else:
+            boards.append((low, high))
+    boards = [(low, high) for low, high in boards if high > 0]
+    for index, (_, top) in enumerate(boards):
+        if level is not None and index != (len(boards) - 1 if level == "top" else level - 1):
             continue
-        if not any(low < top + clearance and high > top + 1e-3 for low, high in spans):
+        if index == len(boards) - 1 or top + clearance <= boards[index + 1][0] + 1e-5:
             return top
     return 0.0
+
+
+def contact_base(prop, support):
+    """Vertical translation to first contact with a named support. For each pair of
+    convex pieces, SciPy maximizes support_z - prop_z at a shared x,y in both hulls.
+    A vise handle beyond a worktop edge therefore does not hold its mounting plate up."""
+    from scipy.optimize import linprog
+
+    def hulls(entity):
+        if entity.shape == "box":
+            half = np.asarray(entity.size) / 2
+            meshes = [collider(structures.box(-half, half, "solid").points)]
+        else:
+            meshes = entity.mesh.colliders if entity.mesh else ()
+        rotation = quaternion_matrix(entity.quaternion)
+        for mesh in meshes:
+            vertices = np.asarray(mesh.vertices) @ rotation.T + entity.position
+            planes = hull_planes(mesh)
+            normals = planes[:, :3] @ rotation.T
+            yield (
+                vertices.min(axis=0),
+                vertices.max(axis=0),
+                normals,
+                normals @ entity.position - planes[:, 3],
+            )
+
+    tops = list(hulls(support))
+    best = -math.inf
+    for lo, hi, normals, bounds in hulls(prop):
+        for a, b, n, limits in tops:
+            if np.any(lo[:2] > b[:2]) or np.any(hi[:2] < a[:2]) or b[2] - lo[2] <= best:
+                continue
+            # Variables are x, y, z on the prop, z on the support.
+            rows = np.vstack(
+                (
+                    np.column_stack((normals, np.zeros(len(normals)))),
+                    np.column_stack((n[:, :2], np.zeros(len(n)), n[:, 2])),
+                )
+            )
+            solution = linprog(
+                (0, 0, 1, -1),
+                A_ub=rows,
+                b_ub=np.r_[bounds, limits],
+                bounds=(None, None),
+                method="highs",
+            )
+            if solution.success:
+                best = max(best, -solution.fun)
+    if not math.isfinite(best):
+        raise ValueError(f"{prop.id} has no supporting footprint over {support.id}.")
+    return float(best)
 
 
 def box_top(entity, x, y):

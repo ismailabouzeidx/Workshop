@@ -72,7 +72,17 @@ INSTRUCTIONS = (
     "selects the new one and select_robot rebinds. An error result changed nothing: read "
     "its reason, correct the arguments and retry. Training pictures and camera captures "
     "arrive as images beside the JSON result, as do the world's looks. Training needs a "
-    "trainable robot on a CUDA device; unsupported tools say so when called."
+    "trainable robot on a CUDA device; unsupported tools say so when called. For furnished "
+    "scenes, lay out an activity and its approach first. Use furnish for editable reference "
+    "groups or place_model with a local frame, rest_on and a support level. Review the "
+    "doorway and working-height views with look and the measurements from check_world. "
+    "Use a reference's proportions and working order. Stage the task first, then its "
+    "surroundings. Draw missing equipment with build_fixture, keeping "
+    "handled objects separate. Inspect catalog_choices for props relabeled as something else. "
+    "Use fixture repeat for stock or samples and replace_existing to correct a substitution. "
+    "Use look with focus IDs for matched plan and oblique views. "
+    "For an arm check_world accepts arm_reach with object-local pick and drop points. "
+    "With a reference, look(include_reference=true, views=[]) returns it before building."
 )
 READY_SECONDS = 600
 # A connected client holds the scene while it calls; after this long without a call it
@@ -192,6 +202,7 @@ class ToolHost:
         # The message the user sent from the editor to the agent it opened; the next run
         # shows it as the request, in place of a note that a client is connected.
         self.prompt: str | None = None
+        self.reference = None
         self.tools: LanguageTools | None = None
         self._serial = asyncio.Lock()
         # Per-client hosting: who holds the run (a session's connection, or a session-less
@@ -218,10 +229,12 @@ class ToolHost:
             episode=snapshot.episode,
             entity_id=robot,
             prompt=self.prompt or f"{self.client} drives the tools over MCP.",
+            reference=self.reference,
             **({"training_hours": self.training_hours} if self.training_hours else {}),
         )
         self.runtime.host(request, client=self.client)
         self.prompt = None
+        self.reference = None
         self.tools = LanguageTools(self.runtime)
         self.tools.discovered = True
 
@@ -694,6 +707,9 @@ def main(argv=None) -> int:
         default=os.environ.get("WORKSHOP_DEVICE", "cuda:0"),
         help="physics device, such as cuda:0 or cpu (default: WORKSHOP_DEVICE or cuda:0)",
     )
+    parser.add_argument(
+        "--reference", type=Path, help="optional scene reference photo or sketch for this session"
+    )
     args = parser.parse_args(argv)
     wire = claim_stdout()
     project = open_or_create(args.project)
@@ -719,7 +735,14 @@ def main(argv=None) -> int:
             session.close()
 
     keep = saving(project, lambda: state.get("session"))
-    asyncio.run(serve(build, wire=wire, on_close=close, on_call=keep))
+    host = ToolHost(build, on_close=close, on_call=keep)
+    if args.reference:
+        from ..assets import reference_jpeg
+        from ..scene import SceneReference
+
+        ref = project.assets().add(reference_jpeg(args.reference), "image/jpeg")
+        host.reference = SceneReference(**ref.model_dump(), filename=args.reference.name)
+    asyncio.run(serve(build, wire=wire, host=host))
     return 0
 
 

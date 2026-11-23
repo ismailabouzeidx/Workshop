@@ -199,6 +199,57 @@ def test_an_arm_on_a_counter_works_from_the_counters_top(installed_arm):
     assert command.object_pose_range.x == pytest.approx((0.4, 0.55))
 
 
+def test_generated_evaluation_keeps_staged_table_and_arm_mount(installed_arm, tmp_path):
+    from types import SimpleNamespace
+
+    from test_variety import variant
+    from workshop.assets import AssetStore
+    from workshop.robots import robot_definition
+    from workshop.training import templates
+    from workshop.training.compile import object_definitions
+    from workshop.training.service import TrainingService
+    from workshop.worlds.compose import structure_entity
+    from workshop.worlds.structures import StructureSpec
+
+    train = variant(1, 6, (-2, 0, 0.55))
+    held = variant(2, 8, (2, 0, 0.55))
+    held_source = held.source_environment.model_copy(update={"split": "evaluation"})
+    layouts = {
+        1: SimpleNamespace(source=train.source_environment, entities=(train.entities[1],)),
+        2: SimpleNamespace(source=held_source, entities=(held.entities[1],)),
+    }
+    environments = SimpleNamespace(
+        get=lambda job: SimpleNamespace(id=job, variants=[held_source]),
+        asset=lambda job, seed: layouts[seed],
+    )
+    table = structure_entity(
+        AssetStore(tmp_path / "assets"),
+        "worktop",
+        "platform",
+        StructureSpec(size=(2, 1), height=0.8),
+        (0, 0, 0),
+        0,
+        {},
+    )
+    arm = robot_definition(installed_arm, "robot_1", (0, 0, 0.8))
+    scene = train.model_copy(update={"entities": (*train.entities[:2], table, arm)})
+    service = TrainingService(tmp_path, environments=environments)
+    evaluated = service._evaluation_scene(scene)
+    assert "generated" in templates.load("place").worlds
+    assert evaluated.source_environment == held_source
+    assert {e.id: e for e in evaluated.entities} == {
+        "ground": scene.entities[0],
+        "floor": held.entities[1],
+        "worktop": table,
+        "robot_1": arm,
+    }
+    assert object_definitions(templates.load("place"), evaluated)["item"].position[
+        2
+    ] == pytest.approx(0.82)
+    with pytest.raises(ValueError, match="supporting surface"):
+        service._evaluation_scene(scene.model_copy(update={"entities": (*train.entities[:2], arm)}))
+
+
 def test_an_arm_spawns_bolted_and_moves_its_gripper_on_cpu_physics(installed_arm):
     from workshop.actions import JointTarget, MoveJoints
     from workshop.contracts import SpawnRobot
@@ -303,3 +354,41 @@ def test_a_task_object_rests_tilted_inside_an_upright_body(installed_arm):
     box = next(g for g in range(model.ngeom) if model.geom_type[g] == mujoco.mjtGeom.mjGEOM_BOX)
     extent = np.abs(data.geom_xmat[box].reshape(3, 3)) @ model.geom_size[box]
     assert extent == pytest.approx((0.02, 0.05, 0.02), abs=1e-6)
+
+
+def test_scene_reach_uses_the_placed_arm_and_rotated_target(installed_arm):
+    from test_worlds import scene_with
+    from workshop.robots import robot_definition
+    from workshop.scene import EntityDefinition
+    from workshop.training.task import learning_spec
+    from workshop.worlds.compose import yaw_quaternion
+    from workshop.worlds.reach import ArmReach, measure
+
+    robot = robot_definition(installed_arm, "worker", (2, 3, 0.8)).model_copy(
+        update={"quaternion": yaw_quaternion(90)}
+    )
+    spec = learning_spec(installed_arm)
+    spec.bodies[1].pos, spec.bodies[1].quat = robot.position, robot.quaternion
+    model = spec.compile()
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    tip = data.site("grasp").xpos.copy()
+    item = EntityDefinition(
+        id="work",
+        name="Work",
+        shape="box",
+        color="#999999",
+        size=(0.2, 0.1, 0.05),
+        position=tip - [0, 0.12, 0],
+        quaternion=yaw_quaternion(90),
+    )
+    req = ArmReach(
+        robot=robot.id,
+        targets=[
+            dict(object="work", offset=[0.12, 0, 0]),
+            dict(object="work", offset=[3, 0, 0]),
+        ],
+    )
+    near, far = measure(scene_with(robot, item), req)["targets"]
+    assert near["world_m"] == pytest.approx(tip, abs=0.0001) and near["within_1cm"]
+    assert far["error_m"] > 2 and not far["within_1cm"]

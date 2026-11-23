@@ -177,6 +177,13 @@ class AssetRef(BaseModel):
     media_type: Literal["model/obj", "image/png", "image/jpeg"]
 
 
+class SceneReference(AssetRef):
+    """User-supplied image for scene authoring, stored as a resized JPEG."""
+
+    media_type: Literal["image/jpeg"] = "image/jpeg"
+    filename: str = Field(min_length=1, max_length=256)
+
+
 class TextureRef(AssetRef):
     """An albedo image, with where it came from and its license."""
 
@@ -185,6 +192,16 @@ class TextureRef(AssetRef):
     height: int = Field(ge=1, le=MAX_TEXTURE_SIZE)
     source: str = Field(min_length=1, max_length=200)
     license: str = Field(min_length=1, max_length=64)
+
+
+class AuthoredFaces(BaseModel):
+    """Consecutive OBJ faces belonging to one authored object, with part-local bounds."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    name: str = Field(min_length=1, max_length=120)
+    end: int = Field(gt=0, le=65536)
+    low: Vector3
+    high: Vector3
 
 
 class MeshAppearance(BaseModel):
@@ -197,6 +214,7 @@ class MeshAppearance(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     mesh: AssetRef
     triangles: int = Field(ge=1, le=65536)
+    objects: tuple[AuthoredFaces, ...] = Field(default=(), exclude_if=lambda value: not value)
     texture: TextureRef | None = None
     tint: tuple[float, float, float, float] = (1, 1, 1, 1)
     # MuJoCo material finish: highlight strength and tightness, and light the
@@ -226,6 +244,10 @@ class MeshAppearance(BaseModel):
 
     @model_validator(mode="after")
     def kinds(self):
+        if self.objects:
+            ends = [group.end for group in self.objects]
+            if ends[-1] != self.triangles or any(b <= a for a, b in zip(ends, ends[1:])):
+                raise ValueError("Authored objects must cover the surface faces in order.")
         if self.mesh.media_type != "model/obj":
             raise ValueError("Appearance meshes are OBJ files.")
         if any(not 0 <= value <= 1 for value in self.tint):
@@ -620,6 +642,20 @@ class Snapshot(BaseModel):
     action: ActionExecution | None = None
     scene: SceneDefinition
     entities: tuple[EntityState, ...]
+
+
+def inspected_object(snapshot: Snapshot, object_id: str):
+    """A selectable object's definition and live pose. Group members are static."""
+    owner = group_of(object_id)
+    entity = next((e for e in snapshot.scene.entities if e.id == owner), None)
+    if entity is None:
+        return None, None
+    if owner == object_id:
+        return entity, next((s for s in snapshot.entities if s.id == owner), None)
+    for copy in copies_of(entity):
+        if copy.id == object_id:
+            return copy, EntityState(id=copy.id, position=copy.position, quaternion=copy.quaternion)
+    return None, None
 
 
 def drop_scene() -> SceneDefinition:

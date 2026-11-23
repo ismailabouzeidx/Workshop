@@ -96,7 +96,52 @@ def clear_eye(ray, target, eye, skip=0.0, margin=0.3):
     return eye
 
 
-def cameras(snapshot, entity_id, names, ray=None):
+def focused_camera(item, built, data, aspect, ray=None):
+    """Fit the visible geometry of the requested entities in a perspective frustum."""
+    import mujoco
+    from trimesh.bounds import corners
+
+    requested = set(item["focus"])
+    found, clouds = set(), []
+    for index, owner in built.geom_entities.items():
+        keys = requested.intersection((owner, owner.split("#")[0]))
+        if not keys or built.model.geom_group[index] in (3, 5):
+            continue
+        if built.model.geom_type[index] == mujoco.mjtGeom.mjGEOM_PLANE:
+            raise ValueError("Focus on finite objects, excluding the infinite ground plane.")
+        center, half = built.model.geom_aabb[index].reshape(2, 3)
+        local = corners([center - half, center + half])
+        clouds.append(local @ data.geom_xmat[index].reshape(3, 3).T + data.geom_xpos[index])
+        found.update(keys)
+    if missing := requested - found:
+        raise ValueError(f"No visible scene geometry for {', '.join(sorted(missing))}.")
+    points = np.concatenate(clouds)
+    target = (points.min(axis=0) + points.max(axis=0)) / 2
+    el = math.radians(item["elevation"])
+    offset = points - target
+    half = np.ptp(points, axis=0) / 2
+    half_angle = np.tan(np.radians(item["fovy"] / 2))
+    best_ratio, best_eye = -1, None
+    # If the requested eye is outside a wall, orbit the subject before cutting in
+    # so close that its top or bottom leaves the frame.
+    for turn in (0, 20, -20, 45, -45, 75, -75, 110, -110, 150, -150, 180):
+        az = math.radians(item["azimuth"] + turn)
+        back = np.array([np.cos(az) * np.cos(el), np.sin(az) * np.cos(el), np.sin(el)])
+        right = np.array([-np.sin(az), np.cos(az), 0])
+        up = np.cross(back, right)
+        extent = np.maximum(abs(offset @ right) / aspect, abs(offset @ up))
+        distance = max(0.1, float(np.max(offset @ back + 1.14 * extent / half_angle)))
+        skip = min(half / np.maximum(np.abs(back), 1e-9)) + 0.005
+        eye = clear_eye(ray, target, target + back * distance, skip, margin=0.08)
+        ratio = np.linalg.norm(eye - target) / distance
+        if ratio > best_ratio:
+            best_ratio, best_eye = ratio, eye
+        if ratio >= 0.999:
+            break
+    return item["name"], best_eye, target, item["fovy"]
+
+
+def cameras(snapshot, entity_id, names, ray=None, focus=None):
     """(name, eye, target, fovy) for each requested view; `ray(point, direction)` gives how
     far a ray travels before it hits the scene (-1 for nothing), to keep cameras in the open."""
     scene = snapshot.scene
@@ -106,6 +151,9 @@ def cameras(snapshot, entity_id, names, ray=None):
     found = []
     for item in names:
         if isinstance(item, dict):
+            if "focus" in item:
+                found.append(focus(item))
+                continue
             found.append(
                 (
                     str(item.get("name", "view"))[:40],
@@ -187,10 +235,10 @@ def render(request: dict) -> list[str]:
     out = Path(request["out"])
     out.mkdir(parents=True, exist_ok=True)
 
-    def ray(point, direction):
+    def ray(point, direction, cutaway=False):
         geom = np.zeros(1, np.int32)
         # Robots and decorations aside: only static and placed scenery (groups 0-2) hides.
-        groups = np.array([1, 1, 1, 0, 0, 0], np.uint8)
+        groups = np.array([1, not cutaway, 1, 0, 0, 0], np.uint8)
         return mujoco.mj_ray(
             model, data, np.asarray(point, float), np.asarray(direction, float), groups, 1, -1, geom
         )
@@ -198,7 +246,24 @@ def render(request: dict) -> list[str]:
     frames = Frames(model)
     written = []
     try:
-        views = cameras(snapshot, request.get("robot"), request["views"], ray)
+        views = cameras(
+            snapshot,
+            request.get("robot"),
+            request["views"],
+            ray,
+            lambda item: focused_camera(
+                item,
+                built,
+                data,
+                width / height,
+                lambda point, direction: ray(point, direction, item["elevation"] >= 65),
+            ),
+        )
+        cutaways = {
+            i["name"]
+            for i in request["views"]
+            if isinstance(i, dict) and "focus" in i and i["elevation"] >= 65
+        }
         for name, eye, target, fovy in views:
             if name.startswith("camera:"):
                 camera_id = name.split(":", 1)[1]
@@ -212,7 +277,7 @@ def render(request: dict) -> list[str]:
             else:
                 camera = free_camera(eye, target)
             # From above, ceilings (geom group 1) are left out to show inside rooms.
-            options.geomgroup[1] = 0 if name == "overview" else 1
+            options.geomgroup[1] = 0 if name == "overview" or name in cutaways else 1
             # Rendered at twice the size and shrunk: Filament's edges alias otherwise.
             pixels = frames.render(
                 data, camera, (2 * width, 2 * height), fovy=fovy, option=options

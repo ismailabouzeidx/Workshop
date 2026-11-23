@@ -89,9 +89,23 @@ TRAINING_GUIDE = """\
 start_training accepts task or spec, environment, algorithm, rollout_steps, minibatch_size,
 learning_rate, iterations, num_envs and seed. The robot is bound by selection, not an argument.
 Use list_training_tasks and validate_training before a new robot/environment/task combination.
+For generated interiors, choose the task for the selected robot. A quadruped's task='walk'
+selects terrain-aware walking. A fixed arm's place task keeps its mount and takes task
+objects from its spec. Use the scene prop's catalog ID, mass and scale. Its placement is
+base-relative in the editor, while the training object uses its center above the support.
 When no built-in task fits, write spec={'extends': '<closest task>', ...changes}: read
 describe_training_task and list_training_terms for exact names, then call validate_training and
 preflight_training, and fix every reported problem before start_training.
+For a training sensor request, extend the chosen task. list_robots gives body_names.
+A full planar scan is sensors.trunk_lidar={'type':'lidar','mount':{'link':'trunk'},
+'beams':360,'max_distance':10}. Mount position (meters) and quaternion (wxyz) are link-local.
+Use the requested link or '{base}' for a portable base mount. For native MuJoCo sensors
+use e.g. sensors.imu={'type':'mujoco','sensor_type':'gyro','mount':{'link':'trunk'}}.
+For an encoder use sensor_type='jointpos' and attributes={'joint':'FL_hip_joint'}.
+list_training_tasks lists the native sensor types. To use the sensor in PPO, add
+{'expression':'distance.trunk_lidar'} or {'expression':'sensor.imu'} to both
+observations.actor.terms and observations.critic.terms unless a group is specified.
+Confirm the named observation and channel count in preflight_training.
 A built-in task fits only if its passes_when matches what the user asked. Otherwise extend it so
 the evaluation measures and requires the request itself: a goal 4 m ahead with posts 1.2 m apart
 is 'object.ball.pos.x > 4 and abs(object.ball.pos.y) < 0.6' over 'ever', since a ball past the
@@ -113,6 +127,9 @@ kind='event' gives their parameters);
 roughness_range, hurdle_height_range); evaluation tests one patch at step_height itself, and
 an mdp.randomize_terrain reset event moves robots to another patch each episode;
 - each world: world_variants=N trains across N validated train variants of a generated world.
+A task with movable task objects trains on one layout per run. For manipulation across
+several requested layouts, load and validate each layout and start a separate job with
+its own table, arm mount and object placement. Report each layout's evaluation.
 A job's 'variety' lists everything its training varies; tell the user what it is.
 A custom spec's 'curriculum' makes training easier at first: mjlab terms (list_training_terms
 kind='curriculum') change settings at fixed training steps, and {'success': ..., 'stages': [...]}
@@ -191,29 +208,67 @@ person wants them (they hang in the air until physics drops them). From the requ
 the place: footprint in meters, indoor or outdoor, style, time of day (daylight with the sun
 well up unless the person asks for dusk or night), and its zones, each built around a focal
 point (a fountain on a plaza, a sofa and rug facing a table, a dining table under a lamp).
-Make it as full as the real place: a living room holds 40-80 things counting what stands on
-every surface, a park hundreds of plants. Plan it in layers: architecture
-(floor, walls with doorways and windows, ceiling or open sky), large pieces (furniture,
-machines, vehicles, trees), what sits on every surface, floor clutter, wall items, light
-fixtures, plants. Outdoors the layers are the ground (a natural ground scan with soil and
+Trace a person or robot through an activity: enter, approach, sit or work, take something,
+put it back, leave. Size each zone around its users and keep the approach clear. Relate each
+piece to that activity. A deep armchair needs a landing spot within reach, a reading lamp
+over one shoulder, and access to the shelves. A receiver under repair needs a stool facing
+the controls and the tools in use lying beside it. Leave room on the worktop for the task.
+Give the space a specific identity and one focal point visible from the entrance. A shop
+window, a bank of archive drawers or a bench mid-repair can establish the whole setting.
+Show what happens at the borders too: the doorway connects somewhere and the window has a
+view. If a choice of prop or its size feels out of place, remove or replace it.
+For a reference photo or sketch, identify the anchor, measure proportions against a known
+object, and preserve the ordering, working side and gaps between the key objects. For
+a text-only brief, derive those relationships from who does what, in which order.
+Build the main activity before the shell or dressing. For a sorting station, for instance,
+stage the feed, pickup point, worker or robot, receiving containers and exit first.
+Outdoors the layers are the ground (a natural ground scan with soil and
 variation, never a uniform lawn), paths and plazas, hills and a tree line for the horizon,
 trees in groves and avenues, planting in layers (trees, shrubs, then flowers and grass in
 beds and along edges), rocks, and things people leave (benches, bins, a bike). Use primitive
 boxes and spheres (add_object) only when the person asks for a primitive or abstract world,
 or for simple training props; label each by what it stands for (label='hurdle').
-2. Shop. browse_assets({}) lists the catalog's sections; search_assets with queries searches
+2. Shop. Search models with source='simready' first for NVIDIA's OpenUSD props and
+furniture. Use their simready_ ids in fetch_asset, placement and task objects. Each is one
+rigid model at its authored rest pose. For missing items, retry with synonyms and search
+the wider catalog. Respect requests for a particular source, make or model. If that exact
+item is unavailable, name the closest match and ask before substituting it. Record the
+actual model and class in task objects and camera labels.
+For a baked interior, assemble the static set with Blender's use_model and lights in
+generate_environment with look='baked', then validate and load it before staging training.
+Keep objects the policy must move as separate task objects.
+browse_assets({}) lists the catalog's sections; search_assets with queries searches
 the whole list at once: models, textures for floors and walls, and an HDRI sky (hdris);
 results marked ready are downloaded and converted, so they place in seconds at any scale:
 prefer them when they fit. fetch_asset everything chosen in one call. Prefer real models
 over boxes for everything that is not architecture.
-3. Compose zone by zone, a few calls each. add_structure builds rooms (doorways and windows
+3. Compose zone by zone, a few calls each. furnish places editable reading_pair,
+reference_bookcase and radio_repair groups when they fit the brief. For a different activity
+build a custom group in place_model's local frame. Work from the dimensions in receipts.
+When the catalog lacks the defining equipment, build_fixture draws a
+custom item from measured pieces in its own frame. Preserve open volumes, rim height,
+working surfaces and the space a hand needs. Use separate entities for things that can
+be picked up, moved or replaced. Give handled items a real mass.
+Review catalog_choices in placement receipts. If a catalog mesh would retain the
+wrong silhouette or material when relabeled, draw the intended item as a fixture.
+Use repeat for a set of independently selectable items. A brush holder, for example,
+can use a tube with a thin wall and a separate bottom so tools actually fit inside.
+Use replace_existing to correct
+previous substitutions at their saved IDs. Check adjacency, relative gaps and working
+side against the reference before tuning lights or surfaces.
+A window opening can have panes and a room can have a low paneled wall with panel_height
+and a trim surface. add_structure builds rooms (doorways and windows
 per wall), walls, floors, platforms, stairs, ramps, spiral ramps and spiral stairs, columns,
 paved plazas and planting beds, each part covered with a fetched texture at its real size or
 a paint '#rrggbb'; set_surface textures the ground or changes a part. place_model places up
 to 32 models a call at their real size: [x, y] stands one on whatever is under that point,
-on=<id> stands it on a table or shelf, yaw turns it (at 0 a model faces -y, at 180 it faces
+on=<id>, level="top" puts it on a worktop, level=2 on the second shelf. rest_on="back"
+lays an upright tool down. yaw turns it (at 0 a model faces -y, at 180 it faces
 +y); relative_to places one from another object's point of view ({id: sofa, ahead: 1.1}
-puts the coffee table in front of the sofa, facing it), so groups come out coherent;
+puts the coffee table in front of the sofa, facing it). Use ahead=1 and edge_gap for a
+measured edge-to-edge distance. Put a vise at the front edge with overhang=true so the
+base bears on the bench and its handle clears it. Wall fixtures can declare attached_to.
+
 movable=true for what the robot should push or a task uses. arrange_model places many
 copies in one call: avenues of trees (a row, or edges along a path), chairs in a ring
 around a table, flowers and grass scattered within a bed, shrubs and rocks scattered in
@@ -231,15 +286,21 @@ clear: as many things as a room holds, in groups. A new model takes a minute or 
 into collision shapes the first time, side by side within one place_model call, so place
 them in a few large batches.
 4. Look. look draws the robot's eye, a close view of it, a person's eye from a corner and an
-overview, as the person sees them. Judge each against the brief: everything asked for, real
+overview, as the person sees them. At eye level, try using the place.
+Use a focus view of the named objects in the activity to inspect it at working scale.
+Compare a plan view (elevation 88) and an oblique view to the reference or intended layout.
+Follow the approach, sightline,
+seat, hand reaching for the object, and the way out. Revise implausible pairings even if
+physics passes. Judge each against the brief: everything asked for, real
 scale (a Go2 is 0.4 m tall), real materials rather than flat colors, light that reads as
 the place and time asked for (neither murky nor washed out), nothing floating, sunk or through
 anything, models facing the right way, the robot's way clear. critique asks a blind critic
 for a score and concrete fixes when Workshop has a model of its own.
 5. Check. check_world settles the world on the CPU and reports overlaps, falls, floating or
 sunk models, blocked or uneven robot starts and the texture and triangle budgets, and names
-the largest open patches with nothing on them; fix every problem, and fill each patch that is
-not a deliberate clearing.
+the largest open patches. Check them against the intended paths and activity zones.
+For manipulation, pass arm_reach with the robot ID and object-local pick and release
+points. Reposition missing targets and check again. This verifies fingertip positions.
 6. Refine with update_object, remove_object and more placements until both look and check
 are good. Keep a robot's start on level open floor with 2 m clear ahead and 0.5 m from
 walls, and an arm's things on the surface in front of it, well within its reach (a Panda
@@ -248,8 +309,8 @@ credit stays with its entity.
 7. Confirm the request: list_objects gives every object with its label, so check each thing
 the person asked for is there, and say plainly what is missing.
 create_environment still makes mjlab's generated terrain (stairs, rough, hurdles) that
-locomotion training levels up through. The assets group's Blender tools are the old way to
-build worlds; add_hills now makes hills, so they are rarely needed.
+locomotion training levels up through. Use Blender's baked generation for static scenery
+when baked lighting is requested. Place separately labeled task props for camera masks.
 """
 CAMERAS_GUIDE = """\
 RGB-D cameras can be created/captured using the cameras group; a text-only model cannot
@@ -941,7 +1002,7 @@ def progress_message(job, iteration, overview, close=None):
 def views_message(frames):
     """The world tools' looks: each view named, then its frame."""
     text = (
-        "Views of the world as the person's view draws it: "
+        "Images in order (User reference is the input photograph or drawing): "
         + ", ".join(view for view, _ in frames)
         + ". Judge them against the request: is everything asked for there, at real scale, "
         "with real materials, lit like the place and time asked for, nothing floating or "
@@ -1062,7 +1123,8 @@ class CapabilityGate(AgentMiddleware):
             messages = [*messages, pending]
         runtime = self.toolkit.runtime
         left = RUN_SECONDS - runtime.working_seconds()
-        if runtime.exhausted or left <= 0:
+        calls_left = self.allowance(MODEL_CALLS) - self.model_calls
+        if runtime.exhausted or left <= 0 or calls_left == 0:
             # The budget or the time is spent: no more tools, just the account of what
             # was done.
             allowed = set()
@@ -1074,6 +1136,8 @@ class CapabilityGate(AgentMiddleware):
                         f"The spend budget is used up (${budget['spent_usd']:.2f} of "
                         f"${budget['limit_usd']:.2f})."
                     )
+                elif not calls_left:
+                    spent = "This is the final model call."
                 else:
                     spent = f"This run's {RUN_SECONDS // 60} minutes of working time are up."
                 messages = [
@@ -1083,6 +1147,14 @@ class CapabilityGate(AgentMiddleware):
                         "and loaded, what is still training, and what remains."
                     ),
                 ]
+        elif calls_left <= 4:
+            messages = [
+                *messages,
+                HumanMessage(
+                    f"After this reply only {calls_left} model calls remain. Finish essential "
+                    "checks and report the result. Defer optional refinements."
+                ),
+            ]
         elif left <= WRAP_UP_SECONDS:
             messages = [
                 *messages,
@@ -1250,6 +1322,20 @@ async def execute_language(runtime):
         # No checkpoints or retries: accepted physical operations must not replay.
     )
     request = runtime.snapshot().request
+    content = f"Selected entity instance: {request.entity_id}\nTask: {request.prompt}"
+    if request.reference:
+        from ..worlds.tools import assets_of
+
+        if not runtime._vision:
+            raise ValueError("Choose an image-capable model to use the attached scene reference.")
+        content = [
+            {
+                "type": "text",
+                "text": content + "\nUse the attached scene reference for "
+                "proportions, working relationships and framing.",
+            },
+            jpeg_block(assets_of(runtime).read(request.reference)),
+        ]
     task = asyncio.create_task(
         graph.ainvoke(
             {
@@ -1257,8 +1343,7 @@ async def execute_language(runtime):
                     *runtime.conversation,
                     {
                         "role": "user",
-                        "content": f"Selected entity instance: {request.entity_id}\n"
-                        f"Task: {request.prompt}",
+                        "content": content,
                     },
                 ]
             },

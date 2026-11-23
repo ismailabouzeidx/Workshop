@@ -794,3 +794,18 @@ def test_generation_adapts_to_the_spend_left(world):
     with pytest.raises(ValueError, match="does not cover another generation"):
         generate(False, 0.95)
     assert runtime._generations == 2 and runtime._cycle_marks == [0.3, 0.6]
+
+
+def test_last_call_is_reserved_for_reporting_the_built_scene(world, monkeypatch):
+    from workshop.agents import language
+
+    monkeypatch.setattr(language, "MODEL_CALLS", 2)
+    model = ToolModel(responses=[call("discover_tools"), AIMessage(content="The scene is ready.")])
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        assert runtime.snapshot().status == "completed"
+        assert any("final model call" in str(m.content) for m in model.inputs[-1])
+    finally:
+        runtime.close()

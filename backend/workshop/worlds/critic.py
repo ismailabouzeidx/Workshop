@@ -16,17 +16,20 @@ PROMPT = """You are a demanding art director judging a 3D environment built for 
 simulation. You see frames rendered in real time with its own lights and sky: the robot's eye
 (looking where it will walk), a close three-quarter view of the robot, a person's eye from a
 corner, and an overview from above. Judge only what the frames show against the user's
-request, as a photograph of a real place would be judged; when the request asks for simple
+request. An image labeled User reference is the input, and the remaining images show the
+simulation. Compare the working order, relative sizes, orientation, support, clearances and
+empty space to the input. Name specific mismatches visible from corresponding viewpoints.
+When the request asks for simple
 blocks, boxes or primitives, judge their layout, scale, completeness and light instead, and
 do not ask for textures or real models it did not want. Score 1-10: 9-10 looks like a photo
 of a real, complete, lived-in place; 7-8 believable with small fixes; 5-6 recognizable but
 sparse, flat, bare or wrongly scaled; 4 or less broken (floating, missing walls or floor,
 objects through each other, empty). Look for: everything the request names; realistic
-materials and textures rather than flat colors; density and variety, with things on
-surfaces, walls and floors as in real places; composition: each zone built around a focal
-point (a fountain on a plaza, a sofa facing a rug and table), furniture in usable groups,
-planting in layers (trees, shrubs, flowers and grass), no large bare patches that are not a
-deliberate clearing; real scale (a Go2 robot is 0.4 m tall);
+materials and textures; the activity the room supports. Could someone actually enter, sit,
+see their companion, reach the book, work a tool and put it away? Flag oversize props,
+outward-facing seats, blocked approaches, display poses and filler.
+Look for a focal point in each zone, furniture in usable groups, planting in layers,
+open routes, workable clearances and real scale (a Go2 robot is 0.4 m tall);
 lighting and shadows that read as the requested time and place, neither washed out nor
 murky; nothing floating, sunk, intersecting or outside; an open path ahead of the robot.
 Answer with JSON only: {"score": n, "verdict": "accept" or "revise", "missing": [what the
@@ -35,9 +38,10 @@ request asked for that is absent], "problems": [what looks wrong, naming objects
 retexture and where], "summary": "one or two sentences"}. Accept only at 8 or more."""
 CRITERIA = (
     "everything the request names; realistic materials and textures rather than flat colors; "
-    "density and variety, with things on surfaces, walls and floors as in real places; zones "
-    "built around focal points, furniture in usable groups, planting in layers, no large bare "
-    "patches that are not a deliberate clearing; real "
+    "walk the approach and try the activity. Check reach, seated sightlines, support, "
+    "orientation, scale and room to work. Name any prop that does not belong. Check zones "
+    "built around focal points, furniture in usable groups, planting in layers, open "
+    "approaches; real "
     "scale (a Go2 robot is 0.4 m tall); lighting and shadows that read as the requested time "
     "and place, neither washed out nor murky; nothing floating, sunk, intersecting or "
     "outside; an open path ahead of the robot. Score 1-10 and accept at 8 or more; otherwise "
@@ -55,7 +59,7 @@ class Verdict(BaseModel):
     summary: str = ""
 
 
-def critique(runtime, request_text, frames, layout_lines=()):
+def critique(runtime, request_text, frames, layout_lines=(), catalog_choices=()):
     """The critic's verdict on `frames` [(view, jpeg)] against `request_text`, or a note to
     judge them oneself when Workshop has no model of its own to ask."""
     import base64
@@ -82,13 +86,22 @@ def critique(runtime, request_text, frames, layout_lines=()):
             if layout_lines
             else "No floating, sunk, overlapping or fallen objects were measured.\n\n"
         )
+        + (
+            "Review these catalog substitutions against the visible shape, material and use. "
+            "A new label alone cannot make a prop fit its role. "
+            + json.dumps(catalog_choices)
+            + "\n\n"
+            if catalog_choices
+            else ""
+        )
         + "Frames follow: "
         + ", ".join(view for view, _ in frames)
         + "."
     )
     blocks = [{"type": "text", "text": text}]
-    for _, data in frames:
+    for name, data in frames:
         url = "data:image/jpeg;base64," + base64.b64encode(data).decode()
+        blocks.append({"type": "text", "text": name})
         blocks.append({"type": "image_url", "image_url": {"url": url}})
     model = runtime._model_factory() if runtime._model_factory else runtime._connection.build()
     messages = [SystemMessage(PROMPT), HumanMessage(content=blocks)]

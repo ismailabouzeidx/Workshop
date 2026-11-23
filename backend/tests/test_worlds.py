@@ -217,6 +217,34 @@ def test_check_reports_overlaps_floating_props_and_uneven_starts(tmp_path):
     assert report["budgets"]["entities"] == 5
 
 
+def test_world_check_reports_internal_partition_contacts_and_flags_edited_parts(tmp_path):
+    from types import SimpleNamespace
+
+    from test_variety import variant
+
+    source = variant(1, 6, (0, 0, 0.55)).source_environment
+    part = compose.structure_entity(
+        AssetStore(tmp_path / "assets"),
+        "asset_0",
+        "platform",
+        StructureSpec(size=(1, 1), height=0.5),
+        (0, 0, 0),
+        0,
+        {},
+    )
+    other = part.model_copy(update={"id": "asset_1", "position": (0.5, 0, 0)})
+    original = SimpleNamespace(source=source, entities=(part, other))
+    environments = SimpleNamespace(asset=lambda job, seed: original)
+    scene = scene_with(part, other).model_copy(update={"source_environment": source})
+    report = check(scene, 0.02, environments=environments)
+    assert report["ok"] and any("original static layout" in note for note in report["notes"])
+    moved = other.model_copy(update={"position": (0.4, 0, 0)})
+    edited = scene.model_copy(update={"entities": (scene.entities[0], part, moved)})
+    assert "asset_0 and asset_1 overlap" in " ".join(
+        check(edited, 0.02, environments=environments)["problems"]
+    )
+
+
 def test_lamps_are_raised_to_daylight_exposure_and_spots_keep_their_lumens():
     point = LightDefinition(id="p", kind="point", intensity=800)
     narrow = LightDefinition(id="s", kind="spot", intensity=800, cutoff=20)

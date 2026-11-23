@@ -1,6 +1,7 @@
 """Thin adapters for discoverable scene, sensor and training-setup tools."""
 
 from pathlib import Path
+from typing import get_args
 
 from ..cameras import save_capture
 from ..contracts import (
@@ -20,6 +21,7 @@ from ..training.compile import compile_task
 from ..training.expressions import guide
 from ..training.models import TaskQuery, TermQuery, TrainingRequest
 from ..training.service import TrainingService
+from ..training.spec import NativeSensorType
 from .asset_tools import compact_snapshot
 from .models import AskUser, CaptureRequest, SelectRobotRequest
 
@@ -215,6 +217,10 @@ def invoke_extension(runtime, name, arguments):
         }
     from ..worlds import tools as world
 
+    if name == "furnish":
+        from ..worlds.furnishing import Furnish, furnish
+
+        return furnish(runtime, Furnish.model_validate(arguments))
     if name in world.HANDLERS:
         model, handler = world.HANDLERS[name]
         return handler(runtime, model.model_validate(arguments))
@@ -232,9 +238,19 @@ def invoke_extension(runtime, name, arguments):
             from ..worlds.check import check
             from ..worlds.critic import critique
 
-            problems = check(shown.scene)["problems"]
+            review = check(shown.scene, environments=runtime.environments)
+            result["composition"] = review["composition"]
+            result["catalog_choices"] = review["catalog_choices"]
             prompt = request.request or runtime.snapshot().request.prompt
-            result.update(critique(runtime, prompt, frames, problems))
+            result.update(
+                critique(
+                    runtime,
+                    prompt,
+                    frames,
+                    [*review["problems"], *review["composition"]],
+                    review["catalog_choices"],
+                )
+            )
         return result
     if name in EDIT_TYPES:
         request = EDIT_TYPES[name].model_validate(arguments)
@@ -345,6 +361,21 @@ def invoke_extension(runtime, name, arguments):
             },
             "tasks": [task_summary(templates.load(task)) for task in templates.available()],
             "algorithms": ["ppo"],
+            "training_sensors": {
+                "lidar": {
+                    "type": "lidar",
+                    "mount": {"link": "{base}"},
+                    "beams": 360,
+                    "max_distance": 10,
+                },
+                "mujoco": {"type": "mujoco", "sensor_type": "gyro", "mount": {"link": "{base}"}},
+                "sensor_types": get_args(NativeSensorType),
+                "mount": "Use a link from list_robots.body_names, optional local position (m) "
+                "and quaternion (wxyz). Native attributes can also name robot sites, joints, "
+                "actuators or other MJCF targets.",
+                "observations": "Add an expression to actor and critic terms using distance.<name> "
+                "for LiDAR or sensor.<name> for a MuJoCo sensor.",
+            },
             "custom_tasks": "Pass spec instead of task: {'extends': '<task>', ...changes} "
             "patches a built-in task as a JSON merge patch (null removes an entry). "
             "describe_training_task shows a task's exact names; list_training_terms finds "

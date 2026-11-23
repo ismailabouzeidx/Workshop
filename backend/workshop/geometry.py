@@ -12,44 +12,26 @@ import numpy as np
 from .scene import EntityDefinition
 
 logger = logging.getLogger(__name__)
-# The headlight every render model gets (render_model.apply_look), which baked_finish
-# accounts for, and how much a robot's live shadow darkens a baked surface, at most.
+# The classic headlight for robot sensor rendering.
 HEADLIGHT_AMBIENT, HEADLIGHT_DIFFUSE = 0.22, 0.3
-BAKED_SHADOW = 0.45
 # MuJoCo's usual sliding, torsional and rolling friction, for entities without their own.
 FRICTION = (0.8, 0.005, 0.0001)
 
 
 def baked_finish(facing, sun, renderer="editor"):
-    """Material color and emission that show a lightmap's texels as baked.
-
-    The editor's calibration was made for MuJoCo's classic OpenGL renderer, which drew the
-    editor before Filament: it adds emission and the headlight in one pass and each
-    shadow-casting light in another, all multiplied by the texture. Splitting the texel's brightness
-    between them keeps lit pixels at the baked value while a robot's shadow, which
-    removes the sun pass, still darkens the surface (by up to BAKED_SHADOW).
-
-    mujoco_warp ignores emission and light intensities: it multiplies the texture by
-    half a sky/ground ambient term plus the sun's cosine, so the color divides that out.
-    Warp colors may exceed 1, which MuJoCo accepts for materials.
+    """Filament blends the emissive lightmap with a diffuse copy for contact shadows.
+    The camera renderer reads RGB alone, so compensate for its sky and sun instead.
     """
-    from .terrain import SUN_AMBIENT, SUN_DIFFUSE
-
+    if renderer != "warp":
+        return (0.45, 0.45, 0.45, 1.0), 1.0
     normal = np.asarray(facing, float)
     normal /= max(np.linalg.norm(normal), 1e-9)
     light = -np.asarray(sun, float)
     light /= max(np.linalg.norm(light), 1e-9)
     cosine = max(0.0, float(normal @ light))
-    if renderer == "warp":
-        sky = 0.5 * (normal[2] + 1)
-        ambient = np.array([0.4, 0.4, 0.45]) * sky + np.array([0.1, 0.1, 0.12]) * (1 - sky)
-        return (*(1 / (0.5 * ambient + cosine)), 1.0), 0.0
-    share = SUN_AMBIENT + SUN_DIFFUSE * cosine
-    depth = min(BAKED_SHADOW, 0.9 * share)
-    color = depth / share
-    # The headlight's diffuse part depends on view; average it over typical angles.
-    emission = (1 - depth) / color - (HEADLIGHT_AMBIENT + 0.5 * HEADLIGHT_DIFFUSE)
-    return (color, color, color, 1.0), float(np.clip(emission, 0, 1))
+    sky = 0.5 * (normal[2] + 1)
+    ambient = np.array([0.4, 0.4, 0.45]) * sky + np.array([0.1, 0.1, 0.12]) * (1 - sky)
+    return (*(1 / (0.5 * ambient + cosine)), 1.0), 0.0
 
 
 def add_geometry(
@@ -322,7 +304,11 @@ def add_surfaces(spec, body, entity, name, assets, lighting, textured=True) -> b
         textures = [
             texture
             and add_texture(
-                spec, *texture, srgb=surface.color_space == "srgb", alpha=surface.cutout
+                spec,
+                *texture,
+                srgb=surface.color_space == "srgb"
+                or (surface.lighting == "baked" and lighting[0] != "warp"),
+                alpha=surface.cutout,
             )
             for surface, _, texture, _ in files
         ]
@@ -385,6 +371,11 @@ def add_surfaces(spec, body, entity, name, assets, lighting, textured=True) -> b
                 added.textures[role.mjTEXROLE_RGBA if surface.cutout else role.mjTEXROLE_RGB] = (
                     texture
                 )
+            if kind == "baked" and lighting[0] != "warp":
+                # Filament samples its emissive slot independently of base color. With
+                # scalar emission alone it adds white over the texture on every texel.
+                added.textures[role.mjTEXROLE_EMISSIVE] = texture
+                added.metallic, added.roughness = 0.0, 1.0
             if orm:
                 added.textures[role.mjTEXROLE_ORM] = orm
         # Leave the geom color at MuJoCo's default so both renderers use the material.

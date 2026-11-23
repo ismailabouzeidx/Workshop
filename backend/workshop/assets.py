@@ -33,6 +33,22 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def reference_jpeg(path):
+    """Decode a reference once, respecting camera orientation and bounding model input size."""
+    import io
+
+    from PIL import Image, ImageOps
+
+    with Image.open(path, formats=("JPEG", "PNG", "WEBP")) as original:
+        if original.width * original.height > 40_000_000:
+            raise ValueError("Choose a reference under 40 megapixels.")
+        image = ImageOps.exif_transpose(original)
+        image.thumbnail((1536, 1536), Image.Resampling.LANCZOS)
+        output = io.BytesIO()
+        image.convert("RGB").save(output, "JPEG", quality=88)
+        return output.getvalue()
+
+
 class AssetStore:
     def __init__(self, root: Path):
         self.root = Path(root)

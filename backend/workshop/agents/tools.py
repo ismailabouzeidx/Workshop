@@ -38,11 +38,13 @@ from ..training.models import (
     TrainingJob,
     TrainingRequest,
 )
+from ..worlds.furnishing import Furnish
 from ..worlds.tools import (
     AddHills,
     AddLights,
     AddStructure,
     ArrangeModel,
+    BuildFixture,
     CheckRequest,
     CritiqueRequest,
     LookRequest,
@@ -307,7 +309,10 @@ WORLD_CONTRACTS = (
         "own PBR materials, colliding as convex pieces of its own shape (a bowl holds what is "
         "put in it, a shelf has room on it). [x, y] stands a model on whatever is under that "
         "point (floor, table); [x, y, z] sets its base height; on=<id> stands it on that "
-        "entity's top. At yaw 0 a model faces -y. Static unless movable, which gives it a "
+        "entity at the first fitting height. level='top' selects its worktop; an integer selects "
+        "a shelf from the bottom. rest_on turns a prop onto its side or back before yaw. "
+        "An optional frame moves and turns the whole arrangement. At yaw 0 a model faces -y. "
+        "Static unless movable, which gives it a "
         "mass from its size and matter (or mass= kilograms) so it falls and can be pushed. "
         "A model over 250,000 triangles (a realistic tree holds millions) is simplified to "
         "that, or to triangles=; its leaves and twigs then draw without colliding. A model "
@@ -319,6 +324,18 @@ WORLD_CONTRACTS = (
             "Each model converts once (seconds to a minute for big ones) and is cached; the "
             "receipt lists every placed id, size, mass and number of collision shapes.",
         ),
+    ),
+    ToolContract(
+        "furnish",
+        "Furnish an activity area",
+        "Place an editable, scaled furniture group in a local frame, front facing -y. "
+        "reading_pair seats two at a shared notebook and cup with a reading lamp (4 x 2 m). "
+        "reference_bookcase stocks a 1.38 x 0.59 m case on several levels. "
+        "radio_repair stages a receiver, vise, flat tools, notes and stool (2.5 x 1.9 m). "
+        "Reserve an approach at the front. The receipt lists the individual editable objects. "
+        "When a model is missing the tool lists all asset IDs to fetch before retrying.",
+        Furnish,
+        SCENE_RULES,
     ),
     ToolContract(
         "arrange_model",
@@ -343,10 +360,25 @@ WORLD_CONTRACTS = (
         ),
     ),
     ToolContract(
+        "build_fixture",
+        "Draw custom equipment and props",
+        "Draw the actual item the user needs when no catalog mesh fits. Required: label and "
+        "pieces, e.g. pieces=[{center:[0,0,0.005],size:[0.1,0.08,0.01],surface:'clay'}]. "
+        "A tube with wall thickness has a physical opening. Give handled items a mass. "
+        "Use on to rest an item on a named support. repeat=[{id,position,yaw}] shares the drawing "
+        "across separate items. replace_existing redraws the named mesh entities at the given "
+        "poses. Each item keeps its own ID and collision geometry.",
+        BuildFixture,
+        SCENE_RULES,
+    ),
+    ToolContract(
         "add_structure",
         "Build architecture",
-        "Build a static structure from a few numbers, with textured surfaces (a fetched "
-        "texture id, tiled at its real size, or a paint '#rrggbb'): floor, wall (with "
+        "Build a structure from its dimensions. For task props and equipment use build_fixture. "
+        "A sign uses width, height, thickness "
+        "and sign={title, lines, standing}, facing -y. For rooms, window openings support "
+        "panes, and panel_height fits the paneling around doors. Surfaces take a fetched "
+        "texture id or paint. Structure kinds include floor, wall (with "
         "openings), room (inner size, height, doorways and windows per wall +x/-x/+y/-y, "
         "optional ceiling), platform, stairs (steps, rise, run, width, landing; climbing "
         "+x), ramp (length, width, rise, landing; climbing +x), spiral_ramp and "
@@ -402,7 +434,9 @@ WORLD_CONTRACTS = (
         "Draw views of the scene with the same renderer and settings the person's view uses: "
         "robot (its eye, looking ahead), close (a three-quarter view of it), corner (a "
         "person's eye from a corner), overview (from above, ceilings cut away), camera:<id>, "
-        "or your own "
+        "or fit the actual geometry of named objects with {name, focus:[ids], azimuth, elevation}. "
+        "Read an attached image first with include_reference=true and views=[]. "
+        "You can also specify "
         "{name, eye, target, fovy}. The frames come back as images; judge them against the "
         "request.",
         LookRequest,
@@ -423,7 +457,10 @@ WORLD_CONTRACTS = (
         "Check the world's physics",
         "Settle the static parts and movable objects for a few seconds on the CPU and report "
         "what overlaps at the start, what fell or slid, static models floating or sunk, robot "
-        "starts that are blocked or not level, and the texture and triangle budgets.",
+        "starts that are blocked or not level, and the texture and triangle budgets. Composition "
+        "notes measure chair facing, table reach and obstructions to seated sightlines. For an "
+        "arm, pass arm_reach={robot, targets:[{object, offset}]} to fit the real gripper to "
+        "pick and drop points under the source joint limits. Offsets are in each object's frame.",
         CheckRequest,
         ("Read-only; changes nothing in the scene.",),
         None,
@@ -750,9 +787,9 @@ ASSET_CONTRACTS = (
         "browse_assets",
         "Browse the asset catalog by section",
         "Page through the whole asset catalog by section: every source search_assets "
-        "searches (Poly Haven, Amazon Berkeley Objects, Google's scans, Objaverse, and "
-        "ambientCG among textures) is filed under one set of sections. With an empty "
-        "category, the sections of models, textures or skies with their asset counts "
+        "searches (NVIDIA SimReady, Poly Haven, Amazon Berkeley Objects, Google's scans, "
+        "Objaverse, and ambientCG among textures) is filed under one set of sections. An empty "
+        "category lists the sections of models, textures or skies with their asset counts "
         "(Furniture/Seating, Furniture/Tables, Lighting/Ceiling, Nature/Trees, Tools & "
         "Equipment/Hand Tools, Bathroom & Cleaning, textures' Wood or Stone, skies' Interiors "
         "or Pure Skies); with one, every asset filed there with its id, real size in meters, "
@@ -770,7 +807,8 @@ ASSET_CONTRACTS = (
     ToolContract(
         "search_assets",
         "Search real 3D assets",
-        "Search every asset source at once: Poly Haven's CC0 library (500+ real 3D models "
+        "Use source='simready' to find NVIDIA OpenUSD models. Also searches Poly Haven's CC0 "
+        "library (500+ real 3D models "
         "of furniture, tools, plants, rocks and props, 800+ textures, 900+ HDRI skies) and "
         "Amazon Berkeley Objects (7,900+ artist-made furniture and home products with PBR "
         "materials: sofas, beds, desks, office chairs, lamps, shelving, rugs, kitchenware; "
@@ -785,7 +823,7 @@ ASSET_CONTRACTS = (
         "`goes_on` (floor, object, wall or ceiling: where it belongs; stand an 'object' one "
         "on a table or shelf with use_model's on=). `queries` searches a whole shopping list "
         "in one call. Prefer real models over boxes for every object that is not "
-        "architecture; when sources offer the same thing, prefer Poly Haven, Amazon Berkeley "
+        "architecture; prefer matching NVIDIA SimReady models, then Poly Haven, Amazon Berkeley "
         "Objects and the scans, whose quality is even, over Objaverse's uploads.",
         SearchAssets,
         (
@@ -800,7 +838,8 @@ ASSET_CONTRACTS = (
     ToolContract(
         "fetch_asset",
         "Download a 3D asset",
-        "Download assets found with search_assets or browse_assets (up to 24 per call) into "
+        "Prepare NVIDIA SimReady OpenUSD packages or download other catalog assets "
+        "(up to 24 per call) into "
         "Workshop's local cache from their own source, checked against its checksums, and "
         "return for each "
         "the world tool call that uses it: place_model for a model, set_surface or "

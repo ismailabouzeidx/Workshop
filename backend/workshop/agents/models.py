@@ -7,7 +7,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..actions import ActionExecution
-from ..scene import EntityState
+from ..scene import EntityState, SceneReference
 
 RunStatus = Literal["running", "succeeded", "completed", "failed", "cancelled"]
 STAGES = (
@@ -48,6 +48,7 @@ class RunRequest(TaskIdentity):
 
 class LanguageRequest(TaskIdentity):
     prompt: str = Field(min_length=1, max_length=4000)
+    reference: SceneReference | None = Field(default=None, exclude_if=lambda ref: ref is None)
     # Set in Model setup; the agent trains and retries until a task passes or this
     # much GPU time has gone into its attempts.
     training_hours: float = Field(default=3.0, gt=0, le=48, allow_inf_nan=False)

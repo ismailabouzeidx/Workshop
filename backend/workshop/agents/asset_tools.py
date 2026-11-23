@@ -78,9 +78,18 @@ def invoke_assets(runtime, name, arguments):
                     # becomes a tour of the catalog's sections instead of a dead end.
                     kind = arguments.get("kind")
                     kind = kind if kind in ("models", "textures", "hdris") else "models"
+                    browse = BrowseAssets.model_validate(
+                        {
+                            "kind": kind,
+                            "licenses": arguments.get("licenses", ()),
+                            "source": arguments.get("source"),
+                        }
+                    )
                     return {
                         "kind": kind,
-                        "sections": catalogs.categories(kind),
+                        "sections": catalogs.categories(
+                            kind, browse.licenses, source=browse.source
+                        ),
                         "note": f"This search had no query, so these are the catalog's {kind} "
                         "sections; call search_assets with queries=['grass lawn', ...] or "
                         "browse_assets with one of these categories.",
@@ -90,17 +99,22 @@ def invoke_assets(runtime, name, arguments):
                 if request.queries:
                     return {
                         "results": [
-                            {"query": q, "assets": catalogs.search(q, *options)}
+                            {
+                                "query": q,
+                                "assets": catalogs.search(q, *options, source=request.source),
+                            }
                             for q in request.queries
                         ]
                     }
-                return {"assets": catalogs.search(request.query, *options)}
+                return {"assets": catalogs.search(request.query, *options, source=request.source)}
             if name == "browse_assets":
                 request = BrowseAssets.model_validate(arguments)
                 if not request.category.strip():
                     return {
                         "kind": request.kind,
-                        "sections": catalogs.categories(request.kind, request.licenses),
+                        "sections": catalogs.categories(
+                            request.kind, request.licenses, source=request.source
+                        ),
                     }
                 return catalogs.browse(
                     request.category,
@@ -108,6 +122,7 @@ def invoke_assets(runtime, name, arguments):
                     request.offset,
                     request.limit,
                     request.licenses,
+                    source=request.source,
                 )
             request = FetchAsset.model_validate(arguments)
             ids = list(dict.fromkeys(request.asset_ids))

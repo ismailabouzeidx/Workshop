@@ -10,7 +10,7 @@ of its own frame, and stairs and ramps climb along +x.
 
 import math
 from dataclasses import dataclass
-from typing import Literal
+from typing import Annotated, Literal
 
 import numpy as np
 from pydantic import BaseModel, ConfigDict, Field
@@ -35,11 +35,64 @@ class Opening(BaseModel):
     start, for a lone wall), `width` and `height`, from `sill` meters above the floor."""
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    panes: int = Field(
+        default=0,
+        ge=0,
+        le=8,
+        description="Window lights across the opening. "
+        "Zero leaves a bare opening. With a sill, add frame, mullions and transom.",
+    )
     wall: Wall | None = Field(default=None, description="A room's wall: +x, -x, +y or -y.")
     offset: float = 0.0
     width: float = Field(default=1.0, gt=0.1, le=20)
     height: float = Field(default=2.1, gt=0.1, le=20)
     sill: float = Field(default=0.0, ge=0, le=20)
+
+
+class SignText(BaseModel):
+    """Lettering on a wayfinding plaque or freestanding menu, facing local -y."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    title: str = Field(min_length=1, max_length=64)
+    lines: tuple[Annotated[str, Field(min_length=1, max_length=80)], ...] = Field(
+        default=(), max_length=6
+    )
+    standing: bool = False
+    paper: str = Field(default="#243c34", pattern=r"^#[0-9a-fA-F]{6}$")
+    ink: str = Field(default="#f5ecd6", pattern=r"^#[0-9a-fA-F]{6}$")
+
+
+class FixturePiece(BaseModel):
+    """One solid in a fixture's local drawing. A cylinder's axis starts along z."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    shape: Literal["box", "cylinder", "ellipsoid", "tube"] = "box"
+    center: tuple[float, float, float]
+    size: tuple[
+        Annotated[float, Field(ge=0.002, le=30)],
+        Annotated[float, Field(ge=0.002, le=30)],
+        Annotated[float, Field(ge=0.002, le=30)],
+    ] = Field(description="Full local x, y, z dimensions in meters before rotation.")
+    surface: str = Field(default="body", pattern=r"^[a-z][a-z0-9_]{0,29}$")
+    rotation: tuple[float, float, float] = Field(
+        default=(0, 0, 0), description="Degrees about fixed x, then y, then z."
+    )
+    bevel: float = Field(default=0, ge=0, description="Width in meters of a box edge chamfer.")
+    wall: float | None = Field(
+        default=None, gt=0, description="Radial wall thickness of an open-ended tube in meters."
+    )
+    copies: tuple[tuple[float, float, float], ...] = Field(
+        default=(), max_length=31, description="Offsets of additional identical pieces."
+    )
+
+
+class Fixture(BaseModel):
+    """One rigid, selectable item. Keep independently usable things in separate entities."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    label: str = Field(min_length=1, max_length=60)
+    mass: float = Field(default=0, ge=0, le=1000, description="Kilograms. Zero fixes the fixture.")
+    pieces: tuple[FixturePiece, ...] = Field(min_length=1, max_length=48)
 
 
 class StructureSpec(BaseModel):
@@ -62,7 +115,15 @@ class StructureSpec(BaseModel):
     height: float = Field(default=2.6, gt=0.01, le=30)
     thickness: float = Field(default=0.15, ge=0.02, le=2)
     openings: tuple[Opening, ...] = Field(default=(), max_length=16)
+    sign: SignText | None = None
+    fixture: Fixture | None = None
     ceiling: bool = False
+    panel_height: float = Field(
+        default=0,
+        ge=0,
+        le=2,
+        description="Room wainscot height in meters. Stops at doors and under window sills.",
+    )
     steps: int = Field(default=8, ge=1, le=64)
     rise: float = Field(default=0.12, gt=0, le=30, description="Step height, or total rise.")
     run: float = Field(default=0.3, gt=0.05, le=5)
@@ -108,7 +169,10 @@ def box(low, high, part, yaw=0.0, about=(0.0, 0.0)):
 
 def wall_pieces(length, height, thickness, openings, part):
     """A wall along +x from 0 to `length`, centered on y = 0, cut around its openings."""
-    spans = sorted((max(0.0, o.offset), min(length, o.offset + o.width), o) for o in openings)
+    spans = sorted(
+        ((max(0.0, o.offset), min(length, o.offset + o.width), o) for o in openings),
+        key=lambda span: span[:2],
+    )
     pieces, x = [], 0.0
     for start, end, opening in spans:
         if end <= start:
@@ -120,9 +184,71 @@ def wall_pieces(length, height, thickness, openings, part):
         top = opening.sill + opening.height
         if top < height:
             pieces.append(box((start, -thickness / 2, top), (end, thickness / 2, height), part))
+        if opening.panes and opening.sill > 0:
+            sill, head = opening.sill, min(top, height)
+            rail = min(0.055, (end - start) / (3 * opening.panes), (head - sill) / 5)
+            if rail <= 0:
+                raise ValueError("A framed window needs its sill below the wall height.")
+            for z0, z1 in ((sill, sill + rail), (head - rail, head)):
+                pieces.append(
+                    box(
+                        (start, -thickness / 2 - 0.035, z0),
+                        (end, thickness / 2 + 0.035, z1),
+                        "trim",
+                    )
+                )
+            for mid in np.linspace(start + rail / 2, end - rail / 2, opening.panes + 1):
+                pieces.append(
+                    box(
+                        (mid - rail / 2, -0.035, sill + rail),
+                        (mid + rail / 2, 0.035, head - rail),
+                        "trim",
+                    )
+                )
+            z = sill + 0.72 * (head - sill)
+            pieces.append(box((start + rail, -0.024, z), (end - rail, 0.024, z + rail), "trim"))
         x = max(x, end)
     if x < length:
         pieces.append(box((x, -thickness / 2, 0), (length, thickness / 2, height), part))
+    return pieces
+
+
+def paneling(length, wall_height, thickness, cuts, height, inside):
+    """Panel each solid stretch separately so a rail never crosses a door or a window."""
+    boundaries = sorted(
+        {
+            0.0,
+            length,
+            *(
+                max(0.0, min(length, x))
+                for cut in cuts
+                for x in (cut.offset, cut.offset + cut.width)
+            ),
+        }
+    )
+    edge = inside * thickness / 2
+    pieces = []
+    for start, end in zip(boundaries, boundaries[1:]):
+        mid = (start + end) / 2
+        top = min(
+            height, wall_height, *(c.sill for c in cuts if c.offset <= mid < c.offset + c.width)
+        )
+        if top <= 0.04:
+            continue
+        for z0, z1, depth in (
+            (0.01, top, 0.022),
+            (0.01, min(0.12, top), 0.043),
+            (top - 0.032, top + 0.005, 0.051),
+        ):
+            near, far = sorted((edge, edge + inside * depth))
+            pieces.append(box((start, near, z0), (end, far, z1), "trim"))
+        count = max(1, round((end - start) / 0.63))
+        near, far = sorted((edge + inside * 0.022, edge + inside * 0.032))
+        for center in np.linspace(start, end, count, endpoint=False) + (end - start) / (2 * count):
+            half = min(0.021, (end - start) / 2)
+            pieces.append(
+                box((center - half, near, 0.02), (center + half, far, top - 0.015), "trim")
+            )
     return pieces
 
 
@@ -168,7 +294,12 @@ def room(spec):
             if o.wall == name:
                 # Offsets run from the wall's middle; the wall's own start is its corner.
                 cuts.append(o.model_copy(update={"offset": length / 2 + o.offset - o.width / 2}))
-        solids += placed(wall_pieces(length, wall, t, cuts, "walls"), yaw, start)
+        pieces = wall_pieces(length, wall, t, cuts, "walls")
+        if spec.panel_height:
+            pieces += paneling(
+                length, wall, t, cuts, spec.panel_height, 1 if name.endswith("x") else -1
+            )
+        solids += placed(pieces, yaw, start)
     if spec.ceiling:
         solids.append(
             box((-sx / 2 - t, -sy / 2 - t, h), (sx / 2 + t, sy / 2 + t, h + t), "ceiling")
@@ -331,10 +462,103 @@ def bed(spec):
     return [prism(spec, -DEPTH, soil, "soil"), *edging(spec, soil + max(spec.curb, 0.05), "edging")]
 
 
+def sign(spec):
+    if spec.sign is None:
+        raise ValueError("A sign needs a title and optionally lines of text in sign.")
+    width, height = spec.width, spec.height
+    thickness = spec.thickness
+    bottom = 0.18 * height if spec.sign.standing else 0
+    solids = [
+        box((-width / 2, -thickness / 2, bottom), (width / 2, thickness / 2, height), "frame")
+    ]
+    if spec.sign.standing:
+        foot = min(0.12, width / 8)
+        for x in (-0.37 * width, 0.37 * width):
+            solids.append(
+                box(
+                    (x - foot / 2, -thickness / 2, 0),
+                    (x + foot / 2, thickness / 2, bottom),
+                    "frame",
+                )
+            )
+            solids.append(
+                box(
+                    (x - foot / 2, -0.20 * height, 0),
+                    (x + foot / 2, 0.20 * height, min(0.04, bottom)),
+                    "frame",
+                )
+            )
+    return solids
+
+
+def fixture_hulls(piece):
+    import trimesh
+
+    size = np.array(piece.size)
+    if piece.bevel and (piece.shape != "box" or piece.bevel >= size.min() / 2):
+        raise ValueError("A bevel must be on a box and less than half its smallest dimension.")
+    if piece.shape == "tube":
+        if not piece.wall or piece.wall >= min(size[:2]) / 2:
+            raise ValueError("A tube needs a wall thinner than its smallest radius.")
+        angles = np.linspace(0, 2 * math.pi, 17)
+        outer = size[:2] / 2
+        for start, end in zip(angles[:-1], angles[1:], strict=True):
+            yield np.array(
+                [
+                    [rx * math.cos(angle), ry * math.sin(angle), z]
+                    for angle in (start, end)
+                    for rx, ry in (outer - piece.wall, outer)
+                    for z in (-size[2] / 2, size[2] / 2)
+                ]
+            )
+        return
+    if piece.wall is not None:
+        raise ValueError("Use wall on a tube.")
+    if piece.shape == "box":
+        points = trimesh.creation.box(extents=size).vertices
+        if piece.bevel:
+            # Three inset vertices replace each sharp corner, one on each face.
+            inset = piece.bevel * (1 - np.eye(3))
+            points = (points[:, None] - np.sign(points[:, None]) * inset).reshape(-1, 3)
+    elif piece.shape == "cylinder":
+        points = trimesh.creation.cylinder(radius=0.5, height=1, sections=24).vertices * size
+    else:
+        points = trimesh.creation.icosphere(subdivisions=1, radius=0.5).vertices * size
+    yield points
+
+
+def fixture(spec):
+    from scipy.spatial.transform import Rotation
+
+    drawing = spec.fixture
+    if drawing is None:
+        raise ValueError(
+            "Use build_fixture with label and pieces, "
+            "for example pieces=[{center:[0,0,0.01],size:[0.12,0.09,0.02]}]."
+        )
+    solids = []
+    for piece in drawing.pieces:
+        rotation = Rotation.from_euler("xyz", piece.rotation, degrees=True)
+        for points in fixture_hulls(piece):
+            if len(solids) + 1 + len(piece.copies) > MAX_SOLIDS:
+                raise ValueError(
+                    f"A fixture may have at most {MAX_SOLIDS} solids including copies."
+                )
+            vertices = rotation.apply(points) + piece.center
+            for offset in ((0, 0, 0), *piece.copies):
+                solids.append(Solid(vertices + offset, piece.surface))
+    # The placed position always means the base's center, as for catalog models.
+    low, high = extent(solids)
+    origin = np.array([*(0.5 * (low + high))[:2], low[2]])
+    return [Solid(s.points - origin, s.part) for s in solids]
+
+
 KINDS = {
+    "fixture": (fixture, ()),
+    "sign": (sign, ("frame",)),
     "floor": (floor, ("floor",)),
-    "wall": (wall, ("walls",)),
-    "room": (room, ("floor", "walls", "ceiling")),
+    "wall": (wall, ("walls", "trim")),
+    "room": (room, ("floor", "walls", "ceiling", "trim")),
     "platform": (platform, ("floor",)),
     "stairs": (stairs, ("steps",)),
     "ramp": (ramp, ("ramp",)),
@@ -345,6 +569,8 @@ KINDS = {
     "bed": (bed, ("soil", "edging")),
 }
 Kind = Literal[
+    "fixture",
+    "sign",
     "floor",
     "wall",
     "room",

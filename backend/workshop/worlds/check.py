@@ -7,6 +7,7 @@ static models hanging in the air or sunk into what they stand on, robots whose s
 blocked or not level, and the scene's texture and triangle budgets.
 """
 
+import json
 import math
 import re
 
@@ -73,13 +74,15 @@ def owner(model, geom):
     return body
 
 
-def overlaps(model, data, grounds=(), plants=()):
+def overlaps(model, data, grounds=(), plants=(), support_gaps=None):
     """Entities pressed into one another at the start, with the deepest overlap. MuJoCo
     computes no contacts between two static geoms, so those pairs are measured directly
     (mj_geomDistance) where their bounding boxes meet. Things set into the ground or into
     `grounds` (hills) are not overlaps: on a slope a rock or a tree sits into it; nor are
     two `plants` growing into each other."""
     found = {}
+    if support_gaps is None:
+        support_gaps = {}
     grounds = {"ground", *grounds}
     plants = set(plants)
 
@@ -103,18 +106,23 @@ def overlaps(model, data, grounds=(), plants=()):
     radii = np.array([model.geom_rbound[g] for g in static])
     for i, a in enumerate(static):
         near = np.flatnonzero(
-            np.linalg.norm(centers[i + 1 :] - centers[i], axis=1) < radii[i + 1 :] + radii[i]
+            np.linalg.norm(centers[i + 1 :] - centers[i], axis=1)
+            < radii[i + 1 :] + radii[i] + FLOATING
         )
         for j in near + i + 1:
             b = static[j]
             if owners[a] == owners[b]:
                 continue
-            distance = mujoco.mj_geomDistance(model, data, a, b, 0.0, None)
+            pair = tuple(sorted((owners[a], owners[b])))
+            limit = FLOATING + 0.001 if pair in support_gaps else 0.0
+            distance = mujoco.mj_geomDistance(model, data, a, b, limit, None)
+            if pair in support_gaps:
+                support_gaps[pair] = min(distance, support_gaps[pair])
             note(owners[a], owners[b], -float(distance))
     return found
 
 
-def check(scene: SceneDefinition, seconds: float = 2.0) -> dict:
+def check(scene: SceneDefinition, seconds: float = 2.0, *, environments=None) -> dict:
     problems, notes = [], []
     statics = [e for e in scene.entities if not e.mass and e.shape not in ("plane", "robot")]
     movables = [e for e in scene.entities if e.mass and e.shape != "robot"]
@@ -125,7 +133,31 @@ def check(scene: SceneDefinition, seconds: float = 2.0) -> dict:
     hills = {e.id for e in scene.entities if e.mesh is not None and e.mesh.heightfield}
     objects = expanded(scene.entities)
     plants = {o.id for o in objects if recipe_matter(o.recipe) == "plant"}
-    found = overlaps(model, data, hills, plants)
+    mounts = {
+        e.id: support
+        for e in objects
+        if e.recipe and '"contact_support"' in e.recipe
+        if (support := json.loads(e.recipe).get("contact_support"))
+    }
+    gaps = {tuple(sorted((item, support))): math.inf for item, support in mounts.items()}
+    found = overlaps(model, data, hills, plants, gaps)
+    source = scene.source_environment
+    if found and source and environments is not None:
+        try:
+            authored = environments.asset(source.job_id, source.seed)
+        except (OSError, ValueError):
+            authored = None  # Portable projects may lack the original generation job.
+        if authored and authored.source.content_sha256 == source.content_sha256:
+            originals = {e.id: e for e in authored.entities if e.shape == "mesh" and not e.mass}
+            untouched = {e.id for e in statics if originals.get(e.id) == e}
+            internal = [pair for pair in found if untouched.issuperset(pair)]
+            if internal:
+                # The importer splits a single static assembly at geometry budget boundaries.
+                # Upholstery, walls and trim can meet across two such partitions.
+                deepest = max(found.pop(pair) for pair in internal)
+                notes.append(
+                    f"Contacts within the original static layout reach {100 * deepest:.0f} cm."
+                )
     for (a, b), depth in sorted(found.items(), key=lambda item: -item[1])[:MAX_LISTED]:
         problems.append(f"{a} and {b} overlap by {100 * depth:.0f} cm at the start.")
     if len(found) > MAX_LISTED:
@@ -162,18 +194,30 @@ def check(scene: SceneDefinition, seconds: float = 2.0) -> dict:
         settled.append({"id": entity.id, "moved_m": round(moved, 3), "tilt_deg": round(tilt, 1)})
     floating, sunk = {}, {}
     for entity in expanded(statics):
-        if not entity.source or entity.source.startswith("structure:") or entity.mesh is None:
+        if not entity.source or entity.mesh is None:
+            continue
+        if entity.source.startswith("structure:") and entity.source != "structure:fixture":
             continue
         if entity.mesh.heightfield is not None:
             continue  # Ground itself: it rises and falls, but nothing holds it up.
+        if entity.id in mounts:
+            support = mounts[entity.id]
+            if gaps[tuple(sorted((entity.id, support)))] > 0.01:
+                problems.append(f"{entity.id} has lost contact with its support {support}.")
+            continue
         base = base_height(entity)
         x, y = entity.position[:2]
         under = support_height(scene.entities, x, y, below=base + 0.02, ignore=(entity.id,))
         gap = base - under
         if gap > FLOATING:
             floating.setdefault(group_of(entity.id), []).append((gap, entity))
-        top = support_height(scene.entities, x, y, below=base + 5, ignore=(entity.id,))
-        if top - base > SUNK and top - base < entity.size[2]:
+        # A book resting on this book, or a shelf overhead, is not something it sank
+        # into. Look for a solid crossing the base itself.
+        top = support_height(
+            scene.entities, x, y, below=base + 5, ignore=(entity.id,), crossing=base - 0.001
+        )
+        height = abs(quaternion_matrix(entity.quaternion)[2]) @ entity.size
+        if SUNK < top - base < height:
             sunk.setdefault(group_of(entity.id), []).append((top - base, entity))
     groups = {e.id: len(e.copies) for e in scene.entities if e.copies}
     for group, found in floating.items():
@@ -238,14 +282,18 @@ def check(scene: SceneDefinition, seconds: float = 2.0) -> dict:
             + "; ".join(
                 f"{2 * radius:.0f} m across at ({x:.1f}, {y:.1f})" for (x, y), radius in patches
             )
-            + ". Fill what is not a deliberate clearing (a lawn the robot crosses, a plaza)."
+            + ". Check these against the planned aisle, approach or clearing."
         )
-    if not scene.look:
+    if not scene.look and not any(
+        s.lighting == "baked" for e in statics if e.mesh for s in e.mesh.surfaces
+    ):
         notes.append("No lights or sky set: the studio look applies (add_light, set_sky).")
     return {
         "ok": not problems,
         "problems": problems,
         "notes": notes,
+        "composition": seating_notes(objects),
+        "catalog_choices": catalog_choices(scene.entities),
         "movable": settled,
         "budgets": {
             "textures": len(textures),
@@ -264,6 +312,92 @@ def check(scene: SceneDefinition, seconds: float = 2.0) -> dict:
             for (x, y), radius in patches
         ],
     }
+
+
+def catalog_choices(entities):
+    """Show the source mesh beside its assigned role when their names share no word.
+
+    A ceramic vase can make a brush pot. Whether its mouth, size and styling suit that
+    use is a visual question. Group repeated choices so a reviewer can inspect one.
+    """
+
+    def words(name):
+        return {w.rstrip("s") for w in re.findall(r"[a-z]+", name.lower())}
+
+    choices = {}
+    for entity in entities:
+        if not entity.label or not entity.recipe or '"model"' not in entity.recipe:
+            continue
+        if words(entity.label) & words(entity.name):
+            continue
+        key = (entity.name, entity.label)
+        if key not in choices:
+            choices[key] = {
+                "catalog_model": entity.name,
+                "used_as": entity.label,
+                "inspect": entity.id,
+                "count": 0,
+            }
+        choices[key]["count"] += len(entity.copies) or 1
+    return sorted(choices.values(), key=lambda item: -item["count"])[:24]
+
+
+def seating_notes(objects):
+    """Advisory measurements for recognizable lounge seating. A seat can intentionally
+    face a window or another activity, so these are review questions, not physics failures."""
+    models = [e for e in objects if e.mesh and e.source and not e.source.startswith("structure:")]
+
+    def words(e):
+        return f"{e.label} {e.name} {e.source}".replace("_", " ").lower()
+
+    tables = [e for e in models if "coffee table" in words(e)]
+    if not tables:
+        return []
+    notes = []
+    for seat in models:
+        if not any(
+            word in words(seat)
+            for word in ("armchair", "arm chair", "lounge chair", "sofa", "accent chair")
+        ):
+            continue
+        here = np.asarray(seat.position[:2])
+        table = min(tables, key=lambda t: np.linalg.norm(t.position[:2] - here))
+        delta = table.position[:2] - here
+        distance = np.linalg.norm(delta)
+        if not 0.01 < distance <= 2.6 or abs(table.position[2] - seat.position[2]) > 0.25:
+            continue
+        toward = delta / distance
+        seat_axes = quaternion_matrix(seat.quaternion)[:2, :2]
+        table_axes = quaternion_matrix(table.quaternion)[:2, :2]
+        gap = (
+            distance
+            - (abs(toward @ seat_axes) @ seat.size[:2] + abs(toward @ table_axes) @ table.size[:2])
+            / 2
+        )
+        if gap > 0.65:
+            notes.append(
+                f"{seat.id} is at least {gap:.2f} m from the edge of {table.id}. "
+                "Check whether a seated reader can set down a cup."
+            )
+        if (-seat_axes[:, 1]) @ toward < 0:
+            notes.append(f"{seat.id} faces away from {table.id}. Check its intended view.")
+    for table in tables:
+        rotation = quaternion_matrix(table.quaternion)
+        for prop in models:
+            if prop is table:
+                continue
+            local = (np.asarray(prop.position) - table.position) @ rotation
+            if np.any(np.abs(local[:2]) > np.asarray(table.size[:2]) / 2):
+                continue
+            if abs(local[2] - table.size[2]) > 0.05:
+                continue
+            height = abs(quaternion_matrix(prop.quaternion)[2]) @ prop.size
+            if height > 0.45:
+                notes.append(
+                    f"{prop.id} rises {height:.2f} m above {table.id}. "
+                    "Check the sightline between seated people and the remaining work surface."
+                )
+    return notes[:MAX_LISTED]
 
 
 def open_ground(scene, objects):

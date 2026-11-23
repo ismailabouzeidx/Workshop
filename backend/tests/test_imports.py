@@ -431,10 +431,43 @@ def test_baked_lighting_becomes_calibrated_lightmapped_surfaces(tmp_path):
         scene = SceneDefinition(
             entities=(drop_scene().entities[0], *asset.entities), source_environment=asset.source
         )
-        built = compile_render_model(scene, store)
+        built = compile_render_model(scene, store, picking=True)
         assert built.baked and all(
             built.model.material(i).name.startswith("baked_") for i in built.baked
         )
+        import mujoco
+        from workshop.desktop.picking import hit_object
+
+        def pick(model, x, y):
+            data = mujoco.MjData(model.model)
+            mujoco.mj_forward(model.model, data)
+            origin, down = np.array([x, y, 4.0]), np.array([0.0, 0.0, -1.0])
+            geom = np.zeros(1, dtype=np.int32)
+            visible = np.array([0, 1, 1, 0, 0, 0], dtype=np.uint8)
+            distance = mujoco.mj_ray(model.model, data, origin, down, visible, True, -1, geom)
+            assert distance >= 0
+            return hit_object(model, data, geom[0], origin + distance * down)
+
+        assert pick(built, 2.02, -2) == "@Vase"
+        assert pick(built, 2.1, 2) == "@Poster"
+        assert pick(built, -2.01, -2) == "@Lamp"
+        assert built.object_index.objects["@Vase"][0].position == pytest.approx((2, -2, 0.15))
+        # Before object names were saved, disconnected parts of a packed mesh can
+        # still be picked in place, without the original Blender project.
+        legacy = scene.model_dump()
+        for entity in legacy["entities"]:
+            for surface in (entity.get("mesh") or {}).get("surfaces", []):
+                surface.pop("objects", None)
+        old = compile_render_model(SceneDefinition.model_validate(legacy), store, picking=True)
+        vase, poster = pick(old, 2.02, -2), pick(old, 2.1, 2)
+        assert vase != poster and {vase, poster} <= old.object_index.objects.keys()
+        assert old.object_index.objects[vase][0].position == pytest.approx((2, -2, 0.15), abs=1e-4)
+
+        for i in built.baked:
+            roles = built.model.mat_texid[i]
+            texture = roles[mujoco.mjtTextureRole.mjTEXROLE_RGB]
+            assert texture >= 0 and texture == roles[mujoco.mjtTextureRole.mjTEXROLE_EMISSIVE]
+            assert built.model.tex_colorspace[texture] == mujoco.mjtColorSpace.mjCOLORSPACE_SRGB
     finally:
         service.close()
     request = import_request(look="baked")
@@ -459,20 +492,13 @@ def test_baked_lighting_becomes_calibrated_lightmapped_surfaces(tmp_path):
     assert tuple(stored[60, 10]) == (230, 210, 180)  # The gap took its island's colour.
 
 
-def test_baked_finish_keeps_lightmap_texels_in_both_renderers():
-    from workshop.geometry import BAKED_SHADOW, HEADLIGHT_AMBIENT, HEADLIGHT_DIFFUSE, baked_finish
-    from workshop.terrain import SUN_AMBIENT, SUN_DIFFUSE
+def test_warp_baked_finish_compensates_for_sensor_lighting():
+    from workshop.geometry import baked_finish
 
     sun = (0.6, 0.2, -0.78)
     light = -np.array(sun) / np.linalg.norm(sun)
     for facing in ((0, 0, 1), (1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, 0, -1)):
         cosine = max(0.0, float(np.dot(facing, light)))
-        (red, green, blue, _), emission = baked_finish(facing, sun)
-        headlight = HEADLIGHT_AMBIENT + 0.5 * HEADLIGHT_DIFFUSE
-        lit = red * (emission + headlight + SUN_AMBIENT + SUN_DIFFUSE * cosine)
-        shadow = red * (emission + headlight)
-        assert lit == pytest.approx(1.0, abs=1e-6) and red == green == blue
-        assert 1 - BAKED_SHADOW - 1e-6 <= shadow < 1  # A robot's shadow still shows.
         rgba, emission = baked_finish(facing, sun, "warp")
         sky = 0.5 * (facing[2] + 1)
         ambient = np.array([0.4, 0.4, 0.45]) * sky + np.array([0.1, 0.1, 0.12]) * (1 - sky)
@@ -609,6 +635,8 @@ def test_real_blender_imports_blend_and_glb_scenes(tmp_path):
             asset = service.asset(job.id, 0, require_validated=False)
             surfaces = [s for e in asset.entities for s in e.mesh.surfaces]
             # Floor, walls, lintel, board and two balls; the hidden box is skipped.
+            names = {part.name for surface in surfaces for part in surface.objects}
+            assert {"Floor", "Board", "Ball", "Ball.001"} <= names
             assert variant.triangles == sum(s.triangles for s in surfaces) < 5000
             assert any(s.texture and s.texture.source.endswith("#poster") for s in surfaces)
             hulls = [

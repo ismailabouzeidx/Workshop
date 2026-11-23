@@ -9,14 +9,15 @@ Looks and checks change nothing.
 import json
 import math
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..contracts import ComposeWorld
-from ..scene import Atmosphere, LightDefinition, SceneLook, SkyDefinition, Vector3
+from ..scene import Atmosphere, EntityDefinition, LightDefinition, SceneLook, SkyDefinition, Vector3
 from .arrange import ArrangeModel
-from .structures import Kind, StructureSpec
+from .reach import ArmReach
+from .structures import Fixture, Kind, StructureSpec
 
 ID = r"^[A-Za-z][A-Za-z0-9_-]{0,63}$"
 MAX_PLACEMENTS = 32
@@ -29,6 +30,14 @@ class Relative(BaseModel):
     id: str = Field(description="The object (or one copy, group#n) it is placed from.")
     ahead: float = Field(default=0.0, description="Meters in front of it (behind if negative).")
     right: float = Field(default=0.0, description="Meters to its right (left if negative).")
+    edge_gap: float | None = Field(
+        default=None,
+        ge=0,
+        le=60,
+        description="Clear meters between the two footprints. With this set, ahead/right "
+        "specify a direction instead of a center distance. For a chair facing a table, "
+        "use ahead=1, edge_gap=0.35, facing='toward'.",
+    )
     facing: Literal["toward", "away", "same", "yaw"] = Field(
         default="toward",
         description="toward faces that object, away turns its back to it, same faces as "
@@ -58,6 +67,26 @@ class ModelPlacement(BaseModel):
     )
     on: str | None = Field(
         default=None, description="An entity id to stand it on, at (x, y) on its top surface."
+    )
+    level: Literal["top"] | Annotated[int, Field(ge=1, le=128)] | None = Field(
+        default=None,
+        description="With on, choose 'top' for a tabletop, or a shelf numbered from 1 at "
+        "the bottom. The prop must fit below the next board. Unset uses the first fit.",
+    )
+    rest_on: Literal["base", "back", "front", "left", "right", "top"] = Field(
+        default="base",
+        description="Which local face rests on the support before yaw. "
+        "Back (+y) lays an upright wrench face up; a book can lie on its side (-x or +x).",
+    )
+    overhang: bool = Field(
+        default=False,
+        description="Fit to the uppermost physical contact "
+        "over on, allowing a clamp or vise handle to hang beyond the worktop edge.",
+    )
+    attached_to: str | None = Field(
+        default=None,
+        description="For a static wall or ceiling "
+        "fixture given an explicit 3D position, name the structure it must actually touch.",
     )
     scale: float = Field(default=1.0, ge=0.05, le=20)
     member: str | None = Field(
@@ -103,12 +132,35 @@ class ModelPlacement(BaseModel):
     def placed(self):
         if (self.position is None) == (self.relative_to is None):
             raise ValueError("Give a model either a position or relative_to.")
+        if self.level is not None and self.on is None:
+            raise ValueError("A support level needs an entity named in on.")
+        if self.overhang and (self.on is None or self.level not in (None, "top")):
+            raise ValueError("Overhang fits a model to the top of a named support.")
+        if self.attached_to and (
+            self.on or self.movable or not self.position or len(self.position) != 3
+        ):
+            raise ValueError("Attach a static fixture with an explicit 3D position.")
         return self
+
+
+class PlacementFrame(BaseModel):
+    """The origin and heading of a furniture group in the room."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    origin: tuple[float, float] = (0, 0)
+    yaw: float = 0
+
+    def point(self, position):
+        x, y, *z = position
+        angle = math.radians(self.yaw)
+        c, s = math.cos(angle), math.sin(angle)
+        return (self.origin[0] + c * x - s * y, self.origin[1] + s * x + c * y, *z)
 
 
 class PlaceModels(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     scene_version: int = Field(ge=0)
+    frame: PlacementFrame = Field(default_factory=PlacementFrame)
     models: tuple[ModelPlacement, ...] = Field(min_length=1, max_length=MAX_PLACEMENTS)
 
 
@@ -121,18 +173,47 @@ class SurfaceChoice(BaseModel):
     matter: str | None = None
 
 
-class AddStructure(StructureSpec):
+class FixturePlacement(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    id: str = Field(pattern=ID)
+    position: Vector3
+    yaw: float = 0
+
+
+class StructurePlacement(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     scene_version: int = Field(ge=0)
     id: str = Field(pattern=ID)
-    kind: Kind
+    repeat: tuple[FixturePlacement, ...] = Field(
+        default=(),
+        max_length=31,
+        description="Additional independent instances of this fixture "
+        "at world poses. Every item keeps its own ID, mass and selection.",
+    )
+    replace_existing: bool = Field(
+        default=False, description="Redraw existing fixture or prop IDs in place."
+    )
     position: Vector3 = (0.0, 0.0, 0.0)
     yaw: float = Field(default=0.0, description="Degrees counterclockwise about z.")
+    on: str | None = Field(
+        default=None,
+        description="For a fixture, stand its feet on this object's actual "
+        "geometry at position's x and y. The solver sets z at first contact.",
+    )
     surfaces: dict[str, str | SurfaceChoice] = Field(
         default_factory=dict,
         description="Each part's surface (a room's floor, walls and ceiling; a spiral's ramp "
         "or steps, rail and column; 'all' for every part): a fetched texture id, a paint "
         "'#rrggbb', or {look, tile, matter}.",
     )
+
+
+class AddStructure(StructurePlacement, StructureSpec):
+    kind: Kind
+
+
+class BuildFixture(StructurePlacement, Fixture):
+    """Draw a rigid item. Each piece needs its local center and full size in meters."""
 
 
 class AddHills(BaseModel):
@@ -202,28 +283,55 @@ class SetAtmosphere(Atmosphere):
     scene_version: int = Field(ge=0)
 
 
-ViewName = str
+class FocusView(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    name: str = Field(default="work", min_length=1, max_length=40, pattern=r"^[\w -]+$")
+    focus: tuple[str, ...] = Field(
+        min_length=1, max_length=32, description="Entity IDs to fit together."
+    )
+    azimuth: float = Field(
+        default=-55, description="Direction from subject to eye, degrees from +x."
+    )
+    elevation: float = Field(default=32, ge=-85, le=89.9)
+    fovy: float = Field(default=42, ge=10, le=105)
+
+
+class EyeView(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    name: str = Field(default="view", min_length=1, max_length=40, pattern=r"^[\w -]+$")
+    eye: Vector3
+    target: Vector3
+    fovy: float = Field(default=55, ge=1, lt=179)
 
 
 class LookRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
-    views: tuple[ViewName | dict, ...] = Field(
+    views: tuple[str | EyeView | FocusView, ...] = Field(
         default=("robot", "close", "corner", "overview"),
         max_length=6,
         description="robot (its eye, looking ahead), close (three-quarter view of it), "
         "corner (a person's eye from a corner), overview (high above), camera:<id>, or "
-        "{name, eye: [x, y, z], target: [x, y, z], fovy}.",
+        "{name, eye, target, fovy}, or {name, focus: [object IDs], azimuth, elevation}.",
     )
     size: tuple[int, int] = Field(default=(1280, 720))
+    include_reference: bool = Field(
+        default=False, description="Show the user's attached reference before the simulated views."
+    )
 
     @model_validator(mode="after")
     def bounded(self):
+        if not self.views and not self.include_reference:
+            raise ValueError("Choose at least one view or include the attached reference.")
         if not (320 <= self.size[0] <= 1920 and 180 <= self.size[1] <= 1080):
             raise ValueError("Views are 320x180 to 1920x1080 pixels.")
         return self
 
 
 class CritiqueRequest(LookRequest):
+    include_reference: bool = True
+    views: tuple[str | EyeView | FocusView, ...] = Field(
+        default=("robot", "close", "corner", "overview"), min_length=1, max_length=6
+    )
     request: str | None = Field(
         default=None, description="What the world should be; the user's own request if unset."
     )
@@ -232,6 +340,7 @@ class CritiqueRequest(LookRequest):
 class CheckRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     seconds: float = Field(default=2.0, ge=0.2, le=10)
+    arm_reach: ArmReach | None = None
 
 
 def assets_of(runtime):
@@ -364,7 +473,33 @@ def convert_quietly(key, cut=True):
         pass
 
 
+def rest_pose(size, face, yaw):
+    """Orient a catalog model about its middle, returning its base-origin offset and height."""
+    import numpy as np
+    from scipy.spatial.transform import Rotation
+
+    # Catalog axes are x right on screen, -y forward, z up. The named local face goes down.
+    axis, angle = {
+        "back": ("x", -90),
+        "front": ("x", 90),
+        "left": ("y", -90),
+        "right": ("y", 90),
+        "top": ("x", 180),
+        "base": ("x", 0),
+    }[face]
+    rotation = Rotation.from_euler("z", yaw, degrees=True) * Rotation.from_euler(
+        axis, angle, degrees=True
+    )
+    height = float(abs(rotation.as_matrix()[2]) @ size)
+    offset = np.array([0, 0, height / 2]) - rotation.apply([0, 0, size[2] / 2])
+    return tuple(rotation.as_quat(scalar_first=True)), offset, height
+
+
 def place_models(runtime, request: PlaceModels):
+    return place_batch(runtime, request.scene_version, request.models, request.frame)
+
+
+def place_batch(runtime, version, models, frame, *, instance_label=None):
     from .compose import box_top, model_entity, resting_height, support_height
 
     snapshot = runtime._observe()
@@ -372,16 +507,60 @@ def place_models(runtime, request: PlaceModels):
     scene = snapshot.scene
     added, notes, taken = [], [], []
     entities = list(scene.entities)
-    prepare(request.models)
-    for item in request.models:
+    if version != scene.version:
+        raise ValueError(f"Scene version changed: the current scene_version is {scene.version}.")
+    prepare(models)
+    prototypes = {}
+    for item in models:
         entity_id = item.id or fresh_id(scene, item.asset_id.removeprefix("obj_")[:24], taken)
         if item.id and item.id in {e.id for e in entities}:
             raise ValueError(f"Entity ID '{item.id}' already exists.")
         taken.append(entity_id)
-        position, yaw = item.position, item.yaw
+        yaw = item.yaw + frame.yaw
+        try:
+            key = (
+                item.asset_id,
+                item.scale,
+                item.triangles,
+                item.member,
+                item.movable,
+                item.mass,
+                item.matter,
+                item.label,
+                yaw,
+            )
+            if key not in prototypes:
+                prototypes[key] = model_entity(
+                    store,
+                    entity_id,
+                    item.asset_id,
+                    (0, 0, 0),
+                    yaw,
+                    scale=item.scale,
+                    triangles=item.triangles,
+                    member=item.member,
+                    movable=item.movable,
+                    mass=item.mass,
+                    matter=item.matter,
+                    label=item.label,
+                )
+            prototype, converted = prototypes[key]
+            entity = prototype.model_copy(update={"id": entity_id})
+        except ValueError as error:
+            raise ValueError(
+                f"{entity_id} ({item.asset_id}): {error} Nothing was placed."
+            ) from None
         if item.relative_to is not None:
-            position, yaw = relative_place(entities, item.relative_to, item.yaw)
+            position, yaw = relative_place(
+                entities, item.relative_to, yaw, converted.size, item.rest_on
+            )
+            recipe = json.loads(entity.recipe)
+            recipe["yaw"] = yaw
+            entity = entity.model_copy(update={"recipe": json.dumps(recipe)})
+        else:
+            position = frame.point(item.position)
         x, y = position[:2]
+        quaternion, offset, height = rest_pose(converted.size, item.rest_on, yaw)
         if item.on is not None:
             target = next((e for e in entities if e.id == item.on), None)
             if target is None:
@@ -393,45 +572,46 @@ def place_models(runtime, request: PlaceModels):
             # A thing named to stand on counts though it moves: fruit in a movable bowl. It
             # stands on the lowest top it fits on: a counter's worktop, not the cabinets
             # above it.
-            if target.shape == "box":
-                z = box_top(target, x, y)
-            elif target.mesh is not None and target.mesh.colliders:
-                from .convert import convert
+            if (
+                item.overhang
+                or item.level == "top"
+                and (target.shape == "box" or (target.mesh and target.mesh.colliders))
+            ):
+                from .compose import contact_base
 
-                height = convert(
-                    item.asset_id, item.scale, triangles=item.triangles, member=item.member
-                ).size[2]
-                z = resting_height(target, x, y, height)
+                prop = entity.model_copy(
+                    update={
+                        "quaternion": quaternion,
+                        "position": (x + offset[0], y + offset[1], offset[2]),
+                    }
+                )
+                z = contact_base(prop, target)
+            elif target.shape == "box":
+                z = box_top(target, x, y) if item.level in (None, 1, "top") else 0
+            elif target.mesh is not None and target.mesh.colliders:
+                z = resting_height(target, x, y, height, item.level)
             else:
                 z = support_height([target], x, y, movable=True)
-            if z <= 0:
+            if z <= 0 and not item.overhang:
                 raise ValueError(
-                    f"{entity_id}: ({x}, {y}) is not over {item.on}'s top. Nothing was placed."
+                    f"{entity_id} has no fitting support on {item.on} at ({x:.2f}, {y:.2f})"
+                    f" for level {item.level or 'first fit'} and height {height:.3f} m."
                 )
         elif len(position) == 3:
             z = position[2]
         else:
             z = support_height(entities, x, y)
-        try:
-            entity, converted = model_entity(
-                store,
-                entity_id,
-                item.asset_id,
-                (x, y, z + (0.002 if item.movable else 0.0)),
-                yaw,
-                scale=item.scale,
-                triangles=item.triangles,
-                member=item.member,
-                movable=item.movable,
-                mass=item.mass,
-                matter=item.matter,
-                label=item.label,
-            )
-        except ValueError as error:
-            # A batch fails whole; say which model, so the rest can be placed again.
-            raise ValueError(
-                f"{entity_id} ({item.asset_id}): {error} Nothing was placed."
-            ) from None
+        origin = (x + offset[0], y + offset[1], z + offset[2] + (0.002 if item.movable else 0))
+        entity = entity.model_copy(
+            update={"position": tuple(map(float, origin)), "quaternion": quaternion}
+        )
+        if item.attached_to or item.overhang:
+            support = item.attached_to or target.id
+            if not item.overhang and not any(e.id == support for e in entities):
+                raise ValueError(f"No attachment target {support!r}.")
+            recipe = json.loads(entity.recipe)
+            recipe["contact_support"] = support
+            entity = entity.model_copy(update={"recipe": json.dumps(recipe)})
         entities.append(entity)
         added.append(entity)
         notes.append(
@@ -447,11 +627,44 @@ def place_models(runtime, request: PlaceModels):
                 **({"notes": list(converted.notes)} if converted.notes else {}),
             }
         )
-    receipt = edit(runtime, snapshot, request.scene_version, add=tuple(added))
-    return {"placed": notes, **receipt}
+    if instance_label:
+        added, notes = instance_repeated(added, notes, instance_label)
+    receipt = edit(runtime, snapshot, version, add=tuple(added))
+    from .check import catalog_choices
+
+    return {"placed": notes, "catalog_choices": catalog_choices(added), **receipt}
 
 
-def relative_place(entities, relative, yaw):
+def instance_repeated(entities, notes, label):
+    """Share the mesh of a shelf's repeated upright volumes, retaining a pickable
+    group#n and a physical pose per book. Individually stacked volumes retain their ids."""
+    import numpy as np
+
+    from ..scene import CopyPose
+    from .compose import quaternion_matrix
+
+    grouped = {}
+    kept, placed = [], []
+    for entity, note in zip(entities, notes, strict=True):
+        if entity.label != label:
+            kept.append(entity)
+            placed.append(note)
+            continue
+        grouped.setdefault((entity.recipe, entity.quaternion), []).append((entity, note))
+    for copies in grouped.values():
+        first, note = copies[0]
+        center = np.mean([e.position for e, _ in copies], axis=0)
+        rotation = quaternion_matrix(first.quaternion)
+        poses = tuple(
+            CopyPose(number=n, position=(np.asarray(e.position) - center) @ rotation)
+            for n, (e, _) in enumerate(copies, 1)
+        )
+        kept.append(first.model_copy(update={"position": tuple(center), "copies": poses}))
+        placed.append({**note, "copies": len(poses)})
+    return kept, placed
+
+
+def relative_place(entities, relative, yaw, size=None, rest_on="base"):
     """(x, y) and yaw of a placement made from another object's point of view. Models and
     structures face -y at yaw 0, so an object turned θ looks along (sin θ, -cos θ)."""
     from ..scene import expanded
@@ -471,13 +684,43 @@ def relative_place(entities, relative, yaw):
         dx, dy = target.position[0] - px, target.position[1] - py
         if math.hypot(dx, dy) > 1e-9:
             yaw = math.degrees(math.atan2(dx, -dy)) + (180 if relative.facing == "away" else 0)
+    if relative.edge_gap is not None:
+        import numpy as np
+
+        from .compose import quaternion_matrix
+
+        direction = np.array([px - target.position[0], py - target.position[1], 0.0])
+        length = np.linalg.norm(direction)
+        if length < 1e-9:
+            raise ValueError("An edge gap needs a direction in ahead or right.")
+        direction /= length
+        local = direction @ quaternion_matrix(target.quaternion)
+        if target.mesh and target.mesh.colliders:
+            far = max(
+                float((np.asarray(part.vertices) @ local).max()) for part in target.mesh.colliders
+            )
+        elif target.shape == "sphere":
+            far = target.size[0]
+        else:
+            far = abs(local) @ target.size / 2
+        rotation, _, _ = rest_pose(size, rest_on, yaw)
+        near = abs(direction @ quaternion_matrix(rotation)) @ size / 2
+        px, py = np.asarray(target.position[:2]) + direction[:2] * (far + relative.edge_gap + near)
     return (px, py), yaw
 
 
 def add_structure(runtime, request: AddStructure):
-    from .compose import structure_entity
+    from ..scene import expanded
+    from .compose import contact_base, structure_entity, yaw_quaternion
 
     snapshot = runtime._observe()
+    if request.kind != "fixture" and (
+        request.fixture or request.on or request.repeat or request.replace_existing
+    ):
+        raise ValueError("Use kind='fixture' to draw or support a custom item.")
+    placements = (request, *request.repeat)
+    if len({p.id for p in placements}) != len(placements):
+        raise ValueError("Each fixture placement needs a different entity ID.")
     spec = StructureSpec.model_validate(request.model_dump(include=set(StructureSpec.model_fields)))
     surfaces = {
         part: value.model_dump(exclude_none=True) if isinstance(value, SurfaceChoice) else value
@@ -486,7 +729,42 @@ def add_structure(runtime, request: AddStructure):
     entity = structure_entity(
         assets_of(runtime), request.id, request.kind, spec, request.position, request.yaw, surfaces
     )
-    receipt = edit(runtime, snapshot, request.scene_version, add=(entity,))
+    support = None
+    if request.on:
+        support = next((e for e in expanded(snapshot.scene.entities) if e.id == request.on), None)
+        if support is None or support.shape not in ("box", "mesh"):
+            raise ValueError(f"Choose a box or mesh support in the scene, got {request.on!r}.")
+    items = []
+    for placement in placements:
+        if placement is request and support is None:
+            items.append(entity)
+            continue
+        if support and placement.id == support.id:
+            raise ValueError("A fixture cannot support itself.")
+        x, y, z = placement.position
+        posed = entity.model_copy(
+            update={
+                "id": placement.id,
+                "quaternion": yaw_quaternion(placement.yaw),
+                "position": (x, y, z),
+            }
+        )
+        recipe = json.loads(entity.recipe)
+        recipe["yaw"] = placement.yaw
+        if support:
+            z += contact_base(posed, support)
+            recipe["contact_support"] = support.id
+        items.append(
+            EntityDefinition.model_validate(
+                {
+                    **dict(posed),
+                    "position": (x, y, z),
+                    "recipe": json.dumps(recipe, separators=(",", ":")),
+                }
+            )
+        )
+    changes = {"replace" if request.replace_existing else "add": tuple(items)}
+    receipt = edit(runtime, snapshot, request.scene_version, **changes)
     return {
         "structure": request.id,
         "kind": request.kind,
@@ -494,6 +772,12 @@ def add_structure(runtime, request: AddStructure):
         "collision_shapes": len(entity.mesh.colliders),
         **receipt,
     }
+
+
+def build_fixture(runtime, request: BuildFixture):
+    placement = request.model_dump(include=set(StructurePlacement.model_fields))
+    drawing = request.model_dump(include=set(Fixture.model_fields))
+    return add_structure(runtime, AddStructure(**placement, kind="fixture", fixture=drawing))
 
 
 def add_hills(runtime, request: AddHills):
@@ -573,6 +857,12 @@ def surfaced(runtime, snapshot, request, target):
             recipe.get("yaw", 0.0),
             surfaces,
         )
+        if "contact_support" in recipe:
+            rebuilt = json.loads(changed.recipe)
+            rebuilt["contact_support"] = recipe["contact_support"]
+            changed = changed.model_copy(
+                update={"recipe": json.dumps(rebuilt, separators=(",", ":"))}
+            )
         changed = changed.model_copy(update={"quaternion": entity.quaternion})
     else:
         raise ValueError(
@@ -670,7 +960,17 @@ def look(runtime, request: LookRequest):
     snapshot = runtime.environment.observe()
     store = assets_of(runtime)
     robot = runtime.selected_id if runtime.selected_id != "world" else None
-    frames = draw(snapshot, robot, request.views, store.root, request.size)
+    views = [v if isinstance(v, str) else v.model_dump() for v in request.views]
+    frames = []
+    if request.include_reference:
+        record = runtime.snapshot()
+        reference = getattr(record.request, "reference", None) if record else None
+        if reference:
+            frames.append(("User reference", store.read(reference)))
+        elif not views:
+            raise ValueError("There is no reference image attached to this request.")
+    if views:
+        frames.extend(draw(snapshot, robot, views, store.root, request.size))
     return snapshot, frames
 
 
@@ -773,7 +1073,20 @@ def check_world(runtime, request: CheckRequest):
     from .check import check
 
     snapshot = runtime._observe()
-    return check(snapshot.scene, request.seconds)
+    report = check(snapshot.scene, request.seconds, environments=runtime.environments)
+    if request.arm_reach:
+        from .reach import measure
+
+        reach = measure(snapshot.scene, request.arm_reach)
+        report["arm_reach"] = reach
+        for target in reach["targets"]:
+            if not target["within_1cm"]:
+                report["problems"].append(
+                    f"{reach['robot']} found no fingertip position within 1 cm of "
+                    f"{target['object']} at {target['world_m']} (miss {target['error_m']:.3f} m)."
+                )
+        report["ok"] = not report["problems"]
+    return report
 
 
 def arrange_model(runtime, request):
@@ -786,6 +1099,7 @@ HANDLERS = {
     "place_model": (PlaceModels, place_models),
     "arrange_model": (ArrangeModel, arrange_model),
     "add_structure": (AddStructure, add_structure),
+    "build_fixture": (BuildFixture, build_fixture),
     "set_surface": (SetSurface, set_surface),
     "add_light": (AddLights, add_lights),
     "set_sky": (SetSky, set_sky),

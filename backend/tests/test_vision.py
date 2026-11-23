@@ -278,3 +278,61 @@ def test_each_generation_allows_more_calls():
     runtime = SimpleNamespace(_trained={}, _generations=3)
     gate = CapabilityGate(SimpleNamespace(runtime=runtime))
     assert gate.allowance(MODEL_CALLS) == MODEL_CALLS + 3 * CALLS_PER_GENERATION
+
+
+def test_reference_is_seen_by_author_and_can_be_read_alone_by_mcp(tmp_path):
+    from workshop.assets import AssetStore, reference_jpeg
+    from workshop.scene import SceneReference
+    from workshop.worlds.tools import LookRequest, look
+
+    path = tmp_path / "bench.png"
+    Image.new("RGBA", (1800, 900), (30, 200, 90, 255)).save(path)
+    data = reference_jpeg(path)
+    store = AssetStore(tmp_path / "assets")
+    reference = SceneReference(**store.add(data, "image/jpeg").model_dump(), filename=path.name)
+    session = SimulationSession(engine_factory=TestEngine, assets=store)
+    first = session.submit("prepare").result(5)
+    model = ToolModel(responses=[AIMessage(content="The provided reference is green.")])
+    runtime = AgentRuntime(SessionEnvironment(session), model_factory=lambda: model)
+    runtime.vision = True
+    try:
+        runtime.start(
+            LanguageRequest(
+                scene_id=first.scene.id,
+                scene_version=first.scene.version,
+                episode=first.episode,
+                entity_id="world",
+                prompt="Inspect the reference.",
+                reference=reference,
+            )
+        )
+        wait_for(lambda: not runtime.working, timeout=20)
+        assert runtime.snapshot().status == "completed", runtime.snapshot().message
+        (block,) = images_in(model.inputs[0])
+        assert base64.b64decode(block["image_url"]["url"].split(",")[1]) == data
+        _, pictures = look(runtime, LookRequest(views=[], include_reference=True))
+        assert pictures == [("User reference", data)]
+    finally:
+        runtime.close()
+        session.close()
+
+
+def test_critic_compares_the_labeled_input_and_simulated_views():
+    from workshop.worlds.critic import critique
+
+    seen = []
+    model = SimpleNamespace(
+        invoke=lambda messages: (
+            seen.extend(messages) or AIMessage(content='{"score": 6, "verdict": "revise"}')
+        )
+    )
+    runtime = SimpleNamespace(hosted=False, _model_factory=lambda: model, charge=lambda reply: None)
+    result = critique(runtime, "Match the photo", [("User reference", b"input"), ("Work", b"view")])
+    assert result["verdict"] == "revise"
+    blocks = seen[-1].content
+    assert [b["text"] for b in blocks if b["type"] == "text"][1:] == ["User reference", "Work"]
+    assert [
+        base64.b64decode(b["image_url"]["url"].split(",")[1])
+        for b in blocks
+        if b["type"] == "image_url"
+    ] == [b"input", b"view"]

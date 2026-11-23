@@ -81,6 +81,7 @@ def gpu_devices():
 RUNNERS = {
     "generate": ("blender_export.py", 5400, 16 * 1024**3),
     "import": ("blender_import.py", 7200, 16 * 1024**3),
+    "simready": ("blender_simready.py", 900, 8 * 1024**3),
     # A live scene runs for a whole agent run: many edits and quick looks.
     "session": ("blender_session.py", 4 * 3600, 8 * 1024**3),
 }
@@ -137,7 +138,7 @@ class BlenderProvider:
             f"decomposition. Texture library: {library}",
         )
 
-    def command(self, directory, kind="generate"):
+    def command(self, directory, kind="generate", *, source_package=None):
         available, reason = self.availability()
         if not available:
             raise ValueError(reason)
@@ -175,6 +176,8 @@ class BlenderProvider:
             if kind == "import" and (Path(directory) / "source").is_dir()
             else []
         )
+        if kind == "simready":
+            source = ["--ro-bind", str(source_package), "/source"]
         gpu = [
             argument
             # Lighting bakes of imports may use the GPU; generated code never does.

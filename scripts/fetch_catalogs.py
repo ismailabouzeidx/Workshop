@@ -7,6 +7,7 @@ instant and offline; models and materials themselves download when an agent uses
 Run again to refresh. Name sources to build only those, e.g. `fetch_catalogs.py abo`.
 """
 
+import argparse
 import sys
 import time
 from pathlib import Path
@@ -18,7 +19,15 @@ from workshop.external import catalogs, polyhaven  # noqa: E402
 
 
 def main(names) -> int:
-    chosen = names or list(catalogs.SOURCES)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("sources", nargs="*")
+    parser.add_argument(
+        "--local-only", action="store_true", help="Index installed SimReady packages offline."
+    )
+    args = parser.parse_args(names)
+    chosen = args.sources or (["simready"] if args.local_only else list(catalogs.SOURCES))
+    if args.local_only and chosen != ["simready"]:
+        parser.error("--local-only applies to the simready source.")
     unknown = [name for name in chosen if name not in catalogs.SOURCES]
     if unknown:
         print(f"Unknown sources {unknown}; choose from {list(catalogs.SOURCES)}.", file=sys.stderr)
@@ -28,7 +37,7 @@ def main(names) -> int:
         for name in chosen:
             source = catalogs.SOURCES[name]
             started = time.time()
-            count = source.build(http)
+            count = source.build(http, include_hub=False) if args.local_only else source.build(http)
             print(f"{source.name}: {count} assets indexed in {time.time() - started:.0f} s.")
     return 0
 

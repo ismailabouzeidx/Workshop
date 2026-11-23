@@ -111,20 +111,23 @@ def mass_tag(depsgraph, obj, owner, placed):
     return mass, name, frame
 
 
-def lineage(*objects):
+def lineage(original, owner):
     """The top-level object a part belongs to, and the Poly Haven asset it came from.
 
     A placed model is an Empty with the asset's parts under it; an instanced
-    collection belongs to its instancer. Workshop judges layouts per top-level object.
+    collection belongs to its instancer. Layout checks use the top-level object,
+    while the inspector selects the placed asset or the individual authored mesh.
     """
     root, asset = None, None
-    for obj in objects:
+    selection = owner or original
+    for obj in (original, owner):
         while obj is not None:
             if asset is None and "workshop_asset" in obj.keys():
                 asset = str(obj["workshop_asset"])[:80]
+                selection = owner or obj
             root = obj
             obj = obj.parent
-    return (root.name[:120] if root is not None else ""), asset
+    return (root.name[:120] if root is not None else ""), asset, selection.name[:120]
 
 
 # Each material becomes a library texture, a constant color, an image shown through
@@ -452,7 +455,7 @@ class SceneReader:
                 count = len(mesh.loop_triangles)
                 if not count:
                     continue
-                root, asset = lineage(original, owner)
+                root, asset, selection = lineage(original, owner)
                 moving = mass_tag(depsgraph, obj, owner, matrix)
                 weights[asset or root] = weights.get(asset or root, 0) + count
                 total += count
@@ -513,6 +516,7 @@ class SceneReader:
                         (owner or original.parent).name[:120] if owner or original.parent else ""
                     ),
                     "root": root,
+                    "object": selection,
                     "asset": asset,
                     "collision": collision_tag(original, owner),
                     "ground": ground_tag(original, owner),

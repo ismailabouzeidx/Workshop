@@ -23,6 +23,7 @@ from ..projects import MAX_PROJECT_BYTES, MAX_TEXELS, ProjectDocument
 from ..scene import (
     MAX_ENVIRONMENT_PARTS,
     MAX_ENVIRONMENT_PROPS,
+    AuthoredFaces,
     EntityDefinition,
     EnvironmentSource,
     MeshAppearance,
@@ -963,7 +964,28 @@ def box_proxy(points):
     return TriangleMesh(vertices=box.vertices.tolist(), faces=box.faces.tolist())
 
 
-def material_surfaces(geometry, looks, rows, blobs, counts, offset, rotation=None):
+def authored_faces(geometry, rows, names, offset):
+    if names is None or not len(rows):
+        return ()
+    owners = geometry["instances"][rows]
+    ends = np.r_[np.flatnonzero(owners[1:] != owners[:-1]) + 1, len(rows)]
+    groups = []
+    start = 0
+    for end in ends:
+        points = geometry["positions"][rows[start:end]].reshape(-1, 3)
+        groups.append(
+            AuthoredFaces(
+                name=names[owners[start]],
+                end=int(end),
+                low=points.min(axis=0) - offset,
+                high=points.max(axis=0) - offset,
+            )
+        )
+        start = end
+    return tuple(groups)
+
+
+def material_surfaces(geometry, looks, rows, blobs, counts, offset, rotation=None, *, names=None):
     """Render surfaces for the triangles `rows`, one per material and full batch, in the
     frame at `offset` turned by `rotation`; adds each material's triangles to `counts`
     under its color."""
@@ -991,6 +1013,7 @@ def material_surfaces(geometry, looks, rows, blobs, counts, offset, rotation=Non
                 MeshAppearance(
                     mesh=store_blob(blobs, data, "model/obj"),
                     triangles=len(batch),
+                    objects=authored_faces(geometry, batch, names, offset),
                     texture=look["texture"],
                     tint=look["tint"],
                     specular=look["specular"],
@@ -1055,7 +1078,9 @@ def body_entities(geometry, looks, bodies, blobs):
     return entities, signatures, triangles
 
 
-def build_entities(request, geometry, looks, hull_points, blobs, atlases=(), grounds=(), moving=()):
+def build_entities(
+    request, geometry, looks, hull_points, blobs, atlases=(), grounds=(), moving=(), *, names=None
+):
     """The scene's static parts: convex shapes with the triangles around them, and each
     ground's tiles with their heightfields and their own triangles. The triangles in
     `moving` belong to movable objects (body_entities)."""
@@ -1111,6 +1136,7 @@ def build_entities(request, geometry, looks, hull_points, blobs, atlases=(), gro
                     MeshAppearance(
                         mesh=store_blob(blobs, data, "model/obj"),
                         triangles=len(batch),
+                        objects=authored_faces(geometry, batch, names, center),
                         texture=texture,
                         specular=0,
                         shininess=0,
@@ -1123,7 +1149,7 @@ def build_entities(request, geometry, looks, hull_points, blobs, atlases=(), gro
                 count = int((material_ids[baked] == material).sum())
                 counts[looks[material]["color"]] = counts.get(looks[material]["color"], 0) + count
             rows = rows[geometry["atlas"][rows] < 0]
-        surfaces += material_surfaces(geometry, looks, rows, blobs, counts, center)
+        surfaces += material_surfaces(geometry, looks, rows, blobs, counts, center, names=names)
         triangles += len(rows)
         if len(surfaces) > 32:
             raise ValueError("A part of the scene mixes more than 32 materials.")
@@ -1347,7 +1373,23 @@ def build_variant(directory, request, seed, exported, blobs):
         {int(geometry["instances"][rows[0]]) for _, rows in grounds},
     )
     entities, signatures, triangles = build_entities(
-        request, geometry, looks, hull_points, blobs, atlases, grounds, movers
+        request,
+        geometry,
+        looks,
+        hull_points,
+        blobs,
+        atlases,
+        grounds,
+        movers,
+        names=[
+            str(
+                i.get("object")
+                or (i.get("root") if i.get("asset") else None)
+                or i.get("name")
+                or f"Object {n + 1}"
+            )[:120]
+            for n, i in enumerate(scene["instances"])
+        ],
     )
     props, prop_signatures, prop_triangles = body_entities(geometry, looks, bodies, blobs)
     entities, signatures, triangles = (

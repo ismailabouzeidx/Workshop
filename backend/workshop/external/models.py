@@ -183,8 +183,14 @@ LicenseFamily = Literal[
 ]
 
 
+AssetSource = Literal["simready", "polyhaven", "abo", "gso", "obj", "acg"]
+
+
 class SearchAssets(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
+    source: AssetSource | None = Field(
+        default=None, description="Restrict to one source. Use simready for NVIDIA OpenUSD models."
+    )
     query: str = Field(
         default="",
         max_length=120,
@@ -222,6 +228,9 @@ class SearchAssets(BaseModel):
 
 class BrowseAssets(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
+    source: AssetSource | None = Field(
+        default=None, description="Restrict to one source. Use simready for NVIDIA OpenUSD models."
+    )
     category: str = Field(
         default="",
         max_length=120,

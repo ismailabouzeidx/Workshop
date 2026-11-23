@@ -4,6 +4,7 @@ Poly Haven (polyhaven.py) has about 520 CC0 models: real, but thin beyond worksh
 living rooms and parks. These sources add what it lacks, each under its own license,
 which every search result, fetch and scene's notes name:
 
+- NVIDIA SimReady (simready_): OpenUSD props and furniture, CC BY 4.0, credited to NVIDIA.
 - Amazon Berkeley Objects (abo_): 7,953 artist-made furniture and home products with
   PBR materials and real dimensions, CC BY 4.0, credited to Amazon.com.
 - Objaverse (obj_): the 50,092 objects AI2's ObjaTHOR curated for Holodeck, of every
@@ -38,7 +39,7 @@ import tempfile
 import threading
 from pathlib import Path
 
-from . import polyhaven, sections
+from . import polyhaven, sections, simready
 
 LICENSES = ("CC0", "CC-BY", "CC-BY-SA", "CC-BY-ND", "CC-BY-NC", "CC-BY-NC-SA", "CC-BY-NC-ND")
 ASSET_ID = re.compile(r"[A-Za-z0-9_]{1,80}")
@@ -519,10 +520,48 @@ class AmbientCG(Source):
         return {"maps": sorted({name.rsplit("_", 2)[-2] for name in files})}
 
 
+class SimReady(Source):
+    prefix = "simready"
+    name = "NVIDIA SimReady"
+    url = simready.COLLECTION
+
+    def index(self):
+        if not self.index_path().exists() and simready.root().is_dir():
+            with polyhaven.asset_lock("simready_catalog"):
+                if not self.index_path().exists():
+                    self.write_index(dict(simready.entries(include_hub=False)))
+        return super().index()
+
+    def build(self, http, *, include_hub=True):
+        entries = dict(simready.entries(include_hub))
+        with polyhaven.asset_lock("simready_catalog"):
+            return self.write_index(entries)
+
+    def measure(self, files):
+        return json.loads(files["simready.json"])
+
+    def download(self, entry, http):
+        return simready.prepare(entry)
+
+    def manifest(self, asset_id, entry):
+        url = f"{self.url}/tree/{simready.REVISION}/{entry['package']}"
+        return {
+            "credit": f"NVIDIA SimReady, {entry['name']} ({entry['license']})",
+            "source": url,
+            "license": entry["license"],
+        }
+
+
 SOURCES = {
     source.prefix: source
     # On equal matches: artist-made products, then real scans, then Sketchfab uploads.
-    for source in (AmazonBerkeleyObjects(), GoogleScannedObjects(), Objaverse(), AmbientCG())
+    for source in (
+        SimReady(),
+        AmazonBerkeleyObjects(),
+        GoogleScannedObjects(),
+        Objaverse(),
+        AmbientCG(),
+    )
 }
 
 
@@ -612,7 +651,7 @@ def _collapse(found, limit=None):
     return results
 
 
-def search(query, kind=None, limit=12, licenses=(), http=None):
+def search(query, kind=None, limit=12, licenses=(), http=None, *, source=None):
     """Assets from every source matching any query word, those matching the most words
     first; `licenses` keeps only those families (CC0, CC-BY, ...) when a person asks."""
     from ..worlds.convert import ready_models
@@ -622,22 +661,33 @@ def search(query, kind=None, limit=12, licenses=(), http=None):
     # Among equal matches, models ready to place (downloaded and converted) come first.
     ready = ready_models()
     found = []
-    if not allowed or "CC0" in allowed:
+    if source in (None, "polyhaven") and (not allowed or "CC0" in allowed):
         for matched, score, name, _, asset_id, entry in polyhaven.scored(words, kind, http):
             key = (-matched, asset_id not in ready, -score, 0, name, asset_id)
             found.append((key, _polyhaven(entry)))
     # On equal matches Poly Haven's curated CC0 models come first, then each source.
-    for rank, source in enumerate(SOURCES.values(), 1):
-        for asset_id, info in source.index().items():
+    for rank, provider in enumerate(SOURCES.values(), 1):
+        if source is not None and source != provider.prefix:
+            continue
+        for asset_id, info in provider.index().items():
             if kind and info["kind"] != kind:
                 continue
             entry = None
-            matched, score = polyhaven.match(words, "", "", "", prepared=source.prepared(asset_id))
+            matched, score = polyhaven.match(
+                words, "", "", "", prepared=provider.prepared(asset_id)
+            )
             if matched:
-                entry = _entry(source, asset_id, info)
+                entry = _entry(provider, asset_id, info)
                 if allowed and license_family(entry["license"]) not in allowed:
                     continue
-                key = (-matched, asset_id not in ready, -score, rank, entry["name"], asset_id)
+                key = (
+                    -matched,
+                    asset_id not in ready and not info.get("installed"),
+                    -score,
+                    rank,
+                    entry["name"],
+                    asset_id,
+                )
                 found.append((key, entry))
     found.sort(key=lambda item: item[0])
     return [
@@ -646,27 +696,29 @@ def search(query, kind=None, limit=12, licenses=(), http=None):
     ]
 
 
-def _filed(kind, licenses, http):
+def _filed(kind, licenses, http, source):
     """(source rank, section, asset id, index entry, source or None for Poly Haven) of
     each asset of `kind` under the licenses asked for."""
     allowed = set(licenses)
-    if not allowed or "CC0" in allowed:
+    if source in (None, "polyhaven") and (not allowed or "CC0" in allowed):
         for asset_id, info in polyhaven.catalog(kind, http).items():
             yield 0, str(info.get("category", "")) or sections.OTHER, asset_id, info, None
-    for rank, source in enumerate(SOURCES.values(), 1):
-        for asset_id, info in source.index().items():
+    for rank, provider in enumerate(SOURCES.values(), 1):
+        if source is not None and source != provider.prefix:
+            continue
+        for asset_id, info in provider.index().items():
             if info["kind"] != kind:
                 continue
-            if allowed and license_family(_license(source, asset_id, info)) not in allowed:
+            if allowed and license_family(_license(provider, asset_id, info)) not in allowed:
                 continue
-            yield rank, source.section(asset_id), asset_id, info, source
+            yield rank, provider.section(asset_id), asset_id, info, provider
 
 
-def categories(kind="models", licenses=(), http=None):
+def categories(kind="models", licenses=(), http=None, *, source=None):
     """The catalog's sections for `kind`, two levels deep, with how many assets each holds
     across every source: Poly Haven's own sections, which the other sources file into."""
     counts: dict[str, int] = {}
-    for _, section, *_ in _filed(kind, licenses, http):
+    for _, section, *_ in _filed(kind, licenses, http, source):
         parts = section.split("/")
         for depth in (1, 2):
             if depth <= len(parts):
@@ -675,18 +727,18 @@ def categories(kind="models", licenses=(), http=None):
     return [{"category": key, "assets": count} for key, count in sorted(counts.items())]
 
 
-def browse(category, kind="models", offset=0, limit=40, licenses=(), http=None):
+def browse(category, kind="models", offset=0, limit=40, licenses=(), http=None, *, source=None):
     """One page of the assets filed under a section, from every source: `category` is a
     section path or any part of one, matched without regard to case. The sources take
     turns, each in name order, so every page shows what each one holds; names that are
     only numbers or ids ("10.520", "#30daysinVR") come after the rest."""
     wanted = " ".join(str(category).lower().split())
     by_source: dict[int, list] = {}
-    for rank, section, asset_id, info, source in _filed(kind, licenses, http):
+    for rank, section, asset_id, info, provider in _filed(kind, licenses, http, source):
         if wanted in " ".join(section.lower().split()):
             name = str(info.get("name") or asset_id).lower()
             by_source.setdefault(rank, []).append(
-                ((not name[:1].isalpha(), name, asset_id), asset_id, info, source)
+                ((not name[:1].isalpha(), name, asset_id), asset_id, info, provider)
             )
     turns = [
         _collapse(

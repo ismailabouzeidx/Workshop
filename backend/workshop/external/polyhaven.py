@@ -39,15 +39,16 @@ TEXTURE_MAPS = {"Diffuse": "diff", "Rough": "rough", "Displacement": "disp"}
 # textures reach them through the scene's texture budget.
 SHARP = {"textures": "2k", "hdris": "4k", "models": "2k"}
 
-_lock = threading.Lock()
 _catalogs = threading.RLock()
-# One lock per asset, so different assets download side by side and the same one once.
-_asset_locks: dict[str, threading.Lock] = {}
 
 
 def asset_lock(asset_id):
-    with _lock:
-        return _asset_locks.setdefault(asset_id, threading.Lock())
+    """Coordinate the editor and headless MCP servers that share one asset cache."""
+    from filelock import FileLock
+
+    locks = cache_root() / ".locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    return FileLock(locks / f"{asset_id}.lock")
 
 
 _verified: dict[Path, tuple[int, int, int]] = {}
@@ -391,6 +392,14 @@ def summary(manifest):
         **({"polycount": manifest["polycount"]} if manifest.get("polycount") else {}),
         **({"members": found} if kind == "models" and (found := set_members(asset_id)) else {}),
         "source": manifest.get("source_name", "Poly Haven"),
+        **(
+            {
+                "package_id": manifest["package_id"],
+                "physics": "Rigid rest pose with Workshop convex colliders.",
+            }
+            if "package_id" in manifest
+            else {}
+        ),
         "license": manifest.get("license", LICENSE),
         **({"credit": manifest["credit"]} if manifest.get("credit") else {}),
     }

@@ -444,6 +444,25 @@ was evaluated on one patch, and reported that variety.
 
 ## Robots
 
+At Menagerie revision `feadf76d42f8`, Workshop lists 49 descriptions. In the
+biscuit packing room, 21 spawned through MCP. Of those, the following 11 passed
+GPU preflight on four copies of the room for one simulated second.
+
+| Robots | Task exercised |
+| --- | --- |
+| ANYmal C, Go1, Go2, Spot | Built-in `walk` |
+| Booster T1, G1 | Custom `walk` spec with `robots: ["biped"]` |
+| ARX L5, ViperX, WidowX, YAM | Built-in `place` |
+| Franka Panda | Custom `place` spec with a small parcel |
+
+Ten other models spawned but lacked a training adapter. The installer rejected
+28 descriptions on model or actuator compatibility checks. Search results include
+these candidates. After installation, `list_robots` reports `training_supported`.
+The training scene includes the static room geometry. Name each movable training
+object in `spec.objects`; `validate_training` lists editor props excluded from the run.
+A successful preflight verifies the specified controls, observations, rewards and
+evaluation measures at rest. The learned behavior is assessed in a separate evaluation.
+
 A task spec names robot parts through roles such as `{base}`, `{feet}`, `{imu}`,
 `{upper_leg_joints}` and `{lower_leg_joints}`, and lists the kinds of body it fits.
 A robot's [body plan](../backend/workshop/training/bodies.py) fills those roles and

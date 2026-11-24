@@ -39,6 +39,7 @@ from ..training.models import (
     TrainingRequest,
 )
 from ..worlds.furnishing import Furnish
+from ..worlds.interiors import StageInterior
 from ..worlds.tools import (
     AddHills,
     AddLights,
@@ -324,6 +325,17 @@ WORLD_CONTRACTS = (
             "Each model converts once (seconds to a minute for big ones) and is cached; the "
             "receipt lists every placed id, size, mass and number of collision shapes.",
         ),
+    ),
+    ToolContract(
+        "stage_interior",
+        "Stage a furnished indoor workspace",
+        "Build a complete editable cycle service bay, bakery counter, reading room, plant nursery "
+        "or biscuit packing line in an empty flat scene. For other briefs supply a custom design "
+        "with a room, named activity stations, models on actual supports, approaches and cameras. "
+        "Checks a 65 cm access route and physically settles the scene before accepting. Includes "
+        "task props, lighting and authored camera views. Returns each station's object IDs.",
+        StageInterior,
+        SCENE_RULES,
     ),
     ToolContract(
         "furnish",

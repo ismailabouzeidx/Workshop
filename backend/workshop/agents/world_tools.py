@@ -217,6 +217,10 @@ def invoke_extension(runtime, name, arguments):
         }
     from ..worlds import tools as world
 
+    if name == "stage_interior":
+        from ..worlds.interiors import StageInterior, stage_interior
+
+        return stage_interior(runtime, StageInterior.model_validate(arguments))
     if name == "furnish":
         from ..worlds.furnishing import Furnish, furnish
 

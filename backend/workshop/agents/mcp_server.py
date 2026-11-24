@@ -57,6 +57,7 @@ OPEN_WORLD = frozenset(
         "browse_assets",
         "search_assets",
         "fetch_asset",
+        "stage_interior",
         "search_robots",
         "download_robot",
     }
@@ -73,7 +74,8 @@ INSTRUCTIONS = (
     "its reason, correct the arguments and retry. Training pictures and camera captures "
     "arrive as images beside the JSON result, as do the world's looks. Training needs a "
     "trainable robot on a CUDA device; unsupported tools say so when called. For furnished "
-    "scenes, lay out an activity and its approach first. Use furnish for editable reference "
+    "scenes, lay out an activity and its approach first. stage_interior builds editable rooms. "
+    "Use furnish for editable reference "
     "groups or place_model with a local frame, rest_on and a support level. Review the "
     "doorway and working-height views with look and the measurements from check_world. "
     "Use a reference's proportions and working order. Stage the task first, then its "

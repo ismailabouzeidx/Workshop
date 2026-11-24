@@ -244,9 +244,13 @@ the whole list at once: models, textures for floors and walls, and an HDRI sky (
 results marked ready are downloaded and converted, so they place in seconds at any scale:
 prefer them when they fit. fetch_asset everything chosen in one call. Prefer real models
 over boxes for everything that is not architecture.
-3. Compose zone by zone, a few calls each. furnish places editable reading_pair,
-reference_bookcase and radio_repair groups when they fit the brief. For a different activity
-build a custom group in place_model's local frame. Work from the dimensions in receipts.
+3. In an empty room project, stage_interior can build a complete matching cycle bay,
+bakery, packing line, nursery or reading room. Use its returned views to examine the actual
+work and revise the rooms to the user's brief. For another activity use stage_interior with
+a custom design: place stations for the successive operations, define the standing positions,
+then furnish the supports in each station. For incremental edits compose zone by zone.
+furnish places reading_pair, reference_bookcase and radio_repair groups when they fit.
+For a different activity build a custom group in place_model's local frame. Use receipt dimensions.
 When the catalog lacks the defining equipment, build_fixture draws a
 custom item from measured pieces in its own frame. Preserve open volumes, rim height,
 working surfaces and the space a hand needs. Use separate entities for things that can

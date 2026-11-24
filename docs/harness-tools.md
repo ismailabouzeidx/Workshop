@@ -306,6 +306,27 @@ GPU with mipmaps); robot cameras (mujoco_warp, float RGBA) see textures only up 
 million and flat colors past that, and `capture_camera` redraws its color with Filament
 from the same camera, keeping the sensor's own frame as `rgb_sensor.png`.
 
+## Indoor activity rooms
+
+In an empty flat project, call `observe`, then `stage_interior` with the returned
+`scene_version`. Choose `cycle_service`, `morning_bakery`, `reading_room`,
+`plant_nursery` or `biscuit_dispatch` as the `setting`. For another activity supply
+a `design` with its room envelope, doorway, named workstations, standing positions,
+fixtures, catalog models, lights and two or three views. The shortwave repair drawing
+is a complete example. [Shortwave repair design](../resources/interiors/shortwave-repair.json)
+
+The tool fits props to the actual supports and checks 1.5 simulated seconds of settling.
+It tests whether a 65 cm wide body can travel from outside the doorway to every specified
+work position. This floor-clearance check approximates a standing body between ankle and
+head height. A particular robot needs its own reach or locomotion test.
+
+The tool commits the room in one scene edit. Its receipt lists the station members,
+working positions, camera views and settling results. Send its `views` to `look` to see
+the room. The first view also opens in the editor and is restored by Home.
+The stationary inspection belt in `biscuit_dispatch` has individually movable packets.
+Its `arm_setup` gives the Panda mounting position and object-local offsets for two
+`pick_place` trials. Install and spawn the arm through the robot tools.
+
 ## Example language tasks
 
 - “Which robots can I spawn? Read the installed catalog.”

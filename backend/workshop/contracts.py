@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .actions import CancelAction, MoveJoints
 from .scene import (
     MAX_ENVIRONMENT_ENTITIES,
+    MAX_SCENE_ENTITIES,
     CameraDefinition,
     EntityDefinition,
     EntityState,
@@ -95,7 +96,7 @@ class ComposeWorld(SceneOperation):
     atmosphere) to set. Robots and the ground plane are added and removed only by their own
     tools; the ground may be replaced to wear a surface."""
 
-    add: tuple[EntityDefinition, ...] = Field(default=(), max_length=MAX_ENVIRONMENT_ENTITIES)
+    add: tuple[EntityDefinition, ...] = Field(default=(), max_length=MAX_SCENE_ENTITIES)
     replace: tuple[EntityDefinition, ...] = Field(default=(), max_length=MAX_ENVIRONMENT_ENTITIES)
     remove: tuple[str, ...] = Field(default=(), max_length=MAX_ENVIRONMENT_ENTITIES)
     look: SceneLook | None = None

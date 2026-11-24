@@ -500,15 +500,26 @@ def place_models(runtime, request: PlaceModels):
 
 
 def place_batch(runtime, version, models, frame, *, instance_label=None):
-    from .compose import box_top, model_entity, resting_height, support_height
+    from .check import catalog_choices
 
     snapshot = runtime._observe()
-    store = assets_of(runtime)
-    scene = snapshot.scene
+    if version != snapshot.scene.version:
+        raise ValueError(
+            f"Scene version changed: the current scene_version is {snapshot.scene.version}."
+        )
+    added, notes = arrange_models(assets_of(runtime), snapshot.scene, models, frame)
+    if instance_label:
+        added, notes = instance_repeated(added, notes, instance_label)
+    receipt = edit(runtime, snapshot, version, add=tuple(added))
+    return {"placed": notes, "catalog_choices": catalog_choices(added), **receipt}
+
+
+def arrange_models(store, scene, models, frame):
+    """Resolve placements against actual support geometry before submitting the edit."""
+    from .compose import box_top, model_entity, resting_height, support_height
+
     added, notes, taken = [], [], []
     entities = list(scene.entities)
-    if version != scene.version:
-        raise ValueError(f"Scene version changed: the current scene_version is {scene.version}.")
     prepare(models)
     prototypes = {}
     for item in models:
@@ -627,12 +638,7 @@ def place_batch(runtime, version, models, frame, *, instance_label=None):
                 **({"notes": list(converted.notes)} if converted.notes else {}),
             }
         )
-    if instance_label:
-        added, notes = instance_repeated(added, notes, instance_label)
-    receipt = edit(runtime, snapshot, version, add=tuple(added))
-    from .check import catalog_choices
-
-    return {"placed": notes, "catalog_choices": catalog_choices(added), **receipt}
+    return added, notes
 
 
 def instance_repeated(entities, notes, label):

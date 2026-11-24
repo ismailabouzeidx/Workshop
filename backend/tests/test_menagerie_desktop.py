@@ -41,10 +41,10 @@ def test_browse_filter_and_cancel_installation(qt_app, tmp_path, monkeypatch):
     try:
         dialog = open_browser(welcome)
         dialog.search.setText("aloha")
+        assert dialog.robots.currentItem().text(2) == "Spawn and train"
+        assert dialog.action.isVisible() and dialog.action.text() == "Install robot"
+        dialog.search.setText("no such robot")
         assert dialog.robots.currentItem() is None and not dialog.action.isVisible()
-        dialog.scope.setCurrentText("All robots")
-        assert dialog.robots.currentItem().text(2) == "Unsupported"
-        assert "root body" in dialog.detail.text() and not dialog.action.isVisible()
         dialog.scope.setCurrentText("Training supported")
         dialog.search.setText("sawyer")
         assert dialog.robots.currentItem().text(2) == "Spawn and train"
@@ -70,7 +70,8 @@ def test_browse_filter_and_cancel_installation(qt_app, tmp_path, monkeypatch):
 @pytest.mark.skipif(
     os.getenv("WORKSHOP_TEST_ROBOT_LIBRARY") != "1", reason="Real SDK install and GPU spawn"
 )
-def test_install_in_draft_then_spawn_in_project(qt_app, tmp_path):
+@pytest.mark.parametrize("robot", ["panda", "aloha"])
+def test_install_in_draft_then_spawn_in_project(qt_app, tmp_path, robot):
     from PySide6.QtCore import QSettings
     from workshop import robot_library
     from workshop.desktop.recent import RecentProjects
@@ -90,7 +91,7 @@ def test_install_in_draft_then_spawn_in_project(qt_app, tmp_path):
     welcome.show()
     try:
         dialog = open_browser(welcome)
-        dialog.search.setText("panda")
+        dialog.search.setText(robot)
         assert dialog.action.text() == "Install robot"
         dialog.action.click()
         wait_for(lambda: dialog.install is None, timeout=180)
@@ -112,7 +113,7 @@ def test_install_in_draft_then_spawn_in_project(qt_app, tmp_path):
         wait_for(lambda: not editor.view.loading)
         dialog = open_browser(editor)
         dialog.scope.setCurrentText("Installed")
-        dialog.search.setText("panda")
+        dialog.search.setText(robot)
         assert dialog.action.text() == "Spawn robot"
         before = session.snapshot().scene
         dialog.action.click()
@@ -121,7 +122,7 @@ def test_install_in_draft_then_spawn_in_project(qt_app, tmp_path):
             timeout=180,
         )
         spawned = editor.snapshot.scene.entities[-1]
-        assert spawned.asset_id == robot_library.asset_id("panda_mj_description")
+        assert spawned.asset_id == robot_library.asset_id(f"{robot}_mj_description")
         assert editor.selected_id == spawned.id
         assert editor.robot_choice.currentData() == spawned.asset_id
         assert (

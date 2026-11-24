@@ -81,6 +81,18 @@ def installed_arm(request):
     folder = library_root() / "installed" / identifier
     folder.mkdir(parents=True)
     xml = ARM
+    if description == "gripperless_description":
+        import xml.etree.ElementTree as ET
+
+        root = ET.fromstring(ARM)
+        hand = root.find(".//body[@name='hand']")
+        for finger in hand.findall("body"):
+            hand.remove(finger)
+        for tag in ("tendon", "equality", "keyframe"):
+            root.remove(root.find(tag))
+        actuators = root.find("actuator")
+        actuators.remove(actuators.find("general[@name='a_gripper']"))
+        xml = ET.tostring(root, encoding="unicode")
     if description == "scoped_arm_description":
         for link in ("hand", "left_finger", "right_finger"):
             xml = xml.replace(f'body name="{link}"', f'body name="vendor/{link}"')
@@ -101,6 +113,26 @@ def installed_arm(request):
     )
     (folder / "robot.json").write_text(record.model_dump_json())
     return record.asset_id
+
+
+@pytest.mark.parametrize("installed_arm", ["gripperless_description"], indirect=True)
+def test_fixed_base_trains_its_source_joints_without_grasp_roles(installed_arm):
+    from workshop.training import bodies, templates
+    from workshop.training.compile import compile_task
+    from workshop.training.models import TrainingRequest
+    from workshop.training.task import learning_spec
+
+    plan = bodies.plan(installed_arm)
+    assert plan.kinds == ("fixed-base",) and not plan.fingers
+    assert plan.actuated == ("shoulder", "elbow")
+    model = learning_spec(installed_arm).compile()
+    assert model.nu == 2 and model.nkey == 0
+    default = templates.for_request(TrainingRequest(), None, installed_arm)
+    assert default.id == "joint-pose"
+    cfg = compile_task(default, asset_id=installed_arm, num_envs=4, seed=0)
+    assert cfg.scene.entities["robot"].build().spec.compile().nu == 2
+    with pytest.raises(ValueError, match="is for arm robots"):
+        compile_task(templates.load("place"), asset_id=installed_arm, num_envs=4, seed=0)
 
 
 def test_a_tendon_gripper_becomes_the_same_servo_on_its_finger(tmp_path):
@@ -224,10 +256,12 @@ def test_generated_evaluation_keeps_staged_table_and_arm_mount(installed_arm, tm
     from test_variety import variant
     from workshop.assets import AssetStore
     from workshop.robots import robot_definition
+    from workshop.scene import EntityDefinition
     from workshop.training import templates
     from workshop.training.compile import object_definitions
+    from workshop.training.models import TrainingRequest
     from workshop.training.service import TrainingService
-    from workshop.worlds.compose import structure_entity
+    from workshop.worlds.compose import structure_entity, yaw_quaternion
     from workshop.worlds.structures import StructureSpec
 
     train = variant(1, 6, (-2, 0, 0.55))
@@ -250,9 +284,29 @@ def test_generated_evaluation_keeps_staged_table_and_arm_mount(installed_arm, tm
         0,
         {},
     )
-    arm = robot_definition(installed_arm, "robot_1", (0, 0, 0.8))
-    scene = train.model_copy(update={"entities": (*train.entities[:2], table, arm)})
+    arm = robot_definition(installed_arm, "robot_1", (0, 0, 0.8)).model_copy(
+        update={"quaternion": yaw_quaternion(90)}
+    )
+    parcel = EntityDefinition(
+        id="parcel",
+        name="Parcel",
+        shape="box",
+        mass=0.1,
+        size=(0.04, 0.04, 0.04),
+        position=(0.1, 0.4, 0.82),
+        color="#f5a626",
+    )
+    layouts[1].entities = (*layouts[1].entities, parcel)
+    held_parcel = parcel.model_copy(update={"position": (0.15, 0.35, 0.82)})
+    layouts[2].entities = (*layouts[2].entities, held_parcel)
+    scene = train.model_copy(update={"entities": (*train.entities[:2], table, arm, parcel)})
     service = TrainingService(tmp_path, environments=environments)
+    request = TrainingRequest(spec={"extends": "place", "scene_objects": {"item": "parcel"}})
+    scene, excluded = service.validate(
+        request, SimpleNamespace(scene=scene, backend="mjlab"), arm.id
+    )
+    assert parcel.id not in excluded
+    assert next(e for e in scene.entities if e.id == arm.id).quaternion == arm.quaternion
     evaluated = service._evaluation_scene(scene)
     assert "generated" in templates.load("place").worlds
     assert evaluated.source_environment == held_source
@@ -261,12 +315,20 @@ def test_generated_evaluation_keeps_staged_table_and_arm_mount(installed_arm, tm
         "floor": held.entities[1],
         "worktop": table,
         "robot_1": arm,
+        "parcel": held_parcel,
     }
+    assert (
+        object_definitions(templates.resolve(request.spec), evaluated)["item"].position
+        == held_parcel.position
+    )
     assert object_definitions(templates.load("place"), evaluated)["item"].position[
         2
     ] == pytest.approx(0.82)
     with pytest.raises(ValueError, match="supporting surface"):
         service._evaluation_scene(scene.model_copy(update={"entities": (*train.entities[:2], arm)}))
+    layouts[2].entities = (held.entities[1],)
+    with pytest.raises(ValueError, match="lacks bound movable props"):
+        service._evaluation_scene(scene)
 
 
 def test_an_arm_spawns_bolted_and_moves_its_gripper_on_cpu_physics(installed_arm):

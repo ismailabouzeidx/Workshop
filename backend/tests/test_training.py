@@ -711,6 +711,9 @@ def test_language_custom_task_is_looked_up_validated_and_started(tmp_path):
         )
         stages = record.stages
         tasks = {task["task"]: task for task in stages[1].result["tasks"]}
+        choices = stages[1].result["selected_robot"]
+        assert choices["asset_id"] == "unitree_go2" and "walk" in choices["tasks_here"]
+        assert "joint-pose" not in choices["tasks_here"]
         sensing = stages[1].result["training_sensors"]
         assert sensing["lidar"]["beams"] == 360 and "touch" in sensing["sensor_types"]
         assert {"walk", "turn", "stairs"} <= set(tasks)

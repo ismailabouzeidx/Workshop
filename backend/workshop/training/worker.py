@@ -98,7 +98,7 @@ def evaluate(job, checkpoint, *, seed, capture=False):
                                     .data.root_link_quat_w[0]
                                     .tolist(),
                                 }
-                                for name in spec.objects
+                                for name in spec.object_names
                             ],
                             "episode_failed": not bool(meter.alive[0]),
                         }
@@ -178,7 +178,7 @@ def run(job):
             "job_id": str(job.id),
             "steps_per_iteration": agent["num_steps_per_env"],
             "feet": feet,
-            "objects": list(job.spec.objects),
+            "objects": list(job.spec.object_names),
         },
     )
     dump_yaml(directory / "params" / "env.yaml", asdict(cfg))

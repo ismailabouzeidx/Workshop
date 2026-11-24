@@ -18,7 +18,16 @@ from ..assets import AssetStore
 from ..projects import PROJECT_FILENAME
 from ..scene import SceneDefinition, Snapshot
 from . import bodies, objects, templates
-from .compile import LEVELS, compile_task, object_definitions, reads, standing, terrain_levels
+from .compile import (
+    LEVELS,
+    bound_objects,
+    compile_task,
+    fixture_point,
+    object_definitions,
+    reads,
+    standing,
+    terrain_levels,
+)
 from .files import write_json
 from .floors import SLAB, floor_under, thin_slabs
 from .models import Preflight, PreflightRequest, TrainingJob, TrainingPreview, TrainingRequest
@@ -310,6 +319,14 @@ class TrainingService:
                 raise ValueError("A training job already owns this project's training slot.")
             # Named after the task actually trained: a custom spec's own id, not the
             # request's default task.
+            evaluation_scene = self._evaluation_scene(scene)
+            # A named fixture can differ between generated seeds. Resolve held-out
+            # targets before starting PPO, including evaluation-specific overrides.
+            commands = {**spec.commands, **spec.evaluation.commands}
+            for command in commands.values():
+                anchor = getattr(command, "scene_target", None)
+                if anchor is not None:
+                    fixture_point(anchor, evaluation_scene or scene)
             job = TrainingJob(
                 task=f"Workshop-{entity.asset_id.removeprefix('unitree_').capitalize()}-{spec.id.capitalize()}-v1",
                 asset_id=entity.asset_id,
@@ -322,7 +339,7 @@ class TrainingService:
                 spec=spec,
                 spec_sha256=spec.sha256,
                 training_scene=scene,
-                evaluation_scene=self._evaluation_scene(scene),
+                evaluation_scene=evaluation_scene,
                 variant_scenes=variants,
                 excluded_entities=excluded,
                 device=snapshot.device,
@@ -394,7 +411,7 @@ class TrainingService:
         store = AssetStore(project / "assets")
         placed = object_definitions(spec, scene)
         for name, item in spec.objects.items():
-            if item.model is not None:
+            if name not in spec.scene_objects and item.model is not None:
                 objects.publish(item.model, placed[name].mesh, store)
 
     def preflight(
@@ -440,7 +457,7 @@ class TrainingService:
         entity = next((e for e in snapshot.scene.entities if e.id == entity_id), None)
         if entity is None or entity.shape != "robot" or snapshot.backend != "mjlab":
             raise ValueError("Training needs a selected robot on mjlab.")
-        bodies.plan(entity.asset_id)  # Says why a robot cannot be trained yet.
+        plan = bodies.plan(entity.asset_id)  # Says why a robot cannot be trained yet.
         source = snapshot.scene.source_environment
         if source and (source.split != "train" or request.environment):
             raise ValueError(
@@ -451,11 +468,14 @@ class TrainingService:
             raise ValueError(
                 "Stair training needs stairs terrain. Create it or pass environment.kind='stairs'."
             )
-        if request.spec is None and request.task == "walk" and terrain.kind == "stairs":
+        walking = request.task == "walk" or (request.task is None and "quadruped" in plan.kinds)
+        if request.spec is None and walking and terrain.kind == "stairs":
             raise ValueError("Use task='stairs' for the stair-climbing evaluation.")
-        entities = tuple(e for e in snapshot.scene.entities if e.id == entity_id or e.mass == 0)
         effective = snapshot.scene.model_copy(update={"terrain": terrain})
-        spec = templates.for_request(request, effective)
+        spec = templates.for_request(request, effective, entity.asset_id)
+        bound_objects(spec, effective)
+        retained = {entity_id, *spec.scene_objects.values()}
+        entities = tuple(e for e in snapshot.scene.entities if e.id in retained or e.mass == 0)
         if terrain_levels(spec) and terrain.levels < LEVELS:
             # A terrain curriculum trains on patches rising to this terrain's settings,
             # in steps small enough to learn; fewer levels would make each one a leap.
@@ -465,15 +485,13 @@ class TrainingService:
         else:
             start_xy = patch_start(terrain)
         # Standing on whatever floor lies under the start, not inside it.
-        height = floor_under(snapshot.scene, *start_xy) + standing(bodies.plan(entity.asset_id))
+        height = floor_under(snapshot.scene, *start_xy) + standing(plan)
         # Tasks measure progress along +x, where stairs and rough patches lie; a robot
         # starts facing it, whatever yaw its own model gives it. An arm stays bolted where
-        # it was placed (on the floor or a table), facing +x.
+        # it was placed, including the orientation of its mount.
         from ..robots import robot_asset
 
-        if robot_asset(entity.asset_id).fixed:
-            start = {"position": entity.position, "quaternion": facing_x(entity.quaternion)}
-        elif source:
+        if robot_asset(entity.asset_id).fixed or source:
             start = {"position": entity.position}
         else:
             start = {"position": (*start_xy, height), "quaternion": facing_x(entity.quaternion)}
@@ -485,8 +503,7 @@ class TrainingService:
             entities = tuple(
                 beyond(e, entity.position, reach) if e.id != entity_id else e for e in entities
             )
-        # Vectorized worlds clone static geometry. Other robots/movable props
-        # are explicitly excluded and listed in the immutable job receipt.
+        # The receipt identifies everything outside this task's physical scene.
         included_ids = {e.id for e in entities}
         excluded = tuple(e.id for e in snapshot.scene.entities if e.id not in included_ids) + tuple(
             c.id for c in snapshot.scene.cameras
@@ -587,7 +604,13 @@ class TrainingService:
         actor = next(e for e in scene.entities if e.shape == "robot")
         replaced = {e.id for e in original.entities}
         staged = tuple(e for e in scene.entities if e.id not in replaced and e.id != actor.id)
-        layout = tuple(e for e in asset.entities if not e.mass)
+        bound = {e.id for e in scene.entities if e.mass and e.id in replaced and e.id != actor.id}
+        available = {e.id for e in asset.entities if e.mass and e.shape != "robot"}
+        if missing := bound - available:
+            raise ValueError(
+                f"Layout seed {asset.source.seed} lacks bound movable props {sorted(missing)}."
+            )
+        layout = tuple(e for e in asset.entities if not e.mass or e.id in bound)
         if {e.id for e in staged} & {e.id for e in layout}:
             raise ValueError(f"A staged object shares an ID with layout seed {asset.source.seed}.")
         if fixed_base(actor):

@@ -353,6 +353,13 @@ class Place(Spec):
     yaw: Range = Field(default=(0.0, 0.0), description="Only an object's start turns.")
 
 
+class SceneTarget(Spec):
+    entity: str = Field(min_length=1, max_length=128, description="ID of a static scene fixture.")
+    offset: tuple[float, float, float] = Field(
+        default=(0.0, 0.0, 0.0), description="Target point in meters in the fixture's local frame."
+    )
+
+
 class PlaceCommand(Spec):
     """Bring a task object to a target (mjlab's lifting command): at every resample a
     target is drawn from `target` and, when `start` is given, the object is put down
@@ -361,7 +368,14 @@ class PlaceCommand(Spec):
     type: Literal["place"]
     object: Name
     target: Place = Field(default_factory=Place)
+    scene_target: SceneTarget | None = Field(
+        default=None, description="Use a point on a scene fixture instead of the target ranges."
+    )
     start: Place | None = None
+    randomize_scene_start: bool = Field(
+        default=False,
+        description="Apply start ranges to a bound prop. The default keeps its saved pose.",
+    )
     resample_seconds: Range = (8.0, 12.0)
     success: float = Field(
         default=0.05, gt=0, le=1, description="Meters from the target that count as there."
@@ -577,6 +591,12 @@ class TaskSpec(Spec):
     control: Control = Field(default_factory=Control)
     sensors: dict[Name, Sensor] = Field(default_factory=dict)
     objects: dict[Name, TaskObject] = Field(default_factory=dict, max_length=8)
+    scene_objects: dict[Name, Annotated[str, Field(min_length=1, max_length=128)]] = Field(
+        default_factory=dict,
+        max_length=8,
+        description="Task object name to movable scene entity ID. Uses its saved pose, "
+        "geometry, mass and friction in place of any template object with that name.",
+    )
     commands: dict[Name, Command] = Field(default_factory=dict)
     observations: dict[Name, ObservationGroup]
     rewards: dict[Name, Reward] = Field(min_length=1)
@@ -587,6 +607,10 @@ class TaskSpec(Spec):
     episode_seconds: float = Field(gt=0, le=600)
     physics: Physics = Field(default_factory=Physics)
     evaluation: Evaluation
+
+    @property
+    def object_names(self):
+        return tuple(dict.fromkeys((*self.objects, *self.scene_objects)))
 
     @property
     def sha256(self):
@@ -611,25 +635,28 @@ class TaskSpec(Spec):
             raise ValueError("The policy reads the 'actor' observation group; define it.")
         if not any(t.time_out for t in self.terminations.values()):
             raise ValueError("Add a time_out termination so episodes end.")
-        taken = {"robot", "terrain", "anything", *self.sensors} & set(self.objects)
+        names = set(self.object_names)
+        if len(names) > 8 or len(set(self.scene_objects.values())) != len(self.scene_objects):
+            raise ValueError("Use up to eight task objects and bind each scene entity only once.")
+        taken = {"robot", "terrain", "anything", *self.sensors} & names
         if taken:
             raise ValueError(f"Objects need names of their own, not {sorted(taken)}.")
         for name, sensor in self.sensors.items():
             if isinstance(sensor, LidarSensor) and name in {"robot", "terrain"}:
                 raise ValueError(f"LiDAR {name!r} needs a name distinct from the scene entities.")
             against = getattr(sensor, "against", "terrain")
-            if against not in {"terrain", "anything", *self.objects}:
+            if against not in {"terrain", "anything", *names}:
                 raise ValueError(
                     f"Sensor {name!r} counts contact with {against!r}; name 'terrain', "
-                    f"'anything' or one of the task's objects: {', '.join(self.objects) or 'none'}."
+                    f"'anything' or a task object: {', '.join(self.object_names) or 'none'}."
                 )
         unknown = set(self.evaluation.commands) - set(self.commands)
         if unknown:
             raise ValueError(f"Evaluation replaces commands the task lacks: {sorted(unknown)}.")
-        for name, command in {**self.commands, **self.evaluation.commands}.items():
-            if isinstance(command, PlaceCommand) and command.object not in self.objects:
+        for name, command in (*self.commands.items(), *self.evaluation.commands.items()):
+            if isinstance(command, PlaceCommand) and command.object not in names:
                 raise ValueError(
                     f"Command {name!r} places object {command.object!r}; the task's objects: "
-                    f"{', '.join(self.objects) or 'none'}."
+                    f"{', '.join(self.object_names) or 'none'}."
                 )
         return self

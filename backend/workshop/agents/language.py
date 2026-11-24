@@ -68,9 +68,8 @@ selection, invent approval, or assume an unanswered question permits a download.
 Use its installed asset_id for spawn_robot only if the user requested spawning.
 A catalog entry is not proof of compatibility; unsupported controllers are rejected. Arms
 are bolted where they spawn: stand one on a table, counter or workbench by giving its top's
-height as z; its task's things then stand on that top, and heights count from it. A download
-adds no controller or trained policy; a downloaded quadruped, biped or arm with a gripper
-trains the tasks list_training_tasks lists for its kind.
+height as z; its task's things then stand on that top, and heights count from it.
+Use list_training_tasks for the skills the selected robot supports.
 """
 # How the loop loads and reads its tool groups.
 DISCOVERY_RULES = """\
@@ -89,10 +88,12 @@ TRAINING_GUIDE = """\
 start_training accepts task or spec, environment, algorithm, rollout_steps, minibatch_size,
 learning_rate, iterations, num_envs and seed. The robot is bound by selection, not an argument.
 Use list_training_tasks and validate_training before a new robot/environment/task combination.
-For generated interiors, choose the task for the selected robot. A quadruped's task='walk'
-selects terrain-aware walking. A fixed arm's place task keeps its mount and takes task
-objects from its spec. Use the scene prop's catalog ID, mass and scale. Its placement is
-base-relative in the editor, while the training object uses its center above the support.
+Read selected_robot.tasks_here for the robot and room. Use biped-walk for two-legged walking,
+joint-pose for a fixed mechanism's joint targets, and place for an arm with grasping fingers.
+For a task about an existing prop, use its list_objects ID in scene_objects={'item': '<id>'}.
+For a named destination, set commands.target.scene_target={'entity':'<fixture id>',
+'offset':[x,y,z]} in fixture-local meters. Write a reward and a measurable pass condition
+for the requested behavior, including release when asked to put something down.
 When no built-in task fits, write spec={'extends': '<closest task>', ...changes}: read
 describe_training_task and list_training_terms for exact names, then call validate_training and
 preflight_training, and fix every reported problem before start_training.
@@ -158,7 +159,7 @@ tools, contacts, motions, or task success.
 ATTEMPTS_GUIDE = """\
 If discovered, start_training trains the selected robot with mjlab/RSL-RL PPO.
 It copies the scene's terrain, sky, lights and everything static, which its test frames and
-video draw; other robots, movable props and cameras are left out and listed in the receipt.
+video draw. Bound props retain their pose and physics. The receipt lists excluded entities.
 Teaching a skill is done only when its evaluation passes, so work in attempts:
 1. Stage it first. The person watches the result in the training world, so unless they asked
 for a bare test, build the place the skill belongs in with the world tools before training

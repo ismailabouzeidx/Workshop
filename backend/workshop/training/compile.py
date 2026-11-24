@@ -102,8 +102,8 @@ def provided(source, uses, spec, described):
                 raise ValueError(f"'{source}' reads command {name!r}; the task has {have}.")
             continue
         if namespace == "object":
-            if name not in spec.objects:
-                have = ", ".join(spec.objects) or "none"
+            if name not in spec.object_names:
+                have = ", ".join(spec.object_names) or "none"
                 raise ValueError(f"'{source}' reads object {name!r}; the task's objects: {have}.")
             continue
         if namespace == "world":
@@ -402,17 +402,27 @@ def sensors(spec, plan, scene):
     return tuple(built)
 
 
-def command(value: Command, origin=(0.0, 0.0, 0.0)):
-    """A spec command as mjlab's: a velocity, or a place for a task object to go (mjlab's
-    lifting command, whose ranges count from each environment's origin, so the robot's
-    start `origin` is added to put them where the spec measures from: x and y from the
-    robot, heights from its floor)."""
+def fixture_point(anchor, scene):
+    """Resolve a fixture-local target, including individually selectable grouped copies."""
+    from ..scene import expanded, rotated
+
+    entities = expanded(scene.entities) if scene else ()
+    fixture = next((e for e in entities if e.id == anchor.entity), None)
+    if fixture is None or fixture.mass or fixture.shape == "robot":
+        raise ValueError(f"Place target '{anchor.entity}' must be a static scene fixture.")
+    offset = rotated(fixture.quaternion, anchor.offset)
+    return tuple(p + d for p, d in zip(fixture.position, offset, strict=True))
+
+
+def command(value: Command, scene, scene_objects):
+    """Build mjlab velocity or lifting commands in each environment's coordinates."""
     from mjlab.tasks.velocity.mdp import UniformVelocityCommandCfg
 
     if isinstance(value, PlaceCommand):
         from mjlab.tasks.manipulation.mdp import LiftingCommandCfg
 
-        x, y, z = origin
+        x, y, _ = start(scene)
+        z = floor(scene)
 
         def shifted(ranges, cfg):
             return cfg(
@@ -422,15 +432,22 @@ def command(value: Command, origin=(0.0, 0.0, 0.0)):
                 **({"yaw": ranges.yaw} if hasattr(cfg(), "yaw") else {}),
             )
 
+        target = shifted(value.target, LiftingCommandCfg.TargetPositionRangeCfg)
+        if value.scene_target is not None:
+            point = fixture_point(value.scene_target, scene)
+            target = LiftingCommandCfg.TargetPositionRangeCfg(
+                **{axis: (float(v), float(v)) for axis, v in zip("xyz", point, strict=True)}
+            )
+        randomize_start = value.object not in scene_objects or value.randomize_scene_start
         return LiftingCommandCfg(
             entity_name=value.object,
             resampling_time_range=value.resample_seconds,
             debug_vis=False,
             difficulty="dynamic",
             success_threshold=value.success,
-            target_position_range=shifted(value.target, LiftingCommandCfg.TargetPositionRangeCfg),
+            target_position_range=target,
             object_pose_range=shifted(value.start, LiftingCommandCfg.ObjectPoseRangeCfg)
-            if value.start is not None
+            if value.start is not None and randomize_start
             else None,
         )
     return UniformVelocityCommandCfg(
@@ -582,9 +599,26 @@ def floor(scene):
     return float(robot.position[2]) if robot_asset(robot.asset_id).fixed else 0.0
 
 
+def bound_objects(spec, scene):
+    """Resolve task aliases against the saved scene before building any GPU worlds."""
+    if not spec.object_names:
+        return {}
+    entities = {e.id: e for e in scene.entities} if scene else {}
+    for alias in spec.object_names:
+        existing = entities.get(alias)
+        if existing and (existing.shape == "robot" or not existing.mass):
+            raise ValueError(f"Task object '{alias}' would hide another scene entity.")
+    bound = {}
+    for alias, source in spec.scene_objects.items():
+        entity = entities.get(source)
+        if entity is None or not entity.mass or entity.shape == "robot":
+            raise ValueError(f"Task object '{alias}' needs a movable scene prop; got '{source}'.")
+        bound[alias] = entity.model_copy(update={"id": alias})
+    return bound
+
+
 def object_definitions(spec, scene):
-    """The task's movable objects as scene entities, placed from the robot's start and
-    resting on whatever floor lies under them."""
+    """Use saved props in place. Create additional props relative to the robot's start."""
     from ..external.catalogs import label as catalog_label
     from ..scene import EntityDefinition
     from . import objects as models
@@ -593,8 +627,10 @@ def object_definitions(spec, scene):
     x, y, _ = start(scene)
     # An arm's things stand on what it is bolted to (a counter), not on a cabinet above.
     mount = floor(scene)
-    placed = {}
+    placed = bound_objects(spec, scene)
     for name, item in spec.objects.items():
+        if name in placed:
+            continue
         mesh, size = None, item.size
         if item.shape == "mesh":
             mesh = models.geometry(item.model, item.scale, colliding=True)
@@ -655,8 +691,14 @@ def objects(spec, scene):
 
     return {
         name: EntityCfg(
-            spec_fn=partial(object_spec, definition, spec.objects[name].rolling),
-            init_state=EntityCfg.InitialStateCfg(pos=definition.position),
+            spec_fn=partial(
+                object_spec,
+                definition,
+                0.0 if name in spec.scene_objects else spec.objects[name].rolling,
+            ),
+            init_state=EntityCfg.InitialStateCfg(
+                pos=definition.position, rot=definition.quaternion
+            ),
         )
         for name, definition in object_definitions(spec, scene).items()
     }
@@ -697,7 +739,7 @@ def compile_task(
     gridded = scene is not None and scene.source_environment is None and scene.terrain.gridded
     if variants and (evaluation or scene is None or scene.source_environment is None):
         raise ValueError("World variants train across a generated world's train split.")
-    if variants and spec.objects:
+    if variants and spec.object_names:
         raise ValueError(
             "Task objects are placed on the floor under one start, so they train in one "
             "world; train across world variants without them."
@@ -842,7 +884,7 @@ def compile_task(
         rewards=rewards,
         terminations=terminations,
         commands={
-            name: command(value, (*start(scene)[:2], floor(scene)))
+            name: command(value, scene, spec.scene_objects)
             for name, value in {
                 **spec.commands,
                 **(spec.evaluation.commands if evaluation else {}),

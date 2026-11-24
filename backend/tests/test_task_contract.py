@@ -297,6 +297,109 @@ def test_replays_show_the_tasks_objects_where_the_frames_put_them():
     assert tuple(states["ball"].position) == (2.0, 0.0, 0.1)
 
 
+def test_bound_prop_and_fixture_use_their_editor_physics_and_pose():
+    from workshop.training.compile import object_definitions
+    from workshop.training.replay import policy_scene
+    from workshop.worlds.compose import yaw_quaternion
+
+    room = scene()
+    ground, robot, fixture, ball = room.entities
+    fixture = fixture.model_copy(update={"quaternion": yaw_quaternion(90)})
+    ball = ball.model_copy(
+        update={"friction": (0.36, 0.002, 0.008), "quaternion": yaw_quaternion(30)}
+    )
+    spare = ball.model_copy(update={"id": "spare"})
+    room = room.model_copy(update={"entities": (ground, robot, fixture, ball, spare)})
+    goal = {
+        "type": "place",
+        "object": "parcel",
+        "scene_target": {"entity": "crate", "offset": [0.1, 0, 0.25]},
+        "start": {"x": [0.1, 1]},
+    }
+    request = TrainingRequest(
+        spec={
+            "extends": "walk",
+            "scene_objects": {"parcel": "ball"},
+            "commands": {"target": goal},
+            "rewards": {
+                "delivery": {
+                    "expression": "exp(-norm(object.parcel.pos - command.target))",
+                    "weight": 1,
+                }
+            },
+        }
+    )
+    spec = templates.resolve(request.spec)
+    built = training_scene(request, room)
+    assert [e.id for e in built.entities] == [ground.id, robot.id, "crate", "ball"]
+    assert object_definitions(spec, built)["parcel"] == ball.model_copy(update={"id": "parcel"})
+    for evaluation in (False, True):
+        cfg = compile_task(
+            spec, asset_id=robot.asset_id, num_envs=4, seed=1, scene=built, evaluation=evaluation
+        )
+        parcel = cfg.scene.entities["parcel"]
+        assert set(cfg.scene.entities) == {"robot", "parcel"}
+        assert parcel.init_state.pos == ball.position and parcel.init_state.rot == ball.quaternion
+        collider = next(g for g in parcel.spec_fn().geoms if g.contype)
+        assert collider.friction == pytest.approx(ball.friction)
+        assert collider.mass == pytest.approx(ball.mass)
+        target = cfg.commands["target"]
+        assert target.object_pose_range is None
+        assert target.target_position_range.x == pytest.approx((2, 2))
+        assert target.target_position_range.y == pytest.approx((1.1, 1.1))
+        assert target.target_position_range.z == pytest.approx((0.5, 0.5))
+    job = SimpleNamespace(spec=spec, training_scene=built, evaluation_scene=None)
+    replay = policy_scene(job, evaluation=True)
+    assert [e.id for e in replay.entities] == [ground.id, robot.id, "crate", "parcel"]
+    randomized = templates.resolve(
+        templates.merge(request.spec, {"commands": {"target": {"randomize_scene_start": True}}})
+    )
+    cfg = compile_task(randomized, asset_id=robot.asset_id, num_envs=4, seed=1, scene=built)
+    assert cfg.commands["target"].object_pose_range.x == pytest.approx((0.5, 1.4))
+
+
+def test_bound_prop_replaces_inherited_object_without_loading_its_model():
+    request = TrainingRequest(
+        spec={"extends": "push-ball", "scene_objects": {"ball": "other_ball"}}
+    )
+    room = scene()
+    other = room.entities[-1].model_copy(update={"id": "other_ball", "position": (2.0, 1.0, 0.6)})
+    room = room.model_copy(update={"entities": (*room.entities, other)})
+    built = training_scene(request, room)
+    assert "ball" not in {e.id for e in built.entities}
+    cfg = compile_task(
+        templates.resolve(request.spec), asset_id="unitree_go2", num_envs=1, seed=0, scene=built
+    )
+    assert cfg.scene.entities["ball"].init_state.pos == other.position
+    assert templates.resolve(request.spec).object_names == ("ball",)
+
+
+@pytest.mark.parametrize("source", ["missing", "crate", "robot_1"])
+def test_scene_object_needs_a_movable_prop(source):
+    request = TrainingRequest(spec={"extends": "walk", "scene_objects": {"parcel": source}})
+    with pytest.raises(ValueError, match="needs a movable scene prop"):
+        training_scene(request, scene())
+
+
+def test_scene_object_names_cannot_shadow_or_bind_a_prop_twice():
+    request = TrainingRequest(spec={"extends": "walk", "scene_objects": {"crate": "ball"}})
+    with pytest.raises(ValueError, match="hide another scene entity"):
+        training_scene(request, scene())
+    with pytest.raises(ValueError, match="only once"):
+        TrainingRequest(spec={"extends": "walk", "scene_objects": {"a": "ball", "b": "ball"}})
+
+
+@pytest.mark.parametrize("source", ["missing", "ball", "robot_1"])
+def test_a_fixture_target_must_be_static(source):
+    from workshop.training.compile import command
+
+    spec = templates.resolve(
+        {"extends": "place", "commands": {"target": {"scene_target": {"entity": source}}}}
+    )
+    with pytest.raises(ValueError, match="must be a static scene fixture"):
+        command(spec.commands["target"], scene(), {})
+
+
 def test_sensors_on_parts_a_robot_lacks_are_left_out_with_their_readers():
     from workshop.training import bodies
     from workshop.training.compile import fitted

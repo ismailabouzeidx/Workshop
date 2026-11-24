@@ -187,14 +187,16 @@ TRAINING_CONTRACTS = (
         request_model=TrainingRequest,
         result_model=TrainingJob,
         description="Start mjlab / RSL-RL PPO for the selected robot on a built-in task or a "
-        "custom task spec. Defaults: walk, 1500 iterations, 256 environments, seed 42. Returns a "
+        "custom task spec. Defaults to the selected robot's baseline, 1500 iterations, "
+        "256 environments and seed 42. Returns a "
         "job ID immediately; saves checkpoints and evaluates the task's own measures from rest.",
         rules=(
             "A headless process owns vectorized training; the editor stays paused.",
             "Uses preserved Menagerie actuators and the task's mjlab terms and expressions.",
             "Copies scene terrain and static obstacles unless environment is explicitly "
             "overridden.",
-            "Other robots, movable props and cameras are excluded and listed in the job receipt.",
+            "Bind saved movable props by ID in spec.scene_objects. The job receipt lists "
+            "other robots, unbound movable props and cameras as excluded.",
             "Each task trains only in the worlds it declares; task='stairs' requires stairs "
             "terrain. Unsupported algorithms and bad batch sizes fail validation.",
             "Randomize only what the user asked for: terrain patches and *_range settings in "

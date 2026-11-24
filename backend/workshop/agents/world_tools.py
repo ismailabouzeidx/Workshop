@@ -349,6 +349,7 @@ def invoke_extension(runtime, name, arguments):
             "environment": scene.terrain.model_dump(mode="json"),
             "static_objects": [e.id for e in scene.entities if not e.mass],
             "excluded_entities": excluded,
+            "scene_objects": spec.scene_objects,
             "algorithm": request.algorithm,
             "rollout_batch": request.rollout_batch,
             "mini_batches": request.mini_batches,
@@ -370,13 +371,35 @@ def invoke_extension(runtime, name, arguments):
             ]
         }
     if name == "list_training_tasks":
+        robots = {
+            robot.id: list(bodies.plan(robot.id).kinds)
+            for robot in robot_catalog()
+            if bodies.trainable(robot.id)
+        }
+        tasks = [templates.load(task) for task in templates.available()]
+        actor = next((e for e in snapshot.scene.entities if e.id == runtime.selected_id), None)
+        selected = None
+        if actor and actor.shape == "robot":
+            kinds = robots.get(actor.asset_id, [])
+            world = (
+                "generated" if snapshot.scene.source_environment else snapshot.scene.terrain.kind
+            )
+            selected = {
+                "asset_id": actor.asset_id,
+                "kinds": kinds,
+                "world": world,
+                "tasks_here": [
+                    task.id
+                    for task in tasks
+                    if kinds
+                    and (not task.robots or set(kinds).intersection(task.robots))
+                    and world in task.worlds
+                ],
+            }
         return {
-            "robots": {
-                robot.id: list(bodies.plan(robot.id).kinds)
-                for robot in robot_catalog()
-                if bodies.trainable(robot.id)
-            },
-            "tasks": [task_summary(templates.load(task)) for task in templates.available()],
+            "selected_robot": selected,
+            "robots": robots,
+            "tasks": [task_summary(task) for task in tasks],
             "algorithms": ["ppo"],
             "training_sensors": {
                 "lidar": {
@@ -397,7 +420,10 @@ def invoke_extension(runtime, name, arguments):
             "patches a built-in task as a JSON merge patch (null removes an entry). "
             "describe_training_task shows a task's exact names; list_training_terms finds "
             "mjlab terms. Rewards, observations, terminations and evaluation measures may "
-            "instead be {'expression': ...}; every spec states requirements for passing.",
+            "instead be {'expression': ...}; every spec states requirements for passing. "
+            "Bind a saved movable prop by ID with scene_objects: {'item': '<prop ID>'}. "
+            "For a place command set scene_target: {'entity': '<static fixture ID>', "
+            "'offset': [x, y, z]} in fixture-local meters.",
             "configuration_schema": TrainingRequest.model_json_schema(),
         }
     raise ValueError("Unknown extension tool.")

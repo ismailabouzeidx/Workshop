@@ -35,9 +35,10 @@ class TrainingRequest(BaseModel):
         "(mjlab's lift-cube recipe uses 4096).",
     )
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
-    task: str = Field(
-        default="walk",
-        description="A built-in task from list_training_tasks; walk suits its terrain itself.",
+    task: str | None = Field(
+        default=None,
+        description="A built-in task from list_training_tasks. Omit for the selected robot's "
+        "baseline: walk for quadrupeds, biped-walk for bipeds, joint-pose for fixed bases.",
     )
     spec: dict[str, Any] | None = Field(
         default=None,
@@ -69,7 +70,7 @@ class TrainingRequest(BaseModel):
     def built_in(cls, task):
         from . import templates
 
-        if task not in templates.available():
+        if task is not None and task not in templates.available():
             raise ValueError(f"No task {task!r}; built in: {', '.join(templates.available())}.")
         return task
 

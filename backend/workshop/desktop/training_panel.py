@@ -207,9 +207,9 @@ class TrainingPanel(QWidget):
             with QSignalBlocker(self.jobs):
                 self.jobs.clear()
                 for job in jobs:
+                    task = job.spec.id if job.spec else job.request.task or "walk"
                     self.jobs.addItem(
-                        f"{job.asset_id.removeprefix('unitree_')} "
-                        f"{job.spec.id if job.spec else job.request.task} · {str(job.id)[:8]}",
+                        f"{job.asset_id.removeprefix('unitree_')} {task} · {str(job.id)[:8]}",
                         job.id,
                     )
                 self.jobs.setCurrentIndex(max(0, self.jobs.findData(selected)))
@@ -235,7 +235,7 @@ class TrainingPanel(QWidget):
         self.progress.setValue(job.iteration)
         self.progress.setFormat(f"{job.iteration} / {job.request.iterations} iterations")
         lines = [
-            f"{job.asset_id} · {job.spec.title if job.spec else job.request.task} · "
+            f"{job.asset_id} · {job.spec.title if job.spec else job.request.task or 'walk'} · "
             f"{job.training_scene.terrain.kind if job.training_scene else 'flat'}",
             f"{job.request.num_envs} environments · Seed {job.request.seed}",
             f"Job {job.id}",
@@ -300,7 +300,7 @@ class TrainingPanel(QWidget):
 
     def _export_video(self):
         job = self.service.get(self.jobs.currentData())
-        name = f"{job.spec.id if job.spec else job.request.task}-{str(job.id)[:8]}.mp4"
+        name = f"{job.spec.id if job.spec else job.request.task or 'walk'}-{str(job.id)[:8]}.mp4"
         target, _ = QFileDialog.getSaveFileName(
             self, "Export evaluation video", str(Path.home() / name), "MP4 video (*.mp4)"
         )

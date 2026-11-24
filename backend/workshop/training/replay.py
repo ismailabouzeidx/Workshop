@@ -12,11 +12,14 @@ from ..scene import EntityDefinition, EntityState, SceneDefinition, Snapshot
 def policy_scene(job=None, *, evaluation=False):
     """The world a job trained or evaluated in, with its task's movable objects."""
     scene = base_scene(job, evaluation)
-    if job and job.spec and job.spec.objects:
+    if job and job.spec and job.spec.object_names:
         from .compile import object_definitions
 
-        placed = object_definitions(job.spec, job.training_scene).values()
-        scene = scene.model_copy(update={"entities": (*scene.entities, *placed)})
+        placed = object_definitions(job.spec, scene).values()
+        sources = set(job.spec.scene_objects.values())
+        scene = scene.model_copy(
+            update={"entities": (*(e for e in scene.entities if e.id not in sources), *placed)}
+        )
     return scene
 
 

@@ -58,14 +58,26 @@ def load(task_id):
     return resolve(json.loads((FOLDER / f"{task_id}.json").read_text()))
 
 
-def for_request(request, scene):
+def for_request(request, scene, asset_id=None):
     """The spec a request trains on its training scene: its custom spec, or a built-in
     one. Walking over anything but flat ground reads the terrain ahead with a scan."""
     if request.spec is not None:
         return resolve(request.spec)
+    task = request.task
+    if task is None:
+        from . import bodies
+
+        if asset_id is None and scene is not None:
+            asset_id = next((e.asset_id for e in scene.entities if e.shape == "robot"), None)
+        kinds = bodies.plan(asset_id).kinds if asset_id else ()
+        if "fixed-base" in kinds or "arm" in kinds:
+            return load("joint-pose")
+        if "biped" in kinds:
+            return load("biped-walk")
+        task = "walk"
     uneven = scene is not None and (
         scene.terrain.kind != "flat" or scene.source_environment is not None
     )
-    if request.task == "walk":
+    if task == "walk":
         return load("walk-terrain" if uneven else "walk")
-    return load(request.task)
+    return load(task)

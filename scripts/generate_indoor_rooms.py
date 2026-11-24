@@ -22,7 +22,7 @@ from indoor.rooms import ALIASES, ROOMS
 from PIL import Image
 from workshop.external import catalogs, polyhaven
 from workshop.projects import create_project, open_project, save_project
-from workshop.scene import LightDefinition, SceneLook, SkyDefinition, Snapshot
+from workshop.scene import LightDefinition, OpeningView, SceneLook, SkyDefinition, Snapshot
 from workshop.worlds.check import check
 from workshop.worlds.compose import model_entity, structure_entity, yaw_quaternion
 from workshop.worlds.sky import prepare as prepare_sky
@@ -148,7 +148,7 @@ class Interior:
     def furniture(self, id, spec, zone, surfaces):
         return self.structure(id, "fixture", spec, world(zone, z=BASE), zone[2], surfaces)
 
-    def stock(self, id, kind, zone, x, y, z, yaw=0, color=0, mass=0, support=None):
+    def stock_template(self, kind, color):
         key = (kind, color)
         if key not in self.templates:
             spec = product(kind)
@@ -162,14 +162,23 @@ class Interior:
                 )
                 used = {p.surface for p in spec.fixture.pieces}
                 item = structure_entity(
-                    self.store, id, "fixture", spec, (0, 0, 0), 0, {p: palette[p] for p in used}
+                    self.store,
+                    "prototype",
+                    "fixture",
+                    spec,
+                    (0, 0, 0),
+                    0,
+                    {p: palette[p] for p in used},
                 )
             else:
                 asset = ALIASES.get(kind, kind)
                 ensure_asset("models", asset)
-                item, _ = model_entity(self.store, id, asset, (0, 0, 0), 0)
+                item, _ = model_entity(self.store, "prototype", asset, (0, 0, 0), 0)
             self.templates[key] = item
-        template = self.templates[key]
+        return self.templates[key]
+
+    def stock(self, id, kind, zone, x, y, z, yaw=0, color=0, mass=0, support=None):
+        template = self.stock_template(kind, color)
         recipe = json.loads(template.recipe)
         recipe["yaw"] = zone[2] + yaw
         if support and not mass:
@@ -187,6 +196,71 @@ class Interior:
         if mass:
             self.picks.append(id)
         return item
+
+    def stock_shelves(self, support, zone, width, depth, levels, reserve=False):
+        """Face similar items together. Keep space between lots and behind the working stock."""
+        stackable = {
+            "map_folio",
+            "paper_ream",
+            "bound_book",
+            "mailer",
+            "parts_case",
+            "mineral_box",
+            "folded_cloth",
+            "game_box",
+            "card_deck",
+            "chocolate",
+            "cassette",
+        }
+        for tier, level in enumerate(levels):
+            # A high shelf has fewer lots. Chest-height shelves carry the open stock.
+            lots = 2 if tier == len(levels) - 1 or self.room.family == "archive" else 3
+            bay = (width - 0.23) / lots
+            for lot in range(lots):
+                kind = self.room.stock[(tier + lot) % len(self.room.stock)]
+                color = (tier + lot) % len(STOCK_COLORS)
+                sx, sy, sz = self.stock_template(kind, color).size
+                # Store LPs like files, edge-on to the aisle, as at a record store.
+                yaw = 90 if kind == "record_sleeve" else 0
+                if yaw:
+                    sx, sy = sy, sx
+                gap = 0.012 if kind in stackable or yaw else self.rng.uniform(0.026, 0.055)
+                cols = min(4, max(1, int((bay - 0.07) / (sx + gap))))
+                if tier == len(levels) - 1:
+                    cols = max(1, cols - 1)
+                rows = (
+                    2
+                    if (reserve or self.room.family in ("food", "market"))
+                    and 2 * sy + 0.10 <= depth - 0.12
+                    else 1
+                )
+                pile = min(3, int(0.30 / sz)) if kind in stackable and rows == 1 else 1
+                # Limit each lot to six physical pieces. A withdrawn item leaves its slot open.
+                cols = min(cols, max(1, 6 // (rows * max(1, pile))))
+                front = -depth / 2 + 0.065 + sy / 2
+                edge = -width / 2 + 0.115 + bay * lot + self.rng.uniform(0.012, 0.045)
+                for row in range(rows):
+                    for col in range(cols):
+                        copies = self.rng.randint(1, pile) if pile > 1 else 1
+                        if row == 0 and col == cols - 1 and cols > 2 and self.rng.random() < 0.40:
+                            continue
+                        base = BASE + level
+                        on = support
+                        for copy in range(copies):
+                            id = f"{support}_{tier}_{lot}_{row}_{col}_{copy}"
+                            self.stock(
+                                id,
+                                kind,
+                                zone,
+                                edge + sx / 2 + col * (sx + gap),
+                                front + row * (sy + 0.037),
+                                base,
+                                yaw,
+                                color,
+                                support=on,
+                            )
+                            base += sz
+                            on = id
 
     def furnish(self, project):
         r = self.room
@@ -330,45 +404,14 @@ class Interior:
                 i,
                 support="worktable",
             )
-        for j, z in enumerate((0.26, 0.68, 1.10, 1.52, 1.94)):
-            count = self.rng.randint(6, 8) if j < 4 else self.rng.randint(4, 6)
-            spacing = 0.29
-            start = self.rng.uniform(-1.06, -0.98) if j % 2 == 0 else 1.02 - (count - 1) * spacing
-            for i in range(count):
-                kind = r.stock[(j + i // 3) % len(r.stock)]
-                self.stock(
-                    f"shelf_{j + 1}_{i + 1}",
-                    kind,
-                    rack,
-                    start + i * spacing,
-                    self.rng.uniform(-0.06, 0.06),
-                    BASE + z,
-                    self.rng.uniform(-3, 3),
-                    (j + i // 3 + v) % 6,
-                    support="stock_rack",
-                )
+        self.stock_shelves("stock_rack", rack, 2.62, 0.55, (0.26, 0.68, 1.10, 1.52, 1.94))
         if self.layout == "Stockroom":
             gondola = (0.08, -0.25, 0)
             levels = (0.24, 0.65, 1.06, 1.47)
             self.furniture(
                 "reserve_stock", shelving(2.82, 0.80, levels, "workshop"), gondola, colors
             )
-            for tier, z in enumerate(levels):
-                for row in range(2):
-                    count = self.rng.randrange(7, 10)
-                    for col in range(count):
-                        kind = r.stock[(tier + row + col // 4) % len(r.stock)]
-                        self.stock(
-                            f"lot_{tier}_{row}_{col}",
-                            kind,
-                            gondola,
-                            -1.15 + col * 0.287,
-                            -0.18 + row * 0.33,
-                            BASE + z,
-                            self.rng.uniform(-1, 1),
-                            (tier + row + col // 4) % 6,
-                            support="reserve_stock",
-                        )
+            self.stock_shelves("reserve_stock", gondola, 2.82, 0.80, levels, reserve=True)
         self.structure(
             "work_order",
             "sign",
@@ -415,15 +458,19 @@ class Interior:
                 ),
                 LightDefinition(
                     id="worklight",
-                    kind="point",
-                    position=(*world(bench)[:2], 2.5),
-                    intensity=1050,
+                    kind="spot",
+                    direction=(0, 0, -1),
+                    cutoff=70,
+                    position=(bench[0] * 0.55, bench[1] * 0.55, 2.86),
+                    intensity=900,
                     radius=0.42,
                     shadows=False,
                 ),
                 LightDefinition(
                     id="window",
-                    kind="point",
+                    kind="spot",
+                    direction=(0.8, -0.72, -0.38),
+                    cutoff=65,
                     position=(-1.7, 1.6, 2.39),
                     intensity=950,
                     color=(0.85, 0.92, 1),
@@ -434,7 +481,7 @@ class Interior:
                     id="door_fill",
                     kind="point",
                     position=(1.6, -1.7, 2.24),
-                    intensity=800,
+                    intensity=280,
                     radius=0.63,
                     shadows=False,
                 ),
@@ -446,8 +493,51 @@ class Interior:
         return scene
 
 
-def generate(root, room, layout):
-    name = f"{room.name} - {layout}"
+STUDIES = {
+    "Biscuit Packing Room": "biscuit_dispatch",
+    "Cycle Service Bay": "cycle_service",
+    "Morning Patisserie": "morning_bakery",
+    "Local History Reading Room": "reading_room",
+    "Propagation Nursery": "plant_nursery",
+}
+
+
+def standard_views(room, layout, picks):
+    public = isinstance(room, InteriorBrief)
+    bench = (0, 0, 0) if public else PLANS[layout][0]
+    w, d = (8.0, 6.8) if public else PLANS[layout][-1]
+    eye = (
+        (w / 2 - 0.35, -d / 2 + 0.27, 1.83)
+        if layout != "Peninsula"
+        else (-w / 2 + 0.34, -d / 2 + 0.24, 1.78)
+    )
+    views = [
+        dict(name="Room", eye=eye, target=[-0.20, 0.80, 1.03], fovy=67),
+        dict(
+            name="Work",
+            eye=world(bench, -0.83, -1.72, 1.88),
+            target=world(bench, 0.02, 0.03, BASE + 0.99),
+            fovy=57,
+        ),
+    ]
+    if public:
+        views = [
+            dict(
+                name="Room",
+                eye=(w / 2 - 0.24, -d / 2 + 0.23, 1.88),
+                target=(0, 0.72, 0.91),
+                fovy=68,
+            ),
+            dict(name="Work", focus=[picks[0]], azimuth=-75, elevation=38, fovy=53),
+        ]
+    return views
+
+
+def generate(root, room, layout, seed=0, *, design=None, panda=False):
+    activity = layout == "Activity"
+    title = room if activity else room.name
+    edition = f" {seed}" if activity and seed else ""
+    name = f"{title} - {layout}{edition}"
     dest = root / name
     if dest.exists():
         if (dest / "report.json").exists():
@@ -456,10 +546,40 @@ def generate(root, room, layout):
     started = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix=".building-", dir=root) as staging:
         project = create_project(Path(staging), name, "empty")
-        builder = Interior(project, room, layout)
-        public = isinstance(room, InteriorBrief)
-        scene = compose(builder, project, sky) if public else builder.furnish(project)
-        if room.name == "Citrus Packing Room":
+        study = None
+        details = {}
+        if activity:
+            from workshop.worlds.interiors.design import compose_design
+            from workshop.worlds.interiors.studies import build
+            from workshop.worlds.interiors.studio import Studio
+
+            if design:
+                study = Studio(project.assets(), project.document.scene, seed)
+                scene = compose_design(study, design)
+            else:
+                scene, study = build(project.assets(), project.document.scene, STUDIES[room], seed)
+            if panda and study.arm_setup:
+                from workshop.robots import robot_definition
+
+                robot = robot_definition(panda, "robot_1", study.arm_setup["base_position"])
+                scene = scene.model_copy(
+                    update={"entities": (*scene.entities, robot), "next_robot": 2}
+                )
+            scene = scene.model_copy(update={"version": 1})
+            details = dict(stations=study.stations, views=study.views, seed=seed)
+            if study.arm_setup:
+                details["arm_setup"] = study.arm_setup
+        else:
+            builder = Interior(project, room, layout)
+            public = isinstance(room, InteriorBrief)
+            scene = compose(builder, project, sky) if public else builder.furnish(project)
+            overview = standard_views(room, layout, builder.picks)[0]
+            opening = OpeningView.model_validate({k: v for k, v in overview.items() if k != "name"})
+            look = scene.look.model_copy(
+                update={"opening_view": opening, "show_ground_plane": False}
+            )
+            scene = scene.model_copy(update={"look": look})
+        if title == "Citrus Packing Room":
             # Scanned fruit has an irregular base. Let MuJoCo find its resting
             # orientation on the table before saving the starting pose.
             import mujoco
@@ -489,45 +609,25 @@ def generate(root, room, layout):
         checked = time.perf_counter()
         if not findings["ok"]:
             raise ValueError("; ".join(findings["problems"]))
-        bench = (0, 0, 0) if public else PLANS[layout][0]
         scene = reopened.document.scene
         snapshot = Snapshot(scene=scene, entities=scene.initial_states(), device="cpu")
-        w, d = (8.0, 6.8) if public else PLANS[layout][-1]
-        eye = (
-            (w / 2 - 0.35, -d / 2 + 0.27, 1.83)
-            if layout != "Peninsula"
-            else (-w / 2 + 0.34, -d / 2 + 0.24, 1.78)
-        )
-        views = [
-            dict(name="Room", eye=eye, target=[-0.20, 0.80, 1.03], fovy=67),
-            dict(
-                name="Work",
-                eye=world(bench, -0.83, -1.72, 1.88),
-                target=world(bench, 0.02, 0.03, BASE + 0.99),
-                fovy=57,
-            ),
-        ]
-        if public:
-            views = [
-                dict(
-                    name="Room",
-                    eye=(w / 2 - 0.24, -d / 2 + 0.23, 1.88),
-                    target=(0, 0.72, 0.91),
-                    fovy=68,
-                ),
-                dict(name="Work", focus=[builder.picks[0]], azimuth=-75, elevation=38, fovy=53),
-            ]
-        for label, data in draw(snapshot, None, views, reopened.assets().root, (800, 520)):
+        if study:
+            details["access"] = study.check_access(scene)
+        views = study.views if study else standard_views(room, layout, builder.picks)
+        for label, data in draw(
+            snapshot, None, views, reopened.assets().root, (1280, 832) if study else (800, 520)
+        ):
             (folder / (label + ".jpg")).write_bytes(data)
         finished = time.perf_counter()
         write(
             folder / "report.json",
             dict(
-                room=room.name,
-                plan=layout,
-                task=room.task,
-                pick_ids=builder.picks,
-                destination="receiving_tray",
+                room=title,
+                plan=layout + edition,
+                task=study.task if study else room.task,
+                pick_ids=[e.id for e in scene.entities if e.mass and e.shape != "robot"],
+                **details,
+                **({} if study else {"destination": "receiving_tray"}),
                 physics=findings,
                 seconds=dict(
                     build=built - started,
@@ -544,11 +644,42 @@ def generate(root, room, layout):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--room", choices=[r.name for r in [*ROOMS, *INTERIORS]], action="append")
-    parser.add_argument("--layout", choices=[*PLANS, "Interior"], action="append")
+    parser.add_argument(
+        "--room",
+        choices=sorted({*(r.name for r in [*ROOMS, *INTERIORS]), *STUDIES}),
+        action="append",
+    )
+    parser.add_argument("--seed", type=int, default=0, help="Variation of the staged activity")
+    parser.add_argument("--design", type=Path, help="Build a custom indoor design from JSON")
+    parser.add_argument(
+        "--panda", metavar="ASSET_ID", help="Stage an installed Panda in the biscuit packing room"
+    )
+    parser.add_argument("--layout", choices=[*PLANS, "Interior", "Activity"], action="append")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     errors = {}
+    if args.design:
+        from workshop.worlds.interiors.design import Design
+
+        design = Design.model_validate_json(args.design.read_text())
+        generate(
+            args.output,
+            args.design.stem.replace("-", " ").title(),
+            "Activity",
+            args.seed,
+            design=design,
+        )
+        publish(args.output)
+        return
+    if not args.layout or "Activity" in args.layout:
+        for title in STUDIES:
+            if args.room and title not in args.room:
+                continue
+            try:
+                generate(args.output, title, "Activity", args.seed, panda=args.panda)
+            except Exception as exc:
+                errors[title] = str(exc)
+                print(f"FAILED {title}: {exc}", flush=True)
     for r in [*ROOMS, *INTERIORS]:
         if args.room and r.name not in args.room:
             continue

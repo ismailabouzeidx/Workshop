@@ -129,3 +129,30 @@ PYTHONPATH=backend python scripts/generate_indoor_rooms.py artifacts/indoor-coll
 Select one brief with `--room "Cycle Service Bay"` or a particular arrangement with `--layout Stockroom`. Each saved project has passed a 1.5-second settling check after reopening. The report lists each movable target and its receiving tray. Stock and furniture retain individual scene identities. The generated projects and downloaded assets live outside version control.
 
 The indoor run produced 128 projects across 32 briefs, with 9,164 entities and 796 movable targets. Twenty-four work areas each have five arrangements. Eight more interiors have individually authored layouts. On the development machine with cached assets, the median was 3.59 seconds to build, save, reopen, check and render two views of a project. Individual times ranged from 2.89 to 8.88 seconds. The two earlier chat-authored scenes took 7m 38s and 7m 44s to first save, before review or corrections.
+
+### Activity rooms and indoor stock distribution
+
+- [x] Stage a wheel truing bench, morning pastry counter, reference library, propagation nursery and biscuit-packing room around the work someone performs there. Support custom station layouts through the same chat and MCP tool.
+- [x] Seat editable models on their physical supports and measure a 65 cm route from the doorway to each designated working position before committing the scene.
+- [x] Store an opening camera in the project. Inspect both the whole room and the working view in the native renderer.
+- [x] Group shelf stock by lot and use its dimensions for spacing, depth and stack height. A stockroom has back stock, a record library has edge-on sleeves and an archive has stacked folios.
+- [x] Compare the packing workcell against the published cookie sorter, then verify a stationary-belt Panda transfer to each carton in live physics. Google’s example uses a moving belt and labels its main view Blender Cycles. [Google DeepMind example](https://github.com/google-deepmind/robotics-antigravity-plugin#cookie-factory)
+
+Generate a featured room with the installed Panda ID from `list_robots`, or load a custom drawing.
+The project includes the authored views, physics checks and local generation timings.
+
+```bash
+PYTHONPATH=backend python scripts/generate_indoor_rooms.py artifacts/indoor-revision \
+    --layout Activity --room "Biscuit Packing Room" --panda "$PANDA_ASSET_ID"
+PYTHONPATH=backend python scripts/generate_indoor_rooms.py artifacts/indoor-revision \
+    --design resources/interiors/shortwave-repair.json
+```
+
+An empty output directory produces fresh projects. Existing completed projects are
+skipped. The offline gallery puts activity rooms first. Its working view shows the
+operation at hand, and its reverse view shows how the surrounding room supports it.
+The revised gallery contains 134 projects across 35 briefs, with 830 movable task props.
+On the development laptop with cached assets, the median was 4.19 seconds to build,
+reopen, check and render a project. The six activity rooms took 10.0–12.5 seconds each
+for three 1280 × 832 views and the route check. Five more rooms passed under seed 7.
+[Local revised gallery](../artifacts/indoor-revision/index.html)

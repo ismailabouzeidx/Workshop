@@ -283,7 +283,9 @@ def compose(b, project, sky):
             *(
                 LightDefinition(
                     id=f"light_{i}",
-                    kind="point",
+                    kind="spot",
+                    direction=(0, 0, -1),
+                    cutoff=72,
                     position=(x, y, 2.69),
                     intensity=900,
                     radius=0.6,

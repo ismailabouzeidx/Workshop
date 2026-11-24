@@ -306,8 +306,11 @@ def sensors(spec, plan, scene):
     from .sensors import PlanarLidarPattern, mount_site
 
     roles = plan.roles
-    # Rays see the terrain; in a generated world also its collision shapes (group 5).
-    groups = (0, 5) if scene is not None and scene.source_environment else (0,)
+    # Authored rooms and imported worlds both use group 5 for physical mesh surfaces.
+    mesh_floor = scene is not None and (
+        scene.source_environment or any(e.shape == "mesh" and not e.mass for e in scene.entities)
+    )
+    groups = (0, 5) if mesh_floor else (0,)
 
     def pattern(value):
         if value.type == "grid":
@@ -480,7 +483,7 @@ def robot_entity(spec, plan, scene, relative=False):
     from mjlab.actuator import XmlActuatorCfg
     from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
 
-    from ..controller import MenageriePdActuatorCfg
+    from ..controller import MenageriePdActuatorCfg, ScopedBodyEntityCfg
     from ..robots import robot_asset
     from .sensors import mounted_robot_spec
     from .task import learning_spec
@@ -501,13 +504,17 @@ def robot_entity(spec, plan, scene, relative=False):
             # its patch's origin; this is the height above it.
             state["pos"] = (0.0, 0.0, definition.position[2])
     mounted = {n: s for n, s in spec.sensors.items() if isinstance(s, (NativeSensor, LidarSensor))}
-    robot = EntityCfg(
+    asset = robot_asset(plan.asset_id)
+    entity_type = (
+        ScopedBodyEntityCfg if any("/" in name for name in asset.body_names) else EntityCfg
+    )
+    robot = entity_type(
         spec_fn=partial(mounted_robot_spec, plan.asset_id, mounted)
         if mounted
         else partial(learning_spec, plan.asset_id),
         init_state=EntityCfg.InitialStateCfg(
             **state,
-            joint_pos={j.name: j.position for j in robot_asset(plan.asset_id).home_joints},
+            joint_pos={j.name: j.position for j in asset.home_joints},
             joint_vel={".*": 0.0},
         ),
         articulation=EntityArticulationInfoCfg(
@@ -783,7 +790,11 @@ def compile_task(
         from ..terrain import add_world_geometry
 
         scene_cfg.spec_fn = partial(
-            add_world_geometry, scene=scene, terrain=not gridded, entities=not variants
+            add_world_geometry,
+            scene=scene,
+            renderer="training",
+            terrain=not gridded,
+            entities=not variants,
         )
     # Contacts a task's movable objects add, as the engine counts its props': mujoco_warp
     # writes up to four per convex shape against the ground or a neighbour, and a box on a

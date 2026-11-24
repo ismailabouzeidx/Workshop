@@ -81,6 +81,46 @@ def test_hidden_indoor_horizon_keeps_floor_physics_and_saved_framing(tmp_path):
     assert model.vis.global_.fovy == 57
 
 
+@pytest.mark.parametrize("with_room", [False, True])
+def test_training_foot_rays_can_hit_the_indoor_floor(tmp_path, with_room):
+    import mujoco
+    from workshop.robots import robot_definition
+    from workshop.scene import SceneDefinition, drop_scene
+    from workshop.training import templates
+    from workshop.training.compile import compile_task
+
+    ground = drop_scene().entities[0]
+    robot = robot_definition("unitree_go2", "robot_1", (0, 0, 0.4))
+    entities = [ground, robot]
+    if with_room:
+        room = structure_entity(
+            AssetStore(tmp_path),
+            "room",
+            "room",
+            StructureSpec(size=(4, 4)),
+            (0, 0, 0.1),
+            0,
+            {},
+        )
+        entities.append(room)
+    scene = SceneDefinition(entities=entities, look=SceneLook(show_ground_plane=False))
+    cfg = compile_task(
+        templates.load("walk"), asset_id=robot.asset_id, num_envs=4, seed=0, scene=scene
+    )
+    scan = next(s for s in cfg.scene.sensors if s.name == "foot_height_scan")
+    spec = mujoco.MjSpec()
+    cfg.scene.spec_fn(spec)
+    model = spec.compile()
+    data = mujoco.MjData(model)
+    mujoco.mj_forward(model, data)
+    mask = np.isin(np.arange(6), scan.include_geom_groups).astype(np.uint8)
+    hit = np.array([-1], dtype=np.int32)
+    distance = mujoco.mj_ray(model, data, [0, 0, 0.3], [0, 0, -1], mask, 1, -1, hit)
+    assert distance > 0
+    name = model.geom(hit[0]).name
+    assert name.startswith("room_collision_") if with_room else name == "ground"
+
+
 def test_printing_follows_the_packet_and_adds_no_contact_geometry(tmp_path):
     store = AssetStore(tmp_path)
     spec = StructureSpec(

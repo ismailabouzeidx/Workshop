@@ -285,7 +285,8 @@ def add_world_geometry(
     """Add world geometry; returns IDs of entities shown without their appearance.
 
     `renderer` is the one that will draw this model: the editor's (MuJoCo's Filament) or
-    the robot cameras' mujoco_warp, which light baked surfaces differently. Without
+    the robot cameras' mujoco_warp, which light baked surfaces differently. Training uses
+    physical geometry for range sensors, including the ground outside a room. Without
     `terrain`, mjlab's terrain entity has already added the generated terrain; without
     `entities`, also the scene's own parts (training across world variants).
     """
@@ -367,7 +368,12 @@ def add_world_geometry(
                 geom.contype = geom.conaffinity = 0
                 geom.group = 5
                 geom.rgba = [0, 0, 0, 0]
-            elif entity.shape == "plane" and scene.look and not scene.look.show_ground_plane:
+            elif (
+                entity.shape == "plane"
+                and renderer != "training"
+                and scene.look
+                and not scene.look.show_ground_plane
+            ):
                 # Indoor floors enclose the workspace. Through the windows the panorama
                 # supplies the distant ground, while the physical plane still supports objects.
                 geom = spec.geom(entity.id)

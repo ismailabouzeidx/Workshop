@@ -73,17 +73,22 @@ ARM = """
 
 
 @pytest.fixture
-def installed_arm():
+def installed_arm(request):
     from workshop.robot_library import InstalledRobot, asset_id, library_root, revision
 
-    identifier = asset_id("test_arm_description")
+    description = getattr(request, "param", "test_arm_description")
+    identifier = asset_id(description)
     folder = library_root() / "installed" / identifier
     folder.mkdir(parents=True)
-    (folder / "arm.xml").write_text(ARM)
+    xml = ARM
+    if description == "scoped_arm_description":
+        for link in ("hand", "left_finger", "right_finger"):
+            xml = xml.replace(f'body name="{link}"', f'body name="vendor/{link}"')
+    (folder / "arm.xml").write_text(xml)
     (folder / "LICENSE").write_text("Test fixture.")
     record = InstalledRobot(
         asset_id=identifier,
-        description_id="test_arm_description",
+        description_id=description,
         name="Test Arm",
         commit=revision(),
         mjcf="arm.xml",
@@ -162,6 +167,19 @@ def test_the_place_task_compiles_for_an_arm(installed_arm):
                 "commands": {"target": {"type": "place", "object": "missing"}},
             }
         )
+
+
+@pytest.mark.parametrize("installed_arm", ["scoped_arm_description"], indirect=True)
+def test_place_contact_sensors_bind_to_namespaced_source_links(installed_arm):
+    from mjlab.scene import Scene
+    from workshop.training import templates
+    from workshop.training.compile import compile_task
+
+    cfg = compile_task(templates.load("place"), asset_id=installed_arm, num_envs=4, seed=1)
+    model = Scene(cfg.scene, device="cpu").compile()
+    contact = model.sensor_type == mujoco.mjtSensor.mjSENS_CONTACT
+    sensed = {model.body(i).name for i in model.sensor_objid[contact]}
+    assert {"robot/vendor/hand", "robot/vendor/left_finger", "robot/vendor/right_finger"} <= sensed
 
 
 def test_an_arm_on_a_counter_works_from_the_counters_top(installed_arm):

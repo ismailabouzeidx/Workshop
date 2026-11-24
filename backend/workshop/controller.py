@@ -4,10 +4,26 @@ from dataclasses import dataclass
 
 import torch
 from mjlab.actuator import IdealPdActuator, IdealPdActuatorCfg
+from mjlab.entity import Entity, EntityCfg
 
 # Software servo gains; motor limits always come from the source model.
 POSITION_STIFFNESS = 150.0
 POSITION_DAMPING = 5.0
+
+
+class ScopedBodyEntity(Entity):
+    """Expose MJCF link paths such as wx250s/gripper_link to mjlab's body matchers."""
+
+    @property
+    def body_names(self):
+        names = tuple(body.name for body in self.spec.bodies[1:])
+        # Scene.attach prepends the entity name. The rest belongs to the source.
+        return tuple(name.partition("/")[2] for name in names) if self.spec.parent else names
+
+
+class ScopedBodyEntityCfg(EntityCfg):
+    def build(self):
+        return ScopedBodyEntity(self)
 
 
 def enable_position_control(entity, joint_names):

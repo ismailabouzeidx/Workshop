@@ -14,7 +14,7 @@ from PySide6.QtCore import QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QWidget
 
-from ..filament import Frames, line, outline_box
+from ..filament import Frames, free_camera, line, outline_box
 from ..scene import Snapshot, inspected_object
 from .framing import keep_in_sight
 from .picking import hit_object
@@ -106,7 +106,15 @@ class SceneView(QWidget):
     def apply_snapshot(self, snapshot: Snapshot) -> None:
         if snapshot.scene.version != self._latest.scene.version:
             self.imported = {}
+        previous_look = self._latest.scene.look
         self._latest = snapshot
+        look = snapshot.scene.look
+        if (
+            look
+            and look.opening_view
+            and (not previous_look or look.opening_view != previous_look.opening_view)
+        ):
+            self.camera = free_camera(look.opening_view.eye, look.opening_view.target)
         if self.loading:
             # A released view (its window is closing) builds nothing more.
             if self._loading_version != snapshot.scene.version and not self._closing:
@@ -165,10 +173,14 @@ class SceneView(QWidget):
         self._dirty = True
 
     def reset_camera(self) -> None:
-        self.camera.lookat[:] = (0, 0, 1)
-        self.camera.distance = 7
-        self.camera.azimuth = 120
-        self.camera.elevation = -24
+        look = self._latest.scene.look
+        if look and look.opening_view:
+            self.camera = free_camera(look.opening_view.eye, look.opening_view.target)
+        else:
+            self.camera.lookat[:] = (0, 0, 1)
+            self.camera.distance = 7
+            self.camera.azimuth = 120
+            self.camera.elevation = -24
         if self._failed:
             # Home retries a build or a renderer that failed.
             self._failed = False

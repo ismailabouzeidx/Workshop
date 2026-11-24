@@ -19,6 +19,31 @@ def lettering(store, spec):
     inset = 0.035 * min(spec.width, spec.height - bottom)
     width = spec.width - 2 * inset
     height = spec.height - bottom - 2 * inset
+    y = -spec.thickness / 2 - 0.001
+    z = bottom + inset
+    corners = np.array(
+        [
+            [-width / 2, y, z],
+            [width / 2, y, z],
+            [width / 2, y, z + height],
+            [-width / 2, y, z + height],
+        ]
+    )
+    return printed_face(store, sign, corners, [0, -1, 0], width, height)
+
+
+def fixture_mark(store, mark):
+    w, h = mark.width, mark.height
+    if mark.face == "top":
+        corners = [[-w / 2, -h / 2, 0], [w / 2, -h / 2, 0], [w / 2, h / 2, 0], [-w / 2, h / 2, 0]]
+        normal = [0, 0, 1]
+    else:
+        corners = [[-w / 2, 0, -h / 2], [w / 2, 0, -h / 2], [w / 2, 0, h / 2], [-w / 2, 0, h / 2]]
+        normal = [0, -1, 0]
+    return printed_face(store, mark, np.array(corners) + mark.center, normal, w, h)
+
+
+def printed_face(store, sign, corners, normal, width, height):
     scale = 1024 / max(width, height)
     w, h = max(16, round(width * scale)), max(16, round(height * scale))
     image = Image.new("RGB", (w, h), sign.paper)
@@ -32,29 +57,19 @@ def lettering(store, spec):
         draw.text((w / 2, y), text, anchor="mm", fill=sign.ink, font=font)
 
     if sign.lines:
-        line(sign.title, 0.23 * h, 0.15 * h)
+        line(sign.title, 0.26 * h, 0.36 * h)
         draw.line(
-            (margin, 0.38 * h, w - margin, 0.38 * h), fill=sign.ink, width=max(1, round(h * 0.003))
+            (margin, 0.51 * h, w - margin, 0.51 * h), fill=sign.ink, width=max(1, round(h * 0.003))
         )
-        step = 0.50 * h / len(sign.lines)
+        step = 0.41 * h / len(sign.lines)
         for n, text in enumerate(sign.lines):
-            line(text, 0.42 * h + (n + 0.5) * step, min(0.10 * h, 0.58 * step))
+            line(text, 0.54 * h + (n + 0.5) * step, min(0.18 * h, 0.70 * step))
     else:
         line(sign.title, h / 2, 0.42 * h)
 
-    y = -spec.thickness / 2 - 0.001
-    z = bottom + inset
-    corners = np.array(
-        [
-            [-width / 2, y, z],
-            [width / 2, y, z],
-            [width / 2, y, z + height],
-            [-width / 2, y, z + height],
-        ]
-    )
     faces = np.array([[0, 1, 2], [0, 2, 3]])
     uv = np.array([[0, 0], [1, 0], [1, 1], [0, 1]])
-    data = surface_obj(corners[faces], np.tile([0, -1, 0], (2, 3, 1)), uv[faces])
+    data = surface_obj(corners[faces], np.tile(normal, (2, 3, 1)), uv[faces])
     return MeshAppearance(
         mesh=store.add(data, "model/obj"),
         triangles=2,

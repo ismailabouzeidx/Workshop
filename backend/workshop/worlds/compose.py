@@ -181,6 +181,10 @@ def structure_entity(
         from .signs import lettering
 
         rendered.append(lettering(store, spec))
+    if kind == "fixture" and spec.fixture.marks:
+        from .signs import fixture_mark
+
+        rendered.extend(fixture_mark(store, mark) for mark in spec.fixture.marks)
     colliders = tuple(collider(s.points) for s in solids)
     low, high = structures.extent(solids)
     largest = max(colliders, key=lambda c: np.ptp(np.asarray(c.vertices), axis=0).prod())

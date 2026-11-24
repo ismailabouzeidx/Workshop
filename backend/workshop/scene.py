@@ -580,10 +580,27 @@ class Atmosphere(BaseModel):
     vignette: bool = False
 
 
+class OpeningView(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    eye: Vector3
+    target: Vector3
+    fovy: float = Field(default=45, ge=15, le=100)
+
+    @model_validator(mode="after")
+    def sightline(self):
+        if math.dist(self.eye, self.target) < 0.05:
+            raise ValueError("The opening camera needs a distinct eye and target.")
+        return self
+
+
 class SceneLook(BaseModel):
     """How a composed world is lit and filmed; physics never reads it."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
+    opening_view: OpeningView | None = None
+    show_ground_plane: bool = Field(
+        default=True, description="Draw the bare horizon beyond the authored floor."
+    )
     lights: tuple[LightDefinition, ...] = Field(default=(), max_length=16)
     sky: SkyDefinition | None = None
     atmosphere: Atmosphere = Field(default_factory=Atmosphere)

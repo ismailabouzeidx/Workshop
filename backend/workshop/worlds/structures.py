@@ -86,6 +86,15 @@ class FixturePiece(BaseModel):
     )
 
 
+class PrintedMark(SignText):
+    """Lettering printed on the top or front face of a rigid item, in its base frame."""
+
+    center: tuple[float, float, float]
+    width: float = Field(gt=0, le=10)
+    height: float = Field(gt=0, le=10)
+    face: Literal["top", "front"] = "top"
+
+
 class Fixture(BaseModel):
     """One rigid, selectable item. Keep independently usable things in separate entities."""
 
@@ -93,6 +102,7 @@ class Fixture(BaseModel):
     label: str = Field(min_length=1, max_length=60)
     mass: float = Field(default=0, ge=0, le=1000, description="Kilograms. Zero fixes the fixture.")
     pieces: tuple[FixturePiece, ...] = Field(min_length=1, max_length=48)
+    marks: tuple[PrintedMark, ...] = Field(default=(), max_length=8)
 
 
 class StructureSpec(BaseModel):

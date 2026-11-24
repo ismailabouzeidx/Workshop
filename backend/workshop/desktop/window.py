@@ -110,7 +110,8 @@ class WorkshopWindow(QMainWindow):
             if geometry is not None:
                 self.restoreGeometry(geometry)
         self.set_workspace_mode("agent")
-        self.view.frame_selection()
+        if not (self.snapshot.scene.look and self.snapshot.scene.look.opening_view):
+            self.view.frame_selection()
 
     def _action(self, key, text, callback, *, shortcut=None, image=None, checkable=False):
         action = QAction(text, self)
@@ -441,13 +442,16 @@ class WorkshopWindow(QMainWindow):
         self.outliner.set_entities(self.snapshot.scene.entities, self.view.imported)
         self._apply_snapshot(self.snapshot)
         self.view.set_selection(self.selected_id, highlight=self.view.highlight)
-        if any(
-            entity.id == self.selected_id and entity.shape == "robot"
-            for entity in self.snapshot.scene.entities
-        ):
-            self.view.camera.azimuth = -45
-            self.view.camera.elevation = -18
-        self.view.frame_selection()
+        # An authored room opens on its activity. Rebuilding its model during an edit
+        # also preserves any orbit the user has made since opening it.
+        if not (self.snapshot.scene.look and self.snapshot.scene.look.opening_view):
+            if any(
+                entity.id == self.selected_id and entity.shape == "robot"
+                for entity in self.snapshot.scene.entities
+            ):
+                self.view.camera.azimuth = -45
+                self.view.camera.elevation = -18
+            self.view.frame_selection()
         self._update_controls()
 
     def _toggle_play(self) -> None:

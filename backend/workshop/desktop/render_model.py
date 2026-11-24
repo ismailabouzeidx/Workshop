@@ -44,7 +44,9 @@ def apply_look(spec: mujoco.MjSpec, scene: SceneDefinition, assets=None) -> None
     from ..worlds import look
 
     visual = spec.visual
-    visual.global_.fovy = 45
+    visual.global_.fovy = (
+        scene.look.opening_view.fovy if scene.look and scene.look.opening_view else 45
+    )
     visual.quality.shadowsize = 4096
     # mujoco_warp's robot cameras read the classic headlight; Filament has its own fill.
     visual.headlight.ambient = [HEADLIGHT_AMBIENT] * 3
@@ -170,7 +172,11 @@ def compile_render_model(definition: SceneDefinition, assets=None, *, picking=Fa
         elif not entity.copies:  # A group's copies are mapped by their bodies below.
             geom_id = model.geom(entity.id).id
             owners[geom_id] = entity.id
-            if entity.shape == "plane" and not definition.source_environment:
+            if (
+                entity.shape == "plane"
+                and not definition.source_environment
+                and (not definition.look or definition.look.show_ground_plane)
+            ):
                 model.geom_rgba[geom_id] = (*FLOOR, 1)
                 # Drawn out to the haze, so the floor has no edge; physics planes are
                 # endless anyway.

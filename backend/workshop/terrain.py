@@ -351,6 +351,9 @@ def add_world_geometry(
                         name=entity.id, pos=entity.position, quat=entity.quaternion
                     )
                 )
+                if entity.shape == "plane" and scene.look and not scene.look.show_ground_plane:
+                    # A textured bare plane also has a decorative mesh stretching to the horizon.
+                    entity = entity.model_copy(update={"mesh": None})
                 shown = add_geometry(body, entity, name=entity.id, spec=spec, **options)
             if not shown or not (
                 textured or entity.mesh is None or not any(s.texture for s in entity.mesh.surfaces)
@@ -363,6 +366,12 @@ def add_world_geometry(
                 geom = spec.geom(entity.id)
                 geom.contype = geom.conaffinity = 0
                 geom.group = 5
+                geom.rgba = [0, 0, 0, 0]
+            elif entity.shape == "plane" and scene.look and not scene.look.show_ground_plane:
+                # Indoor floors enclose the workspace. Through the windows the panorama
+                # supplies the distant ground, while the physical plane still supports objects.
+                geom = spec.geom(entity.id)
+                geom.group = 3
                 geom.rgba = [0, 0, 0, 0]
     return tuple(missing)
 

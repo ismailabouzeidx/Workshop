@@ -2,6 +2,7 @@
 
 import hashlib
 import importlib
+import json
 import os
 import re
 import shutil
@@ -138,18 +139,40 @@ def _verify(path, modified, changed, size, expected):
         raise ValueError("Downloaded robot files changed; restore the pinned robot package.")
 
 
-def search(request: SearchRobots):
-    installed = {
-        record.description_id: record.asset_id for record in map(read_install, manifests())
+@lru_cache(maxsize=1)
+def _verified_support(commit):
+    """Measured Workshop compatibility, tied to the Menagerie snapshot we tested."""
+    path = Path(__file__).resolve().parents[2] / "resources/menagerie/compatibility.json"
+    matrix = json.loads(path.read_text())
+    if matrix["commit"] != commit:
+        return {}
+    return {
+        name: (group["support"], group.get("reason", ""))
+        for group in matrix["groups"]
+        for name in group["descriptions"]
     }
+
+
+def catalog_robots(query=""):
+    """Search installed and upstream descriptions without fetching or compiling a model."""
+    commit = revision()
+    verified = _verified_support(commit)
+    installed = {}
+    for record in map(read_install, manifests()):
+        if record.description_id not in installed or record.commit == commit:
+            installed[record.description_id] = record.asset_id
     installed.update({"go1_mj_description": "unitree_go1", "go2_mj_description": "unitree_go2"})
     matches = []
-    words = request.query.casefold().split()
+    words = query.casefold().split()
     for key, item in sorted(descriptions().items()):
         if not all(
             w in " ".join((key, item.robot, item.maker or "", *item.tags)).casefold() for w in words
         ):
             continue
+        local = installed.get(key)
+        support, reason = verified.get(key, ("untested", ""))
+        if local and local.startswith("menagerie_") and local != asset_id(key, commit):
+            support, reason = "untested", ""
         matches.append(
             {
                 "description_id": key,
@@ -157,10 +180,17 @@ def search(request: SearchRobots):
                 "maker": item.maker,
                 "tags": sorted(item.tags),
                 "license": item.license_spdx,
-                "asset_id": installed.get(key),
-                "status": "installed" if key in installed else "downloadable",
+                "asset_id": local,
+                "status": "installed" if local else "downloadable",
+                "support": support,
+                "support_reason": reason,
             }
         )
+    return matches
+
+
+def search(request: SearchRobots):
+    matches = catalog_robots(request.query)
     return {
         "robots": matches[request.offset : request.offset + request.limit],
         "total": len(matches),

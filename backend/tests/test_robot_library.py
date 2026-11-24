@@ -54,6 +54,21 @@ def test_spawn_pose_respects_a_joint_whose_travel_excludes_zero(key, expected):
     assert home_data(model).qpos[0] == pytest.approx(expected)
 
 
+def test_catalog_distinguishes_verified_support_from_installation(monkeypatch):
+    from workshop import robot_library
+
+    rows = {r["description_id"]: r for r in robot_library.catalog_robots()}
+    panda, go2 = rows["panda_mj_description"], rows["go2_mj_description"]
+    assert panda["support"] == "training" and panda["asset_id"] is None
+    assert go2["support"] == "training" and go2["asset_id"] == "unitree_go2"
+    assert rows["sawyer_mj_description"]["support"] == "spawn"
+    aloha = rows["aloha_mj_description"]
+    assert aloha["support"] == "unsupported" and aloha["support_reason"]
+    assert not library_root().exists()
+    monkeypatch.setattr(robot_library, "revision", lambda: "a" * 40)
+    assert robot_library.catalog_robots("Panda")[0]["support"] == "untested"
+
+
 def test_verified_package_spawns_saves_reopens_and_detects_tampering(installed_go1, tmp_path):
     from workshop.desktop.render_model import compile_render_model
 

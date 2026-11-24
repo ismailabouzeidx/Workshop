@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import runtime_install
 from ..contracts import Command, RemoveRobot, SpawnRobot
 from ..projects import Project, save_project
 from ..robot_library import catalog_revision
@@ -169,6 +170,8 @@ class WorkshopWindow(QMainWindow):
         )
         self._action("shortcuts", "Keyboard and Mouse", self._shortcuts, shortcut="F1")
         self._action("layout", "Reset Workspace Layout", self._reset_layout)
+        if runtime_install.managed():
+            self._action("physics", "Set up physics…", self._set_up_physics)
         self._action("spawn", "Spawn", self._spawn_robot, image="add")
         self._action("remove", "Remove Robot", self._remove_robot, image="remove")
 
@@ -326,6 +329,7 @@ class WorkshopWindow(QMainWindow):
             "save_project",
             "close_project",
             "layout",
+            "physics",
             "shortcuts",
             "quit",
         ):
@@ -614,6 +618,12 @@ class WorkshopWindow(QMainWindow):
         self.viewport_message.setText(self._viewport_error)
         self.viewport_message.setStyleSheet("color: #e49a8a")
         self._log(error, True)
+
+    def _set_up_physics(self) -> None:
+        from .runtime_dialog import RuntimeDialog
+
+        if RuntimeDialog(self).exec():
+            self.statusBar().showMessage("Physics is installed. Play prepares the scene.", 8000)
 
     def _reset_layout(self) -> None:
         self._workspace_sizes.pop(self.workspace_mode, None)

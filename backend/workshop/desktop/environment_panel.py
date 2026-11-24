@@ -68,6 +68,10 @@ class EnvironmentPanel(QWidget):
         self.cancel_button.clicked.connect(self._cancel)
         for button in (self.validate_button, self.load_button, self.cancel_button):
             actions.addWidget(button)
+        self.blender_button = QPushButton("Download Blender…")
+        self.blender_button.setToolTip("Get the Blender version Workshop is verified with.")
+        self.blender_button.clicked.connect(self._download_blender)
+        actions.addWidget(self.blender_button)
         layout.addLayout(actions)
         self._finished.connect(self._finish)
         self.timer = QTimer(self)
@@ -75,6 +79,15 @@ class EnvironmentPanel(QWidget):
         self.timer.timeout.connect(self.refresh)
         self.timer.start()
         self.refresh()
+
+    def _download_blender(self):
+        from ..external.providers import BlenderProvider, ProviderRegistry
+        from .blender_dialog import BlenderDialog
+
+        if BlenderDialog(self).exec():
+            self.service.registry = ProviderRegistry((BlenderProvider.from_environment(),))
+            self._key = None
+            self.refresh()
 
     def _selection(self):
         item = self.jobs.currentItem()
@@ -130,6 +143,10 @@ class EnvironmentPanel(QWidget):
         self._controls()
 
     def _controls(self, *_):
+        provider = self.service.registry.get("blender")
+        self.blender_button.setVisible(
+            provider.executable is None or not provider.executable.is_file()
+        )
         selected = self._selection()
         job = self.service.get(selected[0]) if selected else None
         variant = next((v for v in job.variants if v.seed == selected[1]), None) if job else None

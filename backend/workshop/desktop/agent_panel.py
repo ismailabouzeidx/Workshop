@@ -36,6 +36,7 @@ from ..agents.models import LanguageRequest, RunRequest
 from ..agents.provider import ModelConnection
 from ..agents.runtime import JOINT, AgentRuntime
 from ..external.service import EnvironmentService
+from ..locations import data_root
 from ..training.service import TrainingService
 from .camera_panel import CameraPanel
 from .conversation import Conversation, ConversationView
@@ -102,7 +103,7 @@ class AgentPanel(QFrame):
         super().__init__(parent)
         self.setObjectName("agentPanel")
         self.setMinimumWidth(380)
-        root = training_root or Path("artifacts/training")
+        root = training_root or data_root() / "training"
         environments = EnvironmentService(root.parent / "environments", assets=session.assets)
         training = TrainingService(root, environments=environments)
         self.runtime = AgentRuntime(

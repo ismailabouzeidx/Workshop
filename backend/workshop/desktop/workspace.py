@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -116,12 +115,13 @@ class DesktopWorkspace(QObject):
 
     def _open(self, project: Project, *, message=""):
         from ..contracts import Command
+        from ..runtime_install import default_device
         from ..session import SimulationSession
         from .window import WorkshopWindow
 
         factory = self._session_factory or SimulationSession
         session = factory(
-            device=os.getenv("WORKSHOP_DEVICE", "cuda:0"),
+            device=default_device(),
             scene=project.document.scene,
             assets=project.assets(),
         )

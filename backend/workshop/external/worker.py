@@ -328,6 +328,9 @@ def run(directory, executable):
 
 
 if __name__ == "__main__":
+    from workshop.runtime_install import activate
+
+    activate()  # The downloaded physics runtime, with its .pth files.
     directory = Path(sys.argv[1]).resolve()
     try:
         run(directory, sys.argv[2])

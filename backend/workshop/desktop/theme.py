@@ -34,6 +34,18 @@ QPushButton#primaryButton:disabled { background: #232428; border-color: #232428;
 QLineEdit { background: #121212; border: 1px solid #333437; border-radius: 5px;
   padding: 8px 10px; selection-background-color: #424247; }
 QLineEdit:focus, QPushButton:focus, QToolButton:focus { border-color: #6994ff; }
+QRadioButton { spacing: 10px; padding: 4px 0; }
+QRadioButton::indicator { width: 14px; height: 14px; border: 1px solid #71717a;
+  border-radius: 8px; background: #242427; }
+QRadioButton::indicator:checked { border-color: #e4e4e7; background: qradialgradient(
+  cx: 0.5, cy: 0.5, radius: 0.5, fx: 0.5, fy: 0.5, stop: 0 #e4e4e7, stop: 0.45 #e4e4e7,
+  stop: 0.55 #242427, stop: 1 #242427); }
+QRadioButton::indicator:disabled { border-color: #3d3d42; }
+QFrame#hubSidebar { background: #18181b; border-right: 1px solid #333336; }
+QFrame#hubNavigation { background: #24364b; border-radius: 5px; }
+QFrame#hubNavigation QLabel { color: #b9d1ee; }
+QLabel#hubBrand { font-size: 17px; font-weight: 600; }
+QLabel#hubHeading { font-size: 28px; font-weight: 600; color: #f4f4f5; }
 QLabel#dialogHeading { font-size: 20px; font-weight: 600; color: #f4f4f5; }
 QLabel#errorMessage { color: #e49a8a; }
 QLabel#brandLabel { font-size: 14px; font-weight: 600; padding: 0 12px 0 6px; }

@@ -18,7 +18,9 @@ LTS was verified; authoring uses its built-in OBJ exporter. Set this in `.env`:
 WORKSHOP_BLENDER=/absolute/path/to/blender
 ```
 
-You can instead put `blender` on PATH. Launch `./workshop`, open a project, prepare
+You can instead put `blender` on PATH, or choose **Download Blender…** in the
+Environments tab, which installs the verified 5.2.1 build into Workshop's data folder
+(the AppImage's way; see [Releases](release.md#blender)). Launch `./workshop`, open a project, prepare
 and pause it, and connect a tool-capable model. Missing setup is shown by
 **Inspect tools** and `list_external_tools`; generation is omitted from the
 language bindings until its executable dependencies are present. Workshop also

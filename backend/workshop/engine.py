@@ -15,10 +15,15 @@ def fixed_base(entity) -> bool:
 
 class MjlabEngine:
     def __init__(self, definition: SceneDefinition, device: str, timestep: float, *, assets=None):
-        from mjlab.actuator import XmlActuatorCfg
-        from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
-        from mjlab.scene import Scene, SceneCfg
-        from mjlab.sim import MujocoCfg, Simulation, SimulationCfg
+        try:
+            from mjlab.actuator import XmlActuatorCfg
+            from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
+            from mjlab.scene import Scene, SceneCfg
+            from mjlab.sim import MujocoCfg, Simulation, SimulationCfg
+        except ModuleNotFoundError as error:
+            from .runtime_install import missing_message
+
+            raise RuntimeError(missing_message()) from error
 
         from .cameras import camera_sensor_cfg
         from .controller import MenageriePdActuatorCfg, source_entity_cfg

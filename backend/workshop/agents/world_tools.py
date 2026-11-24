@@ -14,6 +14,7 @@ from ..contracts import (
     SpawnRobot,
     UpdateObject,
 )
+from ..locations import data_root
 from ..robots import robot_catalog
 from ..scene import group_of
 from ..training import bodies, catalog, templates
@@ -288,7 +289,7 @@ def invoke_extension(runtime, name, arguments):
         root = (
             runtime.training.root.parent / "captures"
             if runtime.training
-            else Path("artifacts/captures")
+            else data_root() / "captures"
         )
         artifact = save_capture(root, frame)
         filmed(runtime, snapshot, frame, artifact)

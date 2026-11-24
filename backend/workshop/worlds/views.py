@@ -218,10 +218,9 @@ def render(request: dict) -> list[str]:
     from PIL import Image
 
     from ..assets import AssetStore
-    from ..desktop.render_model import compile_render_model
+    from ..desktop.render_model import compile_render_model, pose
     from ..filament import Frames, free_camera
     from ..scene import Snapshot
-    from ..training.video import pose
 
     snapshot = Snapshot.model_validate(request["snapshot"])
     assets = AssetStore(Path(request["assets"])) if request.get("assets") else None

@@ -6,9 +6,10 @@ from pathlib import Path
 
 import mujoco
 import numpy as np
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from .scene import EntityDefinition, JointPose, Quaternion, Vector3
+from .source_controls import prepare_mechanism, torque_response
 
 ASSET_ROOT = Path(__file__).resolve().parents[2] / "assets" / "menagerie"
 ROBOT_FILES = {
@@ -33,6 +34,14 @@ class RobotAsset(BaseModel):
     controller: str
     # Bolted to the world at its saved position (an arm on a table), not free to fall.
     fixed: bool = False
+    source_timestep: float | None = Field(default=None, exclude=True)
+    torque_rates: tuple[float, ...] = Field(default=(), exclude=True)
+    contact_capacity: int = Field(default=0, exclude=True)
+    constraint_capacity: int = Field(default=0, exclude=True)
+    pid_plugin: bool = Field(default=False, exclude=True)
+    actuator_names: tuple[str, ...] = ()
+    home_control: tuple[float, ...] = ()
+    home_qpos: tuple[float, ...] = Field(default=(), exclude=True)
 
 
 class JointLimit(BaseModel):
@@ -43,14 +52,15 @@ class JointLimit(BaseModel):
     upper: float
 
 
-def robot_spec(asset_id: str) -> mujoco.MjSpec:
+def prepared_robot(asset_id: str):
+    native = False
     if asset_id in ROBOT_FILES:
         spec = mujoco.MjSpec.from_file(str(ROBOT_FILES[asset_id][1]))
     else:
         from .robot_library import installed_source
 
         _, path = installed_source(asset_id)
-        spec = downloaded_spec(path)
+        spec, native = prepare_download(path)
     # Give the original unnamed free joint a stable identity in both models; an arm's base
     # is bolted to the world and has none.
     free = [joint for joint in spec.joints if joint.type == mujoco.mjtJoint.mjJNT_FREE]
@@ -58,7 +68,11 @@ def robot_spec(asset_id: str) -> mujoco.MjSpec:
         raise ValueError("Robot assets have one floating root or a fixed base.")
     if free:
         free[0].name = "root"
-    return spec
+    return spec, native
+
+
+def robot_spec(asset_id: str) -> mujoco.MjSpec:
+    return prepared_robot(asset_id)[0]
 
 
 def coupled(model) -> dict[int, int]:
@@ -77,6 +91,8 @@ def adapt_grippers(spec: mujoco.MjSpec) -> None:
     gripper: with every finger at the same opening q, the tendon's length is q times the sum
     of its coefficients, so the gains scale by that sum squared and the control by its
     inverse, and the fingers feel the same force. Nothing else changes."""
+    if not any(a.trntype == mujoco.mjtTrn.mjTRN_TENDON for a in spec.actuators):
+        return
     model = spec.compile()
     followers = coupled(model)
     for actuator in list(spec.actuators):
@@ -117,13 +133,22 @@ def adapt_grippers(spec: mujoco.MjSpec) -> None:
 
 
 def downloaded_spec(path: Path) -> mujoco.MjSpec:
-    """Admit only source position models this adapter can faithfully control today: one
-    floating root or a base bolted to the world (an arm), limited hinge and slide joints,
-    one direct position servo per actuated joint, and fingers a joint equality keeps
-    together (see adapt_grippers)."""
+    return prepare_download(path)[0]
+
+
+def prepare_download(path):
     spec = mujoco.MjSpec.from_file(str(path))
     adapt_grippers(spec)
-    model = spec.compile()
+    try:
+        validate_position_model(spec.compile())
+    except ValueError:
+        # The joint-target adapter is only valid for direct position servos.
+        # Other mechanisms keep the original actuators and transmissions intact.
+        return prepare_mechanism(path), True
+    return spec, False
+
+
+def validate_position_model(model):
     free = np.flatnonzero(model.jnt_type == mujoco.mjtJoint.mjJNT_FREE)
     if len(free) > 1 or (
         len(free) == 1 and (model.jnt_bodyid[free[0]] != 1 or model.body_parentid[1] != 0)
@@ -185,13 +210,14 @@ def downloaded_spec(path: Path) -> mujoco.MjSpec:
         raise ValueError(
             "This robot needs source visual geometry in group 2 and collision geometry."
         )
-    return spec
 
 
-def home_data(model):
+def home_data(model, *, first_key=False):
     """Start at the source home pose, within each hinge or slide joint's travel."""
     data = mujoco.MjData(model)
     home = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_KEY, "home")
+    if home < 0 and first_key and model.nkey:
+        home = 0
     if home >= 0:
         mujoco.mj_resetDataKeyframe(model, data, home)
     # MJCF can omit a home pose and have a reference angle outside its own limits.
@@ -205,10 +231,48 @@ def home_data(model):
     return data
 
 
+def lowest(model, data, geom):
+    """The lowest world height a geom reaches. Bounding boxes would overstate how far
+    a tilted capsule reaches down and mistake a shin for a foot."""
+    kind, size = model.geom_type[geom], model.geom_size[geom]
+    z, row = data.geom_xpos[geom][2], data.geom_xmat[geom].reshape(3, 3)[2]
+    if kind == mujoco.mjtGeom.mjGEOM_SPHERE:
+        return float(z - size[0])
+    if kind == mujoco.mjtGeom.mjGEOM_CAPSULE:
+        return float(z - abs(row[2]) * size[1] - size[0])
+    if kind == mujoco.mjtGeom.mjGEOM_CYLINDER:
+        return float(z - abs(row[2]) * size[1] - size[0] * np.sqrt(max(0.0, 1 - row[2] ** 2)))
+    if kind == mujoco.mjtGeom.mjGEOM_BOX:
+        return float(z - np.abs(row) @ size)
+    if kind == mujoco.mjtGeom.mjGEOM_MESH:
+        mesh = model.geom_dataid[geom]
+        start, count = model.mesh_vertadr[mesh], model.mesh_vertnum[mesh]
+        return float(z + (model.mesh_vert[start : start + count] @ row).min())
+    center, half = model.geom_aabb[geom][:3], model.geom_aabb[geom][3:]
+    return float(z + row @ center - np.abs(row) @ half)
+
+
+def default_spawn_height(model, data, native, fixed, contacting):
+    if fixed:
+        return 0.0
+    root_height = float(data.qpos[2])
+    if not native:
+        return max(0.55, root_height + 0.1)
+    # Mount wheeled and legged bases just clear of the floor at their home pose.
+    # For thrust vehicles the source keyframe specifies a flying altitude.
+    floor = min(lowest(model, data, i) for i in np.flatnonzero(contacting))
+    grounded = root_height - floor + 0.005
+    if np.all(model.actuator_trntype == mujoco.mjtTrn.mjTRN_SITE):
+        return max(root_height, grounded)
+    return grounded
+
+
 @lru_cache(maxsize=64)
 def robot_asset(asset_id: str) -> RobotAsset:
-    model = robot_spec(asset_id).compile()
-    data = home_data(model)
+    spec, native = prepared_robot(asset_id)
+    model = spec.compile()
+    data = home_data(model, first_key=native)
+    scalar = np.isin(model.jnt_type, (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE))
     fixed = not np.any(model.jnt_type == mujoco.mjtJoint.mjJNT_FREE)
     corners = np.array(list(product((-1, 1), repeat=3)))
     points = []
@@ -219,6 +283,13 @@ def robot_asset(asset_id: str) -> RobotAsset:
         local = center + corners * half
         points.extend(local @ data.geom_xmat[index].reshape(3, 3).T + data.geom_xpos[index])
     bounds = np.array(points)
+    # Convex shapes can make a face manifold of up to eight contacts. Pyramidal
+    # friction can expand each one into two rows per friction direction.
+    contacting = (model.geom_contype != 0) | (model.geom_conaffinity != 0)
+    contacts = 8 * int(contacting.sum()) if asset_id not in ROBOT_FILES else 0
+    rows = max(1, 2 * (int(model.geom_condim.max()) - 1))
+    timestep, torque_rates = torque_response(model, data) if native else (None, ())
+    controller = "home_hold" if asset_id == "unitree_go2" else "source_position"
     return RobotAsset(
         id=asset_id,
         name=robot_name(asset_id),
@@ -227,7 +298,7 @@ def robot_asset(asset_id: str) -> RobotAsset:
         home_joints=tuple(
             JointPose(name=model.joint(index).name, position=float(data.qpos[address]))
             for index, address in enumerate(model.jnt_qposadr)
-            if model.jnt_type[index] != mujoco.mjtJoint.mjJNT_FREE
+            if scalar[index]
         ),
         joint_limits=tuple(
             JointLimit(
@@ -236,14 +307,22 @@ def robot_asset(asset_id: str) -> RobotAsset:
                 upper=float(model.jnt_range[index, 1]),
             )
             for index in range(model.njnt)
-            if model.jnt_type[index] != mujoco.mjtJoint.mjJNT_FREE
+            if scalar[index] and model.jnt_limited[index]
         ),
         bodies=model.nbody - 1,
         body_names=tuple(model.body(i).name for i in range(1, model.nbody)),
         # A fixed base stands where it is placed; a free one drops from just above.
-        spawn_height=0.0 if fixed else max(0.55, float(data.qpos[2]) + 0.1),
+        spawn_height=default_spawn_height(model, data, native, fixed, contacting),
         home_quaternion=(1.0, 0.0, 0.0, 0.0) if fixed else tuple(data.qpos[3:7]),
-        controller="home_hold" if asset_id == "unitree_go2" else "source_position",
+        controller="source_control" if native else controller,
+        source_timestep=timestep,
+        torque_rates=torque_rates,
+        contact_capacity=contacts,
+        constraint_capacity=contacts * rows + 6 * model.neq + model.nv if contacts else 0,
+        pid_plugin=bool(np.any(model.actuator_plugin >= 0)),
+        actuator_names=tuple(model.actuator(i).name for i in range(model.nu)) if native else (),
+        home_control=tuple(data.ctrl.tolist()) if native else (),
+        home_qpos=tuple(data.qpos.tolist()) if native else (),
         fixed=fixed,
     )
 

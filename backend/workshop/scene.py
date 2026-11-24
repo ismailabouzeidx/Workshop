@@ -413,7 +413,7 @@ class EntityDefinition(BaseModel):
     mass: float = 0
     asset_id: str | None = None
     initial_joints: tuple[JointPose, ...] = ()
-    controller: Literal["passive", "home_hold", "source_position"] = "passive"
+    controller: Literal["passive", "home_hold", "source_position", "source_control"] = "passive"
     mesh: MeshGeometry | None = None
     # Surface physics: sliding, torsional and rolling friction of every shape it collides
     # with; None keeps MuJoCo's usual (0.8, 0.005, 0.0001).

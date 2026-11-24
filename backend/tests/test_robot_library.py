@@ -17,7 +17,7 @@ from workshop.robot_library import (
     library_root,
     search,
 )
-from workshop.robots import ASSET_ROOT, downloaded_spec, robot_asset, robot_spec
+from workshop.robots import ASSET_ROOT, prepare_download, robot_asset, robot_spec
 from workshop.session import SimulationSession
 
 
@@ -103,9 +103,16 @@ def test_verified_package_spawns_saves_reopens_and_detects_tampering(installed_g
         session.close()
 
 
-def test_unsupported_controller_is_rejected_and_cancelled_download_never_starts():
-    with pytest.raises(ValueError, match="source position actuators"):
-        downloaded_spec(ASSET_ROOT / "unitree_go2" / "go2.xml")
+def test_torque_actuators_retain_transmissions_and_limits_and_cancel_skips_install():
+    import mujoco
+    import numpy as np
+
+    path = ASSET_ROOT / "unitree_go2" / "go2.xml"
+    spec, native = prepare_download(path)
+    assert native
+    source, loaded = mujoco.MjModel.from_xml_path(str(path)), spec.compile()
+    for attr in ("actuator_gear", "actuator_ctrlrange", "actuator_gainprm", "actuator_trnid"):
+        np.testing.assert_array_equal(getattr(source, attr), getattr(loaded, attr))
     cancel = threading.Event()
     cancel.set()
     with pytest.raises(InterruptedError):

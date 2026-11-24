@@ -149,8 +149,11 @@ class ProjectDocument(BaseModel):
             if len(names) != len(set(names)) or set(names) != {j.name for j in asset.home_joints}:
                 raise ValueError("The robot's saved joints must match its catalog asset.")
             for joint in entity.initial_joints:
-                low, high = model.jnt_range[model.joint(joint.name).id]
-                if not math.isfinite(joint.position) or not low <= joint.position <= high:
+                index = model.joint(joint.name).id
+                low, high = model.jnt_range[index]
+                if not math.isfinite(joint.position) or (
+                    model.jnt_limited[index] and not low <= joint.position <= high
+                ):
                     raise ValueError(f"Saved joint target outside limits: {joint.name}.")
                 if joint.velocity != 0:
                     raise ValueError("Saved starting joint velocities must be zero.")

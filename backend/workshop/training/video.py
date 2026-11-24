@@ -115,25 +115,6 @@ def lit_azimuth(scene, default=130.0, aside=35.0):
     return math.degrees(math.atan2(sun.direction[1], sun.direction[0])) + aside
 
 
-def pose(built, data, snapshot):
-    """Place every moving entity of a snapshot in the render model, as the viewport does."""
-    import mujoco
-
-    for entity in snapshot.entities:
-        if entity.id not in built.joints:
-            continue
-        address = built.roots.get(entity.id)
-        if address is not None:  # A fixed base has no root to place.
-            data.qpos[address : address + 7] = (*entity.position, *entity.quaternion)
-            mujoco.mju_normalize4(data.qpos[address + 3 : address + 7])
-        for joint in entity.joints:
-            data.qpos[built.joints[entity.id][joint.name]] = joint.position
-    mujoco.mj_kinematics(built.model, data)
-    # Kinematics alone leaves lights at the origin with no direction.
-    mujoco.mj_comPos(built.model, data)
-    mujoco.mj_camlight(built.model, data)
-
-
 def filmed(job, frames, label, *, evaluation=True, size=(WIDTH, HEIGHT), follow=0.15):
     """Each recorded frame drawn with the editor's look in the world the job evaluated
     (or, without `evaluation`, trained) in, the camera following the robot, and captioned
@@ -142,7 +123,7 @@ def filmed(job, frames, label, *, evaluation=True, size=(WIDTH, HEIGHT), follow=
     import numpy as np
 
     from ..desktop.framing import clear_of, keep_in_sight
-    from ..desktop.render_model import compile_render_model
+    from ..desktop.render_model import compile_render_model, pose
     from ..filament import Frames
     from .replay import policy_scene, policy_snapshot
 

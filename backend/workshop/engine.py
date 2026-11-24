@@ -1,5 +1,6 @@
 """The mjlab adapter; GPU tensors and physical state stay inside this module."""
 
+import math
 import re
 
 from .scene import BodyPose, EntityState, JointPose, SceneDefinition, expanded
@@ -20,8 +21,9 @@ class MjlabEngine:
         from mjlab.sim import MujocoCfg, Simulation, SimulationCfg
 
         from .cameras import camera_sensor_cfg
-        from .controller import MenageriePdActuatorCfg
+        from .controller import MenageriePdActuatorCfg, source_entity_cfg
         from .geometry import entity_spec
+        from .robots import robot_asset
         from .terrain import add_world_geometry, warp_textured
 
         self.entities = definition.entities
@@ -32,6 +34,14 @@ class MjlabEngine:
         self.device = device
         self.timestep = timestep
         robots = [entity for entity in entities if entity.shape == "robot"]
+        assets_in_scene = [robot_asset(r.asset_id) for r in robots]
+        contact_budget = sum(max(64, asset.contact_capacity) for asset in assets_in_scene)
+        constraint_budget = sum(max(256, asset.constraint_capacity) for asset in assets_in_scene)
+        smallest_step = min(
+            (a.source_timestep or timestep for a in assets_in_scene), default=timestep
+        )
+        self.substeps = max(1, math.ceil(timestep / smallest_step))
+        self.physics_timestep = timestep / self.substeps
         robot_count = len(robots)
         arm_workcell = bool(robots) and all(fixed_base(robot) for robot in robots)
         # Contacts movable objects add: mujoco_warp writes up to four per convex shape
@@ -50,6 +60,16 @@ class MjlabEngine:
                 continue
             if not textured and entity.mesh and any(s.texture for s in entity.mesh.surfaces):
                 self._missing.append(entity.id)
+            if entity.controller == "source_control":
+                from functools import partial
+
+                configs[entity.id] = source_entity_cfg(
+                    robot_asset(entity.asset_id),
+                    partial(entity_spec, entity, assets, placed=False),
+                    {"pos": entity.position, "rot": entity.quaternion},
+                    entity.initial_joints,
+                )
+                continue
             configs[entity.id] = EntityCfg(
                 # mjlab bolts a fixed base under a mocap body at the robot's pose itself.
                 spec_fn=lambda definition=entity: entity_spec(
@@ -95,10 +115,10 @@ class MjlabEngine:
             device=device,
             model=self.scene.compile(),
             cfg=SimulationCfg(
-                njmax=64 + 256 * robot_count + 4 * props,
-                nconmax=32 + 64 * robot_count + props,
+                njmax=64 + constraint_budget + 4 * props,
+                nconmax=32 + contact_budget + props,
                 mujoco=MujocoCfg(
-                    timestep=timestep,
+                    timestep=self.physics_timestep,
                     integrator="implicitfast",
                     iterations=50 if robot_count else 20,
                     ls_iterations=40 if arm_workcell else 10,
@@ -129,9 +149,10 @@ class MjlabEngine:
         self.reset()
 
     def step(self) -> None:
-        self.scene.write_data_to_sim()
-        self.sim.step()
-        self.scene.update(self.timestep)
+        for _ in range(self.substeps):
+            self.scene.write_data_to_sim()
+            self.sim.step()
+            self.scene.update(self.physics_timestep)
 
     def reset(self) -> None:
         from .controller import reset_position_control
@@ -217,7 +238,7 @@ class MjlabEngine:
                             entity.joint_names, target_pos, target_vel, strict=True
                         )
                     )
-                    if definition.controller != "passive"
+                    if definition.controller in ("source_position", "home_hold")
                     else (),
                     bodies=tuple(
                         BodyPose(name=name, position=position, quaternion=quaternion)

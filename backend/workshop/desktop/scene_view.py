@@ -18,7 +18,7 @@ from ..filament import Frames, free_camera, line, outline_box
 from ..scene import Snapshot, inspected_object
 from .framing import keep_in_sight
 from .picking import hit_object
-from .render_model import RenderModel, compile_render_model, geom_capacity
+from .render_model import RenderModel, compile_render_model, geom_capacity, pose
 
 FRAME_MS = 16  # The view draws at most this often, and only when something changed.
 
@@ -136,20 +136,7 @@ class SceneView(QWidget):
         self.entities = snapshot.scene.entities
         self.states = snapshot.entities
         self.data.time = snapshot.time
-        for entity in snapshot.entities:
-            addresses = self._built.joints.get(entity.id)
-            if addresses is None:
-                continue
-            address = self._built.roots.get(entity.id)
-            if address is not None:  # A fixed base has no root to place.
-                self.data.qpos[address : address + 7] = (*entity.position, *entity.quaternion)
-                mujoco.mju_normalize4(self.data.qpos[address + 3 : address + 7])
-            for joint in entity.joints:
-                self.data.qpos[addresses[joint.name]] = joint.position
-        mujoco.mj_kinematics(self.model, self.data)
-        # Kinematics alone leaves lights at the origin with no direction.
-        mujoco.mj_comPos(self.model, self.data)
-        mujoco.mj_camlight(self.model, self.data)
+        pose(self._built, self.data, snapshot)
         self._dirty = True
 
     def _accept_model(self, built: RenderModel | None, error: str, version: int) -> None:

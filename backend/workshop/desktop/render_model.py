@@ -1,6 +1,6 @@
 """CPU render-model construction from the same specs used by physics."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import mujoco
 import numpy as np
@@ -107,6 +107,7 @@ class RenderModel:
     # Materials whose textures hold baked lighting; they never cast live shadows.
     baked: frozenset[int] = frozenset()
     object_index: ObjectIndex | None = None
+    ball_joints: dict[str, list[tuple[int, str, str, int]]] = field(default_factory=dict)
 
 
 def painted(spec):
@@ -193,4 +194,36 @@ def compile_render_model(definition: SceneDefinition, assets=None, *, picking=Fa
             owners[index] = name
     baked = frozenset(i for i in range(model.nmat) if model.material(i).name.startswith("baked_"))
     objects = index_objects(definition, model) if picking else None
-    return RenderModel(definition, model, roots, joints, owners, missing, baked, objects)
+    balls = {}
+    for joint in np.flatnonzero(model.jnt_type == mujoco.mjtJoint.mjJNT_BALL):
+        body = int(model.jnt_bodyid[joint])
+        entity_id, _, child = model.body(body).name.partition("/")
+        parent = model.body(int(model.body_parentid[body])).name.partition("/")[2]
+        balls.setdefault(entity_id, []).append((int(model.jnt_qposadr[joint]), child, parent, body))
+    return RenderModel(definition, model, roots, joints, owners, missing, baked, objects, balls)
+
+
+def pose(built, data, snapshot):
+    """Place every moving entity of a snapshot in the render model, as the viewport does."""
+    for entity in snapshot.entities:
+        if entity.id not in built.joints:
+            continue
+        address = built.roots.get(entity.id)
+        if address is not None:  # A fixed base has no root to place.
+            data.qpos[address : address + 7] = (*entity.position, *entity.quaternion)
+            mujoco.mju_normalize4(data.qpos[address + 3 : address + 7])
+        for joint in entity.joints:
+            data.qpos[built.joints[entity.id][joint.name]] = joint.position
+        if entity.id in built.ball_joints and entity.bodies:
+            rotations = {body.name: body.quaternion for body in entity.bodies}
+            for address, child, parent, body_id in built.ball_joints[entity.id]:
+                # child_world = parent_world * body_rest_rotation * joint_rotation.
+                if child in rotations and parent in rotations:
+                    rest, inverse = np.empty(4), np.empty(4)
+                    mujoco.mju_mulQuat(rest, rotations[parent], built.model.body_quat[body_id])
+                    mujoco.mju_negQuat(inverse, rest)
+                    mujoco.mju_mulQuat(data.qpos[address : address + 4], inverse, rotations[child])
+    mujoco.mj_kinematics(built.model, data)
+    # Kinematics alone leaves lights at the origin with no direction.
+    mujoco.mj_comPos(built.model, data)
+    mujoco.mj_camlight(built.model, data)

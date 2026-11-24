@@ -151,7 +151,12 @@ def test_downloaded_g1_source_physics_and_native_view(qt_app, monkeypatch, tmp_p
         entity = window.snapshot.scene.entities[-1]
         assert entity.id == "robot_1" and entity.position[2] > 0.8
         window.actions["play"].trigger()
-        desktop_wait(lambda: window.snapshot.ready and window.snapshot.steps >= 24, timeout=180)
+        desktop_wait(
+            lambda: window.snapshot.status == "running"
+            and window.snapshot.steps >= 24
+            and window.actions["play"].isEnabled(),
+            timeout=180,
+        )
         window.actions["play"].trigger()
         desktop_wait(lambda: window.snapshot.status == "paused")
         # Engine/source checks use the real adapter on a separate, explicitly owned test world.

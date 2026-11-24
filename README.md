@@ -252,7 +252,13 @@ force limits through mjlab's XML actuator adapter.
 The vendored MJCF and meshes are unmodified and work offline. See
 [asset provenance and licensing](assets/menagerie/PROVENANCE.md).
 
-To find more robots, try **“Find Unitree humanoids and let me choose one to
+Open **Menagerie robots** in the sidebar to browse or install robots from a new
+chat or an open project. **Available** shows robots verified for spawning, and
+**Training supported** narrows the list to those with a training adapter.
+**All robots** includes unsupported descriptions and their compatibility details.
+Choose **Install robot**, then **Spawn robot** in an editable project.
+
+To browse through chat, try **“Find Unitree humanoids and let me choose one to
 download.”** The agent uses `search_robots`, offers up to three choices, and
 `download_robot` waits for your selection in the conversation. Cancel or an
 unanswered question downloads nothing. Installation leaves the scene unchanged;
@@ -269,11 +275,10 @@ offline. Projects reference revision-specific asset IDs: another machine needs
 the same installed package/cache before opening such a project. Downloaded robot
 files are not embedded in the project or committed to this repository.
 
-This increment accepts floating-base models with 1–64 limited hinge joints and
-direct XML position actuators, preserving source gains and physical properties.
-Fixed-base arms, tendon/motor/mixed controllers and other unsupported models are
-rejected before installation. Downloading supplies no balance or walking policy;
-a humanoid may fall under gravity. Downloaded quadrupeds, such as Menagerie's ANYmal C
+Workshop accepts compatible floating-base robots and fixed-base arms with
+limited hinge or slide joints and supported position actuators. The installer
+checks each model's joints, transmissions and geometry. A newly spawned humanoid
+may fall under gravity until it has a balance policy. Downloaded quadrupeds, such as Menagerie's ANYmal C
 and Spot, train every quadruped task from body plans read from their own models; see
 [training robots](docs/training.md#robots). Bipeds such as the G1 have no built-in
 task, but the walking task extended for bipeds trains them; the agent does this itself.

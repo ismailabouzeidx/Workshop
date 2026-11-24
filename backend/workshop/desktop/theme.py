@@ -98,6 +98,10 @@ QTreeWidget { background: #000000; border: 0; outline: 0; padding: 8px 3px; }
 QTreeWidget::item { height: 28px; padding-left: 3px; border-radius: 3px; }
 QTreeWidget::item:selected { background: #282c34; color: #eef4fc; }
 QTreeWidget::item:hover:!selected { background: #252d37; }
+QTreeWidget#menagerieList { padding: 0; }
+QTreeWidget#menagerieList::item { padding: 0 7px; border-radius: 0; }
+QTreeWidget#menagerieList QHeaderView::section { color: #a1a1aa; background: #121212;
+  border: 0; border-bottom: 1px solid #333437; padding: 7px; }
 QTreeWidget::branch { background: transparent; }
 QGroupBox { border: 0; border-top: 1px solid #242424; margin-top: 20px; padding-top: 0; }
 QGroupBox::title { subcontrol-origin: margin; left: 0; color: #e0e7f1;

@@ -283,7 +283,10 @@ class WorkshopWindow(QMainWindow):
         shell_layout = QHBoxLayout(shell)
         shell_layout.setContentsMargins(0, 0, 0, 0)
         shell_layout.setSpacing(0)
-        self.sidebar = ProjectSidebar(self.recent, current=self.project)
+        self.sidebar = ProjectSidebar(
+            self.recent, current=self.project, spawn_action=self.actions["spawn"]
+        )
+        self.sidebar.spawn_requested.connect(self._spawn_library_robot)
         self.sidebar.new_requested.connect(self.close)
         self.sidebar.renamed.connect(self.set_chat_title)
         self.sidebar.open_requested.connect(self.open_project_requested)
@@ -431,6 +434,13 @@ class WorkshopWindow(QMainWindow):
                 asset_id=self.robot_choice.currentData(), scene_version=self.snapshot.scene.version
             )
         )
+
+    def _spawn_library_robot(self, asset_id: str) -> None:
+        self._update_controls()
+        index = self.robot_choice.findData(asset_id)
+        if index >= 0 and self.actions["spawn"].isEnabled():
+            self.robot_choice.setCurrentIndex(index)
+            self.actions["spawn"].trigger()
 
     def _remove_robot(self) -> None:
         self.bridge.submit(

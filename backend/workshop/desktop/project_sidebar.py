@@ -28,10 +28,12 @@ class ProjectSidebar(QFrame):
     new_requested = Signal()
     open_requested = Signal()
     project_requested = Signal(str)
+    spawn_requested = Signal(str)
 
-    def __init__(self, recent, *, current=None, parent=None):
+    def __init__(self, recent, *, current=None, spawn_action=None, parent=None):
         super().__init__(parent)
         self.recent, self.current = recent, current
+        self.spawn_action = spawn_action
         self.setObjectName("projectSidebar")
         self.setFixedWidth(224)
         layout = QVBoxLayout(self)
@@ -55,6 +57,10 @@ class ProjectSidebar(QFrame):
         self.open_button.setObjectName("sidebarAction")
         self.open_button.clicked.connect(self.open_requested)
         layout.addWidget(self.open_button)
+        self.menagerie_button = QPushButton(icon("robot"), "Menagerie robots")
+        self.menagerie_button.setObjectName("sidebarAction")
+        self.menagerie_button.clicked.connect(self._browse_robots)
+        layout.addWidget(self.menagerie_button)
         layout.addSpacing(18)
         label = QLabel("Chats")
         label.setObjectName("sidebarSection")
@@ -93,6 +99,14 @@ class ProjectSidebar(QFrame):
         self.footer.setObjectName("sidebarSection")
         layout.addWidget(self.footer)
         self.refresh()
+
+    def _browse_robots(self):
+        from .menagerie import MenagerieDialog
+
+        dialog = MenagerieDialog(self.window(), spawn_action=self.spawn_action)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.accepted.connect(lambda: self.spawn_requested.emit(dialog.selected_asset))
+        dialog.open()
 
     def refresh(self):
         query = self.search.text().casefold()

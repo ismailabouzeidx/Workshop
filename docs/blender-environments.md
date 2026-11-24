@@ -348,8 +348,8 @@ is pushed by robots in the editor's physics.
   whole ground to 1.3 m cells, so on sculpted ground keep movable things under about a
   meter and leave long logs static.
 - **Loading and training.** Loading places them where they were built, beside the
-  static parts, and keeps robots at the spawn points. Training copies only static
-  geometry, as before: movable objects are left out and listed in the job's receipt.
+  static parts, and keeps robots at the spawn points. Training copies static geometry
+  and the movable props bound by ID in `spec.scene_objects`. The receipt lists excluded props.
 
 The importer's notes name each movable object with its mass and convex shapes, and the
 live scene's edit summary lists the tagged objects. Measured on 2026-11-09:
@@ -796,7 +796,7 @@ and geometry hash, separately from the policy's random evaluation seed.
 Without an available evaluation variant, evaluation uses held-out robot poses on
 the training layout; that is not unseen-world evaluation. Training clones one
 selected layout across the rollout batch; multi-layout curricula remain future
-work. Other robots/movable props/cameras are excluded as in existing tasks.
+work. The receipt lists other robots, unbound props and cameras as excluded.
 
 ## Library choices
 

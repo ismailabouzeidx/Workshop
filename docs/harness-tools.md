@@ -68,10 +68,10 @@ gripper whose fingers a joint equality keeps together may be driven through a fi
 as the Franka Panda's is: that servo becomes the same servo on its first finger joint (gains
 times the square of the tendon's coefficient sum, control divided by it), as mjlab drives
 the YAM's gripper, and the other finger follows through the equality. Source gains, limits, masses and collisions
-remain authoritative. Fixed bases, torque-only controllers, tendon/mixed control
-and unsupported joints require their own library adapters and physical checks.
-Installation does not imply balance, locomotion, planning or a training task.
-The existing Go1/Go2 training matrix is unchanged.
+remain authoritative. Fixed bases with direct position servos can use `joint-pose`.
+Arms with supported fingers can also use `place`. `list_training_tasks` returns the
+selected robot's body plan and the built-ins for its current world. Torque-only
+controllers and other unsupported transmissions require their own adapters.
 
 `robot_descriptions` 3.3.0 (Apache-2.0, Python ≥3.10) supplies the metadata and
 GitPython-backed downloads. `filelock` 3.25.2 (MIT, Python ≥3.10) coordinates

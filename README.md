@@ -422,15 +422,15 @@ and label for camera segmentation.
 For baked lighting, use fetched models in a Blender environment job with `look="baked"`,
 validate the variant, then load it. Cycles bakes the static room together. Keep each
 object that needs its own mask as a separate `place_model` placement, since the baked
-background is partitioned into static meshes. Training copies static room geometry
-and creates movable targets from the task spec. Set `objects.item.model` to the same
-catalog ID used for the scene prop and match its scale, mass and pose. The training
-receipt lists the scene's excluded movable props.
+background is partitioned into static meshes. Training copies static room geometry.
+To pick up an existing prop, bind its editor ID in `spec.scene_objects`, for example
+`{"item":"packet_3"}`. The robot trains with that prop's pose, mass and collision shapes.
+Set `commands.target.scene_target` to a fixture ID and local offset for a named destination.
+`validate_training` lists the bindings and excluded props.
 
-For a mounted arm, extend the `place` task. It supports flat and generated worlds.
-The training object's horizontal position is relative to the arm, and its height is
-measured from the supporting surface to the object's center. For a quadruped, a
-`walk` request selects terrain-aware walking in a generated world. Validate the
+For a mounted arm with a gripper, extend `place`. A fixed-base mechanism can train
+on joint targets with `joint-pose`. Both support flat and generated worlds.
+For a quadruped, `walk` selects terrain-aware walking in a generated world. Validate the
 robot and task in each world before training. Each run records its checkpoint and
 the outcome of the task's evaluation. Locomotion can train over multiple validated
 layout seeds in a job. For manipulation, run each training layout separately.

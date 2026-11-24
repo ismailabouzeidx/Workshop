@@ -325,9 +325,39 @@ model. The objects are mjlab entities like the robot:
 - reset events place them each episode;
 - a contact sensor counts touches with an object when its `against` names it.
 
-Training previews and evaluation replays show them where they were. Movable props
-in the saved scene are still excluded from training and listed in the receipt;
-a task declares the objects it needs.
+Training previews and evaluation replays show the same objects the policy saw.
+To train with an existing room prop, bind a task name to its saved entity ID in
+`scene_objects`. Its geometry, mass, friction, position and orientation carry
+into the training world. A binding also replaces an inherited template object
+of the same name. Other movable props appear in `excluded_entities`.
+
+For example, this patch uses the biscuit and tray already in the packing room.
+The target is 6.5 cm along the tray's local Z axis. It rewards releasing the
+biscuit near the target and scores the final placement with both fingers clear.
+
+```json
+{
+  "extends": "place",
+  "scene_objects": {"item": "packet_3"},
+  "commands": {"target": {"scene_target": {"entity": "shortbread_tray", "offset": [0, 0, 0.065]}}},
+  "rewards": {
+    "released": {"expression": "(norm(object.item.pos - command.target) < 0.055) and (count(contact.fingers_item.found) == 0)", "weight": 8}
+  },
+  "evaluation": {
+    "measures": {
+      "released": {"title": "Biscuit released at the tray", "expression": "(norm(object.item.pos - command.target) < 0.055) and (count(contact.fingers_item.found) == 0)", "over": "final"}
+    },
+    "requirements": [{"measure": "released", "at_least": 0.75}, {"measure": "survival", "at_least": 1}]
+  }
+}
+```
+
+Bound props start at their saved pose. To apply a place command's inherited
+start ranges to the prop, set `randomize_scene_start` on that command. Explicit
+reset events can still perturb its pose. A `scene_target` must identify a static
+fixture in each layout used for the task. For held-out layouts, a bound prop
+from the generator must exist under the same ID and starts at that seed's pose.
+Props staged separately in the editor keep their saved placement.
 
 ### Curricula
 
@@ -444,24 +474,29 @@ was evaluated on one patch, and reported that variety.
 
 ## Robots
 
-At Menagerie revision `feadf76d42f8`, Workshop lists 49 descriptions. In the
-biscuit packing room, 21 spawned through MCP. Of those, the following 11 passed
-GPU preflight on four copies of the room for one simulated second.
+Workshop lists 49 descriptions at Menagerie revision `feadf76d42f8`. All 21
+that spawned in the biscuit packing room passed GPU preflight for at least one
+task, using four parallel copies and one simulated second.
 
 | Robots | Task exercised |
 | --- | --- |
-| ANYmal C, Go1, Go2, Spot | Built-in `walk` |
-| Booster T1, G1 | Custom `walk` spec with `robots: ["biped"]` |
-| ARX L5, ViperX, WidowX, YAM | Built-in `place` |
-| Franka Panda | Custom `place` spec with a small parcel |
+| ANYmal C, Go1, Go2, Spot | Walking |
+| Booster T1, G1 | Two-legged walking, now available as `biped-walk` |
+| ARX L5, Panda, ViperX, WidowX, YAM | `place` and its custom variants |
+| Allegro Hand, FR3, FR3 V2, iiwa14, Low-cost Robot Arm, Sawyer, SO-ARM100, UR10e, UR5e, Z1 | `joint-pose` |
 
-Ten other models spawned but lacked a training adapter. The installer rejected
-28 descriptions on model or actuator compatibility checks. Search results include
-these candidates. After installation, `list_robots` reports `training_supported`.
-The training scene includes the static room geometry. Name each movable training
-object in `spec.objects`; `validate_training` lists editor props excluded from the run.
-A successful preflight verifies the specified controls, observations, rewards and
-evaluation measures at rest. The learned behavior is assessed in a separate evaluation.
+The other 28 descriptions have installer compatibility limits. The Menagerie
+menu and `search_robots` show the reason for each. After selection,
+`list_training_tasks.selected_robot.tasks_here` lists built-ins for the robot
+and the current world. Omitting both `task` and `spec` selects walking for a
+legged robot or `joint-pose` for a fixed base. A fixed-base mechanism can train with its own joint
+names and position servos. For example, a UR5e wrist target of 0.35 radians
+uses `exp(-40 * mean(square(joint.pos["wrist_3_joint"] - 0.35)))` for the
+reward and `mean(abs(joint.pos["wrist_3_joint"] - 0.35))` for evaluation error.
+
+GPU preflight checks controls, observations, rewards and evaluation measures at
+rest. Short PPO runs also completed optimizer updates for the Panda biscuit task
+and the UR5e wrist task. A learned skill is assessed by its evaluation criteria.
 
 A task spec names robot parts through roles such as `{base}`, `{feet}`, `{imu}`,
 `{upper_leg_joints}` and `{lower_leg_joints}`, and lists the kinds of body it fits.
@@ -735,7 +770,7 @@ the same deterministic mjlab generator configuration used by the native editor.
   injection cannot supply artificial forward motion. Episodes last 20 seconds
   and reset on falls.
 - Training copies saved terrain and static obstacles alongside the selected robot.
-  Other robots, movable props and cameras are excluded and listed in the receipt.
+  The receipt lists other robots, unbound movable props and cameras as excluded.
   It starts from home and rest at root Z=0.3 m, preserving flat X/Y and normalizing
   nonflat starts to the patch approach. `training_scene` records this actual world.
   This is one fixed terrain patch; no terrain curriculum is claimed.

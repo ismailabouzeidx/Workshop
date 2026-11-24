@@ -1,0 +1,28 @@
+{
+ "schema_version": 1,
+ "id": "joint-pose",
+ "title": "Reach and hold a joint pose",
+ "description": "Recover the home pose from a perturbed start on a fixed-base mechanism. For a specific joint angle, replace the pose reward and the error measure with expressions using the joint name and target in radians (meters for slide joints).",
+ "robots": ["fixed-base", "arm"],
+ "worlds": ["flat", "generated"],
+ "control": {"scale": 0.35},
+ "observations": {
+  "actor": {"terms": {"position": {"term": "mdp.joint_pos_rel"}, "velocity": {"term": "mdp.joint_vel_rel"}, "action": {"term": "mdp.last_action"}}},
+  "critic": {"terms": {"position": {"term": "mdp.joint_pos_rel"}, "velocity": {"term": "mdp.joint_vel_rel"}, "action": {"term": "mdp.last_action"}}}
+ },
+ "rewards": {
+  "pose": {"expression": "exp(-40 * mean(square(joint.offset)))", "weight": 1.0},
+  "smooth": {"term": "mdp.action_rate_l2", "weight": -0.01}
+ },
+ "terminations": {"timeout": {"term": "mdp.time_out", "time_out": true}},
+ "events": {
+  "reset_joints": {"term": "mdp.reset_joints_by_offset", "mode": "reset",
+   "params": {"position_range": [-0.15, 0.15], "velocity_range": [0, 0]}}
+ },
+ "episode_seconds": 5,
+ "evaluation": {
+  "seconds": 4, "warmup_seconds": 1, "episode_seconds": 6,
+  "measures": {"error": {"title": "Mean absolute joint error", "expression": "mean(abs(joint.offset))", "over": "mean"}},
+  "requirements": [{"measure": "error", "at_most": 0.05}, {"measure": "survival", "at_least": 1.0}]
+ }
+}

@@ -30,11 +30,10 @@ def learning_spec(asset_id):
         from .bodies import grasp_site
 
         grasp_site(spec, body)
-        for key in list(spec.keys):
-            spec.delete(key)
-        return spec
     for key in list(spec.keys):
         spec.delete(key)
+    if not body.feet:
+        return spec
     if not body.foot_bodies:
         # Go2 and Go1 name their feet already; their other collision shapes are group 3.
         for index, geom in enumerate(spec.geoms):

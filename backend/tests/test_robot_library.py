@@ -61,7 +61,8 @@ def test_catalog_distinguishes_verified_support_from_installation(monkeypatch):
     panda, go2 = rows["panda_mj_description"], rows["go2_mj_description"]
     assert panda["support"] == "training" and panda["asset_id"] is None
     assert go2["support"] == "training" and go2["asset_id"] == "unitree_go2"
-    assert rows["sawyer_mj_description"]["support"] == "spawn"
+    assert rows["sawyer_mj_description"]["support"] == "training"
+    assert sum(row["support"] == "training" for row in rows.values()) == 21
     aloha = rows["aloha_mj_description"]
     assert aloha["support"] == "unsupported" and aloha["support_reason"]
     assert not library_root().exists()

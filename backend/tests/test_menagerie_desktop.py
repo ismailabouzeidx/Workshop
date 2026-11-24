@@ -46,6 +46,8 @@ def test_browse_filter_and_cancel_installation(qt_app, tmp_path, monkeypatch):
         assert dialog.robots.currentItem().text(2) == "Unsupported"
         assert "root body" in dialog.detail.text() and not dialog.action.isVisible()
         dialog.scope.setCurrentText("Training supported")
+        dialog.search.setText("sawyer")
+        assert dialog.robots.currentItem().text(2) == "Spawn and train"
         dialog.search.setText("franka panda")
         assert dialog.robots.currentItem().text(0) == "Panda"
         assert not attempted and not robot_library.library_root().exists()

@@ -20,7 +20,7 @@ fall, but a robot sliding on its shins with its feet lifted is.
 """
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Literal
 
@@ -366,9 +366,8 @@ GRASP = "grasp"
 
 
 def arm(asset_id, model):
-    """A fixed-base arm's plan: its fingers are the bodies its gripper joints (its slide
-    joints, or the joints a joint equality keeps together) move, its hand their common
-    parent, and it grasps at a site between the fingertips (added by grasp_site)."""
+    """Keep a fixed base's position servos. For arms with fingers moving from a
+    common hand, also identify the links and joints used by grasp tasks."""
     import mujoco
     import numpy as np
 
@@ -382,29 +381,32 @@ def arm(asset_id, model):
         if model.jnt_type[j] == mujoco.mjtJoint.mjJNT_SLIDE or j in followers
     }
     gripper |= {followers[j] for j in gripper if j in followers}
-    if not gripper:
-        raise ValueError("this arm has no gripper fingers (slide joints) to grasp with.")
-    fingers = sorted({int(model.jnt_bodyid[j]) for j in gripper})
-    parents = {int(model.body_parentid[b]) for b in fingers}
-    if len(parents) != 1:
-        raise ValueError("its fingers do not hang from one hand.")
-    hand = parents.pop()
-    arm_joints = [model.joint(j).name for j in range(model.njnt) if j not in gripper]
-    gripper_names = [model.joint(j).name for j in sorted(gripper)]
     forces = model.actuator_forcerange[:, 1]
-    return BodyPlan(
+    fixed = BodyPlan(
         asset_id=asset_id,
-        kinds=("arm",),
+        kinds=("fixed-base",),
         base=model.body(1).name,
         feet=(),
-        imu="imu",
+        imu="",
         actuators="source",
         stiffness=None,
         damping=None,
         motor_limit="forcerange" if bool(np.all(forces > 0)) else "none",
-        other_joints="",
         actuated=tuple(map(re.escape, driven)),
         crouch_height=0.0,
+    )
+    fingers = sorted({int(model.jnt_bodyid[j]) for j in gripper})
+    parents = {int(model.body_parentid[b]) for b in fingers}
+    if len(fingers) < 2 or len(parents) != 1:
+        # Independent position servos still give hands and gripperless mechanisms
+        # joint-space control. Grasp tasks additionally need fingers on one hand.
+        return fixed
+    hand = parents.pop()
+    arm_joints = [model.joint(j).name for j in range(model.njnt) if j not in gripper]
+    gripper_names = [model.joint(j).name for j in sorted(gripper)]
+    return replace(
+        fixed,
+        kinds=("arm",),
         hand=model.body(hand).name,
         grasp=GRASP,
         fingers=tuple(model.body(b).name for b in fingers),

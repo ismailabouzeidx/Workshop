@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Literal
 
+from ..robots import home_data
+
 QUADRUPED_FEET = ("FL", "FR", "RL", "RR")
 BIPED_FEET = ("left_foot", "right_foot")
 # Collision shapes this close to the lowest one touch the ground at the home pose.
@@ -165,18 +167,6 @@ def plan(asset_id):
         raise ValueError(f"{asset_id} cannot be trained yet: {error}") from None
 
 
-def home(model):
-    """MjData at the model's home keyframe, or its reference pose."""
-    import mujoco
-
-    data = mujoco.MjData(model)
-    key = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_KEY, "home")
-    if key >= 0:
-        mujoco.mj_resetDataKeyframe(model, data, key)
-    mujoco.mj_forward(model, data)
-    return data
-
-
 def lowest(model, data, geom):
     """The lowest world height a geom reaches. Bounding boxes would overstate how far
     a tilted capsule reaches down and mistake a shin for a foot."""
@@ -270,7 +260,7 @@ def derived(asset_id):
         return arm(asset_id, model)
     if model.njnt == 0 or model.jnt_type[0] != mujoco.mjtJoint.mjJNT_FREE:
         raise ValueError("only robots with a floating base or a fixed arm train so far.")
-    data = home(model)
+    data = home_data(model)
     feet, floor = footing(model, data)
     # Each foot's place in the base frame: x forward, y to the left.
     rotation = data.xmat[1].reshape(3, 3)
@@ -350,7 +340,7 @@ def name_parts(spec, plan):
     """Name a derived robot's feet, their cores, collision shapes and IMU the way the
     Go2's are."""
     model = spec.compile()
-    data = home(model)
+    data = home_data(model)
     feet, _ = footing(model, data)
     core = cores(model, data, feet)
     sole = soles(model, data, feet)
@@ -429,7 +419,7 @@ def grasp_site(spec, plan):
     import numpy as np
 
     model = spec.compile()
-    data = home(model)
+    data = home_data(model)
     hand = model.body(plan.hand).id
     tips = []
     for name in plan.fingers:

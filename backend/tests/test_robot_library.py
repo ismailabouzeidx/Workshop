@@ -42,6 +42,18 @@ def test_search_uses_metadata_without_importing_or_downloading_robot_modules():
             DownloadRobot.model_validate(args)
 
 
+@pytest.mark.parametrize(("key", "expected"), [("", 0.3), ('<key name="home" qpos="0.5"/>', 0.5)])
+def test_spawn_pose_respects_a_joint_whose_travel_excludes_zero(key, expected):
+    import mujoco
+    from workshop.robots import home_data
+
+    model = mujoco.MjModel.from_xml_string(f"""
+        <mujoco><worldbody><body><joint type="slide" range=".3 .7"/>
+        <geom type="sphere" size=".02"/></body></worldbody><keyframe>{key}</keyframe></mujoco>
+    """)
+    assert home_data(model).qpos[0] == pytest.approx(expected)
+
+
 def test_verified_package_spawns_saves_reopens_and_detects_tampering(installed_go1, tmp_path):
     from workshop.desktop.render_model import compile_render_model
 

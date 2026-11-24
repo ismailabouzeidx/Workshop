@@ -188,14 +188,27 @@ def downloaded_spec(path: Path) -> mujoco.MjSpec:
     return spec
 
 
-@lru_cache(maxsize=64)
-def robot_asset(asset_id: str) -> RobotAsset:
-    model = robot_spec(asset_id).compile()
+def home_data(model):
+    """Start at the source home pose, within each hinge or slide joint's travel."""
     data = mujoco.MjData(model)
     home = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_KEY, "home")
     if home >= 0:
         mujoco.mj_resetDataKeyframe(model, data, home)
-    mujoco.mj_kinematics(model, data)
+    # MJCF can omit a home pose and have a reference angle outside its own limits.
+    limited = model.jnt_limited.astype(bool) & np.isin(
+        model.jnt_type, (mujoco.mjtJoint.mjJNT_HINGE, mujoco.mjtJoint.mjJNT_SLIDE)
+    )
+    addresses = model.jnt_qposadr[limited]
+    low, high = model.jnt_range[limited].T
+    data.qpos[addresses] = np.clip(data.qpos[addresses], low, high)
+    mujoco.mj_forward(model, data)
+    return data
+
+
+@lru_cache(maxsize=64)
+def robot_asset(asset_id: str) -> RobotAsset:
+    model = robot_spec(asset_id).compile()
+    data = home_data(model)
     fixed = not np.any(model.jnt_type == mujoco.mjtJoint.mjJNT_FREE)
     corners = np.array(list(product((-1, 1), repeat=3)))
     points = []

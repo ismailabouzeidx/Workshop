@@ -253,10 +253,10 @@ The vendored MJCF and meshes are unmodified and work offline. See
 [asset provenance and licensing](assets/menagerie/PROVENANCE.md).
 
 Open **Menagerie robots** in the sidebar to browse or install robots from a new
-chat or an open project. **Available** shows robots verified for spawning, and
-**Training supported** narrows the list to those with a training adapter.
-**All robots** includes unsupported descriptions and their compatibility details.
-Choose **Install robot**, then **Spawn robot** in an editable project.
+chat or an open project. All 49 robots in the pinned Workshop catalog appear
+under **Training supported**. Choose **Install robot**, then **Spawn robot** in
+an editable project. In chat, ask “Verify this robot can start training in this
+room.” Workshop can preflight the selected robot and start its default PPO task.
 
 To browse through chat, try **“Find Unitree humanoids and let me choose one to
 download.”** The agent uses `search_robots`, offers up to three choices, and
@@ -275,14 +275,14 @@ offline. Projects reference revision-specific asset IDs: another machine needs
 the same installed package/cache before opening such a project. Downloaded robot
 files are not embedded in the project or committed to this repository.
 
-Workshop accepts compatible floating-base robots and fixed-base arms with
-limited hinge or slide joints and supported position actuators. The installer
-checks each model's joints, transmissions and geometry. A newly spawned humanoid
-may fall under gravity until it has a balance policy. Downloaded quadrupeds, such as Menagerie's ANYmal C
-and Spot, train every quadruped task from body plans read from their own models; see
-[training robots](docs/training.md#robots). Bipeds such as the G1 have no built-in
-task, but the walking task extended for bipeds trains them; the agent does this itself.
-See [robot tools and verification](docs/harness-tools.md#robot-discovery-and-downloads).
+Workshop selects a training task for the robot you spawn. Go1, Go2, Spot and
+ANYmal C have walking tasks. G1 and Booster T1 use `biped-walk`, and fixed-base
+position-controlled mechanisms can use `joint-pose`. The other 28 robots use
+`stabilize`, which drives their original actuators. This includes wheels,
+tendons, torque motors and drone thrusters. To teach a specific skill, extend
+the selected task with its observations, reward and evaluation criteria.
+See [training robots](docs/training.md#robots) and
+[robot discovery](docs/harness-tools.md#robot-discovery-and-downloads).
 
 ## Control a robot
 

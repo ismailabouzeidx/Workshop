@@ -512,11 +512,13 @@ before publishing it.
 Additional models use a thin `robot_library.py` adapter to the pinned
 `robot_descriptions` catalog and downloader. Discovery reads metadata without
 network access. A native human selection gates each SDK download; an isolated,
-cancellable worker validates source position-actuator compatibility before
+cancellable worker compiles the source and checks its actuator interface before
 atomically publishing a revision-specific, hashed package with its license.
 Downloads never mutate the interactive scene. The same installed-source resolver
 feeds physics, rendering, cameras and project validation; Spawn still crosses the
-single owner's transactional boundary. Downloaded models add no training tasks.
+single owner's transactional boundary. Training uses the same actuator interface
+and selects a baseline for the installed model. Source-controlled mechanisms
+keep their original control channels, including tendon and site transmissions.
 See [robot discovery](harness-tools.md#robot-discovery-and-downloads) for cache,
 portability, compatibility and verification limits.
 No arbitrary file paths are accepted by Spawn. Source home angles become saved

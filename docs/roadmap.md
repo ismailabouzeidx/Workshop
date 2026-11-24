@@ -228,10 +228,11 @@ Next (open items as of 2026-11-13):
 - **Humanoids.** G1 and Booster T1 get biped plans, and the walking task extended
   for bipeds trains them: the agent taught the G1 to walk 0.5 m/s in three attempts
   (6,000 iterations, 2.6 h on a laptop GPU), well short of mjlab's own 30,000. Its
-  arms stay raised, since nothing yet asks for a natural arm swing; the Booster T1
-  is untested.
-- **Torque motors.** Cartpole and robots such as H1 without position actuators. Fixed-base
-  arms install, spawn bolted to a floor or counter and train the `place` task since
+  arms stay raised, since nothing yet asks for a natural arm swing. Booster T1
+  passes training startup, and its walking performance still needs evaluation.
+- **Task-specific skills.** The pinned Menagerie catalog includes training support for
+  torque-driven models such as H1. Its walking policy still needs a task and evaluation.
+  Fixed-base arms with grasping fingers train the `place` task since
   2026-11-16: a Panda learns to grip and lift (a 4 cm cube to 0.225 m at 800 iterations; a
   lemon by iteration 300), but in six attempts it never carried a lemon to a bowl. Next:
   carrying to a container (a curriculum from the start toward the container), and more than

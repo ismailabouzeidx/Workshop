@@ -58,20 +58,30 @@ No model-supplied URLs, shell commands or filesystem paths are accepted.
 home pose, spawn height, controller and training availability. `spawn_robot`
 remains a separate versioned scene edit, with transactional preparation by the
 existing simulation owner. New robots use stable `robot_N` entity IDs; existing
-Go1/Go2 project IDs remain valid. Default bays use the source root height plus
-clearance; explicit positions describe the root frame in meters.
+Go1/Go2 project IDs remain valid. Explicit positions describe the root frame in
+meters. Default bays mount fixed assemblies at the surface, give ground vehicles
+clearance and preserve the home altitude of thrust vehicles.
 
-Compatibility is intentionally bounded: one floating root or a base fixed to the world
-(an arm, bolted where it spawns), group-2 visuals, collision geometry, 1–64 named limited
-hinge or slide joints, and one direct source position actuator per actuated joint. A
-gripper whose fingers a joint equality keeps together may be driven through a fixed tendon,
-as the Franka Panda's is: that servo becomes the same servo on its first finger joint (gains
-times the square of the tendon's coefficient sum, control divided by it), as mjlab drives
-the YAM's gripper, and the other finger follows through the equality. Source gains, limits, masses and collisions
-remain authoritative. Fixed bases with direct position servos can use `joint-pose`.
-Arms with supported fingers can also use `place`. `list_training_tasks` returns the
-selected robot's body plan and the built-ins for its current world. Torque-only
-controllers and other unsupported transmissions require their own adapters.
+The pinned catalog supports all 49 descriptions. `list_training_tasks` reports
+the selected robot's body plan and built-ins for its current world. Direct position
+servos support joint targets. A coupled position gripper such as the Panda's uses
+the equivalent servo on its leader finger. The remaining mechanisms use
+`source_actuator`, with one policy output per original actuator in MJCF order.
+Whole assemblies, passive joints and multiple transmissions stay in the same
+physical model. Zero action applies the source home command. Bounded actions
+span the source control limits and unbounded controls use unit offsets. For
+direct torque motors, Workshop uses MuJoCo’s mass matrix and gear ratios to
+choose physics substeps that resolve acceleration of light links while keeping
+the requested policy control period.
+
+`stabilize` gives these robots a baseline that rewards low link velocity.
+It scales direct motor torques to each link's inertia during exploration.
+A custom task can request the full source torque range, name a robot's links
+and define its own goals.
+Shadow DEX-EE uses MuJoCo's CPU PID plugin to compute actuator forces at each
+physics substep because Warp cannot evaluate that plugin. The room, robot contacts
+and integration run on the GPU. Manual joint-position commands and manipulation
+planning retain their existing controller requirements.
 
 `robot_descriptions` 3.3.0 (Apache-2.0, Python ≥3.10) supplies the metadata and
 GitPython-backed downloads. `filelock` 3.25.2 (MIT, Python ≥3.10) coordinates

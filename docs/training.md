@@ -474,29 +474,47 @@ was evaluated on one patch, and reported that variety.
 
 ## Robots
 
-Workshop lists 49 descriptions at Menagerie revision `feadf76d42f8`. All 21
-that spawned in the biscuit packing room passed GPU preflight for at least one
-task, using four parallel copies and one simulated second.
+All 49 descriptions at Menagerie revision `feadf76d42f8` support spawning in an
+indoor room and starting PPO. After spawning a robot, use `select_robot` and
+`list_training_tasks`. The selected robot's `tasks_here` field lists tasks
+that fit both the robot and the current world.
 
-| Robots | Task exercised |
-| --- | --- |
-| ANYmal C, Go1, Go2, Spot | Walking |
-| Booster T1, G1 | Two-legged walking, now available as `biped-walk` |
-| ARX L5, Panda, ViperX, WidowX, YAM | `place` and its custom variants |
-| Allegro Hand, FR3, FR3 V2, iiwa14, Low-cost Robot Arm, Sawyer, SO-ARM100, UR10e, UR5e, Z1 | `joint-pose` |
+| Robots | Default task in a room | Policy outputs |
+| --- | --- | --- |
+| ANYmal C, Go1, Go2, Spot | `walk` | Leg joint targets |
+| Booster T1, G1 | `biped-walk` | Joint targets for two-legged walking |
+| 15 fixed-base arms and hands, including Panda, UR5e and Allegro Hand | `joint-pose` | Joint position targets. Five arms with supported grippers can also use `place`. |
+| Remaining 28 models, including ALOHA, RSK, Cassie, both drones and Shadow DEX-EE | `stabilize` | One output per source actuator, including wheel, tendon and thrust channels |
 
-The other 28 descriptions have installer compatibility limits. The Menagerie
-menu and `search_robots` show the reason for each. After selection,
-`list_training_tasks.selected_robot.tasks_here` lists built-ins for the robot
-and the current world. Omitting both `task` and `spec` selects walking for a
-legged robot or `joint-pose` for a fixed base. A fixed-base mechanism can train with its own joint
-names and position servos. For example, a UR5e wrist target of 0.35 radians
-uses `exp(-40 * mean(square(joint.pos["wrist_3_joint"] - 0.35)))` for the
-reward and `mean(abs(joint.pos["wrist_3_joint"] - 0.35))` for evaluation error.
+Omitting both `task` and `spec` selects the default. On source-actuated models
+the neutral action sends the home control. Bounded inputs map to their source
+limits and unbounded inputs use a unit offset in source control units.
+For direct torque motors, `stabilize` uses `control.torque_scale: "inertia"`.
+It scales exploration per motor using the model's mass matrix. At the home
+pose its estimated contribution to joint velocity over one policy step is
+bounded to 1 rad/s or 0.1 m/s per motor. A custom task can select `"full"` to use the
+entire torque range. The baseline measures link motion and can run on a
+mechanism with passive joints or a flying body with no hinge joints.
+For a different skill, extend the task and supply success criteria. For example,
+a UR5e wrist target of 0.35 radians can reward
+`exp(-40 * mean(square(joint.pos["wrist_3_joint"] - 0.35)))` and evaluate
+`mean(abs(joint.pos["wrist_3_joint"] - 0.35))`.
 
-GPU preflight checks controls, observations, rewards and evaluation measures at
-rest. Short PPO runs also completed optimizer updates for the Panda biscuit task
-and the UR5e wrist task. A learned skill is assessed by its evaluation criteria.
+The catalog check installs each selected description into a disposable cache,
+spawns and selects it in a four-walled room through MCP, steps four GPU worlds
+in preflight, then starts PPO with 32 environments and eight steps per rollout.
+It requires a completed update with finite policy and value losses and checks
+the reported unstable-physics resets. All 49 robots passed this check on an
+RTX 3060 Laptop GPU. Additional 10-update runs on ADAM Lite, Cassie, H1 and
+N1 recorded no unstable-physics resets. RSK also completed an update with the
+default 256 environments and 24-step rollout. Learned performance needs a
+separate evaluation against the requested skill's criteria.
+With the pinned download cache populated, run the whole catalog or pass individual
+description names after the output directory.
+
+```sh
+PYTHONPATH=backend python scripts/verify_menagerie_training.py artifacts/menagerie-check
+```
 
 A task spec names robot parts through roles such as `{base}`, `{feet}`, `{imu}`,
 `{upper_leg_joints}` and `{lower_leg_joints}`, and lists the kinds of body it fits.
@@ -504,8 +522,8 @@ A robot's [body plan](../backend/workshop/training/bodies.py) fills those roles 
 says how its motors are driven. The Go2 and Go1 keep the plans their walking recipe
 was tuned with.
 
-Any other robot with a floating base, such as a Menagerie robot downloaded into the
-catalog, has its plan read from its own model at its home pose:
+For a downloaded legged robot with supported position actuators, Workshop reads
+the locomotion body plan from its own model at the home pose.
 
 - **Base.** The root body.
 - **Feet.** The end bodies whose collision shapes reach the ground, judged from
@@ -547,17 +565,15 @@ The training model then names those parts the way the Go2's are:
 - every other collision shape `collision_*`;
 - an `imu` site with gyro and velocimeter sensors.
 
-So every quadruped task fits every quadruped, and the walking tasks name feet by
-role, so they fit bipeds too. The robot's joints keep their own names, so previews,
+Quadruped tasks fit robots with a quadruped body plan. The biped walking task
+uses the same foot roles with two feet. The robot's joints keep their own names, so previews,
 replays and videos draw it as the editor does.
 
 Menagerie's ANYmal C and Spot download as compatible robots, and get quadruped plans.
 `walk`, `turn`, `stand-up`, `jump` and `push-ball` pass preflight on both. G1 and
-Booster T1 are recognized as bipeds. No built-in task lists bipeds, but a spec that
-extends `walk` with `"robots": ["biped"]` trains them; the agent writes one itself
-when asked to teach the G1 to walk. Fixed
-bases (arms, cartpole) and robots driven by torque motors without position actuators
-(such as H1) cannot be trained yet. The `jump` and `stand-up` thresholds are still
+Booster T1 have biped plans and use `biped-walk`. A source-actuated humanoid
+such as H1 starts on `stabilize` and needs a locomotion task designed for its
+motor controls to learn walking. The `jump` and `stand-up` thresholds are still
 absolute heights set for Go-sized robots.
 
 Spot's first three runs "passed" the walking gate without walking properly:

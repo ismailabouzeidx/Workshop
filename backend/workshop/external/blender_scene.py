@@ -223,6 +223,31 @@ def image_source(socket):
     return None
 
 
+def corner_colors(mesh):
+    """`mesh`'s color attributes per loop, and the name of the one that renders."""
+    domains = {"CORNER": None}
+    if any(attribute.domain == "POINT" for attribute in mesh.color_attributes):
+        domains["POINT"] = np.empty(len(mesh.loops), np.int32)
+        mesh.loops.foreach_get("vertex_index", domains["POINT"])
+    if any(attribute.domain == "FACE" for attribute in mesh.color_attributes):
+        totals = np.empty(len(mesh.polygons), np.int32)
+        mesh.polygons.foreach_get("loop_total", totals)
+        domains["FACE"] = np.repeat(np.arange(len(totals)), totals)
+    colors = {}
+    for attribute in mesh.color_attributes:
+        if attribute.domain not in domains:
+            continue
+        values = np.empty(len(attribute.data) * 4, np.float32)
+        attribute.data.foreach_get("color", values)
+        values = values.reshape(-1, 4)
+        if domains[attribute.domain] is not None:
+            values = values[domains[attribute.domain]]
+        colors[attribute.name] = values.astype(np.float16)
+    names = [attribute.name for attribute in mesh.color_attributes]
+    index = mesh.color_attributes.render_color_index
+    return colors, names[index] if 0 <= index < len(names) else ""
+
+
 def vertex_colors(socket):
     """Whether a socket reads the mesh's color attribute."""
     return socket.is_linked and socket.links[0].from_node.type in ("VERTEX_COLOR", "ATTRIBUTE")
@@ -231,8 +256,12 @@ def vertex_colors(socket):
 class SceneReader:
     """The current Blender scene, read once into `out`."""
 
-    def __init__(self, out, notes):
+    def __init__(self, out, notes, colors=False):
         self.out, self.notes = out, notes
+        # A lighting bake renders the materials on a mesh of its own, so it needs the
+        # color attributes they read: Poly Haven's bark multiplies its image by them, and
+        # Cycles reads a missing one as black.
+        self.colors = colors
         self.scene = bpy.context.scene
         units = self.scene.unit_settings
         self.scale = float(units.scale_length) if units.system != "NONE" else 1.0
@@ -338,6 +367,10 @@ class SceneReader:
             entry["roughness"] = float(inputs["Roughness"].default_value)
             if not inputs["Alpha"].is_linked:
                 entry["alpha"] = float(inputs["Alpha"].default_value)
+            else:
+                # Cut out by a texture (needles, leaves, moss). A lightmap has no alpha,
+                # so a bake would draw the clear texels as dark opaque cards.
+                entry["cutout"] = True
             if inputs["Transmission Weight"].default_value > 0.5:
                 entry["alpha"] = min(entry["alpha"], 0.35)  # Glass stays see-through.
             strength = float(inputs["Emission Strength"].default_value)
@@ -483,6 +516,7 @@ class SceneReader:
                     layer.uv.foreach_get("vector", values)
                     layers[layer.name] = values.reshape(-1, 2)
                 active = next((layer.name for layer in mesh.uv_layers if layer.active_render), "")
+                colors, painted = corner_colors(mesh) if self.colors else ({}, "")
                 slot_ids = [self.material_id(slot.material) for slot in obj.material_slots]
             finally:
                 obj.to_mesh_clear()
@@ -502,6 +536,8 @@ class SceneReader:
                     "loops": loops,
                     "layers": layers,
                     "active": active,
+                    "colors": colors,
+                    "painted": painted,
                     "materials": ids,
                     # Kept for a lighting bake: shared vertices and texture-space coordinates.
                     "world": world,
@@ -723,7 +759,7 @@ def extract(out, *, look, source_sha256, notes=None):
     a packed render copy and `scene.json`."""
     out.mkdir(parents=True)
     notes = [] if notes is None else notes
-    reader = SceneReader(out, notes)
+    reader = SceneReader(out, notes, colors=look == "baked")
     fit(reader, notes)
     parts, instances = reader.geometry()
     # Pass 2: materials (which may convert images), then each triangle's UVs from the

@@ -189,7 +189,10 @@ its meshes. Lightening keeps a model's vertex colors: Poly Haven's firs take bot
 bark color and their needle cut-out from them, and until 2026-11-08 every thinned copy
 rendered as black poles without needles. Neither editor renderer has vertex colors, so
 an image multiplied by vertex colors exports as its image (bark and needles show their
-textures in the editor), and in a baked scene a procedural material on surfaces too fine to
+textures in the editor). A lighting bake renders the materials themselves, so the bake mesh
+carries every part's color attributes, the one each part renders standing in for an unnamed
+lookup: Cycles reads a missing one as black, and until 2026-11-09 every baked fir trunk was
+black for it. In a baked scene a procedural material on surfaces too fine to
 bake (grass blades sharing one UV square) still gets its swatch instead of the default
 white of an unbaked color.
 
@@ -534,7 +537,9 @@ and bounce light into lightmaps, so the editor and robot cameras show the scene 
 Blender renders it. The bake runs on one mesh made of exactly the imported triangles,
 so the atlas maps back onto them one to one; procedural materials keep their Object and
 Generated texture coordinates through mesh attributes, and glass is left out so light
-passes through windows. Lightmap UVs reuse each model's own UV layout where it can
+passes through windows. So are surfaces cut out by their texture's alpha (needles, leaves,
+moss): a lightmap has no alpha, so their clear texels would bake dark and show as black
+cards; they keep live lighting and their own texture instead. Lightmap UVs reuse each model's own UV layout where it can
 carry a lightmap, and come from Blender's angle-based unwrap for the rest, all brought
 to one texel density and packed as boxes. A model's layout is judged per material,
 since each material's texture fills the unit square on its own. Faces that reach
@@ -557,7 +562,17 @@ black in the editor while its Cycles photos looked fine. A layout that still col
 fails the job, and the importer rejects an all-black atlas. The middle of the scene gets
 an atlas sized for about 2 cm texels (up to 2048²); far-reaching grounds and backdrops
 share a coarse one (about 10 cm, up to 1024²), so an 80 m ground does not crowd out the
-house. Since the packer shrinks every island to fit, the atlas side then grows until the
+house. A scene's textures share 8 million texels, so those two are the most a scene gets,
+and each is fitted to what it can hold before anything is unwrapped. Every island is
+counted with its packing margin (a model's own layout by its islands, an unwrapped part
+as at most one island per triangle), which gives the density that fills the atlas. When
+even half the full density cannot hold the surfaces' area, the largest surfaces keep
+live lighting, one at a time: a sculpted ground under a forest would otherwise take
+three quarters of the atlas and leave everything else a third of its density. Then
+whatever gets fewer than four texels per island at the density left keeps live lighting
+too, so the four-texel rule is judged at the density the bake can give, not the
+nominal one, and each atlas records that density. Notes name both kinds of surfaces.
+Since the packer shrinks every island to fit, the atlas side then grows until the
 islands keep at least 80% of the texels their surface asks for, up to those limits: a
 floor baked at half its texel density shows its lighting as soft blotches in the editor.
 Black texels, the gaps between islands and the floor under objects where no light
@@ -579,6 +594,16 @@ tiled parts of 29 more (the bar chairs' woven seats, the mirrored half of the co
 cart's props) do too. The bake took 106 s on the CPU, 16 s of it unwrapping.
 
 ![Editor view of the cafe with dense models live-lit, and with their own UV layouts in the lightmap](images/workshop-cafe-own-uv.jpg)
+
+Measured on the hilly forest of 2026-11-09 (543 objects, 2.96 M triangles on 80 m of
+sculpted ground): its first bake asked one 2048² atlas for 23 M texels, three quarters of
+them for the ground, so its islands got 11% of their texels, about 16 texels per meter, and
+a quarter of the baked triangles came out black. Three causes, three fixes: the ground
+(6,532 m²) now keeps live lighting and the trunks, logs and rocks get 40 texels per meter;
+needle, leaf and moss cards cut out by their texture's alpha stay live instead of baking
+as black cards; and the bake mesh carries the firs' color attributes, without which Cycles
+drew every fir trunk black. The bake fell from 938 s to 58 s, since the cards no longer
+go through the lightmap layout, and the whole job from 28 to 14 minutes.
 
 MuJoCo's two renderers light surfaces differently, so baked surfaces are calibrated per
 renderer when the scene compiles (`geometry.baked_finish`), from the direction each

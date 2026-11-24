@@ -8,6 +8,7 @@ edge collapse pulled slightly apart are snapped together. Pure NumPy, shared by 
 Blender sandbox and the tests."""
 
 import math
+from collections import Counter
 
 import numpy as np
 
@@ -173,6 +174,65 @@ def black_triangles(lit, uv, size):
     column = np.clip((centre[:, 0] * size).astype(int), 0, size - 1)
     row = np.clip((centre[:, 1] * size).astype(int), 0, size - 1)
     return ~np.asarray(lit, dtype=bool)[row, column]
+
+
+# Texels around each island in a packed layout (pack_islands' margin), and the share of
+# an atlas's texel density below which its largest surfaces keep live lighting instead.
+MARGIN = 2.0
+LEAST_DENSITY = 0.5
+
+
+def packed_density(items, texels):
+    """The texel density (per meter) at which `items`, (area m², islands) pairs, fill
+    `texels` with every island padded by MARGIN; 0 when the margins alone overflow.
+
+    n islands sharing A m² at d texels per meter each take (√(A·d²/n) + MARGIN)², so
+    together A·d² + 2·MARGIN·d·√(A·n) + MARGIN²·n."""
+    a = sum(area for area, _ in items)
+    b = 2 * MARGIN * sum(math.sqrt(area * count) for area, count in items)
+    c = MARGIN**2 * sum(count for _, count in items) - texels
+    if a <= 0:
+        return math.inf
+    if c >= 0:
+        return 0.0
+    return (-b + math.sqrt(b * b - 4 * a * c)) / (2 * a)
+
+
+def fit_lightmap(items, density, texels, min_texels, least=LEAST_DENSITY):
+    """What one atlas of `texels` can bake, from `items`: (part, area m², islands).
+
+    When the surfaces' area does not fit at `least` of `density`, the largest parts keep
+    live lighting first, one at a time (a sculpted ground or a hall floor would starve
+    everything else). Then the finest items keep live lighting too, finest first, until
+    every island left gets `min_texels` at the density left: a forest's sprigs would
+    otherwise take the atlas in margins. Returns that density, the parts left out whole
+    and the indices of the items left out."""
+    kept, parts = list(range(len(items))), []
+    while True:
+        areas = Counter()
+        for index in kept:
+            areas[items[index][0]] += items[index][1]
+        if len(areas) < 2 or sum(areas.values()) * (least * density) ** 2 <= texels:
+            break
+        part = max(areas, key=areas.get)
+        parts.append(part)
+        kept = [index for index in kept if items[index][0] != part]
+    # Leaving out the finest items raises the density for the coarser rest, so whether
+    # the finest one kept resolves only improves along this order: bisect for the most kept.
+    order = sorted(kept, key=lambda index: items[index][1] / items[index][2])
+
+    def reach(start):
+        return min(density, packed_density([items[i][1:] for i in order[start:]], texels))
+
+    low, high = 0, len(order)
+    while low < high:
+        middle = (low + high) // 2
+        finest = items[order[middle]]
+        if finest[1] * reach(middle) ** 2 >= min_texels * finest[2]:
+            high = middle
+        else:
+            low = middle + 1
+    return reach(low), parts, order[:low]
 
 
 def tile_offset(index):

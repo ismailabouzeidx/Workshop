@@ -117,3 +117,49 @@ def test_tile_offsets_are_distinct_cells_clear_of_the_unit_square():
     offsets = np.array([uv_layouts.tile_offset(i) for i in range(200)])
     assert len(np.unique(offsets, axis=0)) == 200
     assert (offsets[:, 0] >= 2).all() and (offsets % 2 == 0).all()
+
+
+def test_packed_density_fills_the_atlas_with_every_islands_margin():
+    texels = 0.5 * 2048**2
+    # One island: the density at which it and its margin fill the texels exactly.
+    density = uv_layouts.packed_density([(100.0, 1)], texels)
+    assert np.isclose((np.sqrt(100 * density**2) + uv_layouts.MARGIN) ** 2, texels)
+    # The same area cut into many islands gets less, as their margins take the rest.
+    assert uv_layouts.packed_density([(100.0, 100_000)], texels) < 0.6 * density
+    # Margins alone overflowing leave no density; nothing to pack leaves no limit.
+    assert uv_layouts.packed_density([(1.0, 600_000)], texels) == 0
+    assert uv_layouts.packed_density([], texels) == np.inf
+
+
+def test_a_big_ground_keeps_live_lighting_so_the_forest_on_it_gets_texels():
+    texels = 0.5 * 2048**2
+    # The hilly forest: an 80 m ground beside 50 trees and their 200,000 scattered sprigs.
+    items = [(0, 6400.0, 2000)]
+    items += [(1 + tree, 10.0, 40) for tree in range(50)]
+    items += [(51, 150.0, 200_000)]
+    density, parts, fine = uv_layouts.fit_lightmap(items, 50, texels, 4)
+    assert parts == [0]  # Even half the density would not fit the ground's area.
+    assert fine == [51]  # The sprigs would get under 4 texels each.
+    assert density > 40  # The trees keep most of the 50 texels per meter they ask for.
+    # With the ground and sprigs baked, everything got about 16 texels per meter.
+    assert uv_layouts.packed_density([item[1:] for item in items[1:-1]], texels) > 40
+    assert uv_layouts.packed_density([item[1:] for item in items], texels) < 20
+
+
+def test_a_scene_that_fits_bakes_whole_at_its_full_density():
+    texels = 0.5 * 2048**2
+    room = [(0, 40.0, 4), (1, 60.0, 6), (2, 5.0, 120)]
+    assert uv_layouts.fit_lightmap(room, 50, texels, 4) == (50, [], [])
+    # A lone ground is never left out: it bakes at what the atlas can give it.
+    density, parts, fine = uv_layouts.fit_lightmap([(0, 6400.0, 2000)], 50, texels, 4)
+    assert parts == [] and fine == [] and 15 < density < 20
+
+
+def test_the_finest_items_go_first_when_their_margins_alone_would_fill_the_atlas():
+    texels = 0.5 * 2048**2
+    # 600,000 sprigs' margins outgrow the atlas on their own; rocks and trunks stay.
+    sprigs = [(index, 2.0, 10_000) for index in range(60)]
+    solids = [(60 + index, 20.0, 30) for index in range(40)]
+    assert uv_layouts.packed_density([item[1:] for item in sprigs + solids], texels) == 0
+    density, parts, fine = uv_layouts.fit_lightmap(sprigs + solids, 50, texels, 4)
+    assert parts == [] and sorted(fine) == list(range(60)) and 45 < density <= 50

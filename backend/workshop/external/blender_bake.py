@@ -18,7 +18,9 @@ from mathutils import Vector
 from uv_layouts import (
     LOST_SHARE,
     black_triangles,
+    fit_lightmap,
     grown_size,
+    islands,
     own_layout,
     snap_uvs,
     tile_offset,
@@ -28,14 +30,16 @@ from uv_layouts import (
 # Matches terrain.DEFAULT_SUN, the editor's sun when a scene brings none.
 DEFAULT_SUN = (0.3, -0.3, -1.0)
 
-# Texels per meter for the scene's middle and for far geometry, and atlas size limits.
+# Texels per meter for the scene's middle and for far geometry, and atlas size limits. A
+# scene's textures share 8 million texels, so each atlas is the most a scene gets; a big
+# scene bakes at the lower density its atlas can give (uv_layouts.fit_lightmap).
 DENSITY = ((50, 256, 2048), (10, 64, 1024))
 # Share of an atlas that packed islands fill, for sizing it.
 PACKING = 0.5
-# Lightmap texels a triangle, or an island of a model's own UV layout, needs for the
-# bake to say anything about it. A model tessellated finer than that unwraps into so
-# many islands that their packing margins crowd the atlas, so unless its own layout
-# serves, it keeps live lighting instead.
+# Lightmap texels a triangle, or an island of a model's own UV layout, needs at the
+# density its atlas can give for the bake to say anything about it. A model tessellated
+# finer than that unwraps into so many islands that their packing margins crowd the
+# atlas, so it keeps live lighting instead.
 MIN_TEXELS = 4
 
 
@@ -130,8 +134,9 @@ def bake_mesh(name, parts, masks, materials, scale, layouts):
     """
     vertices, corners, normals, local, generated = [], [], [], [], []
     material_ids, layers, active_names, offset = [], {}, Counter(), 0
-    lightmap, unwrapped = [], []
+    lightmap, unwrapped, colors, painted_names = [], [], {}, Counter()
     names = sorted({layer for part in parts for layer in part["layers"]})
+    painted = sorted({name for part in parts for name in part.get("colors", {})})
     for part, keep, layout in zip(parts, masks, layouts, strict=True):
         if not keep.any():
             continue
@@ -156,6 +161,14 @@ def bake_mesh(name, parts, masks, materials, scale, layouts):
             source = part["layers"].get(layer or part["active"])
             values = source[loops] if source is not None else np.zeros((len(loops), 3, 2))
             layers.setdefault(layer, []).append(values)
+        if painted:
+            painted_names[part.get("painted", "")] += int(keep.sum())
+        for name in [*painted, ""] if painted else []:
+            # As for UV maps, "" is each part's own rendering color attribute; a part
+            # without one reads black, as Cycles renders it.
+            source = part.get("colors", {}).get(name or part.get("painted", ""))
+            values = source[loops] if source is not None else np.zeros((len(loops), 3, 4))
+            colors.setdefault(name, []).append(values)
         offset += len(part["world"])
     vertices, corners = np.concatenate(vertices), np.concatenate(corners)
     count = len(corners)
@@ -178,6 +191,14 @@ def bake_mesh(name, parts, masks, materials, scale, layouts):
     if primary not in names:
         uv = mesh.uv_layers.new(name=primary)
         uv.uv.foreach_set("vector", np.concatenate(layers[""]).astype(np.float32).ravel())
+    if painted:
+        default = painted_names.most_common(1)[0][0] or "Color"
+        for name in sorted({*painted, default}):
+            attribute = mesh.color_attributes.new(name, "FLOAT_COLOR", "CORNER")
+            values = colors[name if name != default else ""]
+            attribute.data.foreach_set("color", np.concatenate(values).astype(np.float32).ravel())
+        index = mesh.color_attributes.find(default)
+        mesh.color_attributes.render_color_index = mesh.color_attributes.active_color_index = index
     uv = mesh.uv_layers.new(name="workshop_lightmap")
     uv.uv.foreach_set("vector", np.concatenate(lightmap).astype(np.float32).ravel())
     mesh.uv_layers.active = uv
@@ -257,9 +278,11 @@ def own_layouts(parts, groups, areas, scale, density):
 
     A model's own UV layout is reused per material (each material's texture fills the
     unit square on its own) when it is judged usable, offset into a tile of its own so
-    the layouts never touch before packing. Returns the layouts and how many were kept.
+    the layouts never touch before packing. Returns the layouts, how many were kept and
+    each triangle's island on them (-1 where Blender's unwrap takes over).
     """
-    layouts, candidates = [], []
+    layouts, candidates, welds = [], [], {}
+    labels = [np.full(len(group), -1) for group in groups]
     for index, (part, group, area) in enumerate(zip(parts, groups, areas, strict=True)):
         layout = np.full((len(group), 3, 2), np.nan)
         layouts.append(layout)
@@ -267,7 +290,7 @@ def own_layouts(parts, groups, areas, scale, density):
         baked = group >= 0
         if uv is None or not baked.any():
             continue
-        welded = weld_corners(part["world"] * scale, part["corners"])
+        welded = welds[index] = weld_corners(part["world"] * scale, part["corners"])
         uv = snap_uvs(welded, uv[part["loops"]])
         for material in np.unique(part["materials"][baked]):
             rows = baked & (part["materials"] == material)
@@ -276,7 +299,7 @@ def own_layouts(parts, groups, areas, scale, density):
                 layout[rows] = own + tile_offset(len(candidates))
                 candidates.append((index, rows))
     if not candidates:
-        return layouts, 0
+        return layouts, 0, labels
     # Blender's exact overlap test, over every candidate at once since each has its own
     # tile. Overlapping faces are unwrapped afresh like those outside the square; a
     # layout that mostly overlaps itself (mirrored, or every leaf on one texture) cannot
@@ -288,7 +311,7 @@ def own_layouts(parts, groups, areas, scale, density):
     flags = overlapping(
         np.concatenate([layouts[i][sel] for (i, _), sel in zip(candidates, chosen)])
     )
-    kept, start = 0, 0
+    kept, start, first = 0, 0, 0
     for (index, rows), sel in zip(candidates, chosen, strict=True):
         overlaps = sel[flags[start : start + len(sel)]]
         start += len(sel)
@@ -298,7 +321,10 @@ def own_layouts(parts, groups, areas, scale, density):
             layouts[index][rows] = np.nan
         else:
             kept += 1
-    return layouts, kept
+            used = np.flatnonzero(rows & ~lost)
+            labels[index][used] = first + islands(welds[index][used], layouts[index][used])
+            first += len(used)
+    return layouts, kept, labels
 
 
 def lightmap_texels(target, size):
@@ -353,6 +379,66 @@ def unwrap(target, size, largest, unwrapped, wanted):
     return size
 
 
+def fit_atlases(groups, areas, labels, instances, notes):
+    """Each atlas's texel density, once what it cannot hold keeps live lighting.
+
+    A part enters an atlas as up to two items: its triangles on its own UV layouts,
+    counted by their islands, and those Blender unwraps, at most one island each. A part
+    the atlas cannot hold at a useful density leaves every atlas; an item finer than the
+    density left resolves leaves its atlas. Their triangles' `groups` become -1.
+    """
+    baked = [int((group >= 0).sum()) for group in groups]
+    densities, whole, fine = [], [], Counter()
+    for atlas, (density, _, largest) in enumerate(DENSITY):
+        items, rows = [], []
+        for index, (group, area, label) in enumerate(zip(groups, areas, labels, strict=True)):
+            inside = group == atlas
+            own = inside & (label >= 0)
+            for chosen, count in (
+                (own, len(np.unique(label[own]))),
+                (inside & (label < 0), int((inside & (label < 0)).sum())),
+            ):
+                if count:
+                    items.append((index, float(area[chosen].sum()), count))
+                    rows.append(chosen)
+        reach, parts, starved = fit_lightmap(items, density, PACKING * largest**2, MIN_TEXELS)
+        for index in parts:
+            whole.append((float(areas[index][groups[index] >= 0].sum()), index))
+            groups[index][:] = -1
+        for item in starved:
+            index = items[item][0]
+            fine[index] += int((groups[index][rows[item]] >= 0).sum())
+            groups[index][rows[item]] = -1
+        densities.append(reach)
+
+    def name(index):
+        return str(instances[index].get("name", index))
+
+    if whole:
+        notes.append(
+            "One lightmap cannot give the scene's largest surfaces half its texel density, "
+            "so they keep live lighting: "
+            + ", ".join(f"{name(index)} ({area:,.0f} m²)" for area, index in sorted(whole)[::-1])
+            + "."
+        )
+    live = sorted(
+        ((count, index) for index, count in fine.items() if count == baked[index]), reverse=True
+    )
+    partly = len(fine) - len(live)
+    if live:
+        notes.append(
+            f"{len(live)} models with {sum(c for c, _ in live):,} triangles are tessellated "
+            f"finer than the lightmap resolves at the {densities[0]:.0f} texels per meter it "
+            "can give them, so they keep live lighting: "
+            + ", ".join(name(index) for _, index in live[:6])
+            + ("…" if len(live) > 6 else "")
+            + (f"; so do the finest parts of {partly} more." if partly else ".")
+        )
+    elif partly:
+        notes.append(f"The finest parts of {partly} models keep live lighting.")
+    return densities
+
+
 def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
     """Bake into `lightmap-000.png` (and `-001` for far geometry).
 
@@ -362,8 +448,13 @@ def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
     started = time.monotonic()
     scene = bpy.context.scene
     light_scene(scene, notes)
-    # Glass and other see-through surfaces keep their own look and let light pass.
-    excluded = [i for i, entry in enumerate(descriptions) if entry.get("alpha", 1) < 0.5]
+    # Glass and other see-through surfaces keep their own look and let light pass, as do
+    # surfaces cut out by their texture's alpha, which a lightmap could not cut.
+    excluded = [
+        i
+        for i, entry in enumerate(descriptions)
+        if entry.get("alpha", 1) < 0.5 or entry.get("cutout")
+    ]
     # Most texels go where most geometry is; far-reaching grounds and backdrops
     # share a coarser atlas instead of crowding the scene out of the first one.
     centroids = np.concatenate([part["positions"].mean(axis=1) for part in parts])
@@ -383,44 +474,20 @@ def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
         corners = corners.astype(np.float64)
         cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
         areas.append(0.5 * np.linalg.norm(cross, axis=1))
-    density, _, largest = DENSITY[0]
-    # Scanned models bring their own UV layouts; what is left is unwrapped afresh, and
-    # when that is tessellated too fine to lightmap it keeps live lighting.
-    layouts, reused = own_layouts(parts, groups, areas, scale, density)
-    live, partly = [], 0
-    for index, (group, area, layout) in enumerate(zip(groups, areas, layouts, strict=True)):
-        baked = group >= 0
-        unwrapped = baked & np.isnan(layout).any(axis=(1, 2))
-        count = int(unwrapped.sum())
-        if count and float(area[unwrapped].sum()) * density**2 < MIN_TEXELS * count:
-            group[unwrapped] = -1
-            if count == int(baked.sum()):
-                live.append((count, str(instances[index].get("name", index))))
-            else:
-                partly += 1
-    if live or partly:
-        live.sort(reverse=True)
-        notes.append(
-            f"{len(live)} models with {sum(c for c, _ in live):,} triangles have no UV "
-            "layout of their own to reuse and are tessellated finer than the lightmap "
-            "resolves, so they keep live lighting: "
-            + ", ".join(name for _, name in live[:6])
-            + ("…" if len(live) > 6 else "")
-            + (f"; so do the overlapping or tiled parts of {partly} more." if partly else ".")
-            if live
-            else f"The overlapping or tiled parts of {partly} models keep live lighting."
-        )
+    # Scanned models bring their own UV layouts; what is left is unwrapped afresh.
+    layouts, reused, labels = own_layouts(parts, groups, areas, scale, DENSITY[0][0])
     opaque = sum(float(area[group >= 0].sum()) for area, group in zip(areas, groups))
-    if opaque * density**2 / PACKING <= largest**2:
+    if opaque * DENSITY[0][0] ** 2 / PACKING <= DENSITY[0][2] ** 2:
         # The whole scene fits the first atlas at full density; nothing needs to be far.
         groups = [np.minimum(group, 0) for group in groups]
+    densities = fit_atlases(groups, areas, labels, instances, notes)
     targets = []
-    for atlas, (density, smallest, largest) in enumerate(DENSITY):
+    for atlas, (_, smallest, largest) in enumerate(DENSITY):
         masks = [group == atlas for group in groups]
         if not any(mask.any() for mask in masks):
             continue
         area = sum(float(each[mask].sum()) for each, mask in zip(areas, masks, strict=True))
-        size = atlas_size(area, density, smallest, largest)
+        size = atlas_size(area, densities[atlas], smallest, largest)
         targets.append(
             (
                 atlas,
@@ -441,7 +508,7 @@ def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
             sum(
                 float(each[group == atlas].sum()) for each, group in zip(areas, groups, strict=True)
             )
-            * DENSITY[atlas][0] ** 2
+            * densities[atlas] ** 2
         )
         size = unwrap(target, size, DENSITY[atlas][2], unwrapped, wanted)
         targets[index] = (atlas, size, target, copies, count, unwrapped)
@@ -502,11 +569,19 @@ def bake_lighting(parts, materials, descriptions, instances, out, scale, notes):
         unlit += int(black.sum())
         # `coverage`: the share of the texels the islands asked for that they got, after
         # the packer fit their margins in.
-        atlases.append({"file": name, "size": size, "triangles": count, "coverage": covered})
+        atlases.append(
+            {
+                "file": name,
+                "size": size,
+                "triangles": count,
+                "density": round(densities[atlas], 1),
+                "coverage": covered,
+            }
+        )
     finished = time.monotonic()
     notes.append(
         f"Lighting baked on the {device} with {scene.cycles.samples} samples into "
-        + " and ".join(f"{a['size']}²" for a in atlases)
+        + " and ".join(f"{a['size']}² ({a['density']:.0f} texels/m)" for a in atlases)
         + f" atlases in {finished - started:.0f} s (unwrap {unwrapped - started:.0f} s)."
         + (
             f" {unlit:,} triangles whose texels baked black keep live lighting instead."

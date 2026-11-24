@@ -66,7 +66,7 @@ Offer suitable returned description IDs to download_robot. That tool asks the pe
 choose in the UI and downloads only their selection. Do not ask_user separately for this
 selection, invent approval, or assume an unanswered question permits a download.
 Use its installed asset_id for spawn_robot only if the user requested spawning.
-A catalog entry is not proof of compatibility; unsupported controllers are rejected. Arms
+The catalog reports verified support for its pinned revision. Arms
 are bolted where they spawn: stand one on a table, counter or workbench by giving its top's
 height as z; its task's things then stand on that top, and heights count from it.
 Use list_training_tasks for the skills the selected robot supports.
@@ -90,6 +90,7 @@ learning_rate, iterations, num_envs and seed. The robot is bound by selection, n
 Use list_training_tasks and validate_training before a new robot/environment/task combination.
 Read selected_robot.tasks_here for the robot and room. Use biped-walk for two-legged walking,
 joint-pose for a fixed mechanism's joint targets, and place for an arm with grasping fingers.
+For source-actuated models, extend stabilize to train with their own motors, tendons or thrusters.
 For a task about an existing prop, use its list_objects ID in scene_objects={'item': '<id>'}.
 For a named destination, set commands.target.scene_target={'entity':'<fixture id>',
 'offset':[x,y,z]} in fixture-local meters. Write a reward and a measurable pass condition

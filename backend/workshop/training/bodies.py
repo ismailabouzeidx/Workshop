@@ -24,7 +24,7 @@ from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Literal
 
-from ..robots import home_data
+from ..robots import home_data, lowest
 
 QUADRUPED_FEET = ("FL", "FR", "RL", "RR")
 BIPED_FEET = ("left_foot", "right_foot")
@@ -44,7 +44,7 @@ class BodyPlan:
     # "pd": Workshop's PD actuator with this stiffness and damping; "source": the
     # model's own position actuators, whose gains set the action scale when the
     # stiffness is None.
-    actuators: Literal["pd", "source"]
+    actuators: Literal["pd", "source", "native"]
     stiffness: float | None
     damping: float | None
     # Which motor bound sets one unit of action; "none": a quarter radian.
@@ -167,30 +167,6 @@ def plan(asset_id):
         raise ValueError(f"{asset_id} cannot be trained yet: {error}") from None
 
 
-def lowest(model, data, geom):
-    """The lowest world height a geom reaches. Bounding boxes would overstate how far
-    a tilted capsule reaches down and mistake a shin for a foot."""
-    import mujoco
-    import numpy as np
-
-    kind, size = model.geom_type[geom], model.geom_size[geom]
-    z, row = data.geom_xpos[geom][2], data.geom_xmat[geom].reshape(3, 3)[2]
-    if kind == mujoco.mjtGeom.mjGEOM_SPHERE:
-        return float(z - size[0])
-    if kind == mujoco.mjtGeom.mjGEOM_CAPSULE:
-        return float(z - abs(row[2]) * size[1] - size[0])
-    if kind == mujoco.mjtGeom.mjGEOM_CYLINDER:
-        return float(z - abs(row[2]) * size[1] - size[0] * np.sqrt(max(0.0, 1 - row[2] ** 2)))
-    if kind == mujoco.mjtGeom.mjGEOM_BOX:
-        return float(z - np.abs(row) @ size)
-    if kind == mujoco.mjtGeom.mjGEOM_MESH:
-        mesh = model.geom_dataid[geom]
-        start, count = model.mesh_vertadr[mesh], model.mesh_vertnum[mesh]
-        return float(z + (model.mesh_vert[start : start + count] @ row).min())
-    center, half = model.geom_aabb[geom][:3], model.geom_aabb[geom][3:]
-    return float(z + row @ center - np.abs(row) @ half)
-
-
 def footing(model, data):
     """End bodies whose collision shapes reach the ground, each with its lowest geom."""
     heights = {
@@ -253,7 +229,23 @@ def derived(asset_id):
     import mujoco
     import numpy as np
 
-    from ..robots import robot_spec
+    from ..robots import robot_asset, robot_spec
+
+    asset = robot_asset(asset_id)
+    if asset.controller == "source_control":
+        return BodyPlan(
+            asset_id=asset_id,
+            kinds=("source-actuated",),
+            base=asset.body_names[0],
+            feet=(),
+            imu="",
+            actuators="native",
+            stiffness=None,
+            damping=None,
+            motor_limit="none",
+            actuated=asset.actuator_names,
+            height=asset.spawn_height,
+        )
 
     model = robot_spec(asset_id).compile()
     if model.njnt and not np.any(model.jnt_type == mujoco.mjtJoint.mjJNT_FREE):

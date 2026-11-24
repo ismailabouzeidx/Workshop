@@ -480,23 +480,19 @@ class TrainingService:
             # A terrain curriculum trains on patches rising to this terrain's settings,
             # in steps small enough to learn; fewer levels would make each one a leap.
             terrain = terrain.model_copy(update={"levels": LEVELS})
-        if terrain.kind == "flat":
-            start_xy = entity.position[:2]
-        else:
-            start_xy = patch_start(terrain)
-        # Standing on whatever floor lies under the start, not inside it.
-        height = floor_under(snapshot.scene, *start_xy) + standing(plan)
-        # Tasks measure progress along +x, where stairs and rough patches lie; a robot
-        # starts facing it, whatever yaw its own model gives it. An arm stays bolted where
-        # it was placed, including the orientation of its mount.
         from ..robots import robot_asset
 
-        if robot_asset(entity.asset_id).fixed or source:
-            start = {"position": entity.position}
-        else:
+        fixed = robot_asset(entity.asset_id).fixed
+        # Source-controlled mechanisms start in the room at their authored mount,
+        # heading or flight altitude. Locomotion recipes face the route along +x.
+        if not (fixed or source or (plan.actuators == "native" and terrain.kind == "flat")):
+            start_xy = entity.position[:2] if terrain.kind == "flat" else patch_start(terrain)
+            height = floor_under(snapshot.scene, *start_xy) + standing(plan)
             start = {"position": (*start_xy, height), "quaternion": facing_x(entity.quaternion)}
-        entities = tuple(e.model_copy(update=start) if e.id == entity_id else e for e in entities)
-        if robot_asset(entity.asset_id).fixed:
+            entities = tuple(
+                e.model_copy(update=start) if e.id == entity_id else e for e in entities
+            )
+        if fixed:
             # An arm never touches what lies beyond its reach: that stays drawn but drops its
             # collision shapes, which every training copy of a staged kitchen would hold.
             reach = bodies.reach(entity.asset_id) + REACH_MARGIN

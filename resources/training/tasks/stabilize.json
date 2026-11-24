@@ -1,0 +1,22 @@
+{
+ "schema_version": 1,
+ "id": "stabilize",
+ "title": "Steady the robot with its own actuators",
+ "description": "Reduce the measured linear motion of the robot's links. Each policy output drives one original actuator in MJCF order. Zero action uses the source starting control. Extend this baseline to specify a task and its pass criteria.",
+ "robots": ["source-actuated"],
+ "worlds": ["flat", "generated"],
+ "control": {"type": "source_actuator", "torque_scale": "inertia"},
+ "observations": {
+  "actor": {"terms": {"position": {"expression": "body.pos"}, "velocity": {"expression": "body.lin_vel"}, "angular": {"expression": "base.ang_vel"}, "gravity": {"expression": "base.gravity"}, "action": {"term": "mdp.last_action"}}},
+  "critic": {"terms": {"position": {"expression": "body.pos"}, "velocity": {"expression": "body.lin_vel"}, "angular": {"expression": "base.ang_vel"}, "gravity": {"expression": "base.gravity"}, "action": {"term": "mdp.last_action"}}}
+ },
+ "rewards": {"steady": {"expression": "exp(-4 * mean(mean(square(body.lin_vel))))", "weight": 1}, "smooth": {"term": "mdp.action_rate_l2", "weight": -0.002}},
+ "terminations": {"timeout": {"term": "mdp.time_out", "time_out": true}},
+ "events": {"reset": {"term": "mdp.reset_scene_to_default", "mode": "reset"}},
+ "episode_seconds": 5,
+ "evaluation": {
+  "seconds": 2, "warmup_seconds": 0.5, "episode_seconds": 5,
+  "measures": {"motion": {"title": "RMS link velocity component", "expression": "sqrt(mean(mean(square(body.lin_vel))))", "unit": "m/s", "over": "mean"}},
+  "requirements": [{"measure": "motion", "at_most": 0.05}, {"measure": "survival", "at_least": 1}]
+ }
+}

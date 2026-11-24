@@ -505,13 +505,6 @@ def robot_entity(spec, plan, scene, relative=False):
     from .sensors import mounted_robot_spec
     from .task import learning_spec
 
-    actuator = (
-        MenageriePdActuatorCfg(
-            target_names_expr=(".*_joint",), stiffness=plan.stiffness, damping=plan.damping
-        )
-        if plan.actuators == "pd"
-        else XmlActuatorCfg(target_names_expr=plan.actuated, command_field="position")
-    )
     state = {"pos": (0, 0, standing(plan))}
     if scene is not None:
         definition = next(e for e in scene.entities if e.shape == "robot")
@@ -522,13 +515,28 @@ def robot_entity(spec, plan, scene, relative=False):
             state["pos"] = (0.0, 0.0, definition.position[2])
     mounted = {n: s for n, s in spec.sensors.items() if isinstance(s, (NativeSensor, LidarSensor))}
     asset = robot_asset(plan.asset_id)
+    spec_fn = (
+        partial(mounted_robot_spec, plan.asset_id, mounted)
+        if mounted
+        else partial(learning_spec, plan.asset_id)
+    )
+    if plan.actuators == "native":
+        from ..controller import source_entity_cfg
+
+        joints = asset.home_joints if scene is None else definition.initial_joints
+        return source_entity_cfg(asset, spec_fn, state, joints)
+    actuator = (
+        MenageriePdActuatorCfg(
+            target_names_expr=(".*_joint",), stiffness=plan.stiffness, damping=plan.damping
+        )
+        if plan.actuators == "pd"
+        else XmlActuatorCfg(target_names_expr=plan.actuated, command_field="position")
+    )
     entity_type = (
         ScopedBodyEntityCfg if any("/" in name for name in asset.body_names) else EntityCfg
     )
     robot = entity_type(
-        spec_fn=partial(mounted_robot_spec, plan.asset_id, mounted)
-        if mounted
-        else partial(learning_spec, plan.asset_id),
+        spec_fn=spec_fn,
         init_state=EntityCfg.InitialStateCfg(
             **state,
             joint_pos={j.name: j.position for j in asset.home_joints},
@@ -564,11 +572,14 @@ def stepping(spec, plan):
     """The physics timestep and substeps per policy step. MuJoCo silently softens a
     contact whose time constant is under two timesteps, so a robot whose contacts
     need finer steps (Spot's are 4 ms) gets them; the policy keeps its control rate."""
-    from ..robots import robot_spec
+    from ..robots import robot_asset, robot_spec
 
     physics = spec.physics
-    times = robot_spec(plan.asset_id).compile().geom_solref[:, 0]
+    model = robot_spec(plan.asset_id).compile()
+    times = model.geom_solref[:, 0]
     finest = float(times[times > 0].min()) / 2 if (times > 0).any() else physics.timestep
+    if plan.actuators == "native":
+        finest = min(finest, robot_asset(plan.asset_id).source_timestep)
     if finest >= physics.timestep:
         return physics.timestep, physics.decimation
     control = physics.timestep * physics.decimation
@@ -735,6 +746,9 @@ def compile_task(
             f"{spec.title} is for {', '.join(spec.robots)} robots; {asset_id} is a "
             f"{', '.join(plan.kinds)}."
         )
+    control = "source_actuator" if plan.actuators == "native" else "joint_position"
+    if spec.control.type != control:
+        raise ValueError(f"{asset_id} requires {control} controls.")
     spec = fitted(spec, plan)
     gridded = scene is not None and scene.source_environment is None and scene.terrain.gridded
     if variants and (evaluation or scene is None or scene.source_environment is None):
@@ -845,23 +859,36 @@ def compile_task(
         8 * max(1, len(definition.mesh.colliders) if definition.mesh else 1)
         for definition in object_definitions(spec, scene).values()
     )
-    return ManagerBasedRlEnvCfg(
-        decimation=decimation,
-        scene=scene_cfg,
-        observations=observations(spec, roles, described),
-        actions={
+    from ..robots import robot_asset
+
+    asset = robot_asset(asset_id)
+    if spec.control.type == "source_actuator":
+        from .source_actions import SourceActionCfg
+
+        fractions = ()
+        if spec.control.torque_scale == "inertia":
+            period = timestep * decimation
+            fractions = tuple(1 / max(1.0, rate * period) for rate in asset.torque_rates)
+        actions = {"source_control": SourceActionCfg(entity_name="robot", fractions=fractions)}
+    else:
+        actions = {
             "joint_pos": JointPositionActionCfg(
                 entity_name="robot",
                 actuator_names=spec.control.joints,
                 scale=action_scale(spec, plan),
                 use_default_offset=True,
             )
-        },
+        }
+    return ManagerBasedRlEnvCfg(
+        decimation=decimation,
+        scene=scene_cfg,
+        observations=observations(spec, roles, described),
+        actions=actions,
         events=built_events,
         seed=seed,
         sim=SimulationCfg(
-            nconmax=physics.contacts + extra,
-            njmax=physics.constraints + 4 * extra,
+            nconmax=max(physics.contacts, asset.contact_capacity) + extra,
+            njmax=max(physics.constraints, asset.constraint_capacity) + 4 * extra,
             contact_sensor_maxmatch=physics.contact_matches,
             mujoco=MujocoCfg(
                 timestep=timestep,

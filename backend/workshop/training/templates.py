@@ -70,6 +70,8 @@ def for_request(request, scene, asset_id=None):
         if asset_id is None and scene is not None:
             asset_id = next((e.asset_id for e in scene.entities if e.shape == "robot"), None)
         kinds = bodies.plan(asset_id).kinds if asset_id else ()
+        if "source-actuated" in kinds:
+            return load("stabilize")
         if "fixed-base" in kinds or "arm" in kinds:
             return load("joint-pose")
         if "biped" in kinds:

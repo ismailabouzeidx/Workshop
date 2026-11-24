@@ -450,6 +450,17 @@ class Control(Spec):
     soft_limits: float = Field(default=0.9, gt=0, le=1)
 
 
+class SourceControl(Spec):
+    """One normalized policy output per original MJCF actuator, in source order."""
+
+    type: Literal["source_actuator"]
+    torque_scale: Literal["full", "inertia"] = Field(
+        default="full",
+        description="Inertia scales direct torque commands so one action at the home pose "
+        "changes joint speed by at most 1 rad/s or 0.1 m/s over a policy step per motor.",
+    )
+
+
 class Physics(Spec):
     timestep: float = Field(default=0.005, gt=0, le=0.05)
     decimation: int = Field(default=4, ge=1, le=50)
@@ -588,7 +599,7 @@ class TaskSpec(Spec):
     worlds: tuple[Literal["flat", "rough", "stairs", "hurdles", "generated"], ...] = Field(
         default=("flat",), min_length=1, description="Training worlds this task suits."
     )
-    control: Control = Field(default_factory=Control)
+    control: Control | SourceControl = Field(default_factory=Control)
     sensors: dict[Name, Sensor] = Field(default_factory=dict)
     objects: dict[Name, TaskObject] = Field(default_factory=dict, max_length=8)
     scene_objects: dict[Name, Annotated[str, Field(min_length=1, max_length=128)]] = Field(

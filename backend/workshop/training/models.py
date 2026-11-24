@@ -38,7 +38,7 @@ class TrainingRequest(BaseModel):
     task: str | None = Field(
         default=None,
         description="A built-in task from list_training_tasks. Omit for the selected robot's "
-        "baseline: walk for quadrupeds, biped-walk for bipeds, joint-pose for fixed bases.",
+        "baseline: walk, biped-walk, joint-pose or stabilize for source actuators.",
     )
     spec: dict[str, Any] | None = Field(
         default=None,
@@ -224,7 +224,7 @@ class TrainingPreview(BaseModel):
     time: float = Field(ge=0)
     position: Vector3
     quaternion: Quaternion
-    joints: tuple[PreviewJointPose, ...] = Field(min_length=1, max_length=64)
+    joints: tuple[PreviewJointPose, ...] = Field(max_length=64)
     bodies: tuple[PreviewBodyPose, ...] = Field(min_length=1, max_length=128)
     forward_velocity: float
     # From the task's contact sensor on the robot's feet; empty when it has none.

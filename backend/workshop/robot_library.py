@@ -199,10 +199,9 @@ def search(request: SearchRobots):
         else None,
         "source": "robot_descriptions / Google DeepMind MuJoCo Menagerie",
         "commit": revision(),
-        "compatibility": "Downloads are checked for one floating root or a base fixed to the "
-        "world, limited hinge and slide joints, and supported position actuators. "
-        "list_training_tasks lists compatible locomotion, grasping and joint-position "
-        "tasks for the selected robot. Each unsupported model has a reason in its row.",
+        "compatibility": "Support is verified per pinned description. Select a robot and read "
+        "list_training_tasks for its available tasks. Source-actuated models use stabilize, "
+        "with one policy action per original MuJoCo actuator.",
         "download_scope": "The library caches a complete Menagerie snapshot on the first "
         "download; it may be large. Only your chosen compatible robot is installed in Workshop.",
     }

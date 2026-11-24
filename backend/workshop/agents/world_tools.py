@@ -325,6 +325,11 @@ def invoke_extension(runtime, name, arguments):
     if name == "validate_training":
         request = TrainingRequest.model_validate(arguments)
         scene, excluded = TrainingService.validate(request, snapshot, runtime.selected_id)
+        variants = TrainingService.variant_scenes(
+            request,
+            scene,
+            runtime.training.environments if runtime.training else runtime.environments,
+        )
         entity = next(e for e in scene.entities if e.id == runtime.selected_id)
         spec = templates.for_request(request, scene)
         # Term names, parameters and expressions are checked without the GPU.
@@ -334,6 +339,7 @@ def invoke_extension(runtime, name, arguments):
             num_envs=request.num_envs,
             seed=request.seed,
             scene=scene,
+            variants=variants,
         )
         return {
             "valid": True,

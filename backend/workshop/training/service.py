@@ -25,13 +25,13 @@ from .models import Preflight, PreflightRequest, TrainingJob, TrainingPreview, T
 from .video import NAME, PROGRESS, PROGRESS_CLOSE_UP, RECENT
 
 
-def patch_start(terrain, stairs):
+def patch_start(terrain):
     """Where a robot starts on one patch, from its center: before the stairs' edge, just
     inside a rough patch's, or amid the hurdle rings. In a training grid every robot
     starts at its own patch's origin instead (terrain.py)."""
     if terrain.gridded:
         return (0.0, 0.0)
-    if stairs:
+    if terrain.kind == "stairs":
         return (-terrain.size / 2 - 0.6, 0.0)
     if terrain.kind == "rough":
         return (-terrain.size / 2 + 0.6, 0.0)
@@ -271,7 +271,7 @@ class TrainingService:
     ) -> TrainingJob:
         request = TrainingRequest.model_validate(request.model_dump())
         scene, excluded = self.validate(request, snapshot, entity_id)
-        variants = self._variant_scenes(request, scene)
+        variants = self.variant_scenes(request, scene, self.environments)
         spec = templates.for_request(request, scene)
         entity = next(e for e in scene.entities if e.id == entity_id)
         # A spec that does not fit this robot or world fails here, not in the worker.
@@ -322,7 +322,7 @@ class TrainingService:
                 spec=spec,
                 spec_sha256=spec.sha256,
                 training_scene=scene,
-                evaluation_scene=self._evaluation_scene(scene, request.task == "stairs"),
+                evaluation_scene=self._evaluation_scene(scene),
                 variant_scenes=variants,
                 excluded_entities=excluded,
                 device=snapshot.device,
@@ -403,7 +403,7 @@ class TrainingService:
         """Build the task for real on a few environments in its own process and hold
         the robot's default pose briefly. Nothing is trained or saved."""
         scene, _ = self.validate(request, snapshot, entity_id)
-        variants = self._variant_scenes(request, scene)
+        variants = self.variant_scenes(request, scene, self.environments)
         if not snapshot.device.startswith("cuda:"):
             raise ValueError("Preflight builds the task on a CUDA device.")
         spec = spec or templates.for_request(request, scene)
@@ -447,11 +447,11 @@ class TrainingService:
                 "Generated worlds train on their train split, without a terrain override."
             )
         terrain = request.environment or snapshot.scene.terrain
-        if request.task == "stairs" and terrain.kind != "stairs":
+        if request.spec is None and request.task == "stairs" and terrain.kind != "stairs":
             raise ValueError(
                 "Stair training needs stairs terrain. Create it or pass environment.kind='stairs'."
             )
-        if request.task == "walk" and terrain.kind == "stairs":
+        if request.spec is None and request.task == "walk" and terrain.kind == "stairs":
             raise ValueError("Use task='stairs' for the stair-climbing evaluation.")
         entities = tuple(e for e in snapshot.scene.entities if e.id == entity_id or e.mass == 0)
         effective = snapshot.scene.model_copy(update={"terrain": terrain})
@@ -463,7 +463,7 @@ class TrainingService:
         if terrain.kind == "flat":
             start_xy = entity.position[:2]
         else:
-            start_xy = patch_start(terrain, request.task == "stairs")
+            start_xy = patch_start(terrain)
         # Standing on whatever floor lies under the start, not inside it.
         height = floor_under(snapshot.scene, *start_xy) + standing(bodies.plan(entity.asset_id))
         # Tasks measure progress along +x, where stairs and rough patches lie; a robot
@@ -519,7 +519,8 @@ class TrainingService:
             scene = scene.model_copy(update={"entities": hurdle_ground(scene)})
         return scene, excluded
 
-    def _variant_scenes(self, request, scene):
+    @staticmethod
+    def variant_scenes(request, scene, environments):
         """The generated world's other training variants a request trains across, each
         as a scene of its static parts with the robot at its spawn point."""
         if request.world_variants == 1:
@@ -530,33 +531,33 @@ class TrainingService:
                 "world_variants trains across a generated world's variants; for terrain, "
                 "ask for patches and ranges in environment instead."
             )
-        if self.environments is None:
+        if environments is None:
             raise ValueError("This project has no generated worlds to train across.")
-        job = self.environments.get(source.job_id)
+        job = environments.get(source.job_id)
         seeds = [v.seed for v in job.variants if v.split == "train" and v.seed != source.seed]
         if len(seeds) + 1 < request.world_variants:
             raise ValueError(
                 f"This world has {len(seeds) + 1} training variants; ask for at most that "
                 "many, or generate it with more train_seeds."
             )
-        original = self.environments.asset(job.id, source.seed)
+        original = environments.asset(job.id, source.seed)
         scenes = []
         for seed in seeds[: request.world_variants - 1]:
             try:
-                asset = self.environments.asset(job.id, seed)
+                asset = environments.asset(job.id, seed)
             except ValueError as error:
                 raise ValueError(
                     f"Validate variant {seed} of job {job.id} before training on it: {error}"
                 ) from None
-            scenes.append(self._replace_layout(scene, original, asset))
+            scenes.append(TrainingService._replace_layout(scene, original, asset))
         return tuple(scenes)
 
-    def _evaluation_scene(self, scene, stairs=False):
+    def _evaluation_scene(self, scene):
         if scene.terrain.gridded:
             # Evaluation holds the task at the terrain's own settings, on one patch,
             # starting where a single patch starts its robot.
             terrain = scene.terrain.held()
-            x, y = patch_start(terrain, stairs or terrain.kind == "stairs")
+            x, y = patch_start(terrain)
             entities = tuple(
                 e.model_copy(update={"position": (x, y, floor_under(scene, x, y) + e.position[2])})
                 if e.shape == "robot"

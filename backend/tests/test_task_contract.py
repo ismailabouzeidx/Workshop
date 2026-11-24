@@ -102,6 +102,27 @@ def cases():
     }
 
 
+def test_custom_stairs_task_uses_its_own_world_contract_and_approach():
+    terrain = TerrainDefinition(kind="stairs")
+    definition = scene()
+    builtin = training_scene(TrainingRequest(task="stairs", environment=terrain), definition)
+    custom = TrainingRequest(spec={"extends": "stairs", "id": "climb-flight"}, environment=terrain)
+    assert training_scene(custom, definition) == builtin
+
+
+def test_tool_validation_rejects_multiple_variants_in_an_authored_room():
+    from workshop.agents.world_tools import invoke_extension
+
+    runtime = SimpleNamespace(
+        selected_id="robot_1",
+        training=None,
+        environments=None,
+        _observe=lambda: SimpleNamespace(scene=scene(), backend="mjlab"),
+    )
+    with pytest.raises(ValueError, match="generated world's variants"):
+        invoke_extension(runtime, "validate_training", {"world_variants": 2})
+
+
 @pytest.mark.parametrize("case", sorted(cases()))
 @pytest.mark.parametrize("mode", ["train", "eval"])
 def test_walking_templates_compile_exactly_as_recorded(case, mode):

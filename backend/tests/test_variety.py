@@ -215,7 +215,7 @@ def test_training_across_variants_compiles_one_grid_and_refuses_task_objects():
         )
 
 
-def test_the_service_trains_across_the_validated_train_variants_only(tmp_path):
+def test_the_service_trains_across_the_validated_train_variants_only():
     from types import SimpleNamespace
 
     worlds = {seed: variant(seed, 6 + seed, (float(seed), 0.0, 0.55)) for seed in (0, 1, 2)}
@@ -240,22 +240,22 @@ def test_the_service_trains_across_the_validated_train_variants_only(tmp_path):
                 entities=tuple(e for e in world.entities if e.shape != "robot"),
             )
 
-    service = TrainingService(tmp_path, environments=Environments())
+    environments = Environments()
     main = worlds[0]
     marker = main.entities[1].model_copy(update={"id": "staged-marker", "position": (4, 0, 0)})
     main = main.model_copy(update={"entities": (*main.entities, marker)})
-    scenes = service._variant_scenes(TrainingRequest(world_variants=2), main)
+    scenes = TrainingService.variant_scenes(TrainingRequest(world_variants=2), main, environments)
     assert [s.source_environment.seed for s in scenes] == [1]
     robot = next(e for e in scenes[0].entities if e.shape == "robot")
     assert robot.position == (1.0, 0.0, 0.55)  # At that variant's spawn point.
     assert marker in scenes[0].entities
-    assert service._variant_scenes(TrainingRequest(), main) == ()
+    assert TrainingService.variant_scenes(TrainingRequest(), main, environments) == ()
     with pytest.raises(ValueError, match="Validate variant 2"):
-        service._variant_scenes(TrainingRequest(world_variants=3), main)
+        TrainingService.variant_scenes(TrainingRequest(world_variants=3), main, environments)
     with pytest.raises(ValueError, match="at most that"):
-        service._variant_scenes(TrainingRequest(world_variants=5), main)
+        TrainingService.variant_scenes(TrainingRequest(world_variants=5), main, environments)
     with pytest.raises(ValueError, match="generated world"):
-        service._variant_scenes(TrainingRequest(world_variants=2), scene())
+        TrainingService.variant_scenes(TrainingRequest(world_variants=2), scene(), environments)
 
 
 PHYSICS = pytest.mark.skipif(

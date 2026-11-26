@@ -9,6 +9,7 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from ..actions import CancelAction, JointTarget, MoveJoints
+from ..collection.models import CollectionCommand, CollectionReport
 from ..contracts import CameraFrame, Command, Operation, SceneEdit, SpawnRobot
 from ..scene import Snapshot
 from .environment import Environment
@@ -541,7 +542,7 @@ class AgentRuntime:
                 }
             )
 
-    def _submit(self, operation: Operation) -> Snapshot | CameraFrame:
+    def _submit(self, operation: Operation) -> Snapshot | CameraFrame | CollectionReport:
         self._observe()
         future = self.environment.submit(operation)
         deadline = time.monotonic() + 10
@@ -552,7 +553,10 @@ class AgentRuntime:
                 return future.result(timeout=0.05)
             except FutureTimeout:
                 if time.monotonic() >= deadline:
-                    future.cancel()  # Skips only requests not accepted by the owner.
+                    if not future.cancel() and isinstance(operation, CollectionCommand):
+                        # A cold sensor compile or final writer flush may take longer.
+                        # Return the receipt for a recording the owner already accepted.
+                        continue
                     raise TimeoutError("Environment command did not finish within 10 seconds.")
 
     def _wait(self, predicate, timeout=30) -> Snapshot:

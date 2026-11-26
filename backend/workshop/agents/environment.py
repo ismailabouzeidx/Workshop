@@ -3,6 +3,7 @@
 from concurrent.futures import Future
 from typing import TYPE_CHECKING, Protocol
 
+from ..collection.models import CollectionReport
 from ..contracts import CameraFrame, Operation
 from ..scene import Snapshot
 from .models import JointCapability, RobotCapabilities
@@ -24,7 +25,7 @@ class Environment(Protocol):
 
     def capabilities(self, entity_id: str) -> RobotCapabilities: ...
 
-    def submit(self, operation: Operation) -> Future[Snapshot | CameraFrame]: ...
+    def submit(self, operation: Operation) -> Future[Snapshot | CameraFrame | CollectionReport]: ...
 
 
 class SessionEnvironment:
@@ -34,7 +35,7 @@ class SessionEnvironment:
     def observe(self) -> Snapshot:
         return self.session.snapshot()
 
-    def submit(self, operation: Operation) -> Future[Snapshot | CameraFrame]:
+    def submit(self, operation: Operation) -> Future[Snapshot | CameraFrame | CollectionReport]:
         return self.session.submit(operation)
 
     def capabilities(self, entity_id: str) -> RobotCapabilities:

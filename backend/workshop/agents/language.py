@@ -50,7 +50,7 @@ about what observe can tell you. Choose minor details yourself instead of asking
 Whenever you chose anything the user did not specify, end your final answer with a section
 "Assumptions:" listing each choice on its own line (for example the camera's position and
 field of view). Omit the section only when you assumed nothing.
-Before using other tools, call discover_tools. Observe before interactive movements.
+Call discover_tools to load tools unless a tool group is already bound. Observe before movement.
 Use only discovered capabilities.
 A tool result starting with "Rejected:" changed nothing. Read its reason, then correct the
 arguments and retry, or explain why the request cannot be done. Do not repeat a rejected call.
@@ -75,7 +75,8 @@ Use list_training_tasks for the skills the selected robot supports.
 DISCOVERY_RULES = """\
 observe and list_training_runs take exactly {}: never add robot or entity_id arguments.
 discover_tools({}) loads core tools. Use discover_tools with group='world', 'robots',
-'cameras', 'training' or 'assets' to load a focused group. Only that group is bound at once.
+'cameras', 'datasets', 'training' or 'assets' to load a focused group.
+One group is bound at a time.
 Discovery can be repeated. Inspect its schemas before acting. Do not invent tools or fields.
 """
 WORLD_GUIDE = """\
@@ -323,10 +324,35 @@ when baked lighting is requested. Place separately labeled task props for camera
 CAMERAS_GUIDE = """\
 RGB-D cameras can be created/captured using the cameras group; a text-only model cannot
 see their pixels. An image-capable model is shown each capture: confirm the camera sees what
-the user asked for, and move it if not. Continuous demonstration recording, grasping, IK and
-motion planning are not implemented. Camera and scene tools do not imply those capabilities.
+the user asked for, and move it if needed. Discover datasets to start_recording, perform
+the demonstration with the usual motion tools, then stop_recording with its measured outcome.
+For labeled vision data record a segmentation camera. Export saved episodes with export_dataset
+and read dataset_status for the local directory.
 If the task needs an unavailable capability, explain that limitation and stop.
 """
+RECORDING_GUIDE = """\
+A request to record a subject doing an activity in a place is a dataset task. Handle it
+in chat. Inspect the scene, stage the requested setting using world tools, and spawn or
+select the requested robot. This setup is part of recording. Reuse a suitable scene camera
+or add one that frames the work. Choose a task-based dataset name, framing and sample rate
+when unspecified. Finish scene edits before recording. Start a robot episode for a
+demonstration or a vision-only episode for labeled images. Execute the requested physical
+activity with the normal motion tools while the recorder is active. Save the measured
+outcome and export LeRobot for robot demonstrations or COCO for vision data unless the
+user asks otherwise. Report the actual episode/frame counts and finished dataset path.
+If a requested behavior cannot run in the interactive scene, explain the missing capability.
+A separate training worker's preview cannot supply the interactive robot demonstration.
+"""
+# This only selects the initial tool palette. The model interprets the request and all
+# effects still require explicit typed tool calls. Other phrasings can discover datasets.
+_RECORDING_WORDS = re.compile(
+    r"\b(?:record(?:ing)?|collect(?:ing)?|capture|gather|generate)\b.*"
+    r"\b(?:demonstrations?|episodes?|datasets?|images|frames|training data)\b"
+    r"|(?:^|\bplease |\byou |\bto )record\s+",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
 # How the loop ends a turn.
 CLOSING_RULES = """\
 End with a concise result grounded in tool observations. Your statement is a model response,
@@ -345,6 +371,7 @@ SYSTEM_PROMPT = (
     + ATTEMPTS_GUIDE
     + SCENES_GUIDE
     + CAMERAS_GUIDE
+    + RECORDING_GUIDE
     + CLOSING_RULES
 )
 # The shared method for an outside agent that drives the same tools over MCP, in the
@@ -357,6 +384,7 @@ DOMAIN_GUIDE = (
     ATTEMPTS_GUIDE,
     SCENES_GUIDE,
     CAMERAS_GUIDE,
+    RECORDING_GUIDE,
 )
 
 
@@ -450,6 +478,7 @@ READ_ONLY = frozenset(
         "list_robots",
         "search_robots",
         "list_cameras",
+        "dataset_status",
         "list_training_tasks",
         "describe_training_task",
         "list_training_terms",
@@ -585,13 +614,29 @@ class LanguageTools:
     def group_contracts(self):
         contracts = TOOL_GROUPS.get(self.group, ())
         snapshot = self.runtime.environment.observe()
+        if self.group == "datasets":
+            # Stage simple scenes, acquire and execute without losing the recorder
+            # controls each time the model needs a sensor or a robot action.
+            names = {
+                "list_robots",
+                "spawn_robot",
+                "select_robot",
+                "list_cameras",
+                "add_camera",
+                "add_object",
+                "simulate",
+            }
+            caps = self.runtime.environment.capabilities(self.runtime.selected_id)
+            if "move_joints" in caps.tools:
+                names.add("move_joints")
+            return (*contracts, *(tool for tool in ALL_TOOL_CONTRACTS if tool.name in names))
         if self.group == "assets":
             if self.runtime.environments is None:
                 return ()
             if not self.runtime.environments.available()[0]:
                 return tuple(t for t in contracts if t.name not in BLENDER_TOOLS)
         if self.group == "cameras" and not snapshot.device.startswith("cuda:"):
-            return tuple(t for t in contracts if t.name == "list_cameras")
+            return tuple(t for t in contracts if t.name != "capture_camera")
         if self.group == "training":
             entity = next(
                 (e for e in snapshot.scene.entities if e.id == self.runtime.selected_id), None
@@ -798,7 +843,14 @@ class LanguageTools:
                     "scene_id": snapshot.scene.id,
                     "scene_version": snapshot.scene.version,
                     "episode": snapshot.episode,
-                    "groups": ("core", "world", "robots", "cameras", "training")
+                    "groups": (
+                        "core",
+                        "world",
+                        "robots",
+                        "cameras",
+                        "datasets",
+                        "training",
+                    )
                     + (("assets",) if self.runtime.environments is not None else ()),
                     "units": "meters; Z-up; quaternion wxyz; joints rad and rad/s",
                     "capabilities": caps.model_dump(mode="json"),
@@ -1317,11 +1369,17 @@ async def execute_language(runtime):
         else not runtime._model_factory and runtime._connection.vision()
     )
     toolkit = LanguageTools(runtime)
+    prompt = SYSTEM_PROMPT
+    if _RECORDING_WORDS.search(runtime.snapshot().request.prompt):
+        toolkit.group, toolkit.discovered = "datasets", True
+        prompt += (
+            "\nThe datasets group is already loaded for this message. Observe the scene first."
+        )
     model = runtime._model_factory() if runtime._model_factory else runtime._connection.build()
     graph = create_agent(
         model=model,
         tools=toolkit.bindings(),
-        system_prompt=SYSTEM_PROMPT + budget_guidance(runtime),
+        system_prompt=prompt + budget_guidance(runtime),
         middleware=[
             CapabilityGate(toolkit),
             ModelCallLimitMiddleware(run_limit=CALL_CEILING, exit_behavior="error"),

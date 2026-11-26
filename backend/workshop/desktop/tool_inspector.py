@@ -20,6 +20,7 @@ from ..actions import JointTarget, MoveJoints
 from ..agents.tools import (
     ALL_TOOL_CONTRACTS,
     ASSET_CONTRACTS,
+    DATASET_CONTRACTS,
     EXTENSION_CONTRACTS,
     TOOL_CONTRACTS,
     TRAINING_CONTRACTS,
@@ -113,7 +114,8 @@ class ToolInspector(QDialog):
         layout.addWidget(controls)
         discovery = QLabel(
             "Language tasks begin with discover_tools. The model then receives supported "
-            "robot tools and simulate. Discover world, robots, cameras, training or assets groups."
+            "robot tools and simulate. Discover world, robots, cameras, datasets, "
+            "training or assets groups."
         )
         discovery.setObjectName("muted")
         discovery.setWordWrap(True)
@@ -186,6 +188,12 @@ class ToolInspector(QDialog):
                 "Available",
                 "Headless training job action; independent of the viewport's physics clock.",
             )
+        if name in {t.name for t in DATASET_CONTRACTS}:
+            if name == "start_recording" and not (
+                self._snapshot and self._snapshot.ready and self._snapshot.scene.cameras
+            ):
+                return "Needs camera", "Prepare a scene with a camera to record an episode."
+            return "Available", "Project datasets share the editor's simulation clock."
         if name in {t.name for t in EXTENSION_CONTRACTS}:
             if name == "download_robot":
                 return (
@@ -197,11 +205,7 @@ class ToolInspector(QDialog):
             snapshot = self._snapshot
             if snapshot is None or not snapshot.ready:
                 return "Not ready", "Prepare the world before using this tool."
-            if name in (
-                "add_camera",
-                "capture_camera",
-                "remove_camera",
-            ) and not snapshot.device.startswith("cuda:"):
+            if name == "capture_camera" and not snapshot.device.startswith("cuda:"):
                 return "Unsupported", "mjlab RGB-D sensors require the CUDA sensing pipeline."
             if snapshot.status != "paused" or (snapshot.action and snapshot.action.active):
                 return "Pause scene", "Pause and finish the active movement before editing/capture."

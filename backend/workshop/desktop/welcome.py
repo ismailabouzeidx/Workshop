@@ -29,6 +29,7 @@ if TYPE_CHECKING:
     from ..projects import Project
 from .icons import icon
 from .project_sidebar import ProjectSidebar
+from .prompt_examples import RECORDING_EXAMPLE
 from .recent import RecentProjects
 from .reference_image import ReferenceButton
 
@@ -170,7 +171,9 @@ class WelcomeWindow(QWidget):
         self.prompt = QPlainTextEdit()
         self.prompt.setAccessibleName("New chat message")
         self.prompt.setObjectName("taskPrompt")
-        self.prompt.setPlaceholderText("Describe a scene or a robot task…")
+        self.prompt.setPlaceholderText(
+            "Describe a scene, a robot task, or what you want to record…"
+        )
         self.prompt.setFixedHeight(72)
         compose.addWidget(self.prompt)
         self.send = QPushButton(icon("send", "#ffffff"), "")
@@ -190,6 +193,11 @@ class WelcomeWindow(QWidget):
         options.addWidget(self.send)
         compose.addLayout(options)
         center.addWidget(composer)
+        self.record_example = QPushButton(icon("dataset"), "Record a demonstration")
+        self.record_example.setObjectName("taskStarter")
+        self.record_example.setToolTip(RECORDING_EXAMPLE)
+        self.record_example.clicked.connect(self._record_example)
+        center.addWidget(self.record_example, 0, Qt.AlignmentFlag.AlignLeft)
         center.addStretch()
         self._closing = False
         self.prompt.textChanged.connect(self._update_send)
@@ -211,6 +219,11 @@ class WelcomeWindow(QWidget):
         menu.addAction("Create project…", self.new_requested.emit)
         self.sidebar.menu_button.setMenu(menu)
         self.sidebar.menu_button.show()
+
+    def _record_example(self):
+        self.prompt.setPlainText(RECORDING_EXAMPLE)
+        self.prompt.selectAll()
+        self.prompt.setFocus()
 
     def _configure_model(self):
         from .model_connection import ModelConnectionDialog

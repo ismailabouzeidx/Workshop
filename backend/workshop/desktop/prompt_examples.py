@@ -2,6 +2,11 @@
 
 from random import SystemRandom
 
+RECORDING_EXAMPLE = (
+    "Please record a Go2 moving its front right leg in a workshop and save "
+    "the demonstration for VLA training."
+)
+
 EXAMPLE_PROMPTS = (
     "Train a robot to walk",
     "Train a walking policy on rough ground",
@@ -58,7 +63,7 @@ EXAMPLE_PROMPTS = (
     "Capture an RGB-D frame",
     "Take a picture from the scene camera",
     "List the cameras in this project",
-    "Capture a frame from each camera",
+    "Record labeled images of boxes in a warehouse",
     "Show the tools I can use",
     "Inspect the current scene",
     "List the objects in this world",

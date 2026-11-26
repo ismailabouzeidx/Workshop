@@ -147,19 +147,32 @@ def seen(artifact):
             key=lambda item: -item[1],
         )
     ]
-    # Distinct, stable colors: each object's value spread round the hue circle.
-    hues = (np.arange(counts.size) * 0.618034) % 1.0
-    palette = np.stack([hues, np.full_like(hues, 0.65), np.full_like(hues, 0.95)], axis=1)
-    rgb = np.array(Image.fromarray((palette[None] * 255).astype(np.uint8), "HSV").convert("RGB"))[0]
-    rgb[0] = 0
+    from ..cameras import instance_colors
+
     preview = Path(artifact.segmentation_path).with_name("segmentation_preview.png")
-    Image.fromarray(rgb[values]).save(preview)
+    instance_colors(values).save(preview)
     artifact.metadata["segmentation_preview_path"] = str(preview)
     write_json(Path(artifact.metadata_path), artifact.model_dump(mode="json"))
 
 
 def invoke_extension(runtime, name, arguments):
+    from .tools import DATASET_CONTRACTS
+
     snapshot = runtime._observe()
+    for contract in DATASET_CONTRACTS:
+        if name == contract.name:
+            request = contract.request_model.model_validate(arguments)
+            result = runtime._submit(request)
+            if name == "export_dataset" and not runtime.hosted:
+                # Return a usable artifact to this chat turn. External MCP clients can
+                # poll the same job independently without holding the shared tool lock.
+                from ..collection.models import CollectionStatus
+
+                with runtime.waiting():
+                    while result.export.status == "exporting":
+                        runtime._cancel.wait(0.25)
+                        result = runtime._submit(CollectionStatus())
+            return result.model_dump(mode="json")
     if name == "search_robots":
         from ..robot_library import SearchRobots, search
 

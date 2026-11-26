@@ -32,6 +32,8 @@ PATHS = {
     'M3 3l1.4 1.4m7.2 7.2L13 13M3 13l1.4-1.4m7.2-7.2L13 3"/>',
     "photo": '<path d="M2 5h3l1.5-2h3L11 5h3v8H2Z"/><circle cx="8" cy="9" r="2.5"/>',
     "properties": '<path d="M3 1v14M8 1v14m5-14v14M1 5h4m1 5h4m1-5h4"/>',
+    "dataset": '<ellipse cx="8" cy="3.5" rx="5.5" ry="2"/>'
+    '<path d="M2.5 3.5v9c0 2.7 11 2.7 11 0v-9M2.5 8c0 2.7 11 2.7 11 0"/>',
     "console": '<path d="m2 4 4 4-4 4m6 0h6"/>',
 }
 

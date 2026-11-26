@@ -6,6 +6,13 @@ from pydantic import BaseModel
 
 from ..actions import ArmPose, CancelAction, MoveJoints, PickPlace
 from ..cameras import CameraArtifact
+from ..collection.models import (
+    CollectionReport,
+    CollectionStatus,
+    ExportDataset,
+    StartRecording,
+    StopRecording,
+)
 from ..contracts import (
     AddCamera,
     AddObject,
@@ -139,14 +146,15 @@ LANGUAGE_CONTRACTS = (
         title="Discover this robot's tools",
         request_model=DiscoverRequest,
         description="Discover implemented tools and world identity. {} loads core tools. "
-        "Use group='world', 'robots', 'cameras', 'training' or 'assets' to load that group. "
+        "Use group='world', 'robots', 'cameras', 'datasets', 'training' or 'assets'. "
         "core: observe, simulate, move_joints and cancel_action for the selected robot, "
         "and training jobs. world: terrain, objects, catalog models, structures, surfaces, "
         "lights, sky, looks and checks. robots: list, spawn and "
-        "select robots. cameras: RGB-D cameras. training: tasks and configuration checks. "
+        "select robots. cameras: RGB-D cameras. datasets: record and export LeRobot or COCO. "
+        "training: tasks and configuration checks. "
         "assets: the asset catalog, and environments authored in Blender.",
         rules=(
-            "The language policy initially receives only this tool.",
+            "Recording prompts begin with the datasets group available.",
             "Discovery unlocks implemented tools advertised by the selected backend.",
             "The language movement adapter waits for physical completion and pauses physics.",
         ),
@@ -617,6 +625,48 @@ CAMERA_CONTRACTS = (
         SCENE_RULES,
     ),
 )
+DATASET_CONTRACTS = (
+    ToolContract(
+        "start_recording",
+        "Record a dataset episode",
+        "Record from a calibrated scene camera. Supply a position-controlled robot_id for "
+        "a LeRobot demonstration, or omit it for vision. Reuse the name to append episodes.",
+        StartRecording,
+        (
+            "Use the current scene_version and episode. Play, simulate or move the "
+            "robot to collect frames. Vision also captures the starting view.",
+        ),
+        CollectionReport,
+    ),
+    ToolContract(
+        "stop_recording",
+        "Finish the current episode",
+        "Save the identified episode with its outcome, or discard this take. Returns frame counts.",
+        StopRecording,
+        ("Use the recording_id returned as recording.id. Finish before scene edits or resets.",),
+        CollectionReport,
+    ),
+    ToolContract(
+        "dataset_status",
+        "Inspect project datasets",
+        "List datasets, export formats, live recording and latest export status/path.",
+        CollectionStatus,
+        (),
+        CollectionReport,
+    ),
+    ToolContract(
+        "export_dataset",
+        "Export saved episodes",
+        "Export the saved episodes to a local LeRobotDataset v3.0 or COCO instance dataset. "
+        "Use dataset_status to get completion and the output path.",
+        ExportDataset,
+        (
+            "Each export is a new directory. COCO needs a segmentation camera. "
+            "LeRobot needs recorded joint actions and a task instruction.",
+        ),
+        CollectionReport,
+    ),
+)
 TRAINING_SETUP_CONTRACTS = (
     ToolContract(
         "list_training_tasks",
@@ -675,12 +725,14 @@ TOOL_GROUPS = {
     "world": WORLD_CONTRACTS,
     "robots": ROBOT_CONTRACTS,
     "cameras": CAMERA_CONTRACTS,
+    "datasets": DATASET_CONTRACTS,
     "training": (*TRAINING_CONTRACTS, *TRAINING_SETUP_CONTRACTS),
 }
 EXTENSION_CONTRACTS = (
     *WORLD_CONTRACTS,
     *ROBOT_CONTRACTS,
     *CAMERA_CONTRACTS,
+    *DATASET_CONTRACTS,
     *TRAINING_SETUP_CONTRACTS,
 )
 ALL_TOOL_CONTRACTS = (

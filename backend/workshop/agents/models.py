@@ -82,7 +82,7 @@ class SimulateRequest(BaseModel):
 
 class DiscoverRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
-    group: Literal["core", "world", "robots", "cameras", "training", "assets"] = "core"
+    group: Literal["core", "world", "robots", "cameras", "datasets", "training", "assets"] = "core"
 
 
 class SelectRobotRequest(BaseModel):
@@ -112,7 +112,14 @@ class ToolDiscovery(BaseModel):
     capabilities: RobotCapabilities
     tools: tuple[DiscoveredTool, ...]
     movement_adapter: str
-    groups: tuple[str, ...] = ("core", "world", "robots", "cameras", "training")
+    groups: tuple[str, ...] = (
+        "core",
+        "world",
+        "robots",
+        "cameras",
+        "datasets",
+        "training",
+    )
 
 
 class Observation(BaseModel):

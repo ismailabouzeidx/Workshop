@@ -45,7 +45,7 @@ from .icons import icon
 from .mcp_hosting import McpHosting
 from .model_connection import ModelConnectionDialog
 from .model_preferences import ModelPreferences
-from .prompt_examples import EXAMPLE_SEQUENCE
+from .prompt_examples import EXAMPLE_SEQUENCE, RECORDING_EXAMPLE
 from .reference_image import ReferenceButton
 from .tool_inspector import ToolInspector
 from .training_panel import TrainingPanel
@@ -69,6 +69,7 @@ STARTER_PROMPTS = (
         "Build a world",
         "Create seeded rough terrain for locomotion and inspect its training configuration.",
     ),
+    ("Record a demo", RECORDING_EXAMPLE),
     (
         "Explore tools",
         "Inspect the current scene and summarize the tools available for this project.",
@@ -297,6 +298,7 @@ class AgentPanel(QFrame):
         self.task_layout.addWidget(self.summary)
         # The model's final answer, and the choices it made that nobody specified.
         self.reply = ConversationView()
+        self.reply.dataset_root = session.dataset_root
         self.reply.activity_requested.connect(lambda: self._show_details(0))
         self.reply.hide()
         self.task_layout.insertWidget(2, self.reply, 1)

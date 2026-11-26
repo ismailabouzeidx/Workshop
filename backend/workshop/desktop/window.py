@@ -80,6 +80,7 @@ class WorkshopWindow(QMainWindow):
         self.bridge = SessionBridge(session, self)
         self.view = create_scene_view(self.snapshot, session.assets)
         self.actions: dict[str, QAction] = {}
+        self._collection_dialog = None
         self._create_actions()
         self._create_viewport()
         self._create_workspace()
@@ -161,6 +162,7 @@ class WorkshopWindow(QMainWindow):
             "shadows", "Sun Shadows", self.view.set_shadows, image="sun", checkable=True
         )
         shadows.setChecked(True)
+        self._action("datasets", "Data collection", self._show_collection, image="dataset")
         self._action("photo", "Save Image…", self._save_image, image="photo")
         self._action(
             "quit",
@@ -348,6 +350,10 @@ class WorkshopWindow(QMainWindow):
         toolbar.addSeparator()
         toolbar.addWidget(self.agent.activity_button)
         toolbar.addWidget(self.agent.inspect_tools)
+        datasets = QToolButton()
+        datasets.setDefaultAction(self.actions["datasets"])
+        datasets.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        toolbar.addWidget(datasets)
         self.agent.header.hide()
         spacer = QWidget()
         spacer.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
@@ -376,6 +382,15 @@ class WorkshopWindow(QMainWindow):
             self.project_button.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, 220)
         )
         self.project_button.setToolTip(str(self.project.file))
+
+    def _show_collection(self):
+        from .collection_dialog import CollectionDialog
+
+        if self._collection_dialog is None:
+            self._collection_dialog = CollectionDialog(self.bridge.session, self)
+        self._collection_dialog.show()
+        self._collection_dialog.raise_()
+        self._collection_dialog.activateWindow()
 
     def _create_status(self) -> None:
         self.state_label = QLabel()
@@ -491,6 +506,11 @@ class WorkshopWindow(QMainWindow):
         previous_ids = {entity.id for entity in self.snapshot.scene.entities}
         changed = snapshot.scene.version != self.snapshot.scene.version
         self.snapshot = snapshot
+        recording = snapshot.recording_dataset
+        self.actions["datasets"].setText("●  Recording" if recording else "Data collection")
+        self.actions["datasets"].setToolTip(
+            f"Recording {recording} · open data collection" if recording else "Data collection"
+        )
         # A refresh keeps the outline as it was; a newly added robot or object is picked.
         highlight = self.view.highlight
         self.view.apply_snapshot(snapshot)
@@ -580,6 +600,7 @@ class WorkshopWindow(QMainWindow):
             active,
         )
         self.actions["photo"].setEnabled(not self.view.loading)
+        editable = editable and not self.snapshot.recording_dataset
         self.actions["spawn"].setEnabled(editable)
         self.actions["remove"].setEnabled(editable and robot)
         self.robot_choice.setEnabled(editable)
@@ -590,7 +611,10 @@ class WorkshopWindow(QMainWindow):
                 )
         for key in ("play", "step", "reset"):
             self.actions[key].setEnabled(
-                not disabled and not task_active and (key != "step" or not running)
+                not disabled
+                and not task_active
+                and (key != "step" or not running)
+                and (key != "reset" or not self.snapshot.recording_dataset)
             )
         unprepared = self.project is not None and not self.snapshot.ready
         self.actions["step"].setEnabled(
@@ -719,6 +743,11 @@ class WorkshopWindow(QMainWindow):
         )
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self.bridge.session.snapshot().recording_dataset:
+            self._show_collection()
+            self.statusBar().showMessage("Save or discard the active take before closing.", 5000)
+            event.ignore()
+            return
         if (
             self.project is not None
             and (self.bridge.busy or self.snapshot.status == "initializing")

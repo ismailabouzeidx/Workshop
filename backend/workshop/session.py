@@ -11,7 +11,10 @@ from functools import partial
 from pydantic import ValidationError
 
 from .actions import ActionRejected, CancelAction, MoveJoints
+from .collection.models import CollectionReport, ExportDataset, StartRecording, StopRecording
+from .collection.recorder import Recorder
 from .contracts import (
+    COLLECTION_COMMANDS,
     SCENE_EDITS,
     AddCamera,
     AddObject,
@@ -33,6 +36,7 @@ from .contracts import (
 )
 from .engine import MjlabEngine
 from .execution import ActionRunner
+from .locations import data_root
 from .robots import check_camera_mount, robot_asset, robot_definition
 from .scene import COPY, EntityDefinition, SceneDefinition, Snapshot, TerrainDefinition, drop_scene
 
@@ -53,10 +57,13 @@ class SimulationSession:
         *,
         scene: SceneDefinition | None = None,
         assets=None,
+        dataset_root=None,
     ):
         # The project's asset store reaches the real engine so robot cameras
         # see stored textures. Injected engine factories keep their signature.
         self.assets = assets
+        storage = assets.root.parent / ".workshop" if assets is not None else data_root()
+        self._recorder = Recorder(dataset_root or storage / "datasets")
         self._factory = engine_factory or partial(MjlabEngine, assets=assets)
         scene = scene if scene is not None else drop_scene()
         self._snapshot = Snapshot(device=device, scene=scene, entities=scene.initial_states())
@@ -68,6 +75,10 @@ class SimulationSession:
         self._closed = False
         self._thread.start()
 
+    @property
+    def dataset_root(self):
+        return self._recorder.root
+
     def snapshot(self) -> Snapshot:
         with self._lock:
             return self._snapshot
@@ -77,12 +88,17 @@ class SimulationSession:
         """True once the owner has finished releasing its physical world."""
         return self._closed and not self._thread.is_alive()
 
-    def submit(self, operation: Operation | str) -> Future[Snapshot | CameraFrame]:
-        future: Future[Snapshot | CameraFrame] = Future()
+    def submit(
+        self, operation: Operation | str
+    ) -> Future[Snapshot | CameraFrame | CollectionReport]:
+        future: Future[Snapshot | CameraFrame | CollectionReport] = Future()
         try:
             validated = (
                 type(operation).model_validate(operation.model_dump())
-                if isinstance(operation, (*SCENE_EDITS, CaptureCamera, MoveJoints, CancelAction))
+                if isinstance(
+                    operation,
+                    (*SCENE_EDITS, *COLLECTION_COMMANDS, CaptureCamera, MoveJoints, CancelAction),
+                )
                 else Command(operation)
             )
         except ValidationError as error:
@@ -288,14 +304,54 @@ class SimulationSession:
                 time=steps * dt,
                 entities=engine.snapshot() if engine else self._snapshot.scene.initial_states(),
                 contacts=engine.contacts() if engine else 0,
+                recording_dataset=recorder.request.dataset if recorder.writer else None,
             )
+
+        recorder = self._recorder
 
         def step():
             nonlocal steps
             actions.before_step(engine, steps + 1, dt)
-            engine.step()
+            robot = recorder.request.robot_id if recorder.writer else None
+            image = state = None
+            if robot:
+                try:
+                    if recorder.sample_due(steps):
+                        image = recorder.image(engine)
+                    state = engine.recording_state(robot)
+                except Exception as error:
+                    recorder.interrupt(str(error), steps)
+                    robot = None
+            # Control references above belong to the following physical integration.
+            controls = engine.step(record_controls=robot) if robot else engine.step()
             steps += 1
             actions.after_step(engine, steps, dt)
+            if recorder.writer and (robot or recorder.sample_due(steps)):
+                try:
+                    at = steps - 1 if robot else steps
+                    row = {"step": at, "time": at * dt}
+                    if robot:
+                        next_state = engine.recording_state(robot)
+                        row.update(
+                            **state,
+                            controls=controls,
+                            next_position=next_state["position"],
+                            next_velocity=next_state["velocity"],
+                            contacts_after=engine.contacts(),
+                        )
+                        action = actions.record
+                        if (
+                            action
+                            and action.request.entity_id == robot
+                            and (action.finished_step is None or action.finished_step >= at)
+                        ):
+                            recorder.execution(action)
+                            row.update(execution_id=str(action.id), execution_status=action.status)
+                    else:
+                        image = recorder.image(engine)
+                    recorder.writer.put(row, image)
+                except Exception as error:
+                    recorder.interrupt(str(error), steps)
 
         def build(scene):
             self._publish(status="initializing", ready=False, preparation="building", error=None)
@@ -335,6 +391,38 @@ class SimulationSession:
                         # Preparation never resets, pauses or advances an existing world.
                         future.set_result(self._snapshot)
                         continue
+                    if isinstance(command, COLLECTION_COMMANDS):
+                        try:
+                            if recorder.writer and recorder.writer.failure:
+                                recorder.interrupt(recorder.writer.failure, steps)
+                            if isinstance(command, StartRecording):
+                                recorder.start(command, self._snapshot, engine, steps)
+                            elif isinstance(command, StopRecording):
+                                if (
+                                    not recorder.writer
+                                    or recorder.writer.id != command.recording_id
+                                ):
+                                    raise ValueError("That recording is no longer active.")
+                                recorder.stop(command.outcome, steps)
+                            elif isinstance(command, ExportDataset):
+                                recorder.start_export(command)
+                            result = recorder.report()
+                        except Exception as error:
+                            future.set_exception(error)
+                        finally:
+                            dataset = recorder.request.dataset if recorder.writer else None
+                            if self._snapshot.recording_dataset != dataset:
+                                self._publish(recording_dataset=dataset)
+                        if not future.done():
+                            future.set_result(result)
+                        continue
+                    if recorder.writer and (
+                        command == Command.RESET or isinstance(command, SCENE_EDITS)
+                    ):
+                        future.set_exception(
+                            ValueError("Finish recording before resetting or editing the scene.")
+                        )
+                        continue
                     if faulted and command != Command.RESET:
                         if future:
                             future.set_exception(
@@ -355,6 +443,7 @@ class SimulationSession:
                                 )
                             else:
                                 actions.cancel(command, engine, steps, dt)
+                            recorder.execution(actions.record)
                         except ActionRejected as error:
                             future.set_exception(error)
                             continue
@@ -456,6 +545,7 @@ class SimulationSession:
                             future.set_result(snapshot)
                 except Exception as error:
                     running = False
+                    recorder.interrupt(str(error), steps)
                     actions.finish("failed", self._snapshot.steps, str(error))
                     if engine:
                         faulted = True
@@ -464,6 +554,7 @@ class SimulationSession:
                     # Preserve the last published physical state and clock on fault.
                     snapshot = self._publish(
                         status="error",
+                        recording_dataset=None,
                         ready=False,
                         preparation=None,
                         error=str(error),
@@ -472,6 +563,7 @@ class SimulationSession:
                     if future and not future.done():
                         future.set_exception(RuntimeError(snapshot.error))
         finally:
+            recorder.interrupt("Simulation closed.", steps)
             if engine:
                 engine.close()
 

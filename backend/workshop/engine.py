@@ -153,11 +153,35 @@ class MjlabEngine:
         self.contacts()
         self.reset()
 
-    def step(self) -> None:
+    def step(self, *, record_controls=None) -> list | None:
+        entity = self.scene[record_controls] if record_controls else None
+        controls = [] if entity is not None else None
         for _ in range(self.substeps):
             self.scene.write_data_to_sim()
+            if entity is not None:
+                controls.append(self.sim.data.ctrl[0, entity.indexing.ctrl_ids].cpu().tolist())
             self.sim.step()
             self.scene.update(self.physics_timestep)
+        return controls
+
+    def recording_channels(self, entity_id):
+        entity = self.scene[entity_id]
+        return {
+            "joints": list(entity.joint_names),
+            "actuators": [
+                self.sim.mj_model.actuator(i).name.removeprefix(f"{entity_id}/")
+                for i in entity.indexing.ctrl_ids.cpu().tolist()
+            ],
+        }
+
+    def recording_state(self, entity_id):
+        data = self.scene[entity_id].data
+        return {
+            "position": data.joint_pos[0].cpu().tolist(),
+            "velocity": data.joint_vel[0].cpu().tolist(),
+            "action": data.joint_pos_target[0].cpu().tolist(),
+            "target_velocity": data.joint_vel_target[0].cpu().tolist(),
+        }
 
     def reset(self) -> None:
         from .controller import reset_position_control
@@ -262,12 +286,14 @@ class MjlabEngine:
         return count
 
     def capture_camera(self, camera_id: str) -> dict:
-        import io
-        import math
+        from .cameras import encode_camera
 
+        return encode_camera(self.read_camera(camera_id))
+
+    def read_camera(self, camera_id):
+        """Copy synchronized sensor arrays before the next owner step reuses them."""
         import mujoco
         import numpy as np
-        from PIL import Image
 
         camera = next((c for c in self.definition.cameras if c.id == camera_id), None)
         if camera is None:
@@ -277,17 +303,9 @@ class MjlabEngine:
         sensor = self.scene[camera.id]
         sensor.update(0)
         data = sensor.data
-        rgb = io.BytesIO()
-        Image.fromarray(data.rgb[0].cpu().numpy()).save(rgb, format="PNG")
-        depth = None
-        if camera.depth:
-            depth = io.BytesIO()
-            np.save(depth, data.depth[0, :, :, 0].cpu().numpy(), allow_pickle=False)
         segmentation = None
         if camera.segmentation and data.segmentation is not None:
-            pixels = self.instances(data.segmentation[0].cpu().numpy())
-            segmentation = io.BytesIO()
-            Image.fromarray(pixels).save(segmentation, format="PNG")
+            segmentation = self.instances(data.segmentation[0].cpu().numpy())
         index = sensor.camera_idx
         quaternion = np.zeros(4)
         mujoco.mju_mat2Quat(
@@ -301,10 +319,10 @@ class MjlabEngine:
             "position": self.sim.data.cam_xpos[0, index].cpu().tolist(),
             "quaternion": quaternion.tolist(),
             "intrinsics": (focal, 0, camera.width / 2, 0, focal, camera.height / 2, 0, 0, 1),
-            "rgb_png": rgb.getvalue(),
-            "depth_npy": depth.getvalue() if depth else None,
-            "segmentation_png": segmentation.getvalue() if segmentation else None,
-            "objects": self.legend() if segmentation else None,
+            "rgb": data.rgb[0].cpu().numpy().copy(),
+            "depth": data.depth[0, :, :, 0].cpu().numpy().copy() if camera.depth else None,
+            "segmentation": segmentation,
+            "objects": self.legend() if segmentation is not None else None,
             # Robot-camera datasets must not be silently degraded by missing textures.
             "appearance_complete": not self._missing,
         }

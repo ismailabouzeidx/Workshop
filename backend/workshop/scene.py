@@ -656,6 +656,7 @@ class Snapshot(BaseModel):
     device: str
     error: str | None = None
     contacts: int = 0
+    recording_dataset: str | None = None
     action: ActionExecution | None = None
     scene: SceneDefinition
     entities: tuple[EntityState, ...]

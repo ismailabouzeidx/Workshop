@@ -30,6 +30,42 @@ def camera_sensor_cfg(camera):
     )
 
 
+def instance_colors(values):
+    """A stable display palette for the sensor's integer instance IDs."""
+    import numpy as np
+    from PIL import Image
+
+    hues = (np.arange(int(values.max()) + 1) * 0.618034) % 1.0
+    palette = np.stack([hues, np.full_like(hues, 0.65), np.full_like(hues, 0.95)], axis=1)
+    rgb = np.array(Image.fromarray((palette[None] * 255).astype(np.uint8), "HSV").convert("RGB"))[0]
+    rgb[0] = 0
+    return Image.fromarray(rgb[values])
+
+
+def encode_camera(sample):
+    """Encode a copied sensor sample for the single-capture command or dataset writer."""
+    import io
+
+    import numpy as np
+    from PIL import Image
+
+    metadata = sample.copy()
+    for key, destination in (
+        ("rgb", "rgb_png"),
+        ("depth", "depth_npy"),
+        ("segmentation", "segmentation_png"),
+    ):
+        array = metadata.pop(key)
+        buffer = io.BytesIO()
+        if array is not None:
+            if key == "depth":
+                np.save(buffer, array, allow_pickle=False)
+            else:
+                Image.fromarray(array).save(buffer, format="PNG")
+        metadata[destination] = buffer.getvalue() if array is not None else None
+    return metadata
+
+
 class CameraArtifact(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     id: str

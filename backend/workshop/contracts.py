@@ -7,6 +7,7 @@ from typing import Protocol
 from pydantic import BaseModel, ConfigDict, Field
 
 from .actions import CancelAction, MoveJoints
+from .collection.models import CollectionStatus, ExportDataset, StartRecording, StopRecording
 from .scene import (
     MAX_ENVIRONMENT_ENTITIES,
     MAX_SCENE_ENTITIES,
@@ -152,7 +153,18 @@ SCENE_EDITS = (
     LoadEnvironment,
     ComposeWorld,
 )
-Operation = Command | SceneEdit | CaptureCamera | MoveJoints | CancelAction
+COLLECTION_COMMANDS = (StartRecording, StopRecording, CollectionStatus, ExportDataset)
+Operation = (
+    Command
+    | SceneEdit
+    | CaptureCamera
+    | MoveJoints
+    | CancelAction
+    | StartRecording
+    | StopRecording
+    | CollectionStatus
+    | ExportDataset
+)
 
 
 class PhysicsEngine(Protocol):
@@ -166,7 +178,13 @@ class PhysicsEngine(Protocol):
         """Exercise playback and restore starting state before publishing readiness."""
         ...
 
-    def step(self) -> None: ...
+    def step(self, *, record_controls: str | None = None) -> list | None: ...
+
+    def recording_state(self, entity_id: str) -> dict: ...
+
+    def recording_channels(self, entity_id: str) -> dict: ...
+
+    def read_camera(self, camera_id: str) -> dict: ...
 
     def reset(self) -> None: ...
 

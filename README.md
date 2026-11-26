@@ -30,6 +30,14 @@ conversation never restores or replays tool calls. Switching projects uses the
 existing save/cancel and simulation shutdown flow, with one active project at a time.
 The screenshot shows a real Go2 settled with four contacts before submitting a task.
 
+Ask for a dataset in the main chat. For example, “Please record a Go2 moving its front
+right leg on a blue mat for VLA training.” The agent can stage the scene, record and
+export, then show an **Open dataset** link in chat. **Data collection** in the project
+toolbar gives manual access to the same recorder. Exports support LeRobotDataset v3.0
+for VLA training and COCO bounding boxes, instance masks and class maps for vision. The built-in agent and MCP
+clients can start, finish, inspect and export the same project datasets.
+[Recording and export guide](docs/data-collection.md)
+
 ## Download
 
 Download `Workshop-<version>-x86_64.AppImage` from the
@@ -325,8 +333,7 @@ The control math comes from [mjlab's PD actuator](https://github.com/mujocolab/m
 Smooth reference trajectories come from [Ruckig](https://github.com/pantor/ruckig),
 using velocity, acceleration, and jerk bounds. Its MIT-licensed Python package
 is pinned to 0.19.4 alongside mjlab 1.3.0. This first capability controls
-joint positions; collision-aware planning, walking policies, recording, and VLA
-integration remain later phases.
+joint positions. Data collection records these references alongside measured state.
 
 ## Inspect the harness tools
 
@@ -348,7 +355,7 @@ runner exercises these contracts as a reference client; the language policy
 uses the same environment and execution boundary. The catalog now contains
 **31 tools**: terrain creation, primitive edits, Go1/Go2 spawning and selection,
 calibrated RGB-D camera captures, joint actions, and configurable learning jobs.
-Language discovery loads focused `world`, `robots`, `cameras`, `training`, and `assets`
+Language discovery loads focused `world`, `robots`, `cameras`, `datasets`, `training`, and `assets`
 groups. Inspect tools shows the complete catalog and current availability.
 See [tool reference and prompt examples](docs/harness-tools.md).
 
@@ -358,7 +365,7 @@ the native **Cameras** tab displays the latest RGB frame. The viewport draws eac
 camera where it looks, a camera placed inside its own robot is refused, and an
 image-capable model sees every capture it takes. Camera rendering and
 training require CUDA. Save the project to retain terrain and camera definitions.
-Planning, IK, demonstration recording and a VLA adapter remain future increments.
+The Data collection panel records demonstrations during physical execution.
 
 ![Native harness tool inspector](docs/images/workshop-tools.png)
 
@@ -599,7 +606,7 @@ tasks are walking, climbing stairs, turning in place, standing up after a fall,
 jumping and pushing a ball. A model can also write its own spec from mjlab's terms
 and checked math expressions, which preflight tries before training. Camera
 capture is available; the text-only model receives metadata, not image pixels.
-Grasping, IK, vision-model input and demo recording remain future adapters.
+Demonstrations and labeled camera datasets are available in the datasets tool group.
 
 Runs permit one tool call per model turn, at most 48 model calls and 64 tool calls,
 plus 24 of each for every training attempt, and an hour of wall time, not counting
@@ -860,8 +867,7 @@ The [architecture design](docs/architecture.md) sets boundaries for robot
 actions, observations, motion planning, demo recording, and agents. The
 [roadmap](docs/roadmap.md) keeps these behind verified physics and robot control.
 A local scripted task now exercises joint tools through the shared environment
-port. Collision-aware planning, demo recording, model-driven agents, and robot
-sensors remain later phases. Follow the repository's
+port. Follow the repository's
 [library-first policy](.cursor/rules/library-first.mdc).
 
 ## Checks

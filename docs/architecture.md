@@ -7,8 +7,7 @@ Live local Ollama discovery, training-job selection and a physically evaluated
 Go2 forward-walking policy have been verified.
 Go1/terrain learning paths have smoke verification; learned stair/rough skills
 are not established. A fixed-base Panda has physically picked and placed objects
-using collision-checked planning. Synchronized demonstration recording and
-other simulator adapters remain extensions. See [tools](harness-tools.md).
+using collision-checked planning. Synchronized demonstration recording uses the simulation owner and its camera sensors. See [tools](harness-tools.md).
 
 ## The central decision
 
@@ -38,11 +37,11 @@ flowchart TD
     S --> X[Robot action executor]
     X --> E
     P[Arm pose IK and OMPL] -->|planned joint movements| G
-    S -. future observations + applied actions .-> R[Demo recorder]
+    S -->|observations and applied actions| R[Dataset episode writer]
 ```
 
 The agent submits typed goals through the environment port and reads physical
-results. The dashed connection shows where a demonstration recorder belongs.
+results. The recorder samples at the same execution boundary.
 
 ## What exists today
 
@@ -75,6 +74,7 @@ results. The dashed connection shows where a demonstration recorder belongs.
 | Agent UI | `backend/workshop/desktop/agent_panel.py` | Task configuration, stages, trace, evidence, export |
 | Models | `backend/workshop/geometry.py`, `robots.py` | Shared primitive/Menagerie specs, catalog and source metadata |
 | Terrain | `backend/workshop/terrain.py` | Saved mjlab generator configuration shared by editor, viewport and learning |
+| Data collection | `backend/workshop/collection/` | Control-rate episodes, bounded image writer, LeRobot v3 and COCO exports |
 | Cameras | `backend/workshop/cameras.py` | mjlab sensor setup and bounded, calibrated RGB-D capture artifacts |
 | Controller | `backend/workshop/controller.py` | mjlab PD bound to preserved source motors |
 | Robot actions | `backend/workshop/actions.py`, `execution.py` | Typed goals, execution IDs, convergence, cancellation, timeouts |
@@ -143,7 +143,7 @@ definitions and the next robot ID, preserving removed IDs across reopen. Saves
 use a temporary file and atomic replacement. Runtime joint/body state, GPU
 buffers, clocks, and editor layout are not serialized into the project file.
 Each opening starts a fresh session at saved poses. Episode counters are local
-to that session; future demonstration datasets need their own run/session IDs.
+to that session. Each recorded take has its own UUID and stores the originating scene identity.
 Recent-project paths and splitter widths are user preferences, independent of the
 project directory. The current file format references bundled robot catalog assets and embeds portable
 static mesh geometry for generated worlds. Format migration remains a later extension.
@@ -553,8 +553,7 @@ finite `CameraFrame` with world pose, intrinsic calibration, version/episode and
 step/time. No clock is advanced. The harness saves PNG/NPY/JSON files and gives
 the language policy metadata through `CameraArtifact`; tensors stay inside the
 engine. Capture storage is bounded and agent paths are not accepted. The native
-Cameras panel shows the last frame. Vision-model input, synchronized continuous
-sensor recording and demo datasets are separate future adapters.
+Cameras panel shows the last frame. The dataset recorder copies the same calibrated sensor arrays on scheduled physics steps.
 
 The optional headless API exposes `GET /api/robots`, `POST /api/scene/spawn`, and
 `POST /api/scene/remove` through these same operation types. It still requires
@@ -598,10 +597,9 @@ episode. An asynchronous writer keeps disk and video work off the physics
 thread; its queue is bounded and recording failures are explicit. It must not
 silently produce a complete-looking dataset with missing frames.
 
-Replay first through the same executor to verify timing and interpretation.
-Choose a VLA dataset format and model-specific observation/action adapter only
-after reviewing the referenced paper and selecting a concrete policy. That PDF
-has not yet been identified in this chat or repository.
+The editor, language agent and MCP server submit the same recording commands. RGB, depth
+and instance maps are encoded on the writer thread. A separate process exports saved
+episodes using the LeRobot or COCO SDK. See [data collection](data-collection.md).
 
 ## Observations for agents differ from viewport state
 

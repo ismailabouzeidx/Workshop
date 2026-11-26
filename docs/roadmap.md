@@ -97,8 +97,7 @@ editing tools reset saved poses through transactional owner rebuilds and report
 the resulting identity; they do not count as physical movements.
 
 Gate passed for a local scripted workflow. A language client now uses the same
-harness (see Phase 5). A second simulator adapter and control-rate recorder have
-not been implemented. Camera capture is available through mjlab's sensor adapter.
+harness (see Phase 5). The recorder uses mjlab's calibrated camera sensor on the simulation clock. A second simulator adapter remains open.
 The task report is deliberately distinct from a demonstration dataset.
 
 ## Phase 4 — Motion planning and demonstrations
@@ -120,9 +119,10 @@ frames, joint states and actions are recorded as a dataset.
 The first two steps have been verified on the Panda with a biscuit packet and a
 calibration weight. SciPy solves fingertip poses, OMPL plans around obstacles and
 Ruckig feeds the physical action executor. Each transfer reports its measured
-phase outcomes. The remaining gate requires control-rate recording, synchronized
-camera observations, replay and verification of dropped samples before exporting
-training data. [Arm planning and pick tools](arm-planning.md)
+phase outcomes. Data collection records control-rate state, actuator inputs and synchronized
+camera samples. Saved episodes export to LeRobotDataset v3.0 or COCO. The remaining
+training gate is a varied demonstration corpus and a policy trained and evaluated on it.
+[Data collection](data-collection.md). [Arm planning and pick tools](arm-planning.md)
 
 ## Phase 5 — Agent integration
 
@@ -340,5 +340,4 @@ object's id, label and pose: the data a dataset needs. Training stages its world
 test frames and videos show the place a skill belongs in (an arm on a kitchen counter,
 framed on its work). Verified over MCP with fresh agents: an obstacle course, a furnished
 living room from 36 catalog models, a staged kitchen. Next: baked bounce light for
-interiors (Filament has no global illumination), normal maps, a recording tool for camera
-datasets, and retiring the Blender world pipeline.
+interiors (Filament has no global illumination), normal maps, and retiring the Blender world pipeline.

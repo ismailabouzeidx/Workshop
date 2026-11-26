@@ -159,8 +159,9 @@ the picture; the receipt's `appearance_complete` is then false. The native **Cam
 tab displays the most recent RGB capture. The project permits 128 saved captures;
 agents do not choose output paths.
 
-These are single-frame observations. Continuous camera recording, demonstration
-datasets and a vision-model input adapter still require their own integration.
+For continuous acquisition, discover the datasets group. Use `start_recording`,
+`stop_recording`, `dataset_status` and `export_dataset` from the built-in agent or MCP.
+[Dataset formats, action conventions and examples](data-collection.md)
 The current text-only Ollama connection receives metadata, not image pixels.
 Pillow 12.2.0 supplies PNG encoding (MIT-CMU, Python ≥3.10); mjlab/MuJoCo own
 rendering. This version is pinned alongside the verified Python 3.11–3.13 stack.
@@ -247,8 +248,7 @@ The existing Go2 flat policy passed its documented walking gate. New Go1 and
 terrain combinations have real CUDA smoke-training/checkpoint/evaluation checks;
 the short runs **did not** pass locomotion gates. See [training](training.md) and
 [expansion verification](tool-verification.json). Fixed-base arm pose planning
-and physical pick-and-place are available in the robots tool group. Control-rate
-demonstration recording remains open. [Arm tool calls and examples](arm-planning.md)
+and physical pick-and-place are available in the robots tool group. The datasets group can record these executions. [Arm tool calls and examples](arm-planning.md)
 
 The final native/CUDA regression suite passed all 94 tests. Verification includes
 source Go1 settling/motion, transactional edit rollback and cancellation receipts,

@@ -32,7 +32,17 @@ class MoveJoints(BaseModel):
     )
     minimum_duration: float = Field(default=1, ge=0.1, le=10, allow_inf_nan=False)
     timeout: float = Field(default=5, ge=0.5, le=30, allow_inf_nan=False)
-    tolerance: float = Field(default=0.03, ge=0.005, le=0.1, allow_inf_nan=False)
+    tolerance: float = Field(
+        default=0.03,
+        ge=0.005,
+        le=0.1,
+        allow_inf_nan=False,
+        description=(
+            "Accepted position error per joint, in joint units. Keep the default unless the "
+            "user asks for a precision: a joint carrying load settles slightly short of its "
+            "target. The result reports every joint's measured position either way."
+        ),
+    )
 
     @model_validator(mode="after")
     def validate_targets(self):

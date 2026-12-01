@@ -10,6 +10,8 @@ from .scene import EntityDefinition, EntityState
 MAX_VELOCITY = 0.5  # rad/s
 MAX_ACCELERATION = 2.0  # rad/s²
 MAX_JERK = 10.0  # rad/s³
+# A joint within tolerance counts as arrived once slower than this, in joint units per second.
+REST_SPEED = 0.1
 
 
 class JointMotion:
@@ -69,6 +71,6 @@ class JointMotion:
         actual = {joint.name: joint for joint in state.joints}
         return all(
             abs(actual[target.name].position - target.position) <= self.request.tolerance
-            and abs(actual[target.name].velocity) <= 0.1
+            and abs(actual[target.name].velocity) <= REST_SPEED
             for target in self.request.targets
         )

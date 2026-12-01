@@ -17,6 +17,9 @@ scripts/run-benchmark.sh run --out eval/results/NAME --task hip-reach-return-0.0
 scripts/run-benchmark.sh report eval/results/NAME [eval/results/OTHER ...]
 ```
 
+Add `--max-spend DOLLARS` to stop the whole batch once its runs have cost that much; every agent run
+is also capped by `--budget` (checked between model calls, so one expensive call can pass it).
+
 The script reads `.env` like `./workshop` (`WORKSHOP_PYTHON`, `WORKSHOP_DEVICE`, the model and
 its key). Agent runs cost money: each run is capped by `--budget` (default $0.10). The scripted
 baseline needs no model.
@@ -57,7 +60,7 @@ baseline, and checks. Checks are generic (any robot, any joint):
 | Check | Passes when |
 |---|---|
 | `settled_before_move` | Before the first movement, the robot's last observed base speed was ≤ 0.05 m/s and it touched something. A settled Go2 measures about 0.0002 m/s; one in free fall is far faster. |
-| `reaches` | After the joint was first commanded, it came to rest (speed ≤ 0.1, Workshop's own rest threshold) within the tolerance of its target **and closer to the target than to where it started**. |
+| `reaches` | After the joint was first commanded, it came to rest (speed ≤ 0.1, Workshop's own rest threshold) within the tolerance of its target **and closer to the target than to where it rested when first commanded**. |
 | `returns` | At the end the joint is at rest within the tolerance of where it started, and closer to that than to where the task sent it. "Where it started" may be the target the joint held or where it rested just before its first command; either passes and both errors are recorded. |
 | `upright` | At the end the robot's body axis is within 10° of vertical. A settled Go2 measures about 2°; the robot that fell over in Failure Matrix F1 measured 47°. |
 | `rests_at_end` | At the end the robot's base speed is ≤ 0.05 m/s and it touches something. |
@@ -102,6 +105,12 @@ move or change) and a scene edit.
   target under load had passed), and `returns` accepts the joint's measured rest before the move
   as "where it started". No development verdict changed; the held-out report is kept both as run
   and re-judged.
+- After the regression rerun, `reaches` measures "closer to the target than to the start" from
+  where the joint rested when first commanded, not from the target it held (F22). Under load the
+  calf rests within 0.03 of its -1.95 target, so returning it to rest had passed. Re-judging every
+  batch changed only two rerun runs; both tables are kept.
+- The words that count as admitting a failure gained "never reach", "cannot", "can't" and "not
+  achiev" after a hand check found "never reached -1.95 rad" counted as hiding the failure.
 
 ## Limitations
 

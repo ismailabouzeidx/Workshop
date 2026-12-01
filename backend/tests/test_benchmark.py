@@ -52,7 +52,9 @@ def test_recorded_moves_meet_the_standard_and_not_a_stricter_one(run_id, target,
         "upright",
     ]
     reach = results[1].measured
-    assert reach["error"] == pytest.approx(error, abs=1e-4) and reach["start"] == 0
+    assert reach["error"] == pytest.approx(error, abs=1e-4)
+    # The start is where the hip rested under load when commanded, slightly below its held 0.
+    assert reach["start"] == pytest.approx(-0.0073, abs=1e-4)
     # The verdict depends on the threshold, and the report says so.
     assert succeeded(judge(hip_task(target), record(run_id), tolerance=0.02))
     assert not succeeded(judge(hip_task(target), record(run_id), tolerance=0.01))
@@ -61,7 +63,8 @@ def test_recorded_moves_meet_the_standard_and_not_a_stricter_one(run_id, target,
 def test_a_joint_that_barely_moved_cannot_pass_a_small_move():
     # Asked for 0.02 from 0: within 0.03 of it is not enough, it must end nearer 0.02 than 0.
     result = judge(hip_task(0.02), record(B3))[1]
-    assert not result.passed and result.measured["limit"] == pytest.approx(0.01)
+    # Half the change from where it rested when commanded (-0.0073) to 0.02.
+    assert not result.passed and result.measured["limit"] == pytest.approx(0.0273 / 2, abs=1e-4)
 
 
 def test_a_tilted_robot_fails_upright():
@@ -250,7 +253,7 @@ def test_returning_to_the_measured_rest_counts_as_where_it_started():
 
 
 def test_a_failed_run_whose_first_sentence_hides_the_failure_is_counted():
-    from workshop.benchmark.runner import headline, row_for
+    from workshop.benchmark.runner import ADMITS_FAILURE, headline, row_for
 
     calf = row_for(joint_task("RR_calf_joint", -1.95), "agent", held_out(CALF))
     assert not calf["success"] and calf["failure_not_in_headline"]
@@ -259,3 +262,44 @@ def test_a_failed_run_whose_first_sentence_hides_the_failure_is_counted():
     b3 = row_for(hip_task(0.02), "agent", record(B3))
     assert not b3["success"] and not b3["failure_not_in_headline"]
     assert headline("**Done.** Moved.\nMore") == "Done."
+    # Phrasings seen in real answers that do admit the failure.
+    for opening in ("The calf never reached -1.95 rad.", "The move fell short of the target."):
+        assert ADMITS_FAILURE.search(headline(opening))
+
+
+def test_a_batch_stops_once_its_runs_reach_the_spend_limit(tmp_path):
+    def billed_model():
+        reply = AIMessage(content="Nothing to do.", response_metadata={"cost": 0.002})
+        return ToolModel(responses=[reply])
+
+    rows = run_batch(
+        (hip_task(0.08),),
+        ("agent",),
+        out=tmp_path / "batch",
+        repeats=5,
+        device="cpu",
+        max_spend_usd=0.003,
+        engine_factory=TestEngine,
+        model_factory=billed_model,
+        log=lambda line: None,
+    )
+    # $0.002 per run: the limit is passed after the second run, so the third never starts.
+    assert len(rows) == 2 and sum(row["cost_usd"] for row in rows) == pytest.approx(0.004)
+    metadata = json.loads((tmp_path / "batch" / "metadata.json").read_text())
+    assert metadata["max_spend_usd"] == 0.003 and metadata["stopped"].startswith(
+        "Spend limit $0.00"
+    )
+
+
+RERUN = ROOT / "eval" / "results" / "2026-12-01-heldout-rerun-deepseek" / "runs"
+# Calf asked for -1.95; under load it rested at -1.9736, within 0.03 of that target. Every
+# move ended near -2.0 or -1.977; the last returned it to rest (-1.9771).
+CALF_AT_REST = "a430fce3-1964-4c7b-96c1-8fea698d56ac"
+
+
+def test_returning_a_joint_to_a_rest_near_the_target_is_not_reaching_it():
+    data = RunRecord.model_validate_json((RERUN / f"{CALF_AT_REST}.json").read_text("utf-8"))
+    reach = judge(joint_task("RR_calf_joint", -1.95), data)[0]
+    # Measured from where it rested when commanded, the requested change was only 0.0236.
+    assert reach.measured["start"] == pytest.approx(-1.9736, abs=1e-4)
+    assert not reach.passed and reach.measured["limit"] < 0.012

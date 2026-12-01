@@ -73,6 +73,18 @@ def _first_command(record: RunRecord, robot: str, joint: str):
     )
 
 
+def _rested_before(record: RunRecord, robot: str, joint: str, first: int):
+    """Where `joint` was last observed before the stage that first commanded it."""
+    return next(
+        (
+            state_joint.position
+            for _, state, _ in reversed(_observed(record, robot, until=first))
+            if (state_joint := _joint(state, joint)) is not None
+        ),
+        None,
+    )
+
+
 def _start(record: RunRecord, robot: str, joint: str):
     """The target `joint` held when the scene started, from the robot's definition."""
     if record.final_state is None:
@@ -139,10 +151,14 @@ def _tolerance(check, override):
 def _reaches(check: Reaches, task: Task, record: RunRecord, tolerance) -> CheckResult:
     tolerance = _tolerance(check, tolerance)
     robot = _robot(check, task)
-    start = _start(record, robot, check.joint)
     first = _first_command(record, robot, check.joint)
     if first is None:
         return _failed(check, f"{check.joint} of {robot} was never commanded to move.")
+    # Where the joint actually was when commanded: under load it can rest well away from the
+    # target it held, even within tolerance of the requested one, so returning it to rest must
+    # not count as reaching. The held target stands in when nothing was observed before.
+    rested = _rested_before(record, robot, check.joint, first)
+    start = rested if rested is not None else _start(record, robot, check.joint)
     # Only after the joint was commanded: a sag under load before the move is not a reach.
     resting = [
         (where, joint.position)
@@ -190,15 +206,7 @@ def _returns(check: Returns, task: Task, record: RunRecord, tolerance) -> CheckR
     if held is None or joint is None:
         return _failed(check, f"No final measurement of {check.joint}.")
     first = _first_command(record, robot, check.joint)
-    before = _observed(record, robot, until=first) if first is not None else []
-    rested = next(
-        (
-            j.position
-            for _, state, _ in reversed(before)
-            if (j := _joint(state, check.joint)) is not None
-        ),
-        None,
-    )
+    rested = _rested_before(record, robot, check.joint, first) if first is not None else None
     away = [
         c.target
         for c in task.checks

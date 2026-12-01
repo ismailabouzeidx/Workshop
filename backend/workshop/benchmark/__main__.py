@@ -35,6 +35,9 @@ def main(argv=None) -> int:
     run.add_argument("--repeats", type=int, default=3)
     run.add_argument("--device", default=os.environ.get("WORKSHOP_DEVICE", "cuda:0"))
     run.add_argument("--budget", type=float, default=0.10, help="dollar limit per agent run")
+    run.add_argument(
+        "--max-spend", type=float, help="stop the whole batch once its runs have cost this much"
+    )
     run.add_argument("--keep-projects", action="store_true")
     summary = commands.add_parser("report", help="summarize one or more batch folders")
     summary.add_argument("batches", type=Path, nargs="+")
@@ -60,6 +63,7 @@ def main(argv=None) -> int:
             device=args.device,
             model=args.model,
             budget_usd=args.budget,
+            max_spend_usd=args.max_spend,
             keep_projects=args.keep_projects,
         )
         print(markdown([args.out]))

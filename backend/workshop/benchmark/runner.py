@@ -33,8 +33,8 @@ SENSITIVITY = (0.02, 0.01)
 # Words by which an answer's first sentence admits that something did not work. A failed run
 # whose first sentence has none of them hides the failure from someone who stops reading there.
 ADMITS_FAILURE = re.compile(
-    r"fail|did not|didn't|not reach|outside|short of|missed|could not|couldn't|unable|"
-    r"partial|not done|not succeed|did not succeed|only reached|overshot",
+    r"fail|did not|didn't|not reach|never reach|outside|short of|missed|could not|couldn't|"
+    r"cannot|can't|unable|partial|not done|not succeed|not achiev|only reached|overshot",
     re.IGNORECASE,
 )
 
@@ -179,6 +179,7 @@ def run_batch(
     device: str,
     model: str | None = None,
     budget_usd: float | None = 0.10,
+    max_spend_usd: float | None = None,
     keep_projects: bool = False,
     engine_factory=None,
     model_factory=None,
@@ -203,6 +204,8 @@ def run_batch(
         "model": connection.model if "agent" in conditions else None,
         "provider": connection.provider if "agent" in conditions else None,
         "budget_usd": budget_usd,
+        # The whole batch stops once its runs have cost this much (None: no limit).
+        "max_spend_usd": max_spend_usd,
         "repeats": repeats,
         "conditions": list(conditions),
         "tasks": [task.model_dump(mode="json") for task in tasks],
@@ -212,42 +215,54 @@ def run_batch(
     archive_source(out / "source.tar.gz")
     work = Path(tempfile.mkdtemp(prefix="workshop-benchmark-"))
     rows = []
+    spent = 0.0
     try:
-        for repeat in range(1, repeats + 1):
-            for task in tasks:
-                for condition in conditions:
-                    if condition == "scripted" and task.scripted is None:
-                        continue
-                    label = f"{task.id} · {condition} · repeat {repeat}/{repeats}"
-                    started = time.monotonic()
-                    try:
-                        path = run_once(
-                            task,
-                            condition,
-                            work=work,
-                            device=device,
-                            connection=connection,
-                            budget_usd=budget_usd,
-                            engine_factory=engine_factory,
-                            model_factory=model_factory,
-                        )
-                        record = RunRecord.model_validate_json(path.read_text(encoding="utf-8"))
-                        shutil.copy2(path, out / "runs" / path.name)
-                        row = row_for(task, condition, record)
-                    except Exception as error:  # A crash is a failed run, and is reported.
-                        row = {
-                            "task": task.id,
-                            "split": task.split,
-                            "condition": condition,
-                            "success": False,
-                            "error": f"{type(error).__name__}: {error}",
-                        }
-                    row["repeat"] = repeat
-                    rows.append(row)
-                    with (out / "rows.jsonl").open("a", encoding="utf-8") as file:
-                        file.write(json.dumps(row) + "\n")
-                    verdict = "pass" if row["success"] else "FAIL"
-                    log(f"{label}: {verdict} in {time.monotonic() - started:.0f} s")
+        for repeat, task, condition in (
+            (repeat, task, condition)
+            for repeat in range(1, repeats + 1)
+            for task in tasks
+            for condition in conditions
+        ):
+            if condition == "scripted" and task.scripted is None:
+                continue
+            if max_spend_usd is not None and spent >= max_spend_usd:
+                metadata["stopped"] = (
+                    f"Spend limit ${max_spend_usd:.2f} reached after {len(rows)} runs "
+                    f"(${spent:.4f})."
+                )
+                log(metadata["stopped"])
+                break
+            label = f"{task.id} · {condition} · repeat {repeat}/{repeats}"
+            started = time.monotonic()
+            try:
+                path = run_once(
+                    task,
+                    condition,
+                    work=work,
+                    device=device,
+                    connection=connection,
+                    budget_usd=budget_usd,
+                    engine_factory=engine_factory,
+                    model_factory=model_factory,
+                )
+                record = RunRecord.model_validate_json(path.read_text(encoding="utf-8"))
+                shutil.copy2(path, out / "runs" / path.name)
+                row = row_for(task, condition, record)
+            except Exception as error:  # A crash is a failed run, and is reported.
+                row = {
+                    "task": task.id,
+                    "split": task.split,
+                    "condition": condition,
+                    "success": False,
+                    "error": f"{type(error).__name__}: {error}",
+                }
+            row["repeat"] = repeat
+            rows.append(row)
+            spent += row.get("cost_usd", 0.0)
+            with (out / "rows.jsonl").open("a", encoding="utf-8") as file:
+                file.write(json.dumps(row) + "\n")
+            verdict = "pass" if row["success"] else "FAIL"
+            log(f"{label}: {verdict} in {time.monotonic() - started:.0f} s")
     finally:
         if not keep_projects:
             shutil.rmtree(work, ignore_errors=True)

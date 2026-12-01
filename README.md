@@ -30,6 +30,14 @@ conversation never restores or replays tool calls. Switching projects uses the
 existing save/cancel and simulation shutdown flow, with one active project at a time.
 The screenshot shows a real Go2 settled with four contacts before submitting a task.
 
+Every finished run, including stopped and failed ones, is also saved in full as
+`.workshop/runs/<run id>.json` (the same ID as its conversation turn). The record holds
+the request and model, each model call (start and end time, input, output, cached and
+reasoning tokens, reported cost, the tools it chose, retries and provider errors), each
+tool call (arguments, result, status, start and end time), the run's end time and its
+working time without waits for answers, and the scene snapshot it left. The scripted
+reference check and runs driven over MCP are saved the same way.
+
 Ask for a dataset in the main chat. For example, “Please record a Go2 moving its front
 right leg on a blue mat for VLA training.” The agent can stage the scene, record and
 export, then show an **Open dataset** link in chat. **Data collection** in the project
@@ -582,7 +590,9 @@ The task and observations go to the configured Ollama server; remote tracing is 
 3. Click **Send**. The model initially sees only `discover_tools`. Discovery
    returns implemented schemas, current scene/episode identity, and source joint limits.
 4. Follow **Execution**, **Trace**, and **Evidence** for actual tool choices,
-   arguments, action IDs, and measurements. **Export run** saves the report as JSON.
+   arguments, action IDs, and measurements. The finished run is saved to
+   `.workshop/runs/`; **Export run** saves the latest run, without the final scene
+   snapshot, to a file you choose.
 
 Alongside the three robot/environment tools, the language harness implements:
 

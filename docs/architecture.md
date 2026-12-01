@@ -228,9 +228,15 @@ and environments in a separate native window. Tools opens the typed contract ins
 The most recent six turns provide bounded user/assistant text for follow-up tasks.
 Past outcomes are labeled; historical tool calls, callbacks and scene transactions
 are never submitted or restored. Each run discovers capabilities and validates
-current scene/episode identities. The transcript is distinct from full run evidence;
-Export run still exports the latest actual execution record. Project switching
-never continues or replays a completed physical action.
+current scene/episode identities. The transcript is distinct from full run evidence.
+When a run finishes, `AgentRuntime` writes a `RunRecord` (`agents/models.py`) to the
+project's `.workshop/runs/<run id>.json` with an atomic replace: the `AgentRun` with
+timed stages and one `ModelCall` per model reply (LangChain `usage_metadata` tokens,
+the provider's reported cost, chosen tools, retries and request errors), plus the final
+environment snapshot. Saving never changes a run's status; a failure is shown in the
+Agent panel. The record is local and is not sent to LangSmith or any tracing service.
+Export run writes the latest `AgentRun`, without the snapshot, to a chosen file.
+Project switching never continues or replays a completed physical action.
 
 `Environment` is a Python protocol with `observe`, `capabilities`, and `submit`.
 It uses immutable domain snapshots, advertised named-joint limits, and the same

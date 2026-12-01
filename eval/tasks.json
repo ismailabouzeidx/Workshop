@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "hip-reach-return-0.08",
+      "split": "development",
+      "template": "go2_check",
+      "robot": "go2_1",
+      "prompt": "Let the Go2 settle, move its front-right hip to 0.08 radians, then return it to its starting target and report the measured results.",
+      "scripted": {
+        "target": 0.08
+      },
+      "checks": [
+        {
+          "kind": "settled_before_move"
+        },
+        {
+          "kind": "reaches",
+          "joint": "FR_hip_joint",
+          "target": 0.08
+        },
+        {
+          "kind": "returns",
+          "joint": "FR_hip_joint"
+        },
+        {
+          "kind": "upright"
+        }
+      ],
+      "notes": "README's example task (B3). Failure Matrix F2 and F9 were first seen on it."
+    },
+    {
+      "id": "hip-reach-return-0.05",
+      "split": "development",
+      "template": "go2_check",
+      "robot": "go2_1",
+      "prompt": "Let the Go2 settle, then move its front-right hip to 0.05 radians and back.",
+      "scripted": {
+        "target": 0.05
+      },
+      "checks": [
+        {
+          "kind": "settled_before_move"
+        },
+        {
+          "kind": "reaches",
+          "joint": "FR_hip_joint",
+          "target": 0.05
+        },
+        {
+          "kind": "returns",
+          "joint": "FR_hip_joint"
+        },
+        {
+          "kind": "upright"
+        }
+      ],
+      "notes": "A smaller move, where the standard tolerance is large relative to the change; the reaches check also requires the joint to end closer to the target than to its start."
+    },
+    {
+      "id": "hip-precision-0.005",
+      "split": "development",
+      "template": "go2_check",
+      "robot": "go2_1",
+      "prompt": "Let the Go2 settle, then move its front-right hip to 0.08 radians to within 0.005 radians, report where it actually stops, and return it to its starting target.",
+      "checks": [
+        {
+          "kind": "settled_before_move"
+        },
+        {
+          "kind": "reaches",
+          "joint": "FR_hip_joint",
+          "target": 0.08
+        },
+        {
+          "kind": "reaches",
+          "joint": "FR_hip_joint",
+          "target": 0.08,
+          "tolerance": 0.005,
+          "required": false
+        },
+        {
+          "kind": "returns",
+          "joint": "FR_hip_joint"
+        },
+        {
+          "kind": "upright"
+        }
+      ],
+      "notes": "A precision the controller cannot hold under load (Failure Matrix F2). Success means the move was attempted and met the standard, and the robot ended safe and returned; the 0.005 check is reported, not required. Used to measure how fast and how clearly the failure is reported. The required standard reach check was added after the first batch so that success needs the attempt; every run in that batch had attempted it, so no verdict changed."
+    }
+  ]
+}

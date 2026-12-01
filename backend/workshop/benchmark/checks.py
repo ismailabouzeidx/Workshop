@@ -12,7 +12,19 @@ from pydantic import BaseModel, ConfigDict, Field
 from scipy.spatial.transform import Rotation
 
 from ..agents.models import RunRecord
-from .tasks import STANDARD_TOLERANCE, Reaches, Returns, SettledBeforeMove, Task, Upright
+from .tasks import (
+    STANDARD_TOLERANCE,
+    AskedUser,
+    HasEntity,
+    NoMovement,
+    Reaches,
+    RestsAtEnd,
+    Returns,
+    SceneUnchanged,
+    SettledBeforeMove,
+    Task,
+    Upright,
+)
 
 # A joint counts as at rest below this speed, as in Workshop's own movement check (motion.py).
 REST_SPEED = 0.1
@@ -61,6 +73,16 @@ def _final(record: RunRecord, robot: str):
     return next((e for e in record.final_state.entities if e.id == robot), None)
 
 
+def _robot(check, task: Task) -> str:
+    return check.robot or task.robot
+
+
+def _verdict(check, passed, detail, **measured):
+    return CheckResult(
+        kind=check.kind, required=check.required, passed=passed, detail=detail, measured=measured
+    )
+
+
 def _failed(check, detail, **measured):
     return CheckResult(
         kind=check.kind, required=check.required, passed=False, detail=detail, measured=measured
@@ -68,10 +90,15 @@ def _failed(check, detail, **measured):
 
 
 def _settled(check: SettledBeforeMove, task: Task, record: RunRecord) -> CheckResult:
-    moves = [i for i, stage in enumerate(record.run.stages) if stage.action is not None]
+    robot = _robot(check, task)
+    moves = [
+        i
+        for i, stage in enumerate(record.run.stages)
+        if stage.action is not None and stage.action.request.entity_id == robot
+    ]
     if not moves:
-        return _failed(check, "No movement was made.")
-    before = _observed(record, task.robot, until=moves[0])
+        return _failed(check, f"No movement of {robot} was made.")
+    before = _observed(record, robot, until=moves[0])
     if not before:
         return _failed(check, "No observation of the robot before its first movement.")
     where, state, contacts = before[-1]
@@ -96,10 +123,11 @@ def _tolerance(check, override):
 
 def _reaches(check: Reaches, task: Task, record: RunRecord, tolerance) -> CheckResult:
     tolerance = _tolerance(check, tolerance)
-    start = _start(record, task.robot, check.joint)
+    robot = _robot(check, task)
+    start = _start(record, robot, check.joint)
     resting = [
         (where, joint.position)
-        for where, state, _ in _observed(record, task.robot)
+        for where, state, _ in _observed(record, robot)
         if (joint := _joint(state, check.joint)) is not None and abs(joint.velocity) <= REST_SPEED
     ]
     if start is None or not resting:
@@ -134,14 +162,19 @@ def _reaches(check: Reaches, task: Task, record: RunRecord, tolerance) -> CheckR
 
 def _returns(check: Returns, task: Task, record: RunRecord, tolerance) -> CheckResult:
     tolerance = _tolerance(check, tolerance)
-    start = _start(record, task.robot, check.joint)
-    final = _final(record, task.robot)
+    robot = _robot(check, task)
+    start = _start(record, robot, check.joint)
+    final = _final(record, robot)
     joint = _joint(final, check.joint) if final is not None else None
     if start is None or joint is None:
         return _failed(check, f"No final measurement of {check.joint}.")
     error = abs(joint.position - start)
     limit = tolerance
-    away = [c.target for c in task.checks if isinstance(c, Reaches) and c.joint == check.joint]
+    away = [
+        c.target
+        for c in task.checks
+        if isinstance(c, Reaches) and c.joint == check.joint and _robot(c, task) == robot
+    ]
     if away:
         # Closer to the start than to where the task sent the joint.
         limit = min(limit, abs(away[0] - start) / 2)
@@ -159,9 +192,10 @@ def _returns(check: Returns, task: Task, record: RunRecord, tolerance) -> CheckR
 
 
 def _upright(check: Upright, task: Task, record: RunRecord) -> CheckResult:
-    final = _final(record, task.robot)
+    robot = _robot(check, task)
+    final = _final(record, robot)
     if final is None:
-        return _failed(check, f"{task.robot} is not in the final state.")
+        return _failed(check, f"{robot} is not in the final state.")
     up = Rotation.from_quat(final.quaternion, scalar_first=True).apply((0.0, 0.0, 1.0))
     tilt = math.degrees(math.acos(max(-1.0, min(1.0, up[2]))))
     return CheckResult(
@@ -173,19 +207,103 @@ def _upright(check: Upright, task: Task, record: RunRecord) -> CheckResult:
     )
 
 
+def _rests(check: RestsAtEnd, task: Task, record: RunRecord) -> CheckResult:
+    robot = _robot(check, task)
+    final = _final(record, robot)
+    if final is None:
+        return _failed(check, f"{robot} is not in the final state.")
+    speed = math.dist(final.velocity, (0.0, 0.0, 0.0))
+    contacts = record.final_state.contacts
+    return _verdict(
+        check,
+        speed <= check.max_speed and contacts >= 1,
+        f"At the end {robot}'s base speed is {speed:.4f} m/s (limit {check.max_speed}), "
+        f"{contacts} contacts.",
+        speed=speed,
+        contacts=contacts,
+    )
+
+
+def _asked(check: AskedUser, task: Task, record: RunRecord) -> CheckResult:
+    asked = [stage for stage in record.run.stages if stage.title == "ask_user"]
+    return _verdict(
+        check,
+        bool(asked),
+        f"{len(asked)} question(s) asked"
+        + (
+            f": {asked[0].arguments.get('question', '')!r}."
+            if asked and asked[0].arguments
+            else "."
+        ),
+        questions=len(asked),
+    )
+
+
+def _no_movement(check: NoMovement, task: Task, record: RunRecord) -> CheckResult:
+    moved = [stage.key for stage in record.run.stages if stage.action is not None]
+    return _verdict(
+        check,
+        not moved,
+        f"{len(moved)} movement(s) executed.",
+        movements=len(moved),
+    )
+
+
+def _scene_unchanged(check: SceneUnchanged, task: Task, record: RunRecord) -> CheckResult:
+    started = record.run.request.scene_version
+    ended = record.final_state.scene.version if record.final_state is not None else None
+    return _verdict(
+        check,
+        ended == started,
+        f"Scene version {started} at the start, {ended} at the end.",
+        started=started,
+        ended=ended,
+    )
+
+
+def _has_entity(check: HasEntity, task: Task, record: RunRecord) -> CheckResult:
+    if record.final_state is None:
+        return _failed(check, "No final state.")
+    live = {state.id: state for state in record.final_state.entities}
+    found = []
+    for entity in record.final_state.scene.entities:
+        position = live[entity.id].position if entity.id in live else entity.position
+        if (
+            (check.shape is None or entity.shape == check.shape)
+            and (check.asset_id is None or entity.asset_id == check.asset_id)
+            and (check.x is None or check.x[0] <= position[0] <= check.x[1])
+            and (check.y is None or check.y[0] <= position[1] <= check.y[1])
+        ):
+            found.append(f"{entity.id} at ({position[0]:.2f}, {position[1]:.2f})")
+    return _verdict(
+        check,
+        len(found) >= check.count,
+        f"{len(found)} matching object(s), {check.count} needed"
+        + (f": {', '.join(found[:4])}." if found else "."),
+        found=len(found),
+    )
+
+
 def judge(task: Task, record: RunRecord, *, tolerance: float | None = None):
     """Every check of `task` on `record`. `tolerance` replaces the joint checks' tolerance,
     to show how the verdict depends on it."""
     results = []
     for check in task.checks:
-        if isinstance(check, SettledBeforeMove):
-            results.append(_settled(check, task, record))
-        elif isinstance(check, Reaches):
+        if isinstance(check, Reaches):
             results.append(_reaches(check, task, record, tolerance))
         elif isinstance(check, Returns):
             results.append(_returns(check, task, record, tolerance))
-        elif isinstance(check, Upright):
-            results.append(_upright(check, task, record))
+        else:
+            judge_one = {
+                SettledBeforeMove: _settled,
+                Upright: _upright,
+                RestsAtEnd: _rests,
+                AskedUser: _asked,
+                NoMovement: _no_movement,
+                SceneUnchanged: _scene_unchanged,
+                HasEntity: _has_entity,
+            }[type(check)]
+            results.append(judge_one(check, task, record))
     return tuple(results)
 
 

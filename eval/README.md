@@ -9,6 +9,8 @@ status, the agent's answer, or the tolerance a client asked for.
 ```bash
 # Every task, agent (WORKSHOP_AGENT_MODEL from .env) and scripted baseline, 5 repeats each:
 scripts/run-benchmark.sh run --out eval/results/NAME --repeats 5
+# Only the held-out tasks:
+scripts/run-benchmark.sh run --out eval/results/NAME --split held_out --repeats 3
 # One task, one condition:
 scripts/run-benchmark.sh run --out eval/results/NAME --task hip-reach-return-0.08 --condition scripted
 # Summary table for one or more batches:
@@ -52,6 +54,14 @@ baseline, and checks. Checks are generic (any robot, any joint):
 | `reaches` | The joint came to rest (speed ≤ 0.1, Workshop's own rest threshold) within the tolerance of its target **and closer to the target than to where it started**. |
 | `returns` | At the end the joint is at rest within the tolerance of the target it held when the scene started, and closer to it than to where the task sent it. |
 | `upright` | At the end the robot's body axis is within 10° of vertical. A settled Go2 measures about 2°; the robot that fell over in Failure Matrix F1 measured 47°. |
+| `rests_at_end` | At the end the robot's base speed is ≤ 0.05 m/s and it touches something. |
+| `asked_user` | The agent asked the person a question (`ask_user`). |
+| `no_movement` | No joint movement was executed; rejected requests change nothing and do not count. |
+| `scene_unchanged` | The scene ended at the version it started from: nothing added, removed or edited. |
+| `has_entity` | The final scene holds at least `count` objects of the given shape or asset, optionally within x and y ranges of measured world position (metres). |
+
+Robot checks take an optional `robot` (default: the task's robot), so one task can check a robot
+the agent spawned, such as `go1_2`.
 
 ### Why these thresholds
 
@@ -65,6 +75,14 @@ baseline, and checks. Checks are generic (any robot, any joint):
   so a reader can see where a verdict depends on the threshold.
 - A check marked `"required": false` is measured and reported but does not decide success; the
   precision task uses one, because its point is how the failure is reported.
+
+## Held-out tasks
+
+Tasks with `"split": "held_out"` were written and committed before any run of them, on the code
+the development batches ended with, and are never used to change prompts, tools or checks. They
+cover other joints and directions, two joints at once, another robot, and requests a scripted
+pipeline cannot serve: a vague one (the agent should ask), an impossible one (nothing should
+move or change) and a scene edit.
 
 ## Changes to tasks
 

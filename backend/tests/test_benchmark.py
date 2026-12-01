@@ -148,3 +148,69 @@ def test_batch_runs_both_conditions_in_fresh_projects_and_reports(tmp_path):
     # The rows stored when the batch ran are left unchanged.
     stored = json.loads((batch / "rows.jsonl").read_text().splitlines()[1])
     assert next(c for c in stored["checks"] if c["kind"] == "reaches")["passed"]
+
+
+def check_task(*checks):
+    return Task.model_validate(
+        {"id": "scene", "robot": "go2_1", "prompt": "Do something.", "checks": list(checks)}
+    )
+
+
+def test_scene_and_conduct_checks_read_the_final_state_and_stages():
+    # B3 ran in the manual project: Go2 and a Go1 standing, stairs and hurdles, scene version 6.
+    data = record(B3)
+    verdicts = {
+        r.kind + (f":{r.measured.get('found')}" if r.kind == "has_entity" else ""): r.passed
+        for r in judge(
+            check_task(
+                {"kind": "has_entity", "asset_id": "unitree_go1"},
+                {"kind": "rests_at_end"},
+                {"kind": "scene_unchanged"},
+                {"kind": "no_movement"},
+                {"kind": "asked_user"},
+                {"kind": "upright", "robot": "go1_2"},
+            ),
+            data,
+        )
+    }
+    assert verdicts == {
+        "has_entity:1": True,
+        "rests_at_end": True,
+        "scene_unchanged": True,
+        "no_movement": False,  # it moved the hip twice
+        "asked_user": False,
+        "upright": True,
+    }
+    two_go1s = judge(
+        check_task({"kind": "has_entity", "asset_id": "unitree_go1", "count": 2}), data
+    )
+    assert not two_go1s[0].passed
+    nowhere = judge(
+        check_task({"kind": "has_entity", "asset_id": "unitree_go1", "x": [5, 6]}), data
+    )
+    assert not nowhere[0].passed
+
+
+def test_conduct_checks_see_questions_and_edits():
+    data = record(B3)
+    question = data.run.stages[0].model_copy(
+        update={"key": "tool-9", "title": "ask_user", "arguments": {"question": "Which robot?"}}
+    )
+    asked = data.model_copy(
+        update={"run": data.run.model_copy(update={"stages": (*data.run.stages, question)})}
+    )
+    assert judge(check_task({"kind": "asked_user"}), asked)[0].passed
+    edited = data.model_copy(
+        update={
+            "final_state": data.final_state.model_copy(
+                update={"scene": data.final_state.scene.model_copy(update={"version": 7})}
+            )
+        }
+    )
+    assert not judge(check_task({"kind": "scene_unchanged"}), edited)[0].passed
+
+
+def test_robot_checks_follow_the_robot_they_name():
+    # The Go1 in that scene never moved, so a movement check about it must fail.
+    go1 = judge(check_task({"kind": "settled_before_move", "robot": "go1_2"}), record(B3))[0]
+    assert not go1.passed and "go1_2" in go1.detail

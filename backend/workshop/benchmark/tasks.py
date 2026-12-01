@@ -21,6 +21,8 @@ class _Check(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     # A check that is not required is measured and reported but does not decide success.
     required: bool = True
+    # The robot a robot check is about; None is the task's robot.
+    robot: str | None = None
 
 
 class SettledBeforeMove(_Check):
@@ -55,7 +57,56 @@ class Upright(_Check):
     max_tilt_degrees: float = Field(default=10, gt=0, lt=90)
 
 
-Check = Annotated[SettledBeforeMove | Reaches | Returns | Upright, Field(discriminator="kind")]
+class RestsAtEnd(_Check):
+    """At the end the robot is at rest on something: base speed at most `max_speed`, in contact."""
+
+    kind: Literal["rests_at_end"]
+    max_speed: float = Field(default=0.05, gt=0)
+
+
+class AskedUser(_Check):
+    """The agent asked the person a question (ask_user) during the run."""
+
+    kind: Literal["asked_user"]
+
+
+class NoMovement(_Check):
+    """No joint movement was executed (rejected requests change nothing and do not count)."""
+
+    kind: Literal["no_movement"]
+
+
+class SceneUnchanged(_Check):
+    """The scene the run ended in is the version it started from: nothing was added, removed
+    or edited."""
+
+    kind: Literal["scene_unchanged"]
+
+
+class HasEntity(_Check):
+    """At the end the scene holds at least `count` objects matching every given field; positions
+    are the measured world positions, in metres."""
+
+    kind: Literal["has_entity"]
+    shape: Literal["box", "sphere", "plane", "robot", "mesh"] | None = None
+    asset_id: str | None = None
+    count: int = Field(default=1, ge=1)
+    x: tuple[float, float] | None = None
+    y: tuple[float, float] | None = None
+
+
+Check = Annotated[
+    SettledBeforeMove
+    | Reaches
+    | Returns
+    | Upright
+    | RestsAtEnd
+    | AskedUser
+    | NoMovement
+    | SceneUnchanged
+    | HasEntity,
+    Field(discriminator="kind"),
+]
 
 
 class ScriptedBaseline(BaseModel):
@@ -85,9 +136,9 @@ class TaskSet(BaseModel):
     version: Literal[1] = 1
     tasks: tuple[Task, ...] = Field(min_length=1)
 
-    def select(self, ids) -> tuple[Task, ...]:
+    def select(self, ids, split=None) -> tuple[Task, ...]:
         if not ids:
-            return self.tasks
+            return tuple(task for task in self.tasks if split is None or task.split == split)
         known = {task.id: task for task in self.tasks}
         missing = [i for i in ids if i not in known]
         if missing:

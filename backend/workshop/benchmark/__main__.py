@@ -23,6 +23,9 @@ def main(argv=None) -> int:
     run.add_argument("--out", type=Path, required=True, help="batch folder to create or extend")
     run.add_argument("--task", action="append", default=[], help="task ID (default: all)")
     run.add_argument(
+        "--split", choices=("development", "held_out"), help="only tasks of this split"
+    )
+    run.add_argument(
         "--condition",
         action="append",
         choices=("agent", "scripted"),
@@ -48,7 +51,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "run":
-        tasks = load_tasks(args.tasks).select(args.task)
+        tasks = load_tasks(args.tasks).select(args.task, args.split)
         run_batch(
             tasks,
             tuple(args.condition or ("agent", "scripted")),

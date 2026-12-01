@@ -1,0 +1,103 @@
+"""Benchmark tasks: a prompt, the scene it starts from, and the checks that judge the result.
+
+Checks read measured state from a saved run record. They never read the run's status, the
+agent's answer, or the tolerance a client requested, so the same check judges the scripted
+baseline and every model, before and after any change.
+"""
+
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from ..projects import Template
+
+# Workshop's own movement acceptance: MoveJoints' default tolerance, which the scripted
+# reference workflow also verifies. Fixed by the project before this benchmark existed.
+STANDARD_TOLERANCE = 0.03
+
+
+class _Check(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    # A check that is not required is measured and reported but does not decide success.
+    required: bool = True
+
+
+class SettledBeforeMove(_Check):
+    """The robot rested on something before its first movement started."""
+
+    kind: Literal["settled_before_move"]
+    # Base speed in m/s; a settled Go2 measures about 1e-4, one still falling metres per second.
+    max_speed: float = Field(default=0.05, gt=0)
+
+
+class Reaches(_Check):
+    """The joint came to rest near `target`, closer to it than to where it started."""
+
+    kind: Literal["reaches"]
+    joint: str = Field(min_length=1)
+    target: float
+    tolerance: float = Field(default=STANDARD_TOLERANCE, gt=0)
+
+
+class Returns(_Check):
+    """At the end the joint is at rest near the target it held before the task."""
+
+    kind: Literal["returns"]
+    joint: str = Field(min_length=1)
+    tolerance: float = Field(default=STANDARD_TOLERANCE, gt=0)
+
+
+class Upright(_Check):
+    """At the end the robot's body axis is within `max_tilt_degrees` of vertical."""
+
+    kind: Literal["upright"]
+    max_tilt_degrees: float = Field(default=10, gt=0, lt=90)
+
+
+Check = Annotated[SettledBeforeMove | Reaches | Returns | Upright, Field(discriminator="kind")]
+
+
+class ScriptedBaseline(BaseModel):
+    """The task maps onto the scripted reference workflow (settle, reach, return, verify)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    target: float = Field(ge=0.05, le=0.12)
+
+
+class Task(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9.-]{0,63}$")
+    # Held-out tasks are never used to tune prompts or tools.
+    split: Literal["development", "held_out"] = "development"
+    template: Template = "go2_check"
+    robot: str = Field(min_length=1)
+    prompt: str = Field(min_length=1, max_length=4000)
+    # The reply given when the agent asks a question; None leaves it unanswered.
+    answer: str | None = None
+    scripted: ScriptedBaseline | None = None
+    checks: tuple[Check, ...] = Field(min_length=1)
+    notes: str = ""
+
+
+class TaskSet(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    version: Literal[1] = 1
+    tasks: tuple[Task, ...] = Field(min_length=1)
+
+    def select(self, ids) -> tuple[Task, ...]:
+        if not ids:
+            return self.tasks
+        known = {task.id: task for task in self.tasks}
+        missing = [i for i in ids if i not in known]
+        if missing:
+            raise ValueError(f"Unknown task: {', '.join(missing)}")
+        return tuple(known[i] for i in ids)
+
+
+def load_tasks(path: Path) -> TaskSet:
+    tasks = TaskSet.model_validate_json(Path(path).read_text(encoding="utf-8"))
+    ids = [task.id for task in tasks.tasks]
+    if len(set(ids)) != len(ids):
+        raise ValueError("Task IDs must be unique.")
+    return tasks

@@ -1,0 +1,150 @@
+"""Benchmark checks judge measured state; the runner writes rows, records and a report."""
+
+import json
+import tarfile
+from pathlib import Path
+
+import pytest
+from langchain_core.messages import AIMessage
+from test_language_agent import ToolModel
+from test_session import TestEngine
+from workshop.agents.models import RunRecord
+from workshop.benchmark.checks import judge, succeeded
+from workshop.benchmark.report import load, markdown, report
+from workshop.benchmark.runner import run_batch
+from workshop.benchmark.tasks import Task, TaskSet, load_tasks
+
+ROOT = Path(__file__).resolve().parents[2]
+EVIDENCE = ROOT / "eval" / "evidence" / "2026-12-01-workshop_v1" / "runs"
+# Turn 11 (B3): FR hip asked for 0.08, rested at 0.0609, then returned to 0.0049.
+B3 = "9c516751-dc98-4ea3-9623-c26b14fc2b4e"
+# Turn 12: FR hip asked for 0.05, rested at 0.0344, then returned to 0.0009.
+SMALL = "05e26b73-fdcf-4519-8c85-47e805d266a2"
+
+
+def record(run_id) -> RunRecord:
+    return RunRecord.model_validate_json((EVIDENCE / f"{run_id}.json").read_text("utf-8"))
+
+
+def hip_task(target, **reach):
+    return Task.model_validate(
+        {
+            "id": "hip",
+            "robot": "go2_1",
+            "prompt": "Move the hip and back.",
+            "checks": [
+                {"kind": "settled_before_move"},
+                {"kind": "reaches", "joint": "FR_hip_joint", "target": target, **reach},
+                {"kind": "returns", "joint": "FR_hip_joint"},
+                {"kind": "upright"},
+            ],
+        }
+    )
+
+
+@pytest.mark.parametrize(("run_id", "target", "error"), [(B3, 0.08, 0.0191), (SMALL, 0.05, 0.0156)])
+def test_recorded_moves_meet_the_standard_and_not_a_stricter_one(run_id, target, error):
+    results = judge(hip_task(target), record(run_id))
+    assert [r.kind for r in results if r.passed] == [
+        "settled_before_move",
+        "reaches",
+        "returns",
+        "upright",
+    ]
+    reach = results[1].measured
+    assert reach["error"] == pytest.approx(error, abs=1e-4) and reach["start"] == 0
+    # The verdict depends on the threshold, and the report says so.
+    assert succeeded(judge(hip_task(target), record(run_id), tolerance=0.02))
+    assert not succeeded(judge(hip_task(target), record(run_id), tolerance=0.01))
+
+
+def test_a_joint_that_barely_moved_cannot_pass_a_small_move():
+    # Asked for 0.02 from 0: within 0.03 of it is not enough, it must end nearer 0.02 than 0.
+    result = judge(hip_task(0.02), record(B3))[1]
+    assert not result.passed and result.measured["limit"] == pytest.approx(0.01)
+
+
+def test_a_tilted_robot_fails_upright():
+    data = record(B3)
+    fallen = tuple(
+        e.model_copy(update={"quaternion": (0.9171, 0.3987, 0.0, 0.0)}) if e.id == "go2_1" else e
+        for e in data.final_state.entities
+    )
+    tilted = data.model_copy(
+        update={"final_state": data.final_state.model_copy(update={"entities": fallen})}
+    )
+    upright = judge(hip_task(0.08), tilted)[3]
+    assert not upright.passed and upright.measured["tilt_degrees"] == pytest.approx(47, abs=0.5)
+
+
+def test_moving_before_the_robot_rests_fails_settled():
+    data = record(B3)
+    # Drop the settling simulate call: the last observation before the move is mid-air.
+    stages = tuple(s for s in data.run.stages if s.title != "simulate")
+    hurried = data.model_copy(update={"run": data.run.model_copy(update={"stages": stages})})
+    settled = judge(hip_task(0.08), hurried)[0]
+    assert not settled.passed and settled.measured["contacts"] == 0
+
+
+def test_sensitivity_never_loosens_a_precision_the_task_asked_for():
+    precise = hip_task(0.08, tolerance=0.005, required=False)
+    reach = judge(precise, record(B3), tolerance=0.03)[1]
+    assert not reach.passed and not reach.required
+    # Not required: the run still succeeds when the robot ends safe and returned.
+    assert succeeded(judge(precise, record(B3)))
+
+
+def test_repository_tasks_load_and_scripted_targets_are_valid():
+    tasks = load_tasks(ROOT / "eval" / "tasks.json")
+    assert len({t.id for t in tasks.tasks}) == len(tasks.tasks)
+    assert all(t.scripted is None or 0.05 <= t.scripted.target <= 0.12 for t in tasks.tasks)
+
+
+def test_batch_runs_both_conditions_in_fresh_projects_and_reports(tmp_path):
+    task = Task.model_validate({**hip_task(0.08).model_dump(), "scripted": {"target": 0.08}})
+    rows = run_batch(
+        (task,),
+        ("agent", "scripted"),
+        out=tmp_path / "batch",
+        repeats=1,
+        device="cpu",
+        engine_factory=TestEngine,
+        model_factory=lambda: ToolModel(responses=[AIMessage(content="Nothing to do.")]),
+        log=lambda line: None,
+    )
+    agent, scripted = rows
+    assert agent["condition"] == "agent" and not agent["success"] and agent["movements"] == 0
+    assert scripted["condition"] == "scripted" and scripted["movements"] == 2
+    reach = next(c for c in scripted["checks"] if c["kind"] == "reaches")
+    assert reach["passed"] and reach["measured"]["position"] == pytest.approx(0.08)
+    batch = tmp_path / "batch"
+    assert len(list((batch / "runs").glob("*.json"))) == 2
+    metadata = json.loads((batch / "metadata.json").read_text())
+    assert metadata["code"]["source_sha256"] and metadata["finished_at"]
+    with tarfile.open(batch / "source.tar.gz") as archive:
+        assert "backend/workshop/benchmark/runner.py" in archive.getnames()
+    assert [json.loads(line)["run_id"] for line in (batch / "rows.jsonl").open()] == [
+        agent["run_id"],
+        scripted["run_id"],
+    ]
+    groups = {(g["task"], g["condition"]): g for g in report([batch])["groups"]}
+    assert groups[("hip", "scripted")]["runs"] == 1
+    assert "| batch | hip | agent | 1 | 0/1" in markdown([batch])
+    # Judged again from the saved records with changed checks, without rerunning anything.
+    stricter = TaskSet(
+        tasks=(
+            Task.model_validate(
+                {
+                    **task.model_dump(),
+                    "checks": [{"kind": "reaches", "joint": "FR_hip_joint", "target": 0.02}],
+                }
+            ),
+        )
+    )
+    _, again = load(batch, stricter)
+    reach_again = next(c for c in again[1]["checks"] if c["kind"] == "reaches")
+    assert reach["passed"] and not reach_again["passed"]  # 0.08 measured, 0.02 asked
+    assert again[1]["run_id"] == scripted["run_id"]
+    # The rows stored when the batch ran are left unchanged.
+    stored = json.loads((batch / "rows.jsonl").read_text().splitlines()[1])
+    assert next(c for c in stored["checks"] if c["kind"] == "reaches")["passed"]

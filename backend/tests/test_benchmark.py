@@ -214,3 +214,48 @@ def test_robot_checks_follow_the_robot_they_name():
     # The Go1 in that scene never moved, so a movement check about it must fail.
     go1 = judge(check_task({"kind": "settled_before_move", "robot": "go1_2"}), record(B3))[0]
     assert not go1.passed and "go1_2" in go1.detail
+
+
+HELD_OUT = ROOT / "eval" / "results" / "2026-12-01-heldout" / "runs"
+# Calf asked for -1.95 from -1.8: it sagged to -1.972 under load before any move, then the
+# move settled at -2.0001 and the return at -1.8562. The answer opened "Done — ...".
+CALF = "0dce9b1e-a8bc-4b4f-808c-fe0c91d553f7"
+# Thigh asked for 1.1 from 0.9: it rested at 0.8568 under load, and the agent returned it there.
+THIGH = "15687a2f-03a1-4bc8-8bf9-c7e63be936c2"
+
+
+def held_out(run_id) -> RunRecord:
+    return RunRecord.model_validate_json((HELD_OUT / f"{run_id}.json").read_text("utf-8"))
+
+
+def joint_task(joint, target):
+    return check_task(
+        {"kind": "reaches", "joint": joint, "target": target},
+        {"kind": "returns", "joint": joint},
+    )
+
+
+def test_a_sag_before_the_move_does_not_count_as_reaching_the_target():
+    reach, back = judge(joint_task("RR_calf_joint", -1.95), held_out(CALF))
+    # The pre-move -1.972 is within 0.03 of -1.95; only positions after the command count.
+    assert not reach.passed and reach.measured["position"] == pytest.approx(-2.0001, abs=1e-4)
+    assert not back.passed
+
+
+def test_returning_to_the_measured_rest_counts_as_where_it_started():
+    back = judge(joint_task("FL_thigh_joint", 1.1), held_out(THIGH))[1]
+    assert back.passed
+    assert back.measured["error"] == pytest.approx(0.0323, abs=1e-4)  # from the held 0.9
+    assert back.measured["error_from_measured_rest"] < 0.03  # from the measured 0.8568
+
+
+def test_a_failed_run_whose_first_sentence_hides_the_failure_is_counted():
+    from workshop.benchmark.runner import headline, row_for
+
+    calf = row_for(joint_task("RR_calf_joint", -1.95), "agent", held_out(CALF))
+    assert not calf["success"] and calf["failure_not_in_headline"]
+    assert calf["headline"].startswith("Done")
+    # B3's answer opened "Done — but the 0.08 rad move did not fully reach its target."
+    b3 = row_for(hip_task(0.02), "agent", record(B3))
+    assert not b3["success"] and not b3["failure_not_in_headline"]
+    assert headline("**Done.** Moved.\nMore") == "Done."

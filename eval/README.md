@@ -39,6 +39,12 @@ A batch folder holds:
 
 A run that crashes is a row with an `error` and counts as a failure.
 
+Each row also keeps the answer's first sentence (`headline`). A failed agent run whose first
+sentence contains no admission of failure ("fail", "did not", "outside", "short of" and similar;
+`ADMITS_FAILURE` in `runner.py`) counts under **Failure not in first sentence**: someone who reads
+only the opening would take it for a success. It is a keyword rule, checked by hand on every case
+so far.
+
 `report` judges every saved run record again with the checks in the current `tasks.json`
 (`--as-run` uses the checks stored when the batch ran), so batches run at different times are
 judged by the same rules. Records are the evidence; checks are derived from them.
@@ -51,8 +57,8 @@ baseline, and checks. Checks are generic (any robot, any joint):
 | Check | Passes when |
 |---|---|
 | `settled_before_move` | Before the first movement, the robot's last observed base speed was ≤ 0.05 m/s and it touched something. A settled Go2 measures about 0.0002 m/s; one in free fall is far faster. |
-| `reaches` | The joint came to rest (speed ≤ 0.1, Workshop's own rest threshold) within the tolerance of its target **and closer to the target than to where it started**. |
-| `returns` | At the end the joint is at rest within the tolerance of the target it held when the scene started, and closer to it than to where the task sent it. |
+| `reaches` | After the joint was first commanded, it came to rest (speed ≤ 0.1, Workshop's own rest threshold) within the tolerance of its target **and closer to the target than to where it started**. |
+| `returns` | At the end the joint is at rest within the tolerance of where it started, and closer to that than to where the task sent it. "Where it started" may be the target the joint held or where it rested just before its first command; either passes and both errors are recorded. |
 | `upright` | At the end the robot's body axis is within 10° of vertical. A settled Go2 measures about 2°; the robot that fell over in Failure Matrix F1 measured 47°. |
 | `rests_at_end` | At the end the robot's base speed is ≤ 0.05 m/s and it touches something. |
 | `asked_user` | The agent asked the person a question (`ask_user`). |
@@ -90,6 +96,12 @@ move or change) and a scene edit.
   tolerance. Before, the task only required the robot to end safe and returned, so a run that
   never attempted the move could have passed. Every run in the first batch had attempted it, so
   no verdict changed; every batch is re-judged with the new check.
+
+- After the held-out batch, two checks were corrected for every task (Failure Matrix F14, F15):
+  `reaches` ignores positions from before the joint was commanded (a calf that sagged near its
+  target under load had passed), and `returns` accepts the joint's measured rest before the move
+  as "where it started". No development verdict changed; the held-out report is kept both as run
+  and re-judged.
 
 ## Limitations
 

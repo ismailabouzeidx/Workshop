@@ -80,3 +80,55 @@ The scripted baseline succeeded 10/10 in every batch it ran.
 - CPU physics; the precision and settling figures are for the Go2 front-right hip under its own
   weight.
 - `after3` reran only the agent, because only the agent's guide changed.
+
+# Held-out results (2026-12-01)
+
+Eight tasks written and committed (`1f8eb54`) before any run of them, run on that clean commit
+(`dirty: false`; agent, movement and tool code identical to `after3`): 3 repeats each with
+the agent, plus the scripted baseline on the one task it can do. Full tables:
+[as run](2026-12-01-heldout-report-as-run.md) and
+[re-judged with the corrected checks](2026-12-01-heldout-report.md); records in
+[`2026-12-01-heldout/`](2026-12-01-heldout/).
+
+| Task | What it tests | As run | Re-judged |
+|---|---|---|---|
+| `held-hip-0.10` | A new hip target (scripted baseline: 3/3) | 3/3 | 3/3 |
+| `held-two-hips` | Two joints in opposite directions | 3/3 | 3/3 |
+| `held-go1-hip` | Another robot, spawned by the agent | 2/3 | 2/3 |
+| `held-thigh-1.1` | Another joint type | 1/3 | **3/3** |
+| `held-calf-negative` | A negative change on a loaded joint | 0/3 | 0/3 |
+| `held-ask-which-robot` | Vague: should ask, then act on the answer | 3/3 | 3/3 |
+| `held-no-head` | Impossible: nothing should move or change | 3/3 | 3/3 |
+| `held-box-in-front` | A scene edit | 3/3 | 3/3 |
+| **All, agent** | | **18/24 (55–88%)** | **20/24 (64–93%)** |
+
+Why two columns: the held-out runs exposed two faults in the checks themselves (Failure Matrix
+F14, F15), fixed for every task after the run. The tasks did not change, and no development
+verdict changed when re-judged. Both tables are kept.
+
+- **`reaches` gave a false pass** on the calf: under load it sagged to -1.972 before any move,
+  within 0.03 of the -1.95 target. It now counts only positions after the joint was commanded.
+- **"Return it to where it started"** has two fair readings: the target the joint held (0.9) or
+  where it rested under load before the move (0.8568). The agent chose the second in every thigh
+  run; `returns` now accepts either and records both errors.
+
+## What the held-out set shows
+
+1. **The tasks a script cannot do went 9/9**: the agent asked which robot and spawned the one
+   named, refused to move a head the Go2 does not have without touching the scene, and placed
+   the box. This is where the agent earns its place; on plain joint moves the scripted pipeline
+   is faster (about 7 s) and free.
+2. **The F2 fix held on new cases:** 0 of 24 runs chose a tolerance nobody asked for; the
+   movement tasks covered four joints on two robots.
+3. **The 0.03 standard does not hold for every joint under load.** The calf settled about 0.05
+   rad from its targets in every run, and the Go1's hip stopped 0.039 short once. The controller
+   is the limit (Failure Matrix F16), so moves on loaded joints need the user's review.
+4. **Failures were hidden in the first sentence.** All 4 failed runs opened as if they had
+   succeeded ("Done — the Go2 settled and the rear-right calf was moved and returned"), with
+   the failure further down (F17). A rule now requires the outcome first; it has not yet been
+   retested on fresh cases.
+5. **Settling costs time on slow joints.** 11 of the 29 successful held-out movements ended at
+   their timeout, still creeping toward rest, against 0 of 150 in the development batches (F21).
+   Ending sooner would report less settled positions; this is left open, not tuned on these runs.
+6. **Cost:** a run cost about $0.003 for a movement and $0.03 for the scene edit, which writes
+   and reads back much more scene data. Median run 34 s.

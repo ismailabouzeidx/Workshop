@@ -43,11 +43,12 @@ def _joint(entity, name, field="joints"):
     return next((j for j in getattr(entity, field) if j.name == name), None)
 
 
-def _observed(record: RunRecord, robot: str, *, until: int | None = None):
+def _observed(record: RunRecord, robot: str, *, until: int | None = None, since: int = 0):
     """Each observed state of `robot` in stage order, then the final state: (where, state,
-    world contacts). `until` stops before that stage index and leaves out the final state."""
+    world contacts). `since` starts at that stage index; `until` stops before that index and
+    leaves out the final state."""
     states = []
-    for stage in record.run.stages[:until]:
+    for stage in record.run.stages[since:until]:
         seen = stage.observation
         if seen is not None and seen.robot is not None and seen.robot.id == robot:
             states.append((stage.key, seen.robot, seen.contacts))
@@ -56,6 +57,20 @@ def _observed(record: RunRecord, robot: str, *, until: int | None = None):
         if final is not None:
             states.append(("final", final, record.final_state.contacts))
     return states
+
+
+def _first_command(record: RunRecord, robot: str, joint: str):
+    """Index of the first stage whose executed movement commanded `joint` of `robot`."""
+    return next(
+        (
+            i
+            for i, stage in enumerate(record.run.stages)
+            if stage.action is not None
+            and stage.action.request.entity_id == robot
+            and any(target.name == joint for target in stage.action.request.targets)
+        ),
+        None,
+    )
 
 
 def _start(record: RunRecord, robot: str, joint: str):
@@ -125,9 +140,13 @@ def _reaches(check: Reaches, task: Task, record: RunRecord, tolerance) -> CheckR
     tolerance = _tolerance(check, tolerance)
     robot = _robot(check, task)
     start = _start(record, robot, check.joint)
+    first = _first_command(record, robot, check.joint)
+    if first is None:
+        return _failed(check, f"{check.joint} of {robot} was never commanded to move.")
+    # Only after the joint was commanded: a sag under load before the move is not a reach.
     resting = [
         (where, joint.position)
-        for where, state, _ in _observed(record, robot)
+        for where, state, _ in _observed(record, robot, since=first)
         if (joint := _joint(state, check.joint)) is not None and abs(joint.velocity) <= REST_SPEED
     ]
     if start is None or not resting:
@@ -161,33 +180,55 @@ def _reaches(check: Reaches, task: Task, record: RunRecord, tolerance) -> CheckR
 
 
 def _returns(check: Returns, task: Task, record: RunRecord, tolerance) -> CheckResult:
+    """ "Back where it started" has two fair readings: the target the joint held, or where it
+    measured at rest just before it was first commanded (lower under load). Either passes."""
     tolerance = _tolerance(check, tolerance)
     robot = _robot(check, task)
-    start = _start(record, robot, check.joint)
+    held = _start(record, robot, check.joint)
     final = _final(record, robot)
     joint = _joint(final, check.joint) if final is not None else None
-    if start is None or joint is None:
+    if held is None or joint is None:
         return _failed(check, f"No final measurement of {check.joint}.")
-    error = abs(joint.position - start)
-    limit = tolerance
+    first = _first_command(record, robot, check.joint)
+    before = _observed(record, robot, until=first) if first is not None else []
+    rested = next(
+        (
+            j.position
+            for _, state, _ in reversed(before)
+            if (j := _joint(state, check.joint)) is not None
+        ),
+        None,
+    )
     away = [
         c.target
         for c in task.checks
         if isinstance(c, Reaches) and c.joint == check.joint and _robot(c, task) == robot
     ]
-    if away:
+    starts = {"held target": held, **({"measured rest": rested} if rested is not None else {})}
+    readings = {}
+    for name, start in starts.items():
         # Closer to the start than to where the task sent the joint.
-        limit = min(limit, abs(away[0] - start) / 2)
-    passed = error <= limit and abs(joint.velocity) <= REST_SPEED
+        limit = min(tolerance, abs(away[0] - start) / 2) if away else tolerance
+        readings[name] = (abs(joint.position - start), limit)
+    passed = abs(joint.velocity) <= REST_SPEED and any(
+        error <= limit for error, limit in readings.values()
+    )
+    described = "; ".join(
+        f"{error:.4f} from its {name} {starts[name]:.4f} (limit {limit:.4f})"
+        for name, (error, limit) in readings.items()
+    )
     return CheckResult(
         kind=check.kind,
         required=check.required,
         passed=passed,
-        detail=(
-            f"{check.joint} ended at {joint.position:.4f}, {error:.4f} from its starting "
-            f"target {start:.4f} (limit {limit:.4f}), moving {joint.velocity:.4f}."
-        ),
-        measured={"joint": check.joint, "position": joint.position, "error": error},
+        detail=f"{check.joint} ended at {joint.position:.4f}: {described}; moving "
+        f"{joint.velocity:.4f}.",
+        measured={
+            "joint": check.joint,
+            "position": joint.position,
+            "error": readings["held target"][0],
+            "error_from_measured_rest": readings.get("measured rest", (None,))[0],
+        },
     )
 
 

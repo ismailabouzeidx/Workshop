@@ -86,6 +86,14 @@ def summarize(rows) -> dict:
             bool(row["movements_failed"]) and row["success"] for row in done
         ),
         "runs_with_tight_tolerance": sum(row["tight_tolerance"] for row in done),
+        # None when the rows predate this measure (a report --as-run of an older batch).
+        "failed_runs_with_answer": sum(
+            not row["success"] and bool(row.get("headline")) for row in done
+        )
+        if any("headline" in row for row in done)
+        else None,
+        # Of those, the ones whose first sentence does not admit the failure.
+        "failure_not_in_headline": sum(row.get("failure_not_in_headline", False) for row in done),
         "median_wall_seconds": statistics.median(r["wall_seconds"] for r in done) if done else None,
         "median_working_seconds": (
             statistics.median(r["working_seconds"] for r in done if r["working_seconds"])
@@ -144,9 +152,9 @@ def markdown(batches, tasks: TaskSet | None = None) -> str:
     summary = report(batches, tasks)
     lines = [
         "| Batch | Task | Condition | Runs | Success (95% CI) | At 0.02 / 0.01 | Failed by status,"
-        " met standard | Tight tolerance | Invalid calls | Recovered | Median time | Failed move"
-        " time | Cost per success |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        " met standard | Tight tolerance | Invalid calls | Recovered | Failure not in first"
+        " sentence | Median time | Failed move time | Cost per success |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for group in summary["groups"]:
         low, high = group["success_ci95"]
@@ -164,7 +172,13 @@ def markdown(batches, tasks: TaskSet | None = None) -> str:
             f"{at['0.02']}/{group['runs']} · {at['0.01']}/{group['runs']} | "
             f"{group['runs_failed_by_status_but_met_standard']} | "
             f"{group['runs_with_tight_tolerance']} | {_percent(group['invalid_call_rate'])} | "
-            f"{recovered} | {'—' if time is None else f'{time:.0f} s'} | "
+            f"{recovered} | "
+            + (
+                "— | "
+                if group["failed_runs_with_answer"] is None
+                else f"{group['failure_not_in_headline']}/{group['failed_runs_with_answer']} | "
+            )
+            + f"{'—' if time is None else f'{time:.0f} s'} | "
             f"{_seconds(group['median_failed_movement_seconds'])} | "
             f"{_money(group['cost_per_success_usd'])} |"
         )

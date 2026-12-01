@@ -684,6 +684,7 @@ def project_runtime(project, device: str):
     runtime = AgentRuntime(
         SessionEnvironment(session), training=training, environments=environments
     )
+    runtime.records = root.parent / "runs"
     try:
         from ..desktop.model_preferences import ModelPreferences
 

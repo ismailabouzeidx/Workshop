@@ -120,6 +120,8 @@ class AgentPanel(QFrame):
         self.conversation = Conversation(
             root.parent / "conversation.json" if training_root is not None else None
         )
+        # Every finished run is kept with the project, beside its conversation.
+        self.runtime.records = root.parent / "runs" if training_root is not None else None
         self._saved_turns = {t.id for t in self.conversation.data.turns}
         self._snapshot = session.snapshot()
         self._blocked = False
@@ -776,6 +778,9 @@ class AgentPanel(QFrame):
             ):
                 self.conversation.complete(record)
                 self._saved_turns.add(record.id)
+            if not record.active and self.runtime.record_error:
+                # Shown where a failed conversation save is shown.
+                self.conversation.error = self.runtime.record_error
             if record.current_identity:
                 index = self.robot.findData(record.current_identity.entity_id)
                 if index >= 0:

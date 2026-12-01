@@ -4,6 +4,7 @@ import asyncio
 import re
 import time
 from contextlib import suppress
+from datetime import UTC, datetime
 from pathlib import Path
 
 from langchain.agents import create_agent
@@ -676,6 +677,7 @@ class LanguageTools:
                 title=name,
                 status="running",
                 arguments=arguments,
+                started_at=datetime.now(UTC),
             )
             self.runtime._run = record.model_copy(update={"stages": (*record.stages, stage)})
         return stage.key
@@ -1235,7 +1237,8 @@ class CapabilityGate(AgentMiddleware):
                 self.continued = True
                 response = await self._call(
                     handler,
-                    request.override(
+                    retry=True,
+                    request=request.override(
                         messages=[
                             *request.messages,
                             self._message(response),
@@ -1262,7 +1265,7 @@ class CapabilityGate(AgentMiddleware):
             retry = retry.override(
                 model_settings={**retry.model_settings, "reasoning": {"max_tokens": RETHINK}}
             )
-        response = await self._call(handler, retry)
+        response = await self._call(handler, retry, retry=True)
         if self._unusable(response):
             text = self._text(response)
             if thought_out:
@@ -1281,10 +1284,17 @@ class CapabilityGate(AgentMiddleware):
             )
         return response
 
-    async def _call(self, handler, request):
-        response = await handler(request)
+    async def _call(self, handler, request, *, retry=False):
+        runtime = self.toolkit.runtime
+        started = datetime.now(UTC)
+        try:
+            response = await handler(request)
+        except Exception as error:
+            # A provider or network failure is part of the trace too.
+            runtime.charge(None, started=started, retry=retry, error=describe_error(error))
+            raise
         trace_reply(response)
-        self.toolkit.runtime.charge(self._message(response))
+        runtime.charge(self._message(response), started=started, retry=retry)
         return response
 
     @staticmethod

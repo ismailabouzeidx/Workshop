@@ -132,3 +132,49 @@ verdict changed when re-judged. Both tables are kept.
    Ending sooner would report less settled positions; this is left open, not tuned on these runs.
 6. **Cost:** a run cost about $0.003 for a movement and $0.03 for the scene edit, which writes
    and reads back much more scene data. Median run 34 s.
+
+# Regression rerun and a second model (2026-12-01)
+
+The eight held-out tasks again, now **after** the fixes they led to (F14–F20), so this is a
+regression rerun, not held-out evidence. Both models ran on the same code (agent, movement and
+tool code identical to commit `d3154f9`; only the benchmark's new spend limit was uncommitted,
+so `source.tar.gz` is kept), the same tasks and the same $0.10 per-run budget. DeepSeek ran 3
+repeats (batch limit $0.40); Claude Haiku 5.5 ran each task once (batch limit $0.30) to protect
+the project's budget. Full tables: [re-judged](2026-12-01-heldout-rerun-report.md) and
+[as run](2026-12-01-heldout-rerun-report-as-run.md).
+
+| | DeepSeek V4.1 Flash | Claude Haiku 5.5 |
+|---|---|---|
+| Runs | 24 (3 per task) | 8 (1 per task) |
+| Task success (95% CI) | **21/24 (69–96%)**; 23/24 as run, before F22 | 5/8 (31–86%) |
+| Failed runs whose first sentence hides the failure | 0/3 | 0/3 |
+| Cost of all runs | $0.146 | $0.278 |
+| Cost per successful task, failures included | **$0.0069** | $0.0556 |
+| Median cost of a movement run | $0.0036 | $0.0180 |
+| Median run time | 38 s | 24 s |
+| Calf task (loaded joint) | 0/3 | 0/1 |
+| Scene edit (box in front) | 3/3, $0.014–0.027 each | 0/1: out of budget before the robot settled |
+
+## What it shows
+
+1. **F17 is fixed and retested.** Before the outcome-first rule, 4 of 4 failed held-out runs hid
+   the failure in their first sentence; after it, 0 of 6 across both models ("The 0.08 rad move
+   on the Go1's front-right hip failed: the joint stopped at 0.0418 rad…").
+2. **Cost changes the recommendation.** Haiku cost about 8× more per success. On the scene edit,
+   one Haiku call cost $0.111 for 110,000 input tokens, about $1 per million: five times what the
+   run's other uncached calls paid and ten times Haiku's listed input rate (the cause is not
+   visible in the records). It used up the $0.10 budget, so the agent stopped before letting the
+   robot settle, and said so. Under this budget only DeepSeek completes scene edits. Haiku was
+   faster per run (24 s against 38 s), which matters only where latency outweighs cost. With one
+   Haiku run per task this is a direction, not a measured rate.
+3. **A third checker fault was found and fixed (F22).** As run, DeepSeek passed the calf task in
+   2 of 3 runs, but its calf never settled near -1.95: every outbound move overshot to about
+   -2.00 to -2.02. Under load the calf rests at -1.973, itself within 0.03 of the -1.95 target, so
+   returning it to rest satisfied `reaches`. Measured from where the joint rested when commanded,
+   the requested change is only 0.024, so "closer to the target than to the start" must use that
+   rest; with it both runs fail. No other verdict in any batch changed. The calf is 0/3, as in
+   every batch: the controller limit (F16) stands.
+4. **F2 recurred once in 24 runs**, mildly: after both hips had already returned within 0.03, the
+   agent issued an extra return at 0.01, which failed; the task had succeeded.
+5. **Budgets are still enforced between calls (F13):** the Haiku scene edit ended at $0.14
+   against $0.10, because a single call cost more than the whole budget.

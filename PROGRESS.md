@@ -78,12 +78,12 @@ Start from `../../workshop/eval/prompts_v0.json`; it targets the Gymnasium/Hoppe
   - [ ] Ambiguous tasks (expected: `ask_user`)
   - [ ] Infeasible tasks (expected: refuse or offer an alternative)
   - [ ] Adversarial task (prompt-injection fixture, see Security)
-- [ ] Freeze about a third of the tasks as held out; never tune prompts on them.
+- [x] Freeze about a third of the tasks as held out; never tune prompts on them. (8 held-out tasks committed in `1f8eb54` before any run; results as run and re-judged)
 - [x] Headless batch runner (the MCP server / `AgentRuntime` already run without the GUI). (`backend/workshop/benchmark`, `scripts/run-benchmark.sh`)
 - [ ] Conditions on the same tasks, inputs and budgets:
   - [x] Scripted pipeline (`go2_joint_check` LangGraph workflow in `runtime.py`) where it applies
   - [ ] Agent with model A (small local, e.g. Ollama `qwen3`)
-  - [ ] Agent with model B (stronger, via OpenRouter) (so far DeepSeek V4.1 Flash only)
+  - [x] Agent with model B (stronger, via OpenRouter): Claude Haiku 5.5 on the held-out tasks, 1 repeat each to protect the budget ([results](eval/results/README.md#regression-rerun-and-a-second-model-2026-12-01))
   - [ ] Timed human on about 5 tasks (manual baseline)
 - [ ] 3 repeats per task × condition.
 - [ ] Metrics script computing the proposal's six metrics with counts and confidence intervals:

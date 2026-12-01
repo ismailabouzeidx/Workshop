@@ -163,6 +163,10 @@ class WorkshopWindow(QMainWindow):
         )
         shadows.setChecked(True)
         self._action("datasets", "Data collection", self._show_collection, image="dataset")
+        # Properties and Joint Control for the selection, from either layout.
+        self._action(
+            "inspect", "Inspect", self._show_inspector, shortcut="Ctrl+I", image="properties"
+        )
         self._action("photo", "Save Image…", self._save_image, image="photo")
         self._action(
             "quit",
@@ -254,7 +258,7 @@ class WorkshopWindow(QMainWindow):
         inspect.setText("Inspect selected")
         inspect.setIcon(icon("properties"))
         inspect.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        inspect.clicked.connect(lambda: self.inspector.show())
+        inspect.clicked.connect(self._show_inspector)
         layout.addWidget(inspect)
         self.robot_choice = QComboBox()
         self.robot_choice.setAccessibleName("Robot asset")
@@ -350,6 +354,13 @@ class WorkshopWindow(QMainWindow):
         toolbar.addSeparator()
         toolbar.addWidget(self.agent.activity_button)
         toolbar.addWidget(self.agent.inspect_tools)
+        inspect_button = QToolButton()
+        inspect_button.setDefaultAction(self.actions["inspect"])
+        inspect_button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        inspect_button.setToolTip(
+            "Inspect the selected object: properties and Joint Control (Ctrl+I)"
+        )
+        toolbar.addWidget(inspect_button)
         datasets = QToolButton()
         datasets.setDefaultAction(self.actions["datasets"])
         datasets.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
@@ -382,6 +393,11 @@ class WorkshopWindow(QMainWindow):
             self.project_button.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, 220)
         )
         self.project_button.setToolTip(str(self.project.file))
+
+    def _show_inspector(self):
+        self.inspector.show()
+        self.inspector.raise_()
+        self.inspector.activateWindow()
 
     def _show_collection(self):
         from .collection_dialog import CollectionDialog

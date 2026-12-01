@@ -192,7 +192,7 @@ Pause, select **Unitree Go2**, click **Spawn**, then **Play** again. The robot
 should fall onto its feet, settle, and show live joint values. Pause should
 freeze the clock; **Step** should advance it once; **Reset** should restore the
 saved starting poses. Click the torso or a leg to check the orange selection
-outline. **Inspect selected** opens detailed properties and direct joint tools. Spawn/Remove begins a new episode and resets
+outline. **Inspect** in the toolbar (Ctrl+I) opens detailed properties and direct joint tools for the selection, in either layout; the **Scene** layout also lists entities with an **Inspect selected** button. Spawn/Remove begins a new episode and resets
 the scene. The project menu beside its name contains **Reset Workspace Layout**;
 resize the entities, scene, and agent section at their borders. Previous editor
 dock layouts are ignored by this workspace.
@@ -260,12 +260,13 @@ To open a project directly, pass its file or folder to the launcher:
 | Advance one physics step while paused | . |
 | Reset the simulation | R |
 | Frame the selected object | F |
+| Inspect the selection (Joint Control) | Ctrl+I |
 | Reset the editor camera | Home |
 | Select an object | Left click in the viewport or Entities |
 | Orbit / pan / zoom | Middle or right drag / Shift + drag / wheel |
 
-The status bar shows the physical clock and contacts. **Inspect selected** opens
-read-only properties and direct Joint Control. During an agent run, playback,
+The status bar shows the physical clock and contacts. **Inspect** (toolbar, Ctrl+I)
+opens read-only properties and direct Joint Control for the selected object. During an agent run, playback,
 reset, scene editing, and manual joint controls are disabled; **Stop** cancels
 its movement and pauses physics.
 
@@ -323,10 +324,13 @@ See [training robots](docs/training.md#robots) and
 
 ## Control a robot
 
-Select Go2, let it settle with **Play**, then pause. Open **Inspect selected → Joint
-Control**, select `FR_hip_joint`, set **Target** to `0.080 rad`, and click
-**Apply**. The movement is queued while paused; **Play** or **Step** advances it.
-The panel shows the measured joint position and execution status.
+Select Go2 (it is selected in a new Go2 project), let it settle with **Play**, then
+pause. Click **Inspect** in the toolbar (Ctrl+I), select `FR_hip_joint` in **Joint
+Control**, set **Target** to `0.080 rad`, and click **Apply**. The movement is queued
+while paused; **Play** or **Step** advances it. The panel shows the measured joint
+position and execution status. Every finished movement, from Joint Control, an agent,
+MCP or the scripted check, is appended to the project's `.workshop/actions.jsonl` with
+when it was accepted and finished, its request and its result.
 
 **Minimum time** bounds the reference trajectory's duration from below;
 **Timeout** bounds how long execution may wait for the measured target. Both use
@@ -335,7 +339,8 @@ a movement ends once its joints have settled (each moved less than 0.0005 over t
 last 0.5 s), so its result reports where they stay. Settled within the tolerance, it succeeds. A joint that carries load settles
 short of its target by about the load divided by the controller's stiffness; settled
 outside the tolerance, and too slow at its measured pace to reach it before the
-timeout, the movement fails at once as "stopped short". A movement that never
+timeout, the movement fails at once ("settled outside" its tolerance; a joint can
+settle short of or past its target). A movement that never
 settles ends at its timeout. Every result names each requested joint's measured
 position, target and error. **Cancel**
 holds the last commanded position; **Reset** restores saved poses and home gains.

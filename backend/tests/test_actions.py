@@ -124,7 +124,7 @@ def test_stalled_action_fails_early_with_measured_joints():
         failed_at = failed.action.finished_step * failed.timestep
         window = failed.action.trajectory_duration + SETTLE_WINDOW
         assert window <= failed_at <= window + 1 / 30 + 1e-9 and failed_at < 1.5
-        assert failed.action.message.startswith("Stopped short: settled outside 0.03")
+        assert failed.action.message.startswith("Settled outside 0.03 of the target")
         assert "FR_hip_joint at 0.0000 (target 0.0800, error 0.0800" in failed.action.message
         assert failed.ready and failed.error is None and failed.status == "paused"
         assert control(session, "step").steps == failed.steps + 1
@@ -328,3 +328,40 @@ def test_library_joint_action_moves_real_go2_and_preserves_limits():
         assert measured.position == pytest.approx(actual.position, abs=0.01)
     finally:
         session.close()
+
+
+def test_every_finished_movement_is_logged_in_the_project(tmp_path):
+    import json
+
+    from workshop.projects import create_project
+
+    project = create_project(tmp_path, "logged", "go2_check")
+    session = SimulationSession(
+        engine_factory=TestEngine, scene=project.document.scene, assets=project.assets()
+    )
+    log = project.file.parent / ".workshop" / "actions.jsonl"
+    try:
+        control(session, "prepare")
+        control(session, request(session.snapshot(), position=0.05))
+        for _ in range(1200):
+            if not session.snapshot().action.active:
+                break
+            control(session, "step")
+        assert session.snapshot().action.status == "succeeded"
+        (entry,) = [json.loads(line) for line in log.read_text().splitlines()]
+        assert entry["accepted_at"] <= entry["finished_at"]
+        assert entry["action"]["status"] == "succeeded"
+        assert entry["action"]["request"]["targets"] == [{"name": "FR_hip_joint", "position": 0.05}]
+        assert entry["action"]["message"].startswith("Settled within 0.03")
+    finally:
+        session.close()
+
+
+def test_a_session_without_a_project_logs_nothing(robot_session, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    control(robot_session, request(robot_session.snapshot()))
+    for _ in range(1200):
+        if not robot_session.snapshot().action.active:
+            break
+        control(robot_session, "step")
+    assert robot_session._action_log is None and not list(tmp_path.rglob("actions.jsonl"))

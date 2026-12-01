@@ -1296,3 +1296,27 @@ def test_can_select_two_copies_independently_after_reopen(qt_app, tmp_path):
         assert editor.properties.name.text() == "Table" and editor.view.selected_id == "table"
     finally:
         editor.close()
+
+
+def test_inspect_opens_joint_control_from_the_chat_layout(qt_app, tmp_path):
+    from test_session import TestEngine
+    from workshop.desktop.window import WorkshopWindow
+    from workshop.projects import create_project
+    from workshop.session import SimulationSession
+
+    scene = create_project(tmp_path, "inspect", "go2_check").document.scene
+    window = WorkshopWindow(
+        SimulationSession(engine_factory=TestEngine, scene=scene), remember_layout=False
+    )
+    try:
+        window.show()
+        # The chat layout hides the Entities rail and its Inspect selected button.
+        assert window.workspace_mode == "agent" and not window.entity_rail.isVisible()
+        inspect = window.actions["inspect"]
+        assert inspect.shortcut().toString() == "Ctrl+I"
+        inspect.trigger()
+        wait_for(lambda: window.inspector.isVisible())
+        panel = window.properties.control
+        assert window.selected_id == "go2_1" and panel.isVisible() and panel.joint.count() == 12
+    finally:
+        window.close()

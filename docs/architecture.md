@@ -393,7 +393,7 @@ action message names each requested joint's measured position, target and error,
 the model reports what happened instead of guessing why. A movement ends once its
 joints have settled, so the reported position is where they stay: settled within
 tolerance it succeeds; settled outside it, and unable to reach it before the timeout
-at the measured pace, it fails early as "stopped short" (`execution.py`, `SETTLE_*`).
+at the measured pace, it fails early as "settled outside" (`execution.py`, `SETTLE_*`).
 A movement that never settles ends at its timeout.
 This waiting adapter does not alter the environment's acceptance contract.
 `simulate` coordinates the same owner for a bounded 0.1–5 second interval. Physics

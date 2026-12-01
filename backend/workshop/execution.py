@@ -1,5 +1,9 @@
 """Execution bookkeeping around library trajectories on the physics owner."""
 
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
 from .actions import ActionExecution, ActionRejected, CancelAction, MoveJoints
 from .motion import REST_SPEED, JointMotion
 
@@ -9,7 +13,7 @@ from .motion import REST_SPEED, JointMotion
 # a joint counts as arrived). A loaded joint can still creep toward its equilibrium at a few
 # mrad/s, so an instantaneous speed is not enough. Settled inside the tolerance succeeds.
 # Settled outside it, and too slow at the measured pace to reach it before the timeout, fails
-# at once as stopped short: under a steady load a position controller settles at an
+# at once ("settled outside"): under a steady load a position controller settles at an
 # equilibrium short of its target, and waiting cannot help. A movement that never settles ends
 # at its timeout, as before.
 SETTLE_WINDOW = 0.5  # seconds of simulation time over which progress is measured
@@ -19,9 +23,13 @@ LISTED_JOINTS = 6
 
 
 class ActionRunner:
-    def __init__(self):
+    def __init__(self, log: Path | None = None):
         self.record: ActionExecution | None = None
         self.motion: JointMotion | None = None
+        # Every finished movement, from any client (Joint Control, an agent, MCP, the scripted
+        # check), is appended here as one JSON line with its wall-clock times.
+        self.log = log
+        self._accepted_at: datetime | None = None
         # (elapsed seconds, error per target) observed since the planned path ended.
         self._progress: list[tuple[float, dict[str, float]]] = []
 
@@ -57,6 +65,7 @@ class ActionRunner:
         )
         self.motion, self.record = motion, record
         self._progress = []
+        self._accepted_at = datetime.now(UTC)
 
     def before_step(self, engine, step, dt):
         if self.active:
@@ -99,7 +108,7 @@ class ActionRunner:
             self.finish(
                 "failed",
                 step,
-                f"Stopped short: settled outside {request.tolerance:g}, too slow to reach it "
+                f"Settled outside {request.tolerance:g} of the target, too slow to reach it "
                 f"before the timeout. {self._joints(state, missed=True)}",
             )
 
@@ -174,3 +183,20 @@ class ActionRunner:
                 update={"status": status, "finished_step": step, "message": message}
             )
             self.motion = None
+            self._write()
+
+    def _write(self):
+        if self.log is None:
+            return
+        entry = {
+            "accepted_at": self._accepted_at.isoformat() if self._accepted_at else None,
+            "finished_at": datetime.now(UTC).isoformat(),
+            "action": self.record.model_dump(mode="json"),
+        }
+        try:
+            self.log.parent.mkdir(parents=True, exist_ok=True)
+            with self.log.open("a", encoding="utf-8") as file:
+                file.write(json.dumps(entry) + "\n")
+        except OSError:
+            # A record is evidence, never a reason to stop physics.
+            pass

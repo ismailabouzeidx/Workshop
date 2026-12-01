@@ -159,6 +159,8 @@ and carry on with the task, since the same movement under the same load stops sh
 Use conservative small joint changes. Observe and report physical evidence, including failures.
 Report a failed or partial result with the measured numbers a tool returned. Name a cause
 only when a tool result shows it; otherwise say the cause is not known.
+Open the final answer with the outcome. If any requested step failed or ended outside its
+tolerance, say so in the first sentence; never open with "Done" unless every step succeeded.
 Make one tool call per turn, except lookups that change nothing in the scene (discover_tools,
 observe, browse_assets, search_assets, fetch_asset, list_* and the like), which may run side
 by side. Never invent

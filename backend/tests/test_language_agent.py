@@ -824,6 +824,7 @@ def test_every_agent_is_told_to_keep_the_default_tolerance_and_not_to_guess_caus
         assert "Name a cause\nonly when a tool result shows it" in guide
         assert "keep its default tolerance unless the user asks for a\nprecision" in guide
         assert "report the measured position\nand carry on with the task" in guide
+        assert 'never open with "Done" unless every step succeeded' in guide
 
 
 @pytest.mark.parametrize(

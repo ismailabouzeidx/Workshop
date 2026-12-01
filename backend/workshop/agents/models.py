@@ -223,6 +223,9 @@ class AgentRun(BaseModel):
     # Model spend so far, in US dollars, from the provider's reported cost per call.
     spent_usd: float = 0.0
     model_calls: tuple[ModelCall, ...] = ()
+    # Earlier conversation sent to the model with this request (role and content per
+    # message), so a record shows everything the model was given.
+    context: tuple[dict[str, str], ...] = ()
     finished_at: datetime | None = None
     # The run's own time, without waits for answers, training or Blender jobs.
     working_seconds: float | None = None

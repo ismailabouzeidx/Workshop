@@ -173,7 +173,7 @@ def test_language_model_discovers_selects_tools_and_receives_measured_feedback(w
         results = [json.loads(m.content) for m in model.inputs[-1] if isinstance(m, ToolMessage)]
         assert results[3]["action"]["status"] == "succeeded"
         assert results[3]["action"]["id"] == str(record.stages[3].action.id)
-        assert "2 physical movements verified" in record.message
+        assert "2 movements reached their joint targets" in record.message
         assert record.model_response.startswith("The hip")
         assert world.snapshot().status == "paused" and world.snapshot().scene == before.scene
         assert world.snapshot().episode == before.episode
@@ -448,8 +448,10 @@ def test_physical_timeout_is_returned_to_model_with_failed_action_evidence():
         assert record.status == "completed", record.message
         result = json.loads(model.inputs[-1][-1].content)
         assert result["action"]["status"] == "failed" and result["status"] == "paused"
+        # The model reads the measured shortfall instead of guessing at a cause.
+        assert "FR_hip_joint at 0.0000 (target 0.0800, error 0.0800" in result["action"]["message"]
         assert record.stages[-1].status == "failed" and record.stages[-1].observation
-        assert "0 physical movements verified" in record.message
+        assert "0 movements reached their joint targets" in record.message
         assert "1 movement did not succeed" in record.message
         assert "timed out" in record.model_response
     finally:
@@ -476,7 +478,7 @@ def test_native_ollama_adapter_serializes_tools_and_surfaces_server_failure(worl
             assert world.snapshot() == before
         else:
             assert record.status == "completed", record.message
-            assert "2 physical movements verified" in record.message
+            assert "2 movements reached their joint targets" in record.message
             assert len(requests) == 8 and world.snapshot().status == "paused"
             assert requests[-1]["messages"][-1]["role"] == "tool"
     finally:
@@ -807,5 +809,58 @@ def test_last_call_is_reserved_for_reporting_the_built_scene(world, monkeypatch)
         wait_for(lambda: not runtime.working)
         assert runtime.snapshot().status == "completed"
         assert any("final model call" in str(m.content) for m in model.inputs[-1])
+    finally:
+        runtime.close()
+
+
+def test_every_agent_is_told_to_keep_the_default_tolerance_and_not_to_guess_causes():
+    from workshop.actions import MoveJoints
+    from workshop.agents.language import DOMAIN_GUIDE, SYSTEM_PROMPT
+
+    tolerance = MoveJoints.model_json_schema()["properties"]["tolerance"]
+    assert tolerance["default"] == 0.03 and "Keep the default unless" in tolerance["description"]
+    # The built-in agent and outside agents over MCP share the same conduct guide.
+    for guide in (SYSTEM_PROMPT, "".join(DOMAIN_GUIDE)):
+        assert "Name a cause\nonly when a tool result shows it" in guide
+        assert "keep its default tolerance unless the user asks for a\nprecision" in guide
+        assert "report the measured position\nand carry on with the task" in guide
+
+
+@pytest.mark.parametrize(
+    ("reply", "announces"),
+    [
+        # Seen in a benchmark run: the run ended here and the robot never moved.
+        ("Robot is at z=0.55, in the air. Let it settle: simulate a few seconds.", True),
+        ("Now I'll observe the robot to read its joints.", True),
+        ("The hip reached 0.0612 and returned to 0.0011.\nAssumptions:\n- tolerance 0.03", False),
+        ("I could not observe the training data from here.", False),
+        ("Done. The movement failed: FR_hip_joint stopped 0.0156 short.", False),
+    ],
+)
+def test_announce_only_replies_are_recognized_by_sentence_and_tool_name(reply, announces):
+    from workshop.agents.language import CapabilityGate
+
+    tools = {"discover_tools", "observe", "simulate", "move_joints", "ask_user"}
+    assert CapabilityGate._announces_action(AIMessage(content=reply), tools) is announces
+
+
+def test_a_reply_naming_its_next_tool_is_asked_to_make_the_call(world):
+    model = ToolModel(
+        responses=[
+            call("discover_tools"),
+            AIMessage(content="Robot is at z=0.55, in the air. Let it settle: simulate 2 seconds."),
+            call("simulate", {"seconds": 2}),
+            AIMessage(content="Settled on four feet."),
+        ]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        assert [s.title for s in record.stages] == ["discover_tools", "simulate"]
+        assert "announced a next step" in model.inputs[2][-1].content
+        assert [c.retry for c in record.model_calls] == [False, False, True, False]
     finally:
         runtime.close()

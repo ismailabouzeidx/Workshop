@@ -330,9 +330,14 @@ The panel shows the measured joint position and execution status.
 
 **Minimum time** bounds the reference trajectory's duration from below;
 **Timeout** bounds how long execution may wait for the measured target. Both use
-simulation seconds and stop advancing while paused. A movement succeeds only
-after the trajectory finishes and requested joints reach their tolerance with
-low velocity. An obstructed or overloaded movement can time out. **Cancel**
+simulation seconds and stop advancing while paused. After the trajectory finishes,
+a movement ends once its joints have settled (each moved less than 0.0005 over the
+last 0.5 s), so its result reports where they stay. Settled within the tolerance, it succeeds. A joint that carries load settles
+short of its target by about the load divided by the controller's stiffness; settled
+outside the tolerance, and too slow at its measured pace to reach it before the
+timeout, the movement fails at once as "stopped short". A movement that never
+settles ends at its timeout. Every result names each requested joint's measured
+position, target and error. **Cancel**
 holds the last commanded position; **Reset** restores saved poses and home gains.
 Cancel an active movement before spawning/removing robots or starting another.
 Runtime movements never change the saved project scene.
@@ -608,8 +613,9 @@ respond to the result. The underlying environment/API still acknowledges accepta
 first; it does not equate acceptance with success. Physics stays paused between tools.
 
 **Completed** means the model finished its tool-calling run. The harness separately
-counts physically verified and unsuccessful movements. The displayed **Model response**
-is the model's statement, not an independent task-success certification. Go2, Go1
+counts movements whose joints reached their targets and movements that did not; that
+check is per joint, so a robot can tip over while its joint arrives. The displayed
+**Model response** is the model's statement, not an independent task-success certification. Go2, Go1
 and downloaded quadrupeds train PPO policies from
 [task specs](docs/training.md#task-specs). The built-in
 tasks are walking, climbing stairs, turning in place, standing up after a fall,

@@ -62,12 +62,16 @@ def test_language_run_saves_model_calls_tool_timing_usage_and_final_state(world,
     model.responses = [billed(m) for m in model.responses]
     runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
     runtime.records = tmp_path / "runs"
+    earlier = ({"role": "user", "content": "Hello"}, {"role": "assistant", "content": "Hi."})
+    runtime.conversation = earlier
     try:
         runtime.start(language_request(world))
         wait_for(lambda: not runtime.working, timeout=20)
         record = saved(runtime)
         run = record.run
         assert run == runtime.snapshot() and run.status == "completed", run.message
+        # The earlier conversation the model was given is part of the record.
+        assert run.context == earlier and model.inputs[0][1].content == "Hello"
         assert run.request.prompt.startswith("Move the front-right hip")
         # One entry per model reply, with the tools each one chose, in order.
         assert len(run.model_calls) == len(model.responses) == 8

@@ -291,6 +291,7 @@ class AgentRuntime:
                         "profile": "language",
                         "stages": (),
                         "model": hosted_by or self._connection.model or "Injected test model",
+                        "context": tuple(self.conversation),
                     }
                     if language
                     else {}

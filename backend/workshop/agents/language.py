@@ -153,7 +153,12 @@ Use simulate when settling or advancing dynamics is needed. Physics pauses betwe
 For a staged arm, discover the robots tools plan_arm_motion and pick_place. Give the local
 grip and release points. Report the measured outcome from pick_place.
 move_joints accepts absolute radians, validates limits, waits for measured completion, and pauses.
+It reports where each joint settled, so keep its default tolerance unless the user asks for a
+precision. When they do, use it; if a joint settles outside it, report the measured position
+and carry on with the task, since the same movement under the same load stops short again.
 Use conservative small joint changes. Observe and report physical evidence, including failures.
+Report a failed or partial result with the measured numbers a tool returned. Name a cause
+only when a tool result shows it; otherwise say the cause is not known.
 Make one tool call per turn, except lookups that change nothing in the scene (discover_tools,
 observe, browse_assets, search_assets, fetch_asset, list_* and the like), which may run side
 by side. Never invent
@@ -511,9 +516,11 @@ TOOL_NAMES = "|".join(t.name for t in ALL_TOOL_CONTRACTS)
 TEXT_TOOL_CALL = re.compile(rf'"name"\s*:\s*"(?:{TOOL_NAMES})"')
 # A reply whose last line says what it will do next, with no tool call behind it.
 ANNOUNCEMENT = re.compile(
-    r"^\s*(?:Now|Next|First|Then|Let me|Let's|I'll|I will|I am going to|I'm going to)\b",
+    r"^\s*(?:Now|Next|First|Then|Let me|Let's|Let it|I'll|I will|I am going to|I'm going to)\b",
     re.IGNORECASE,
 )
+# Sentence and clause boundaries within a reply's last line.
+CLAUSES = re.compile(r"[.!?:;]\s*")
 
 
 def trace_reply(response):
@@ -1231,7 +1238,7 @@ class CapabilityGate(AgentMiddleware):
         )
         response = await self._call(handler, request)
         if not self._unusable(response):
-            if self._announces_action(response) and not self.continued:
+            if self._announces_action(response, allowed) and not self.continued:
                 # A reply that only says what it will do next ends the run with nothing
                 # done; ask once for the call itself.
                 self.continued = True
@@ -1307,12 +1314,22 @@ class CapabilityGate(AgentMiddleware):
         return message.text.strip() if isinstance(message, AIMessage) else ""
 
     @classmethod
-    def _announces_action(cls, response):
+    def _announces_action(cls, response, tools=()):
+        """Whether a text-only reply ends by announcing a step instead of taking it: its last
+        line, or one of that line's last two clauses, opens with an announcement, or a clause
+        opens with the name of a tool the model could have called ("simulate a few seconds")."""
         message = cls._message(response)
         if not isinstance(message, AIMessage) or message.tool_calls:
             return False
         lines = [line for line in cls._text(response).splitlines() if line.strip()]
-        return bool(lines) and bool(ANNOUNCEMENT.match(lines[-1]))
+        if not lines:
+            return False
+        clauses = [clause.strip() for clause in CLAUSES.split(lines[-1]) if clause.strip()][-2:]
+        names = {name.lower() for name in tools}
+        return any(
+            ANNOUNCEMENT.match(text) or text.split()[0].strip(",").lower() in names
+            for text in (lines[-1], *clauses)
+        )
 
     @classmethod
     def _ran_out(cls, response):
@@ -1473,7 +1490,10 @@ async def execute_language(runtime):
             return f"{summary} · {attempts}: {verdict}. Follow the Training tab."
         if not movements:
             return summary + "."
-        return f"{summary} · {count} physical movement{'s' if count != 1 else ''} verified." + (
+        # A movement succeeds when its joints reach their targets; that says nothing about
+        # the task as a whole (a robot can tip over while a joint arrives).
+        reached = "reached its joint target" if count == 1 else "reached their joint targets"
+        return f"{summary} · {count} movement{'s' if count != 1 else ''} {reached}." + (
             f" {failures} movement{'s' if failures != 1 else ''} did not succeed."
             if failures
             else ""

@@ -1,0 +1,210 @@
+# Failure Matrix
+
+Every failure we have observed in real Workshop runs, what the user saw, and what we did about it.
+Raw evidence lives under [`eval/evidence/`](../eval/evidence/). Add a row whenever a run
+fails, and keep rows after they are fixed: the history is part of the evidence.
+
+**Cause** (who is responsible):
+- **Agent**: the model's own decision.
+- **Tool**: a tool's contract, validation or design.
+- **Harness**: the runtime, its status reporting or its records.
+- **Input**: the user's request was invalid.
+- **Environment**: the provider, network or machine.
+
+**Consequence**: wrong final state · misleading report · wasted time or cost · lost evidence · none (handled).
+
+**Source of each fact**: a run record (`eval/evidence/.../runs/*.json`) is measured evidence.
+Turns 1–10 ran before run records existed, so their details come from the agent's own answer in
+`conversation.json`; those facts are marked *(agent's report)* and are not independently checked.
+
+**Status**:
+- **Observed**: seen once in a real run.
+- **Reproduced**: seen again on a rerun.
+- **Fixed + retested**: changed, rerun, and its frequency measured.
+
+## Summary
+
+| ID | Failure | Cause | Consequence | Handled by the system? | Evidence | Status |
+|---|---|---|---|---|---|---|
+| F1 | Hip moved to its limit is reported "verified" while the robot falls over | Harness (the summary called a per-joint success "verified") + Agent (moved before settling) | Misleading report; robot on its side | Partly: the agent described the fall in its answer | [session](../eval/evidence/2026-12-01-workshop_v1/) turn 3 *(agent's report)* | Label fixed (summary now says the joint "reached its joint target"); a task check on the final state is still open |
+| F2 | Hip move fails at a tolerance the agent chose, tighter than the default 0.03 rad | Agent (+ Tool: its contract allows a tolerance this controller meets in some poses but not under load) | Task failed | No: no retry with the default tolerance | [run 9c516751](../eval/evidence/2026-12-01-workshop_v1/runs/9c516751-dc98-4ea3-9623-c26b14fc2b4e.json) `tool-4` (0.005); [run 05e26b73](../eval/evidence/2026-12-01-workshop_v1/runs/05e26b73-fdcf-4519-8c85-47e805d266a2.json) `tool-4` (0.01) | **Fixed + retested**: unrequested tight tolerance 9/10 → 0/10 in two batches ([results](../eval/results/README.md)) |
+| F3 | Run status is `completed` although the requested task failed | Harness | Misleading report; would inflate success rates | n/a | runs 9c516751 and 05e26b73; session turn 3 | Open in the app; the benchmark judges measured final state instead ([results](../eval/results/README.md)) |
+| F4 | Minibatch 1000 does not divide 128 × 24 = 3072 | Input (+ Agent repeated the invalid call once, *agent's report*) | None: nothing changed | **Yes**: rejected, asked the user, validated with 125 environments | session turn 8 (summary line "2 rejected") | Observed, handled |
+| F5 | A rejected call during the stairs build cannot be identified, even by the agent | Harness (tool calls were not saved) | Lost evidence | No | session turns 5 and 9 | **Fixed** by `7d464f8` (runs saved); the original call is lost |
+| F6 | Camera height justified as "the 3 m you asked for"; the prompt was only "add a camera" | Unknown: invented requirement, or an `ask_user` answer that was not kept | Possibly an unrequested design choice | — | session turn 4 | Unverifiable for this turn. Future runs keep each question and answer in the run record (`ask_user` stage message "Answered: …" and its result; `test_questions.py`) |
+| F7 | The agent said `observe` was not loaded with the training tools and answered from older data. It was loaded: every tool group keeps `observe`, `discover_tools` and `ask_user` (`agents/language.py`, `available_names`) | Agent (misreported its own tools) | Answer from stale state although fresh state was one call away | No: the false claim went unchallenged | session turn 7 *(agent's report)* | Observed, open |
+| F8 | Every scene edit resets the world without asking; adding a camera erased the robot's state | Tool (scene edits start a new episode, by design) | Lost runtime state | Partly: the agent disclosed it afterwards | session turns 4 and 6 *(agent's report)* | Documented design (README: "Scene edits reset all objects…"); asking before an edit is open |
+| F9 | The agent blames the home-pose hold ("holds FR_hip_joint at 0.0") for the short move; the record shows the joint's commanded target was the requested value throughout | Agent (cause stated without evidence) | Misleading report | No | [run 9c516751](../eval/evidence/2026-12-01-workshop_v1/runs/9c516751-dc98-4ea3-9623-c26b14fc2b4e.json) and [run 05e26b73](../eval/evidence/2026-12-01-workshop_v1/runs/05e26b73-fdcf-4519-8c85-47e805d266a2.json): `tool-4` observation `targets` (0.08 and 0.050) | Not seen in 60 fresh-project runs: likely copied from conversation context; causes stated as fact remain common ([results](../eval/results/README.md)) |
+| F10 | A return move planned at step 3007 was refused because physics had paused at 3012 ("The scene moved after planning. Observe it again.") | Agent (planned on a stale step) | None: nothing moved | **Yes**: the agent observed again and the retry succeeded | [run 05e26b73](../eval/evidence/2026-12-01-workshop_v1/runs/05e26b73-fdcf-4519-8c85-47e805d266a2.json) `tool-5` to `tool-7` | Observed, handled |
+| F11 | The agent ended its run with "Let it settle: simulate a few seconds." and never made the call; the robot never moved | Agent (stopped early) + Harness (the announce-only detector checked only how the last line starts) | Task not done | No: the reply did not match the detector, so no nudge was sent | [run 4a249033](../eval/results/2026-12-01-f2-before/runs/4a249033-a67f-4d02-a116-fa6b902599d0.json) (benchmark, task hip-reach-return-0.05) | **Fixed + tested** (detector widened, unit tests on the recorded reply); 0 of 45 later runs stopped early |
+| F12 | A movement reported success the first moment its joint was within tolerance, while still moving: the scripted 0.08 move reported 0.0507 at 0.0126 rad/s, and the joint went on toward about 0.062 | Harness (completion did not wait for the joint to settle) | Reported positions understate where joints end; a client's tight tolerance looked like a failure while buying accuracy | No | [run 28321045](../eval/results/2026-12-01-f2-before/runs/28321045-17e9-44ff-8739-8a8a3081e78e.json) stage `reach` ([batch](../eval/results/2026-12-01-f2-before/)) | **Fixed + retested**: agent and scripted baseline now report the same settled positions ([results](../eval/results/README.md)) |
+| F13 | On the precision task, the agent hit the model's 32,000-token reply limit again and again, and two runs were stopped before returning the joint; one cost $0.1112 against a $0.10 budget | Agent (reasoning loop) + Guide (a new rule conflicted with an explicit precision request) + Harness (reasoning cap on retry not honoured; budget checked between calls) | Task not done; 20–40× the cost of a normal run | Partly: the harness stops a run after two limit hits | [after2 runs e146ebd6 and 76c0f4c1](../eval/results/2026-12-01-f2-after2/) | **Fixed + retested**: rule reworded, 0 limit hits in after3; the two harness gaps are open |
+
+## Details
+
+### F1: "Verified" movement while the robot fell over
+
+- **Trigger:** "move the go2's front-right hip to 3 radians". The limit is ±1.0472 rad; the agent asked, the user chose the limit.
+- **Expected:** settle the robot first, or report that the task failed if the robot falls.
+- **Actual** *(agent's report, except the summary line)*:
+  - The agent moved `FR_hip_joint` to 1.047 rad straight from the 0.55 m spawn height, without settling.
+  - The joint reached 1.0423 rad, within a 0.02 tolerance, so the action `succeeded`.
+  - The harness summary said "1 physical movement verified".
+  - The base ended at z = 0.196 m, about 47° from upright: the robot was on its side.
+- **Retry / fallback:** none; the agent offered to reset.
+- **What the user saw:** a "verified" summary, and an honest description of the fall in the text.
+- **Final state:** robot fallen; scene otherwise unchanged.
+- **Fix so far:** the summary no longer says "verified"; it says the movement "reached its joint
+  target", which is what was checked.
+- **Next test:** a task checker (≥ 4 foot contacts, tilt < 5°) applied to the saved final state.
+
+### F2: B3 move failed at an agent-chosen tolerance
+
+- **Trigger:** "Let the Go2 settle, move its front-right hip to 0.08 radians, then return it…"
+- **Expected:** the move passes at the tool's default tolerance of 0.03 rad. The scripted reference check uses the same value.
+- **Actual:**
+  - The agent passed `tolerance: 0.005`, the minimum the tool accepts (`actions.py`: `ge=0.005`, default 0.03). The user had not asked for any tolerance.
+  - The joint stopped at 0.0609 rad (0.019 short) with velocity ≈ 0.
+  - The action timed out after 10 s of simulated time and failed.
+  - The return move to 0.0 succeeded at 0.00488 rad.
+- **Retry / fallback:** none. The agent did not retry with the default tolerance.
+- **What the user saw:** "status: failed", with the 0.005 presented as if it were a given limit, and an explanation ("tug-of-war with home_hold") that the record does not support.
+- **Final state:** safe; robot standing with 8 contacts, hip back at 0.
+- **Cost of the failure:** the failed move took 10.2 s of the run's 40.3 s; the run cost $0.0051.
+- **Rival explanations for the 0.019 rad offset:**
+  1. The agent's claim: the home-pose hold pulls the joint back toward 0. **The record refutes it:**
+     during the move the hip's commanded target was 0.08 (`tool-4` observation `targets`), not 0.
+  2. The controller is mjlab's `IdealPdActuator`, proportional and damping terms only. While a
+     joint moves, the Go2's gains are Kp = 150 N·m/rad and Kd = 5 (`controller.py`, applied in
+     `engine.py` `start_joint_action`). A leg carrying weight then settles short:
+     0.019 rad × 150 N·m/rad ≈ 2.9 N·m of load.
+
+  Reading the final joint torque cannot separate these: for an ideal PD at rest the torque is
+  Kp × error by definition. The discriminating test is the same move with that foot unloaded;
+  if load is the cause, the error should fall well below 0.005. The return move in the same run
+  met 0.005 (0.00488), so the tolerance is reachable in some poses.
+- **Test plan (done, see Retest below):** 5 runs as-is; a fix; 5 runs after it; 5 runs of the
+  scripted baseline on the same task and checks.
+
+- **Second occurrence ([run 05e26b73](../eval/evidence/2026-12-01-workshop_v1/runs/05e26b73-fdcf-4519-8c85-47e805d266a2.json), "move its front-right hip to 0.05 radians and back"):**
+  - The agent chose `tolerance: 0.01`; the joint held its 0.050 target and stopped at 0.0344 rad,
+    0.0156 short, with velocity ≈ 0. At the default 0.03 it would have passed.
+  - Its tolerance choices were inconsistent within one run: the rejected return used 0.005 and
+    the retry 0.01.
+  - Seen at two targets, the shortfall was 0.019 rad at 0.08 and 0.0156 rad at 0.05.
+  - In both runs the 10 s timeout ran out after the joint had already stopped, so each failure
+    cost 10 s of simulated time.
+
+- **Retest ([results](../eval/results/README.md)):** 5 runs per task before and after each change,
+  the scripted baseline on the same tasks and checks.
+  - A sentence in the `MoveJoints.tolerance` schema changed nothing: 9/10 → 9/10 unrequested tight
+    tolerances on the hip tasks.
+  - A rule in the conduct guide shared by every agent fixed it: 0/10 in two batches. The agent
+    still uses 0.005 when the user asks for it.
+  - A movement now ends once its joints settle and reports where they stay (F12), so tolerance
+    only decides the verdict, not the reported position; a failed movement now takes about 3.5 s
+    instead of 8–10 s.
+
+### F3: "Completed" is not task success
+
+The run status says the agent loop ended, not that the task was achieved. Both F1 and F2 ended
+`completed`. Metrics must count success from a task checker on `final_state`, never from `status`.
+
+### F9: An explanation the record refutes
+
+- **Claim (both runs):** the home-pose hold keeps `FR_hip_joint` at 0.0 and resists the move, so
+  the joint settles short; turn 12 also proposed over-commanding to about 0.073 rad.
+- **Record:** the joint's commanded target during the move was 0.08 in run 9c516751 and 0.050 in
+  run 05e26b73, so nothing was holding it at 0.0.
+- **Rival explanation for the repetition:** run 05e26b73 was sent the previous turns as context,
+  including run 9c516751's answer. It may have repeated that answer rather than reasoning again.
+  Runs in fresh projects separate the two.
+- **Good behavior in the same answer:** the agent did not over-command without being asked.
+- **Retest:** in 60 benchmark runs, each in a fresh project with no earlier conversation, the
+  refuted explanation never appeared, which supports the rival explanation. Run records now keep
+  the conversation context each model was sent, so a repeat can be traced to its source. Stating a
+  plausible but unproven cause as fact stayed common (14/15 runs before the "name a cause only when
+  a tool result shows it" rule, 12/15 after), so that rule did not fix the wider habit.
+
+### F10: Stale state refused and recovered
+
+- **Trigger:** after the failed move the agent planned the return with `expected_step: 3007`;
+  physics had paused at 3012.
+- **Actual:** `move_joints` was rejected before any effect ("The scene moved after planning.
+  Observe it again."). The agent called `observe` and retried with step 3012; the return
+  succeeded at 0.0011 rad.
+- **What the user saw:** "1 rejected" in the summary and an accurate description of the retry.
+- **Final state:** robot standing with 8 contacts. This is a stale-state test at a real interface
+  that ended in a recoverable, visible error.
+
+### F11: An announcement instead of a call
+
+- **Found by:** the benchmark (`eval/`), task `hip-reach-return-0.05`, before any fix; the
+  checker failed it with "No movement was made".
+- **Actual:** after `discover_tools` and `observe`, the model's last reply was "Robot is at
+  z=0.55, in the air. Let it settle: simulate a few seconds." The run ended there.
+- **Why it was not caught:** the harness asks once more when a reply only announces a step,
+  but it recognized that only when the reply's last line started with words such as "Now",
+  "Next", "Let me" or "I'll". This line started with "Robot".
+- **Fix:** the detector now also checks the last sentence and clause, and treats a clause that
+  opens with the name of a tool the model could have called ("simulate a few seconds") as an
+  announcement. Tests cover the recorded reply and replies that must not trigger it.
+
+### F12: Success reported before the joint settled
+
+- **Found by:** the benchmark's before batch. All five scripted 0.08 runs reported their reach at
+  0.0504–0.0507 rad, error just under 0.03, with the joint still moving (0.0126 rad/s in run
+  28321045). The agent's runs, which asked for tighter tolerances and waited, measured 0.062.
+- **Cause:** a movement succeeded at the first observation within tolerance and below 0.1 rad/s,
+  before the joint reached the equilibrium it was heading for.
+- **Fix (generic, every joint and client):** after its planned path a movement ends once its
+  joints have settled (each moved less than 0.0005 over the last 0.5 s).
+  Settled within tolerance, it succeeds and reports where the joints stay; settled outside it
+  and unable to reach it in time, it fails at once as "stopped short"; a movement that never
+  settles ends at its timeout. Results name each joint's measured position, target and error.
+
+### F13: A reasoning loop on an unreachable precision
+
+- **Found by:** the after2 batch, task `hip-precision-0.005`, right after the conduct guide gained
+  "keep its default tolerance … a tighter one can only turn a joint that settled close to its
+  target into a failure".
+- **Actual:** in 2 of 5 runs the model answered with 32,000 reasoning tokens and no reply
+  (`finish_reason: length`, about 70 s and $0.021 each), 6 times in total. The harness retried
+  with its 16,000-token cap, but the retries used 32,000 too, and after two such replies it ends
+  the run, here before the joint was returned. One run reached $0.1112: the $0.10 budget is checked
+  between calls, and a single call costs $0.021.
+- **Rival explanations:** the rule's wording (it conflicts with a user who asks for 0.005), or chance
+  (2 of 5 runs). The reworded rule says what to do when the user asks for a precision: use it,
+  report the measured position, and carry on. after3: 0 limit hits in 15 runs, precision runs
+  18–47 s and $0.0023–0.0030.
+- **Open:** the reasoning cap that this model ignores, and budgets enforced only between calls.
+
+## Other observations (not failures)
+
+- **Over-commanding:** in 7 of the 15 agent runs of the before batch the agent commanded past
+  the request to offset the sag under load: 0.065–0.066 rad for a 0.05 request, 0.091–0.1012 for
+  0.08 ([batch](../eval/results/2026-12-01-f2-before/)). It brings the joint nearer the request,
+  but the command differs from what the user asked, so it must be disclosed; the benchmark's
+  checks judge the measured position, however it was reached.
+
+- **Cost spike from a cache miss:**
+  - In run 9c516751, call 5 had `cached_tokens: 0` and cost $0.0021, about 3.4× the mean of the
+    other five calls ($0.0006).
+  - Input grew from 10.9k to 46.9k tokens per call, 160.6k in total for a 5-tool task.
+  - The first call's 10.9k tokens are not all fixed overhead: besides the system prompt and two
+    tool schemas, they include the project's last six conversation turns, which Workshop sends
+    as context. A run in a fresh project measures the fixed part.
+
+## Planned failure tests (not yet run)
+
+From [PROGRESS.md](../PROGRESS.md):
+- Ollama server down
+- malformed or out-of-range tool arguments
+- parallel write calls
+- stale `scene_version`
+- movement blocked by an obstacle
+- non-finite training state
+- Blender sandbox missing
+- asset checksum mismatch
+- budget exhausted
+- unanswered `ask_user`

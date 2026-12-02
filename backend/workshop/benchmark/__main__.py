@@ -3,6 +3,7 @@
 scripts/run-benchmark.sh run --out eval/results/NAME [--task ID ...] [--condition agent]
 scripts/run-benchmark.sh report eval/results/NAME [eval/results/OTHER ...]
 scripts/run-benchmark.sh gate [--update]
+scripts/run-benchmark.sh trace eval/results/NAME/runs/ID.json
 """
 
 import argparse
@@ -58,6 +59,8 @@ def main(argv=None) -> int:
     gate.add_argument(
         "--update", action="store_true", help="write the current verdicts as the record"
     )
+    trace = commands.add_parser("trace", help="print one saved run record as a trace")
+    trace.add_argument("record", type=Path, help="a run record: eval/results/NAME/runs/ID.json")
     args = parser.parse_args(argv)
 
     if args.command == "run":
@@ -74,6 +77,10 @@ def main(argv=None) -> int:
             keep_projects=args.keep_projects,
         )
         print(markdown([args.out]))
+    elif args.command == "trace":
+        from .trace import markdown as trace_markdown
+
+        print(trace_markdown(args.record))
     elif args.command == "gate":
         from .gate import GATE, check
 

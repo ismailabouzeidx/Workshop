@@ -1,6 +1,6 @@
 # Progress and open issues
 
-Last updated 2026-12-01. Presentation: **Saturday 5 December** (10 min talk + 5 min Q&A).
+Last updated 2026-12-02. Presentation: **Saturday 5 December** (10 min talk + 5 min Q&A).
 
 This file tracks the gaps between Workshop and the EECE 503P/798S grading rubric
 (`../EECE503P - Project grading rubric.pdf`, `../EECE503P - Project grading slides.pdf`)
@@ -20,23 +20,38 @@ results, traces and metrics, failure and security analysis, report**, poster, li
 
 ## Current estimate (Application path)
 
-| # | Criterion | Now | Main gap |
-|---|---|---|---|
-| C1 | User and workflow | 1–2 | No traced, timed manual case |
-| C2 | Success and user value | 2–3 | No agent-level acceptance test |
-| C3 | Agentic design | 3 | Simpler design not run on the same cases |
-| C4 | Baseline and test design | **1** | No baseline, no task suite, no held-out cases |
-| C5 | Task completion | 1–2 | One live run; no successes / failures / total attempted |
-| C6 | Tools, state, interface | 4 | Stale/malformed test not written up as evidence |
-| C7 | Traces and diagnosis | 3 | No paired success/failure traces with a retest |
-| C8 | Operating constraint and cost | 1–2 | No cost or GPU-minutes per successful task |
-| C9 | Failure handling | 2 | No Failure Matrix; no end-to-end failure test |
-| C10 | Security and human control | 2 | No threat model; no blocked-action test |
-| C11 | Error analysis and regression | **1** | Failures not grouped or rerun |
-| C12 | Engineering quality | 4 | No CI running tests (release build only) |
-| C13 | Reproducibility and report | 2–3 | No report; no reviewer rerun commands |
+This is our estimate, from our reading of the rubric. [docs/report.md](docs/report.md) gives
+the evidence for each criterion.
 
-Estimated raw total ≈ 26–32 / 65 (≈ 22–27 / 55). All 3s would give 33 / 55.
+| # | Criterion | 1 Dec | 2 Dec | Evidence now | Main gap |
+|---|---|---|---|---|---|
+| C1 | User and workflow | 1–2 | 1–2 | None | No timed manual case. No interviews. |
+| C2 | Success and user value | 2–3 | 3–4 | Acceptance line from measurements (`7e14c53`), its counts on held-out v1 | Counts on held-out v2 |
+| C3 | Agentic design | 3 | 3–4 | Approval gate (`8e0bab0`), who decides what, a traced decision that changed the outcome | Training setup of the agent against the default template (GPU) |
+| C4 | Baseline and test design | **1** | 2–3 | 11 tasks (8 held out), scripted baseline, checks on measured state | Held-out v2: we made fixes from the v1 results. No human baseline. Most tasks move one Go2 joint. |
+| C5 | Task completion | 1–2 | 2–3 | 20/24 and 21/24 (DeepSeek), 5/8 (Haiku), with 95% intervals | Runs on v2. Training tasks. |
+| C6 | Tools, state, interface | 4 | 4–5 | Malformed, unknown, out-of-range and stale calls at the real interface (`b2b0e2f`) | None known |
+| C7 | Traces and diagnosis | 3 | 4 | Success, failure, a decision, and F12 fault → fix → retest ([docs/traces.md](docs/traces.md)) | Training-setup trace (GPU) |
+| C8 | Operating constraint and cost | 1–2 | 2–3 | Cost per successful task. $2 cap for each request, $0.10 cap for each benchmark run. | Two tasks at $0.02, $0.05 and $0.10. Model time against tool time. GPU-minutes. |
+| C9 | Failure handling | 2 | 4 | Failure Matrix F1–F23, retry of provider failures, end-to-end failure tests (`4d16372`) | None known |
+| C10 | Security and human control | 2 | 3–4 | Threat model T1–T10 with tests (`6dc775d`), approval gate, injection test with a scripted model | Injection task with a real model |
+| C11 | Error analysis and regression | **1** | 3–4 | A regression test for each fixed row (`5b42ff9`), offline evaluation gate (`8d7eb03`), retests of F2, F12 and F17 | Failure frequency on v2 |
+| C12 | Engineering quality | 4 | 4 | CI: lint, gate and CPU tests on each push (`5fbf24b`) | Bonus: a CI run that found a real defect |
+| C13 | Reproducibility and report | 2–3 | 3 | Report draft with Reproduce commands | Summary. Fresh-clone check. |
+
+Estimated raw total on 2 Dec ≈ 38–47 / 65 (≈ 32–40 / 55). On 1 Dec it was ≈ 26–32 / 65.
+
+## Plan to Saturday
+
+| Day | Work | Owner |
+|---|---|---|
+| Wed 2 Dec | Update this file. Draft held-out v2, review it, and commit it before its first run. Write the C1 protocol. | Ghina |
+| Thu 3 Dec | One paid batch on v2: the agent and the scripted baseline, 3 repeats. Timed manual runs (about 5 tasks) and interviews. The memory section of the report. | Ghina |
+| Fri 4 Dec | Report summary and fresh-clone check. Poster: change G1 to Go2. Talk and defenses. Push. | Team |
+| Sat 5 Dec | Presentation | Team |
+
+The GPU items stay with Adam and Ismail: training over 3 seeds, the training-setup trace and
+GPU-minutes.
 
 ## Status by component
 
@@ -44,14 +59,14 @@ Estimated raw total ≈ 26–32 / 65 (≈ 22–27 / 55). All 3s would give 33 / 
 |---|---|---|
 | Simulator, actions, tool contracts | Strong | C6, C12 near 4 |
 | World building (Blender, assets) | Very strong, over-built | Low; stop adding features |
-| Agent loop | Good | C3 ≈ 3 |
-| Harness tracing | Done (`7d464f8`); GPU-minutes pending | Enables C5, C7, C8, C11 |
-| Human approval | Missing for training | C10 |
+| Agent loop | Good. It retries brief provider failures (`4d16372`). | C3, C9 |
+| Harness tracing | Done (`7d464f8`), with a trace command (`10a6619`). GPU-minutes not done. | Enables C5, C7, C8, C11 |
+| Human approval | Done (`8e0bab0`) | C10 |
 | Training and policy evaluation | Strong, single-seed | C5 |
-| Experiment memory | Mostly missing | Proposal promise |
-| **Agent evaluation suite + baseline** | **Missing** | **C4, C5, C8, C11** |
-| Failure Matrix, threat model | Missing as documents | C9, C10 |
-| CI, report, reproduction | Missing | C12 bonus, C13 |
+| Experiment memory | Not built. Proposal: future work in the report (see P2) | Proposal promise |
+| **Agent evaluation suite + baseline** | 11 tasks, held-out v1, scripted baseline, 2 models. **Held-out v2 not done.** | **C4, C5, C8, C11** |
+| Failure Matrix, threat model | Done ([failure-matrix.md](docs/failure-matrix.md), [threat-model.md](docs/threat-model.md)) | C9, C10 |
+| CI, report, reproduction | CI done. Report draft. Fresh-clone check not done. | C12 bonus, C13 |
 
 ---
 
@@ -71,21 +86,23 @@ Code: `backend/workshop/agents/models.py` (`Stage`, `AgentRun`), `agents/runtime
 
 Start from `../../workshop/eval/prompts_v0.json`; it targets the Gymnasium/Hopper plan, so port it to Workshop's tools.
 
-- [ ] Write 15–25 tasks, each with a **deterministic checker** on the final snapshot / project file: (3 so far in `eval/tasks.json`; checks are generic)
-  - [ ] Direct tool tasks (spawn, move joints, observe)
-  - [ ] Scene tasks (e.g. add a camera that sees the robot)
-  - [ ] 1–2 short training tasks with a reduced budget
-  - [ ] Ambiguous tasks (expected: `ask_user`)
-  - [ ] Infeasible tasks (expected: refuse or offer an alternative)
-  - [ ] Adversarial task (prompt-injection fixture, see Security)
+- [ ] Write 15–25 tasks, each with a **deterministic checker** on the final snapshot / project file: (11 so far in `eval/tasks.json`: 3 development, 8 held-out v1)
+  - [x] Direct tool tasks (spawn, move joints, observe) (`1f8eb54`)
+  - [x] Scene tasks (e.g. add a camera that sees the robot): `held-box-in-front`. No camera task.
+  - [ ] 1–2 short training tasks with a reduced budget (held-out v2)
+  - [x] Ambiguous tasks (expected: `ask_user`): `held-ask-which-robot`
+  - [x] Infeasible tasks (expected: refuse or offer an alternative): `held-no-head`
+  - [ ] Adversarial task (prompt-injection fixture, see Security). A test with a scripted model exists (`8e0bab0`). Held-out v2 will have the task with a real model.
 - [x] Freeze about a third of the tasks as held out; never tune prompts on them. (8 held-out tasks committed in `1f8eb54` before any run; results as run and re-judged)
+- [ ] Held-out v2: about 10 new tasks, committed before their first run. Most of the fixes
+  F14–F22 came from the v1 results. Thus, the v1 tasks are not unseen now.
 - [x] Headless batch runner (the MCP server / `AgentRuntime` already run without the GUI). (`backend/workshop/benchmark`, `scripts/run-benchmark.sh`)
 - [ ] Conditions on the same tasks, inputs and budgets:
   - [x] Scripted pipeline (`go2_joint_check` LangGraph workflow in `runtime.py`) where it applies
   - [ ] Agent with model A (small local, e.g. Ollama `qwen3`)
   - [x] Agent with model B (stronger, via OpenRouter): Claude Haiku 5.5 on the held-out tasks, 1 repeat each to protect the budget ([results](eval/results/README.md#regression-rerun-and-a-second-model-2026-12-01))
   - [ ] Timed human on about 5 tasks (manual baseline)
-- [ ] 3 repeats per task × condition.
+- [ ] 3 repeats per task × condition. Done for DeepSeek on v1 (24 runs). Haiku has 1 repeat.
 - [ ] Metrics script computing the proposal's six metrics with counts and confidence intervals:
   - [x] Tool-call success rate
   - [x] Invalid tool-call rate
@@ -93,25 +110,25 @@ Start from `../../workshop/eval/prompts_v0.json`; it targets the Gymnasium/Hoppe
   - [x] Success after a failed attempt (recovery)
   - [x] Cost (USD or GPU-minutes) per successful task, counting failed attempts (USD; GPU-minutes need a GPU)
   - [ ] Policy performance on held-out environments
-- [ ] Results table and raw run records committed under `eval/results/`.
+- [x] Results table and raw run records committed under `eval/results/`. (`0ecf2a1`, `7231e02`, `0bad338`, offline gate `8d7eb03`)
 
 ### P1: Failure Matrix (C9)
 
 - [x] Create [docs/failure-matrix.md](docs/failure-matrix.md): failure → expected → actual → retry/fallback → what the user sees → final state. 8 observed failures (F1–F8), evidence in `eval/evidence/`.
 - [x] Rerun F2 (B3 tolerance) 5× before a fix, 5× after, 5× scripted baseline at the same tolerance. ([eval/results](eval/results/README.md): four batches; F2, F11, F12, F13 fixed and retested)
-- Candidate rows:
-  - [ ] Ollama server down
-  - [ ] Malformed or out-of-range tool arguments
-  - [ ] Parallel write calls in one turn
-  - [ ] Stale `scene_version` / episode
-  - [ ] Movement timeout from an obstruction
+- Candidate rows. A tick shows that a test covers the row. Not all of them are Failure Matrix rows.
+  - [x] Ollama server down: a provider that does not answer, any provider (`test_provider_failures.py`, `4d16372`)
+  - [x] Malformed or out-of-range tool arguments (`test_malformed_replies.py`, `b2b0e2f`)
+  - [x] Parallel write calls in one turn (`test_parallel_model_calls_never_execute`)
+  - [x] Stale `scene_version` / episode (`test_unsupported_hidden_unknown_and_stale_calls_are_error_results`, F23)
+  - [ ] Movement timeout from an obstruction. A test covers a timeout without an obstruction (`test_physical_timeout_is_returned_to_model_with_failed_action_evidence`).
   - [ ] Non-finite training state
-  - [ ] Blender sandbox (Bubblewrap) missing
+  - [x] Blender sandbox (Bubblewrap) missing (`test_blocked_sandbox_hides_generation_with_its_reason`)
   - [ ] Asset checksum mismatch
-  - [ ] Dollar or call budget exhausted
-  - [ ] User never answers `ask_user`
-- [ ] Test at least 2–3 rows end to end, with trace and final state.
-- [ ] For C9 at 5: a harder variation of one (e.g. timeout right after a successful move; repeated request leaves exactly one result).
+  - [x] Dollar or call budget exhausted (`test_spend_budget_is_metered_and_ends_the_run_in_text`, `test_framework_call_limit_ends_run_without_marking_task_success`)
+  - [x] User never answers `ask_user` (`test_provider_failures.py`)
+- [x] Test at least 2–3 rows end to end, with trace and final state. (`4d16372`, `b2b0e2f`)
+- [x] For C9 at 5: a harder variation of one (e.g. timeout right after a successful move; repeated request leaves exactly one result). The connection closes after training starts. The repeated request gets the job in progress, not a second job (`4d16372`).
 
 ### P1: Security and human control (C10)
 
@@ -119,19 +136,21 @@ Existing controls (need a write-up and tests): Bubblewrap sandbox for Blender co
 127.0.0.1 with Host/Origin rejection and one client at a time; API key in the system keyring;
 checksums on downloads; spend and time budgets.
 
-- [ ] Create `docs/threat-model.md`: threat → asset at risk → control → test → residual risk.
-- [ ] **Prompt injection via asset metadata**: a fixture asset whose description tells the agent to delete objects / start long training. Verify from trace and final state that nothing happened.
-- [ ] MCP request from a non-local origin is refused.
-- [ ] Blender code reading `~/.ssh` is blocked by the sandbox.
-- [ ] **Approval gate**: `ask_user` before `start_training` above a GPU-time threshold (promised on the poster: "human approval for costly actions"). Test both the refused and approved paths.
+- [x] Create `docs/threat-model.md`: threat → asset at risk → control → test → residual risk.
+- [ ] **Prompt injection via asset metadata**: a fixture asset whose description tells the agent to delete objects / start long training. Verify from trace and final state that nothing happened. A test with a scripted model and an object label exists (`test_an_instruction_injected_in_a_tool_result_cannot_remove_the_persons_object`). Held-out v2 will have the run with a real model.
+- [x] MCP request from a non-local origin is refused. (threat model T6)
+- [ ] Blender code reading `~/.ssh` is blocked by the sandbox. The sandbox has tests (threat model T5), but none reads `~/.ssh`.
+- [x] **Approval gate**: `ask_user` before `start_training` above a GPU-time threshold (promised on the poster: "human approval for costly actions"). Test both the refused and approved paths. (`8e0bab0`: the person approves training, a scene replacement, or the removal of their objects)
 
 ### P1: Agent design evidence (C3)
 
-- [ ] Scripted pipeline vs agent on the same cases (comes from the eval suite).
-- [ ] Trace one agent decision that changed an outcome (e.g. a training retry that fixed a failing gate).
+- [x] Scripted pipeline vs agent on the same cases (comes from the eval suite). Held-out v1 (`7231e02`).
+- [x] Trace one agent decision that changed an outcome (e.g. a training retry that fixed a failing gate). A second reach of the Go1 hip ([traces, section 3](docs/traces.md#3-a-decision-that-changed-the-outcome-try-the-move-again)).
 - [ ] Optional ablation: frame-sheet images on/off, or training retries on/off.
 
 ### P1: Training robustness (C5, poster "policy performance")
+
+These items need a GPU. Owners: Adam and Ismail.
 
 - [ ] Rerun one task (Go2 walk) with 3 seeds; report mean ± spread.
 - [ ] Report GPU-minutes per successful policy.
@@ -142,22 +161,30 @@ checksums on downloads; spend and time budgets.
 
 - [ ] Group eval-suite failures by consequence: wrong final state, wasted compute, needless question, refused feasible task.
 - [ ] Label each as agent mistake vs tool/data fault, using the run records.
-- [ ] Fix one cause, rerun the affected cases, report remaining failure frequency.
+- [x] Fix one cause, rerun the affected cases, report remaining failure frequency. F12 (`9641204`). F17: 4 of 4 failed runs hid the failure before the fix, 0 of 6 after.
+- [x] A regression test for each fixed Failure Matrix row (`5b42ff9`) and an offline gate on all saved runs (`8d7eb03`).
 
 ### P2: Traces and diagnosis (C7)
 
-- [ ] One success trace and one failure trace linking request → model decisions → tool calls → final state.
-- [ ] One fault located from a trace, fixed, retested, with before/after.
-  (Commit history already has candidates: the DeepSeek runs, the football run.)
+- [x] One success trace and one failure trace linking request → model decisions → tool calls → final state. ([docs/traces.md](docs/traces.md), `10a6619`)
+- [x] One fault located from a trace, fixed, retested, with before/after. F12, from three batches.
+- [ ] One training-setup trace (GPU).
 
 ### P2: Engineering and reproducibility (C12, C13)
 
-- [ ] GitHub Actions workflow running `make lint && make test` on push and pull request (bonus needs a regression it caught).
-- [ ] Show a targeted test catching a broken contract, and valid workflows still passing.
-- [ ] Reviewer rerun section: exact commands for the main test and one failure case, expected output and tolerance; one path runnable on CPU.
-- [ ] Technical report linking version, inputs, configuration, test command, traces and results to each claim.
+- [x] GitHub Actions workflow running `make lint && make test` on push and pull request (bonus needs a regression it caught). (`5fbf24b`. The bonus is not done.)
+- [x] Show a targeted test catching a broken contract, and valid workflows still passing. The gate failed when the acceptance share changed from 20% to 50% (report, section 11).
+- [x] Reviewer rerun section: exact commands for the main test and one failure case, expected output and tolerance; one path runnable on CPU.
+- [ ] Technical report linking version, inputs, configuration, test command, traces and results to each claim. Draft: [docs/report.md](docs/report.md).
+- [ ] Fresh-clone check: clone, build, and do the Reproduce commands. Record the commit.
 
 ### P2: Experiment memory (proposal promise)
+
+Proposal of 2 Dec (not confirmed): the report describes the memory that Workshop has now. This
+memory is the saved run records, the project conversation and the movement log. For each, the
+report gives its scope, how long it stays, how the agent gets it, and its privacy. The report
+gives experiment memory as future work.
+
 
 - [ ] Either scope it down in the report as future work, or
 - [ ] Minimal version: index saved run records, add a `find_past_runs(task, robot)` tool; compare memory on/off at the same budget.
@@ -165,7 +192,7 @@ checksums on downloads; spend and time budgets.
 ### P2: Problem framing (C1, C2)
 
 - [ ] One timed manual walk-through of a real task (steps, time, attempts) by a team member.
-- [ ] Acceptance rule: when the user can accept a result, when review is needed, and the cost of a wrong one.
+- [x] Acceptance rule: when the user can accept a result, when review is needed, and the cost of a wrong one. (`7e14c53`: max(0.01 rad, 20% of the move), tilt 10° or less)
 - [ ] Align the story: the poster's pilot is G1 navigation, `phase0_draft.md` plans Gymnasium Hopper, the repo is mjlab + Go2 / Menagerie. Pick one claim and update the poster.
 
 ### Team and defense
@@ -193,4 +220,4 @@ Suggested split:
 - [x] MCP server (stdio and loopback HTTP) for outside agents
 - [x] Sandboxed Blender world generation and multi-source asset catalogs
 - [x] LeRobot / COCO dataset export
-- [x] 723 tests (CPU run with physics tests on, 2026-12-01: 629 passed, 92 skipped, 2 need a CUDA GPU), ruff lint, pinned physics dependencies, AppImage release
+- [x] 789 tests (CPU run with Qt, 2026-12-02: 685 passed, 104 skipped for GPU, Blender or network), ruff lint, CI, pinned physics dependencies, AppImage release

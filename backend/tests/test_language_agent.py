@@ -135,6 +135,7 @@ def world():
     session.close()
 
 
+@pytest.mark.failure("F1")
 def test_language_model_discovers_selects_tools_and_receives_measured_feedback(world):
     model = reach_return_model(world)
     runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
@@ -644,6 +645,7 @@ def test_followup_uses_prose_history_and_fresh_identity_without_replaying_action
         runtime.close()
 
 
+@pytest.mark.failure("F11")
 def test_a_reply_that_only_announces_the_next_step_is_asked_to_make_the_call(world):
     model = ToolModel(
         responses=[
@@ -715,6 +717,7 @@ def test_a_run_out_of_working_time_is_warned_then_ends_in_text(world, monkeypatc
         runtime.close()
 
 
+@pytest.mark.failure("F13")
 def test_a_reply_that_only_thought_is_retried_with_its_thinking_capped(world):
     from workshop.agents.provider import ModelConnection
 
@@ -820,6 +823,7 @@ def test_last_call_is_reserved_for_reporting_the_built_scene(world, monkeypatch)
         runtime.close()
 
 
+@pytest.mark.failure("F2", "F9", "F13", "F17")
 def test_every_agent_is_told_to_keep_the_default_tolerance_and_not_to_guess_causes():
     from workshop.actions import MoveJoints
     from workshop.agents.language import DOMAIN_GUIDE, SYSTEM_PROMPT
@@ -834,6 +838,7 @@ def test_every_agent_is_told_to_keep_the_default_tolerance_and_not_to_guess_caus
         assert 'never open with "Done" unless every step succeeded' in guide
 
 
+@pytest.mark.failure("F11")
 @pytest.mark.parametrize(
     ("reply", "announces"),
     [
@@ -852,6 +857,7 @@ def test_announce_only_replies_are_recognized_by_sentence_and_tool_name(reply, a
     assert CapabilityGate._announces_action(AIMessage(content=reply), tools) is announces
 
 
+@pytest.mark.failure("F11")
 def test_a_reply_naming_its_next_tool_is_asked_to_make_the_call(world):
     model = ToolModel(
         responses=[

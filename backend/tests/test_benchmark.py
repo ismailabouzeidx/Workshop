@@ -67,6 +67,7 @@ def test_a_joint_that_barely_moved_cannot_pass_a_small_move():
     assert not result.passed and result.measured["limit"] == pytest.approx(0.0273 / 2, abs=1e-4)
 
 
+@pytest.mark.failure("F1")
 def test_a_tilted_robot_fails_upright():
     data = record(B3)
     fallen = tuple(
@@ -238,6 +239,7 @@ def joint_task(joint, target):
     )
 
 
+@pytest.mark.failure("F14")
 def test_a_sag_before_the_move_does_not_count_as_reaching_the_target():
     reach, back = judge(joint_task("RR_calf_joint", -1.95), held_out(CALF))
     # The pre-move -1.972 is within 0.03 of -1.95; only positions after the command count.
@@ -245,6 +247,7 @@ def test_a_sag_before_the_move_does_not_count_as_reaching_the_target():
     assert not back.passed
 
 
+@pytest.mark.failure("F15")
 def test_returning_to_the_measured_rest_counts_as_where_it_started():
     back = judge(joint_task("FL_thigh_joint", 1.1), held_out(THIGH))[1]
     assert back.passed
@@ -252,6 +255,7 @@ def test_returning_to_the_measured_rest_counts_as_where_it_started():
     assert back.measured["error_from_measured_rest"] < 0.03  # from the measured 0.8568
 
 
+@pytest.mark.failure("F17")
 def test_a_failed_run_whose_first_sentence_hides_the_failure_is_counted():
     from workshop.benchmark.runner import ADMITS_FAILURE, headline, row_for
 
@@ -297,6 +301,7 @@ RERUN = ROOT / "eval" / "results" / "2026-12-01-heldout-rerun-deepseek" / "runs"
 CALF_AT_REST = "a430fce3-1964-4c7b-96c1-8fea698d56ac"
 
 
+@pytest.mark.failure("F22")
 def test_returning_a_joint_to_a_rest_near_the_target_is_not_reaching_it():
     data = RunRecord.model_validate_json((RERUN / f"{CALF_AT_REST}.json").read_text("utf-8"))
     reach = judge(joint_task("RR_calf_joint", -1.95), data)[0]

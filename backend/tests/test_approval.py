@@ -44,6 +44,7 @@ def run(session, responses, answer):
         runtime.close()
 
 
+@pytest.mark.failure("F8")
 @pytest.mark.parametrize(
     ("answer", "removed", "told"),
     [

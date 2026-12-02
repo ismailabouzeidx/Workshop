@@ -63,6 +63,7 @@ def test_joint_action_follows_physics_clock_and_requires_measured_completion(rob
         control(robot_session, request(before))
 
 
+@pytest.mark.failure("F10")
 def test_invalid_and_conflicting_actions_preserve_the_world(robot_session):
     before = robot_session.snapshot()
     for invalid in (
@@ -100,6 +101,7 @@ def test_invalid_and_conflicting_actions_preserve_the_world(robot_session):
     assert robot_session.snapshot().entities[-1].targets == held
 
 
+@pytest.mark.failure("F18")
 def test_stalled_action_fails_early_with_measured_joints():
     # The joint never leaves its start and stops: waiting for the timeout cannot help.
     class StuckEngine(TestEngine):
@@ -132,6 +134,7 @@ def test_stalled_action_fails_early_with_measured_joints():
         session.close()
 
 
+@pytest.mark.failure("F12")
 def test_success_waits_until_a_creeping_joint_settles_and_reports_where_it_stays():
     # Within tolerance soon after the planned path, but still creeping toward 0.08, as a
     # loaded joint does: the result must report where it stops, not where it passed.
@@ -330,6 +333,7 @@ def test_library_joint_action_moves_real_go2_and_preserves_limits():
         session.close()
 
 
+@pytest.mark.failure("F20")
 def test_every_finished_movement_is_logged_in_the_project(tmp_path):
     import json
 

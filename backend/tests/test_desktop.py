@@ -1315,6 +1315,7 @@ def test_can_select_two_copies_independently_after_reopen(qt_app, tmp_path):
         editor.close()
 
 
+@pytest.mark.failure("F19")
 def test_inspect_opens_joint_control_from_the_chat_layout(qt_app, tmp_path):
     from test_session import TestEngine
     from workshop.desktop.window import WorkshopWindow

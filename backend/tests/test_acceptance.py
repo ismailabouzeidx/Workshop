@@ -25,6 +25,7 @@ def test_the_limit_is_a_fifth_of_the_move_but_never_below_a_hundredth():
     assert acceptance.limit(0.0) == pytest.approx(0.01)
 
 
+@pytest.mark.failure("F3", "F17")
 def test_failed_movements_need_review_whatever_the_answer_says():
     # Held-out calf task: both movements stopped short, and the answer opened with "Done".
     saved = record("0dce9b1e-a8bc-4b4f-808c-fe0c91d553f7")
@@ -35,6 +36,7 @@ def test_failed_movements_need_review_whatever_the_answer_says():
     assert "a movement of go2_1 ended failed" in result.reasons
 
 
+@pytest.mark.failure("F16")
 def test_a_reach_inside_its_tolerance_but_far_short_of_its_move_needs_review():
     # The scripted baseline passed the benchmark: the hip ended 0.025 short of a 0.10 rad
     # target, inside the 0.03 tolerance, yet a quarter of the move short.
@@ -53,6 +55,7 @@ def test_movements_within_a_fifth_of_their_move_on_an_upright_robot_are_accepted
     assert result.line.startswith(acceptance.ACCEPTED)
 
 
+@pytest.mark.failure("F1")
 def test_a_robot_that_tipped_over_needs_review_even_when_its_joints_arrived():
     saved = record("5743d2c1-1175-4081-9352-e24f8fdbe99e")
     tipped = Rotation.from_euler("x", 30, degrees=True).as_quat(scalar_first=True)

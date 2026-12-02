@@ -58,6 +58,7 @@ def saved(runtime) -> RunRecord:
     return RunRecord.model_validate_json(path.read_text(encoding="utf-8"))
 
 
+@pytest.mark.failure("F5")
 def test_language_run_saves_model_calls_tool_timing_usage_and_final_state(world, tmp_path):
     model = reach_return_model(world)
     model.responses = [billed(m) for m in model.responses]

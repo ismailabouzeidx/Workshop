@@ -76,8 +76,14 @@ The [threat model](threat-model.md#who-decides-what) tells **who decides what**:
 The approval gate is in the shared dispatch. Thus, it applies to Claude Code through MCP and to
 the built-in agent. It also applies when a tool result contains injected instructions.
 
-*To do: compare the training setup of the agent with the default template, the simple baseline.
-Show one decision in a trace that changed an outcome.*
+**A traced decision that changed the outcome**
+([traces, section 3](traces.md#3-a-decision-that-changed-the-outcome-try-the-move-again)). In
+5 runs, the first reach of the Go1 hip stopped short at its timeout. In 3 of these runs, the
+agent commanded the target again, and the 3 runs passed. In 2 runs, the agent returned the
+joint without a second attempt, and the 2 runs failed.
+
+*To do: compare the training setup of the agent with the default template, the simple
+baseline.*
 
 ## 4. Evaluation design
 
@@ -130,7 +136,20 @@ test compares the full message with the correct text.
 
 ## 7. Traces
 
-*To do: [traces](traces.md).*
+[Traces](traces.md) shows saved runs as traces. Each trace shows the request, each decision
+of the model, and each tool call and its result. It also shows the text that the person saw,
+the task checks and the measured final state. The command
+`scripts/run-benchmark.sh trace RECORD` prints a trace from a run record. It does not call a
+model or start the physics.
+
+- A success: the agent moved a thigh and returned it to its measured rest. Its answer gives
+  this decision as an assumption.
+- A failure: under load, a calf moved away from its target (F16). The answer started with
+  "Done" (F17). The acceptance line now sends this run to review.
+- A decision that changed the outcome: see section 3 of this report.
+- The fault, the fix and the retest of F12, from three batches.
+
+*To do: one training-setup run and its trace. This needs a GPU run.*
 
 ## 8. Cost and constraints
 
@@ -222,7 +241,7 @@ passes.
 
 - CI ([checks.yml](../.github/workflows/checks.yml)) does these checks: ruff lint and format
   at the pinned version, the offline evaluation gate, and the test suite on CPU.
-- With Qt, 679 tests pass and 104 skip. Without Qt, the tests that do not use the desktop
+- With Qt, 685 tests pass and 104 skip. Without Qt, the tests that do not use the desktop
   pass, and the desktop tests skip with a reason.
 - The tests that need a GPU, Blender or the network execute only when you enable them.
 

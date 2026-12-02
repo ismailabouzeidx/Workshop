@@ -2,6 +2,7 @@
 
 scripts/run-benchmark.sh run --out eval/results/NAME [--task ID ...] [--condition agent]
 scripts/run-benchmark.sh report eval/results/NAME [eval/results/OTHER ...]
+scripts/run-benchmark.sh gate [--update]
 """
 
 import argparse
@@ -51,6 +52,12 @@ def main(argv=None) -> int:
         "--as-run", action="store_true", help="use the checks stored when each batch ran"
     )
     summary.add_argument("--json", action="store_true", help="print JSON instead of Markdown")
+    gate = commands.add_parser(
+        "gate", help="judge every saved run again and compare with eval/gate.json"
+    )
+    gate.add_argument(
+        "--update", action="store_true", help="write the current verdicts as the record"
+    )
     args = parser.parse_args(argv)
 
     if args.command == "run":
@@ -67,6 +74,18 @@ def main(argv=None) -> int:
             keep_projects=args.keep_projects,
         )
         print(markdown([args.out]))
+    elif args.command == "gate":
+        from .gate import GATE, check
+
+        changed = check(update=args.update)
+        if args.update:
+            print(f"Wrote the current verdicts to {GATE}.")
+        elif changed:
+            print("Verdicts differ from eval/gate.json:", *changed, sep="\n  ")
+            print("If the change is intended, run: scripts/run-benchmark.sh gate --update")
+            return 1
+        else:
+            print("Gate passed: every saved run is judged as on record.")
     else:
         tasks = None if args.as_run else load_tasks(args.tasks)
         if args.json:

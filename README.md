@@ -1,9 +1,63 @@
 # Workshop
 
-An agent harness for robotics: environment observations, validated tools, physical
-execution, and measurable feedback. Its native workspace uses Python, Qt (PySide6),
-MuJoCo OpenGL rendering, and mjlab physics.
+Workshop lets a robotics student or researcher prepare and check MuJoCo experiments by asking
+in plain language. An agent chooses typed tools that act on one simulation. Workshop validates
+each call, executes it in mjlab physics and reports what it **measured**, not what the model
+says. The agent asks the person before it starts training, replaces a scene or removes their
+objects, and each request's model spend is capped at $2.00 unless the person changes it.
 
+**The problem.** Today each step of a simulation experiment is a small hand-written script:
+load a robot, let it settle, move and check joints, place objects and cameras, configure a
+training run. Mistakes are easy to miss. In our own runs, a Go2 hip stopped up to 45% short of
+a short move and the controller still reported success
+([report, section 2](docs/report.md#2-what-success-means)).
+
+## Start here
+
+- **Five minutes:** the [evaluation report](docs/report.md): what we measure, the results
+  against a scripted baseline, the failures and the limits.
+- **Ten minutes, no GPU and no model key:** after [installing](#2-clone-and-install), judge every
+  saved run again and print one failure as a trace. No model is called.
+
+  ```bash
+  make gate   # expected: "Gate passed: every saved run is judged as on record."
+  scripts/run-benchmark.sh report eval/results/2026-12-01-heldout   # agent 20/24, scripted 3/3
+  scripts/run-benchmark.sh trace eval/results/2026-12-01-heldout/runs/0dce9b1e-a8bc-4b4f-808c-fe0c91d553f7.json
+  ```
+
+- **The app:** [download the AppImage](#download) or [build from source](#build-and-run-from-a-fresh-checkout).
+
+**Results so far** (held-out tasks written before any run of them; DeepSeek V4.1 Flash; CPU
+physics; [all numbers](docs/report.md#5-results)):
+
+- **Task success:** 20 of 24 runs (95% interval 64–93%). The scripted baseline passed 3 of 3 on
+  the one task it can do. On the tasks a script cannot do (ask which robot, refuse an
+  impossible move, edit the scene) the agent passed 9 of 9.
+- **Accepted without review:** 2 of the 15 agent runs that moved a robot, and 0 of 3 scripted
+  runs. Under load the position controller stops joints short. The acceptance line under each
+  answer shows this, computed from measurements only.
+- **Cost per successful task**, failed runs included: $0.0069 with DeepSeek V4.1 Flash, $0.0556
+  with Claude Haiku 5.5.
+- **Held-out v2:** 11 new tasks, including training setups and a prompt injection, committed
+  before any run ([tasks](eval/README.md#held-out-v2)). Results to come.
+
+**Where it fails:**
+
+- A calf that carries the robot's weight settles outside the 0.03 rad standard in every run
+  (0 of 3; [Failure Matrix F16](docs/failure-matrix.md)).
+- The dollar cap is checked between model calls, so one expensive call can pass it: $0.14
+  against $0.10 (F13).
+- The benchmark runs on CPU physics. Training runs are documented as case studies
+  ([training](docs/training.md#a-verified-agent-run)), not benchmarked.
+
+**Documents:** [report](docs/report.md) · [Failure Matrix](docs/failure-matrix.md) ·
+[threat model](docs/threat-model.md) · [traces](docs/traces.md) ·
+[benchmark](eval/README.md) · [architecture](docs/architecture.md) ·
+[tool contracts](docs/harness-tools.md)
+
+## The app at a glance
+
+Its native workspace uses Python, Qt (PySide6), MuJoCo rendering and mjlab physics.
 Workshop opens to a fresh chat. Send the first message to create a project and
 add the conversation to the sidebar. The **Chat + scene** layout puts the
 conversation and its composer beside the live 3D scene. **Scene**
@@ -66,10 +120,6 @@ Blender…** in the Environments tab (384 MB, also pinned) and install Bubblewra
 distribution; see [Blender environments](docs/blender-environments.md). The AppImage runs
 on x86_64 Linux with glibc 2.34 or newer: Ubuntu 22.04, Debian 12, Fedora 35 and later.
 How releases are built: [docs/release.md](docs/release.md).
-
-The agent asks before it starts training, replaces the scene or removes an object you
-placed, and each request's model spend is capped at $2.00 unless you change it. What it may
-decide alone, and what stops it, is in the [threat model](docs/threat-model.md).
 
 ## Build and run from a fresh checkout
 

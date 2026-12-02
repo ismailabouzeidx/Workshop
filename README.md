@@ -67,6 +67,10 @@ distribution; see [Blender environments](docs/blender-environments.md). The AppI
 on x86_64 Linux with glibc 2.34 or newer: Ubuntu 22.04, Debian 12, Fedora 35 and later.
 How releases are built: [docs/release.md](docs/release.md).
 
+The agent asks before it starts training, replaces the scene or removes an object you
+placed, and each request's model spend is capped at $2.00 unless you change it. What it may
+decide alone, and what stops it, is in the [threat model](docs/threat-model.md).
+
 ## Build and run from a fresh checkout
 
 Workshop runs directly from the Python source checkout; installing its

@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
+from ..agents import acceptance
 from ..agents.models import LanguageRequest, RunRecord, RunRequest
 from ..agents.provider import ModelConnection
 from ..contracts import Command
@@ -148,6 +149,8 @@ def row_for(task: Task, condition: str, record: RunRecord) -> dict:
     results = judge(task, record)
     success = succeeded(results)
     first = headline(record.run.model_response)
+    # Judged again from the record, like the checks, so older batches get the current rule.
+    verdict = acceptance.judge(record.run, record.final_state)
     return {
         "task": task.id,
         "split": task.split,
@@ -166,6 +169,10 @@ def row_for(task: Task, condition: str, record: RunRecord) -> dict:
             str(tolerance): succeeded(judge(task, record, tolerance=tolerance))
             for tolerance in (STANDARD_TOLERANCE, *SENSITIVITY)
         },
+        # What the person is told under the answer: accepted, needs_review, or None when the
+        # run moved nothing.
+        "acceptance": verdict.status if verdict else None,
+        "acceptance_reasons": list(verdict.reasons) if verdict else [],
         **facts(record),
     }
 

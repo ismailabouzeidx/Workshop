@@ -16,6 +16,7 @@ from test_language_agent import (
     reach_return_model,
 )
 from test_session import TestEngine, control
+from workshop.agents import acceptance
 from workshop.agents.environment import SessionEnvironment
 from workshop.agents.models import RunRecord
 from workshop.agents.provider import ModelConnection
@@ -107,6 +108,11 @@ def test_language_run_saves_model_calls_tool_timing_usage_and_final_state(world,
         assert record.final_state == world.snapshot()
         assert record.final_state.status == "paused"
         assert any(e.id == "go2_1" for e in record.final_state.entities)
+        # The run moved the robot, so the line under the answer says whether to accept it,
+        # judged from the saved measurements alone.
+        assert run.acceptance == acceptance.judge(run, record.final_state)
+        assert run.acceptance.movements == 2
+        assert run.message.endswith(run.acceptance.line)
     finally:
         runtime.close()
 

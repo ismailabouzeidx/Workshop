@@ -86,6 +86,16 @@ def summarize(rows) -> dict:
             bool(row["movements_failed"]) and row["success"] for row in done
         ),
         "runs_with_tight_tolerance": sum(row["tight_tolerance"] for row in done),
+        # Of the runs that moved a robot, how many the person was told they can accept.
+        # None when the rows predate the acceptance rule (a report --as-run of an older batch).
+        "moved": sum(row["acceptance"] is not None for row in done)
+        if any("acceptance" in row for row in done)
+        else None,
+        "accepted": sum(row.get("acceptance") == "accepted" for row in done),
+        # Passed the benchmark's checks, yet the person is asked to review the result.
+        "passed_but_needs_review": sum(
+            row["success"] and row.get("acceptance") == "needs_review" for row in done
+        ),
         # None when the rows predate this measure (a report --as-run of an older batch).
         "failed_runs_with_answer": sum(
             not row["success"] and bool(row.get("headline")) for row in done
@@ -152,9 +162,10 @@ def markdown(batches, tasks: TaskSet | None = None) -> str:
     summary = report(batches, tasks)
     lines = [
         "| Batch | Task | Condition | Runs | Success (95% CI) | At 0.02 / 0.01 | Failed by status,"
-        " met standard | Tight tolerance | Invalid calls | Recovered | Failure not in first"
-        " sentence | Median time | Failed move time | Cost per success |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        " met standard | Tight tolerance | Accepted | Passed, needs review | Invalid calls |"
+        " Recovered | Failure not in first sentence | Median time | Failed move time |"
+        " Cost per success |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for group in summary["groups"]:
         low, high = group["success_ci95"]
@@ -171,7 +182,13 @@ def markdown(batches, tasks: TaskSet | None = None) -> str:
             f"{group['successes']}/{group['runs']}{interval} | "
             f"{at['0.02']}/{group['runs']} · {at['0.01']}/{group['runs']} | "
             f"{group['runs_failed_by_status_but_met_standard']} | "
-            f"{group['runs_with_tight_tolerance']} | {_percent(group['invalid_call_rate'])} | "
+            f"{group['runs_with_tight_tolerance']} | "
+            + (
+                "— | — | "
+                if group["moved"] is None
+                else f"{group['accepted']}/{group['moved']} | {group['passed_but_needs_review']} | "
+            )
+            + f"{_percent(group['invalid_call_rate'])} | "
             f"{recovered} | "
             + (
                 "— | "

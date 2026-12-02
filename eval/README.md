@@ -48,6 +48,16 @@ sentence contains no admission of failure ("fail", "did not", "outside", "short 
 only the opening would take it for a success. It is a keyword rule, checked by hand on every case
 so far.
 
+Each row also carries the **acceptance** verdict the person sees under the answer in the editor
+([`acceptance.py`](../backend/workshop/agents/acceptance.py)): a run that moved a robot is
+accepted when every movement succeeded, each commanded joint ended within max(0.01, 20% of its
+move) of its target, and the robot ended within 10° of upright; otherwise it needs review.
+**Accepted** counts accepted runs out of those that moved a robot; **Passed, needs review** counts
+runs that met the task's checks yet would still be sent to the person to check. The benchmark
+asks whether the task was done; acceptance asks whether the person can take the motion without
+looking. On the saved Go2 hip tasks the hip settles 0.02-0.03 rad short under load for both the
+agent and the scripted baseline, so most runs that pass the 0.03 standard are sent to review.
+
 `report` judges every saved run record again with the checks in the current `tasks.json`
 (`--as-run` uses the checks stored when the batch ran), so batches run at different times are
 judged by the same rules. Records are the evidence; checks are derived from them.

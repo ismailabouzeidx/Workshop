@@ -14,6 +14,7 @@ from ..actions import CancelAction, JointTarget, MoveJoints
 from ..collection.models import CollectionCommand, CollectionReport
 from ..contracts import CameraFrame, Command, Operation, SceneEdit, SpawnRobot
 from ..scene import Snapshot
+from . import acceptance
 from .environment import Environment
 from .models import (
     FINISHED_STAGES,
@@ -178,6 +179,10 @@ class AgentRuntime:
     def _finish(self, status: RunStatus, message: str) -> AgentRun:
         working = self.working_seconds()
         now = datetime.now(UTC)
+        try:
+            final_state = self.environment.observe()
+        except Exception:
+            final_state = None
         with self._lock:
             stages = tuple(
                 s.model_copy(update={"status": status, "message": message, "finished_at": now})
@@ -185,28 +190,28 @@ class AgentRuntime:
                 else s
                 for s in self._run.stages
             )
+            # Judged from measurements alone, so the summary under the answer says whether
+            # its movements can be taken as they are, whatever the model wrote.
+            verdict = acceptance.judge(self._run.model_copy(update={"stages": stages}), final_state)
             self._run = self._run.model_copy(
                 update={
                     "status": status,
-                    "message": message,
+                    "message": f"{message} {verdict.line}".strip() if verdict else message,
                     "stages": stages,
                     "finished_at": now,
                     "working_seconds": round(working, 3),
+                    "acceptance": verdict,
                 }
             )
             record = self._run
-        self._save(record)
+        self._save(record, final_state)
         return record
 
-    def _save(self, record: AgentRun) -> None:
+    def _save(self, record: AgentRun, final_state: Snapshot | None) -> None:
         """Write the finished run and the world it left; a failure never fails the run."""
         self.record_error = ""
         if self.records is None:
             return
-        try:
-            final_state = self.environment.observe()
-        except Exception:
-            final_state = None
         try:
             self.records.mkdir(parents=True, exist_ok=True)
             path = self.records / f"{record.id}.json"

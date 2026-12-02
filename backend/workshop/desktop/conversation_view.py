@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QTextDocument
 from PySide6.QtWidgets import QFrame, QTextBrowser
 
+from ..agents.acceptance import ACCEPTED, REVIEW
 from .conversation import activity_summary, dataset_links
 
 
@@ -127,8 +128,24 @@ class ConversationView(QTextBrowser):
             "<p style='color:#a1a1aa;font-size:11px;margin-top:26px'>Workshop</p>"
             + prose
             + dataset_html
-            + f"<p style='color:#a1a1aa;font-size:12px'>{html.escape(summary)}"
-            f" · {html.escape(status)}</p>"
+            + _summary(summary, status)
             + ("<p><a href='activity:latest'>View activity ↗</a></p>" if activity else "")
             + "<p>&nbsp;</p>"
         )
+
+
+def _summary(summary, status):
+    """The run's summary line; its acceptance verdict, when it moved a robot, on a line of
+    its own so a result that needs checking is not read as done."""
+    for marker, color in ((REVIEW, "#e5b567"), (ACCEPTED, "#8fc99a")):
+        head, found, verdict = summary.partition(marker)
+        if found:
+            return (
+                f"<p style='color:#a1a1aa;font-size:12px'>{html.escape(head.strip())}"
+                f" · {html.escape(status)}</p>"
+                f"<p style='color:{color};font-size:13px'><b>{marker}</b>{html.escape(verdict)}</p>"
+            )
+    return (
+        f"<p style='color:#a1a1aa;font-size:12px'>{html.escape(summary)}"
+        f" · {html.escape(status)}</p>"
+    )

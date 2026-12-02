@@ -201,6 +201,16 @@ class ModelCall(BaseModel):
     error: str | None = None
 
 
+class Acceptance(BaseModel):
+    """Whether a person can take a run's movements as they are; judged in acceptance.py."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    status: Literal["accepted", "needs_review"]
+    movements: int = Field(ge=1)
+    reasons: tuple[str, ...] = ()
+    line: str
+
+
 class AgentRun(BaseModel):
     model_config = ConfigDict(frozen=True)
     id: UUID = Field(default_factory=uuid4)
@@ -229,6 +239,8 @@ class AgentRun(BaseModel):
     finished_at: datetime | None = None
     # The run's own time, without waits for answers, training or Blender jobs.
     working_seconds: float | None = None
+    # Set when the run moved a robot: accepted, or what to check (acceptance.py).
+    acceptance: Acceptance | None = None
 
     @property
     def active(self) -> bool:

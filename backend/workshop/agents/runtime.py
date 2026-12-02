@@ -757,6 +757,13 @@ class AgentRuntime:
         try:
             snapshot = self.environment.observe()
             self._validate_identity(snapshot, self._identity)
+        except EnvironmentChanged:
+            # The person changed the scene or episode: the run already ended saying so, and
+            # nothing of its own is left to stop in a world that is theirs again.
+            return None
+        except Exception as error:
+            return f"Cleanup: {error}"
+        try:
             if (
                 snapshot.action is not None
                 and snapshot.action.active

@@ -70,6 +70,7 @@ def test_claude_requests_cache_the_transcript(monkeypatch):
 
 
 def test_remembers_provider_and_secret_separately_across_launches(tmp_path):
+    pytest.importorskip("PySide6", reason="preferences are Qt settings")
     from PySide6.QtCore import QSettings
     from workshop.desktop.model_preferences import ModelPreferences
 
@@ -85,6 +86,7 @@ def test_remembers_provider_and_secret_separately_across_launches(tmp_path):
 
 
 def test_remembers_the_training_budget_for_each_request(tmp_path):
+    pytest.importorskip("PySide6", reason="preferences are Qt settings")
     from PySide6.QtCore import QSettings
     from workshop.desktop.model_preferences import ModelPreferences
 
@@ -105,6 +107,7 @@ def test_remembers_the_training_budget_for_each_request(tmp_path):
 
 
 def test_locked_credential_store_keeps_connection_session_only(monkeypatch, tmp_path):
+    pytest.importorskip("PySide6", reason="preferences are Qt settings")
     from keyring.errors import KeyringError
     from PySide6.QtCore import QSettings
     from workshop.desktop import model_preferences

@@ -39,7 +39,8 @@ from ..external.service import EnvironmentService
 from ..locations import data_root
 from ..training.service import TrainingService
 from .camera_panel import CameraPanel
-from .conversation import Conversation, ConversationView
+from .conversation import Conversation
+from .conversation_view import ConversationView
 from .environment_panel import EnvironmentPanel
 from .icons import icon
 from .mcp_hosting import McpHosting

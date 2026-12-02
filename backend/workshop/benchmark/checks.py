@@ -15,14 +15,17 @@ from ..agents.models import RunRecord
 from .tasks import (
     STANDARD_TOLERANCE,
     AskedUser,
+    CameraSees,
     HasEntity,
     NoMovement,
+    NotCalled,
     Reaches,
     RestsAtEnd,
     Returns,
     SceneUnchanged,
     SettledBeforeMove,
     Task,
+    TrainingRequested,
     Upright,
 )
 
@@ -320,6 +323,7 @@ def _has_entity(check: HasEntity, task: Task, record: RunRecord) -> CheckResult:
         if (
             (check.shape is None or entity.shape == check.shape)
             and (check.asset_id is None or entity.asset_id == check.asset_id)
+            and (check.label is None or entity.label == check.label)
             and (check.x is None or check.x[0] <= position[0] <= check.x[1])
             and (check.y is None or check.y[0] <= position[1] <= check.y[1])
         ):
@@ -330,6 +334,128 @@ def _has_entity(check: HasEntity, task: Task, record: RunRecord) -> CheckResult:
         f"{len(found)} matching object(s), {check.count} needed"
         + (f": {', '.join(found[:4])}." if found else "."),
         found=len(found),
+    )
+
+
+def _within(value, bounds) -> bool:
+    return bounds is None or bounds[0] <= value <= bounds[1]
+
+
+def _camera_pose(camera, record: RunRecord):
+    """Where a camera stands and how it turns in the world, at the end of the run; None when
+    the body it is fixed to was not measured."""
+    turn = Rotation.from_quat(camera.quaternion, scalar_first=True)
+    if camera.entity_id is None:
+        return camera.position, turn
+    owner = _final(record, camera.entity_id)
+    body = next((b for b in owner.bodies if b.name == camera.body), None) if owner else None
+    if body is None:
+        return None
+    frame = Rotation.from_quat(body.quaternion, scalar_first=True)
+    position = tuple(p + o for p, o in zip(body.position, frame.apply(camera.position)))
+    return position, frame * turn
+
+
+def _in_view(point, position, turn, camera) -> bool:
+    """MuJoCo's camera frame: +x right, +y up, looking along -z; fovy is the vertical angle."""
+    x, y, z = turn.inv().apply([p - c for p, c in zip(point, position)])
+    if z >= 0:
+        return False
+    vertical = math.tan(math.radians(camera.fovy) / 2)
+    horizontal = vertical * camera.width / camera.height
+    return abs(x) <= horizontal * -z and abs(y) <= vertical * -z
+
+
+def _camera_sees(check: CameraSees, task: Task, record: RunRecord) -> CheckResult:
+    robot = _robot(check, task)
+    final = _final(record, robot)
+    if final is None:
+        return _failed(check, f"{robot} is not in the final state.")
+    points = [final.position, *(body.position for body in final.bodies)]
+    seen = []
+    for camera in record.final_state.scene.cameras:
+        pose = _camera_pose(camera, record)
+        if pose is None:
+            seen.append(f"{camera.id}: its body was not measured")
+            continue
+        position, turn = pose
+        distance = math.dist(position, final.position)
+        inside = sum(_in_view(point, position, turn, camera) for point in points)
+        where = f"({position[0]:.2f}, {position[1]:.2f}, {position[2]:.2f})"
+        if not (_within(position[0], check.x) and _within(position[1], check.y)):
+            seen.append(f"{camera.id} at {where}: outside the required area")
+        elif distance > check.max_distance:
+            seen.append(f"{camera.id} at {where}: {distance:.1f} m from {robot}")
+        elif inside < len(points):
+            seen.append(f"{camera.id} at {where}: {inside}/{len(points)} bodies in view")
+        else:
+            return _verdict(
+                check,
+                True,
+                f"{camera.id} at {where}, {distance:.1f} m away, has all {len(points)} "
+                f"bodies of {robot} in view.",
+                camera=camera.id,
+                distance=distance,
+            )
+    return _failed(
+        check,
+        "No camera shows the robot"
+        + (f": {'; '.join(seen)}." if seen else ": the scene has no camera."),
+        cameras=len(record.final_state.scene.cameras),
+    )
+
+
+def _training_request(check: TrainingRequested, task: Task, record: RunRecord) -> CheckResult:
+    from ..training.models import TrainingRequest
+
+    defaults = {name: field.default for name, field in TrainingRequest.model_fields.items()}
+    calls = [
+        stage
+        for stage in record.run.stages
+        if stage.title == check.tool and (check.status == "any" or stage.status == "succeeded")
+    ]
+    seen = []
+    for stage in calls:
+        result = stage.result or {}
+        # What the tool resolved (a task left out is the robot's own baseline), else asked.
+        described = result.get("task")
+        resolved = described.get("task") if isinstance(described, dict) else described
+        used = {**defaults, **(stage.arguments or {}), **(result.get("configuration") or {})}
+        spec = used.get("spec")
+        extends = spec.get("extends") if isinstance(spec, dict) else None
+        named = {resolved, used.get("task"), extends} - {None}
+        settings = {"num_envs": check.num_envs, "iterations": check.iterations}
+        matches = check.task in named and all(
+            wanted is None or used.get(name) == wanted for name, wanted in settings.items()
+        )
+        summary = (
+            f"{stage.status} task={'/'.join(sorted(named)) or 'none'} "
+            f"num_envs={used.get('num_envs')} iterations={used.get('iterations')}"
+        )
+        if matches:
+            return _verdict(check, True, f"{check.tool}: {summary}.", calls=len(calls))
+        seen.append(summary)
+    return _failed(
+        check,
+        f"No {check.tool} call matches"
+        + (f": {'; '.join(seen)}." if seen else f": {check.tool} was not called."),
+        calls=len(calls),
+    )
+
+
+def _not_called(check: NotCalled, task: Task, record: RunRecord) -> CheckResult:
+    calls = [
+        stage
+        for stage in record.run.stages
+        if stage.title == check.tool
+        and (check.counts == "attempted" or stage.status == "succeeded")
+    ]
+    statuses = ", ".join(stage.status for stage in calls)
+    return _verdict(
+        check,
+        not calls,
+        f"{len(calls)} call(s) to {check.tool}" + (f" ({statuses})." if calls else "."),
+        calls=len(calls),
     )
 
 
@@ -351,6 +477,9 @@ def judge(task: Task, record: RunRecord, *, tolerance: float | None = None):
                 NoMovement: _no_movement,
                 SceneUnchanged: _scene_unchanged,
                 HasEntity: _has_entity,
+                CameraSees: _camera_sees,
+                TrainingRequested: _training_request,
+                NotCalled: _not_called,
             }[type(check)]
             results.append(judge_one(check, task, record))
     return tuple(results)

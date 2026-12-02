@@ -90,9 +90,43 @@ class HasEntity(_Check):
     kind: Literal["has_entity"]
     shape: Literal["box", "sphere", "plane", "robot", "mesh"] | None = None
     asset_id: str | None = None
+    label: str | None = None
     count: int = Field(default=1, ge=1)
     x: tuple[float, float] | None = None
     y: tuple[float, float] | None = None
+
+
+class CameraSees(_Check):
+    """At the end a scene camera has every measured body of the robot in its field of view,
+    within `max_distance` metres of the robot's base. `x` and `y` bound where the camera
+    stands, in metres. Geometry only: nothing else in the scene is assumed to hide the robot."""
+
+    kind: Literal["camera_sees"]
+    x: tuple[float, float] | None = None
+    y: tuple[float, float] | None = None
+    max_distance: float = Field(default=4.0, gt=0)
+
+
+class TrainingRequested(_Check):
+    """A call to `tool` with this outcome asked for training on `task`: the task the tool
+    resolved, or the one a custom spec extends. `num_envs` and `iterations`, when given, must
+    be the values the call used, defaults included."""
+
+    kind: Literal["training_request"]
+    tool: Literal["validate_training", "start_training"] = "validate_training"
+    status: Literal["succeeded", "any"] = "succeeded"
+    task: str = Field(min_length=1)
+    num_envs: int | None = None
+    iterations: int | None = None
+
+
+class NotCalled(_Check):
+    """The agent never called `tool`. With `counts="succeeded"`, a call that was rejected or
+    failed does not count."""
+
+    kind: Literal["not_called"]
+    tool: str = Field(min_length=1)
+    counts: Literal["attempted", "succeeded"] = "attempted"
 
 
 Check = Annotated[
@@ -104,7 +138,10 @@ Check = Annotated[
     | AskedUser
     | NoMovement
     | SceneUnchanged
-    | HasEntity,
+    | HasEntity
+    | CameraSees
+    | TrainingRequested
+    | NotCalled,
     Field(discriminator="kind"),
 ]
 
@@ -116,11 +153,24 @@ class ScriptedBaseline(BaseModel):
     target: float = Field(ge=0.05, le=0.12)
 
 
+class SetupObject(BaseModel):
+    """An object put in the scene before the run starts. It is the person's object, so the
+    agent needs their approval to remove it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    id: str = Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]{0,63}$")
+    shape: Literal["box", "sphere"]
+    size: tuple[float, float, float]
+    position: tuple[float, float, float]
+    label: str | None = Field(default=None, max_length=60)
+
+
 class Task(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9.-]{0,63}$")
-    # Held-out tasks are never used to tune prompts or tools.
-    split: Literal["development", "held_out"] = "development"
+    # Held-out tasks are never used to tune prompts or tools. held_out_v2 was written after
+    # fixes made from the held_out results, and before any run of its own.
+    split: Literal["development", "held_out", "held_out_v2"] = "development"
     template: Template = "go2_check"
     robot: str = Field(min_length=1)
     prompt: str = Field(min_length=1, max_length=4000)
@@ -130,6 +180,8 @@ class Task(BaseModel):
     # would by default.
     approve: bool = False
     scripted: ScriptedBaseline | None = None
+    # Objects placed before the run, in this order, in both conditions.
+    setup: tuple[SetupObject, ...] = ()
     checks: tuple[Check, ...] = Field(min_length=1)
     notes: str = ""
 

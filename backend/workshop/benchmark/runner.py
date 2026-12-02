@@ -23,7 +23,7 @@ from uuid import uuid4
 from ..agents import acceptance, approval
 from ..agents.models import LanguageRequest, RunRecord, RunRequest
 from ..agents.provider import ModelConnection
-from ..contracts import Command
+from ..contracts import AddObject, Command
 from ..projects import create_project
 from .checks import facts, judge, succeeded
 from .tasks import STANDARD_TOLERANCE, Task
@@ -114,6 +114,12 @@ def run_once(
     )
     try:
         snapshot = _ready(session, timeout=600)
+        for item in task.setup:
+            # Placed before the request, so the run finds it as the person's own object.
+            session.submit(
+                AddObject(scene_version=snapshot.scene.version, **item.model_dump())
+            ).result(timeout=120)
+            snapshot = _ready(session, timeout=600)
         identity = {
             "scene_id": snapshot.scene.id,
             "scene_version": snapshot.scene.version,

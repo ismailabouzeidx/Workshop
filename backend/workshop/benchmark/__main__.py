@@ -25,7 +25,9 @@ def main(argv=None) -> int:
     run.add_argument("--out", type=Path, required=True, help="batch folder to create or extend")
     run.add_argument("--task", action="append", default=[], help="task ID (default: all)")
     run.add_argument(
-        "--split", choices=("development", "held_out"), help="only tasks of this split"
+        "--split",
+        choices=("development", "held_out", "held_out_v2"),
+        help="only tasks of this split",
     )
     run.add_argument(
         "--condition",

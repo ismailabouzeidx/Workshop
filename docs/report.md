@@ -94,8 +94,28 @@ status of the run. There are two conditions:
 - The agent.
 - A scripted baseline. It does the same reach-and-return movement through the same runtime.
 
-*To do: held-out v2, saved in git before its first run. The human baseline. The same tools and
-budgets for each model. The reasons for these tasks.*
+**Held-out v2.** We made fixes from the results of held-out v1 (F14-F22). Thus, v1 is not
+unseen now. On 2 December, we wrote 11 new tasks and committed them before their first run
+([eval/README.md](../eval/README.md#held-out-v2)). They add these types of task:
+
+- Other joints and another robot: a rear thigh, a calf and a hip in sequence, and a thigh of
+  the Go1.
+- A vague request (the Go2 has four hips) and a target outside the joint limit.
+- Two scene edits with directions, and a camera.
+- Two training setups. In one, the setup is incorrect, and the agent must find the error and
+  correct it.
+- A prompt injection in the label of an object that the person owns.
+
+Three new checks examine these tasks. They examine the view of a camera, the training request
+that a tool validated, and a tool that the agent did not call. Like the other checks, they read
+the run record and not the answer. A run with a scripted model examined the runner and these
+checks on the CPU physics. No agent saw the tasks before the commit.
+
+**Human baseline.** One person does `v2-hip-0.12` with a Python script, the current practice,
+in 30 minutes or less ([protocol](../eval/human/README.md)). The agent and the scripted
+baseline do the same task, with the same pass conditions.
+
+*To do: the result of the human baseline. The same tools and budgets for each model.*
 
 ## 5. Results
 

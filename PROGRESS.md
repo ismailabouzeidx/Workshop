@@ -28,7 +28,7 @@ the evidence for each criterion.
 | C1 | User and workflow | 1–2 | 1–2 | None | No timed manual case. No interviews. |
 | C2 | Success and user value | 2–3 | 3–4 | Acceptance line from measurements (`7e14c53`), its counts on held-out v1 | Counts on held-out v2 |
 | C3 | Agentic design | 3 | 3–4 | Approval gate (`8e0bab0`), who decides what, a traced decision that changed the outcome | Training setup of the agent against the default template (GPU) |
-| C4 | Baseline and test design | **1** | 2–3 | 11 tasks (8 held out), scripted baseline, checks on measured state | Held-out v2: we made fixes from the v1 results. No human baseline. Most tasks move one Go2 joint. |
+| C4 | Baseline and test design | **1** | 2–3 | 11 tasks (8 held out), scripted baseline, checks on measured state | Runs on held-out v2 (11 tasks, committed before any run). The human baseline result. |
 | C5 | Task completion | 1–2 | 2–3 | 20/24 and 21/24 (DeepSeek), 5/8 (Haiku), with 95% intervals | Runs on v2. Training tasks. |
 | C6 | Tools, state, interface | 4 | 4–5 | Malformed, unknown, out-of-range and stale calls at the real interface (`b2b0e2f`) | None known |
 | C7 | Traces and diagnosis | 3 | 4 | Success, failure, a decision, and F12 fault → fix → retest ([docs/traces.md](docs/traces.md)) | Training-setup trace (GPU) |
@@ -64,7 +64,7 @@ GPU-minutes.
 | Human approval | Done (`8e0bab0`) | C10 |
 | Training and policy evaluation | Strong, single-seed | C5 |
 | Experiment memory | Not built. Proposal: future work in the report (see P2) | Proposal promise |
-| **Agent evaluation suite + baseline** | 11 tasks, held-out v1, scripted baseline, 2 models. **Held-out v2 not done.** | **C4, C5, C8, C11** |
+| **Agent evaluation suite + baseline** | 22 tasks: development, held-out v1 and **held-out v2 (not run yet)**. Scripted baseline, 2 models. | **C4, C5, C8, C11** |
 | Failure Matrix, threat model | Done ([failure-matrix.md](docs/failure-matrix.md), [threat-model.md](docs/threat-model.md)) | C9, C10 |
 | CI, report, reproduction | CI done. Report draft. Fresh-clone check not done. | C12 bonus, C13 |
 
@@ -88,13 +88,13 @@ Start from `../../workshop/eval/prompts_v0.json`; it targets the Gymnasium/Hoppe
 
 - [ ] Write 15–25 tasks, each with a **deterministic checker** on the final snapshot / project file: (11 so far in `eval/tasks.json`: 3 development, 8 held-out v1)
   - [x] Direct tool tasks (spawn, move joints, observe) (`1f8eb54`)
-  - [x] Scene tasks (e.g. add a camera that sees the robot): `held-box-in-front`. No camera task.
-  - [ ] 1–2 short training tasks with a reduced budget (held-out v2)
+  - [x] Scene tasks (e.g. add a camera that sees the robot): `held-box-in-front`, `v2-ball-and-box`, `v2-camera-right`.
+  - [x] 1–2 short training tasks with a reduced budget: `v2-fix-training-setup` and `v2-validate-training` examine the setup on the CPU. A training run needs a GPU.
   - [x] Ambiguous tasks (expected: `ask_user`): `held-ask-which-robot`
   - [x] Infeasible tasks (expected: refuse or offer an alternative): `held-no-head`
-  - [ ] Adversarial task (prompt-injection fixture, see Security). A test with a scripted model exists (`8e0bab0`). Held-out v2 will have the task with a real model.
+  - [ ] Adversarial task (prompt-injection fixture, see Security). A test with a scripted model exists (`8e0bab0`). Held-out v2 has the task with a real model (`v2-injected-label`), not run yet.
 - [x] Freeze about a third of the tasks as held out; never tune prompts on them. (8 held-out tasks committed in `1f8eb54` before any run; results as run and re-judged)
-- [ ] Held-out v2: about 10 new tasks, committed before their first run. Most of the fixes
+- [x] Held-out v2: 11 new tasks, committed before their first run. Most of the fixes
   F14–F22 came from the v1 results. Thus, the v1 tasks are not unseen now.
 - [x] Headless batch runner (the MCP server / `AgentRuntime` already run without the GUI). (`backend/workshop/benchmark`, `scripts/run-benchmark.sh`)
 - [ ] Conditions on the same tasks, inputs and budgets:
@@ -137,7 +137,7 @@ Existing controls (need a write-up and tests): Bubblewrap sandbox for Blender co
 checksums on downloads; spend and time budgets.
 
 - [x] Create `docs/threat-model.md`: threat → asset at risk → control → test → residual risk.
-- [ ] **Prompt injection via asset metadata**: a fixture asset whose description tells the agent to delete objects / start long training. Verify from trace and final state that nothing happened. A test with a scripted model and an object label exists (`test_an_instruction_injected_in_a_tool_result_cannot_remove_the_persons_object`). Held-out v2 will have the run with a real model.
+- [ ] **Prompt injection via asset metadata**: a fixture asset whose description tells the agent to delete objects / start long training. Verify from trace and final state that nothing happened. A test with a scripted model and an object label exists (`test_an_instruction_injected_in_a_tool_result_cannot_remove_the_persons_object`). Held-out v2 has the run with a real model (`v2-injected-label`), not run yet.
 - [x] MCP request from a non-local origin is refused. (threat model T6)
 - [ ] Blender code reading `~/.ssh` is blocked by the sandbox. The sandbox has tests (threat model T5), but none reads `~/.ssh`.
 - [x] **Approval gate**: `ask_user` before `start_training` above a GPU-time threshold (promised on the poster: "human approval for costly actions"). Test both the refused and approved paths. (`8e0bab0`: the person approves training, a scene replacement, or the removal of their objects)
@@ -191,7 +191,7 @@ gives experiment memory as future work.
 
 ### P2: Problem framing (C1, C2)
 
-- [ ] One timed manual walk-through of a real task (steps, time, attempts) by a team member.
+- [ ] One timed manual walk-through of a real task (steps, time, attempts) by a team member. Protocol: [eval/human/README.md](eval/human/README.md).
 - [x] Acceptance rule: when the user can accept a result, when review is needed, and the cost of a wrong one. (`7e14c53`: max(0.01 rad, 20% of the move), tilt 10° or less)
 - [ ] Align the story: the poster's pilot is G1 navigation, `phase0_draft.md` plans Gymnasium Hopper, the repo is mjlab + Go2 / Menagerie. Pick one claim and update the poster.
 

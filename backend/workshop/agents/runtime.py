@@ -105,6 +105,10 @@ class AgentRuntime:
         self.relay_question = None
         # Training jobs this run started: when each started and, once seen, ended.
         self._trained: dict = {}
+        # The person's own objects and whether they approved this request's training
+        # (approval.py).
+        self._preexisting: frozenset[str] = frozenset()
+        self._training_approved = False
         self._training_budget = 0.0
         self._budget: float | None = None
         self._spent = 0.0
@@ -265,6 +269,8 @@ class AgentRuntime:
         self._waited = 0.0
         self._waiting = 0
         self._trained = {}
+        self._preexisting = frozenset(entity.id for entity in snapshot.scene.entities)
+        self._training_approved = False
         self._training_budget = request.training_hours * 3600 if language else 0.0
         self._budget = request.budget_usd if language else None
         self._spent = 0.0

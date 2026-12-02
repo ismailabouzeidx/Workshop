@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessage
 from test_agent import wait_for
 from test_language_agent import ToolModel, call
 from test_session import TestEngine
+from workshop.agents.approval import APPROVE
 from workshop.agents.environment import SessionEnvironment
 from workshop.agents.models import LanguageRequest
 from workshop.agents.runtime import AgentRuntime
@@ -186,6 +187,8 @@ def test_asset_tools_load_adopts_identity_without_mesh_tokens(tmp_path):
     runtime = AgentRuntime(
         SessionEnvironment(session), model_factory=lambda: model, environments=service
     )
+    # The person approves replacing the scene.
+    runtime.relay_question = lambda question: APPROVE
     try:
         runtime.start(
             LanguageRequest(

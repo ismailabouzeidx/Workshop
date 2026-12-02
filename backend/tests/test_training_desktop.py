@@ -7,7 +7,7 @@ from uuid import uuid4
 import numpy as np
 import pytest
 from langchain_core.messages import AIMessage
-from test_desktop import wait_for
+from test_desktop import approve_in_panel, wait_for
 from test_language_agent import ToolModel, call
 
 pytestmark = pytest.mark.skipif(
@@ -53,6 +53,7 @@ def test_native_training_job_and_evaluation_replay(qt_app, tmp_path, monkeypatch
             ]
         )
         QTest.mouseClick(panel.run_button, Qt.MouseButton.LeftButton)
+        approve_in_panel(panel)  # The person approves the GPU time.
         wait_for(
             lambda: not panel.runtime.working and panel.runtime.snapshot() is not None, timeout=30
         )

@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from ..agents import acceptance
+from ..agents import acceptance, approval
 from ..agents.models import LanguageRequest, RunRecord, RunRequest
 from ..agents.provider import ModelConnection
 from ..contracts import Command
@@ -126,7 +126,12 @@ def run_once(
             request = RunRequest(**identity, target=task.scripted.target)
         else:
             # Questions get the task's scripted reply at once; None leaves them unanswered.
-            runtime.relay_question = lambda question: task.answer
+            # Approval questions get the task's decision instead.
+            runtime.relay_question = lambda question: (
+                (approval.APPROVE if task.approve else approval.REFUSE)
+                if question.options == approval.OPTIONS
+                else task.answer
+            )
             request = LanguageRequest(**identity, prompt=task.prompt, budget_usd=budget_usd)
         runtime.start(request)
         deadline = time.monotonic() + timeout

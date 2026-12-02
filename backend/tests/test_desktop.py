@@ -30,6 +30,23 @@ def wait_for(predicate, timeout=30):
         time.sleep(0.005)
 
 
+def approve_in_panel(panel, timeout=60):
+    """Click Approve on the Agent panel's approval question, as the person would."""
+    from workshop.agents.approval import APPROVE
+
+    wait_for(
+        lambda: (record := panel.runtime.snapshot()) is not None and record.question is not None,
+        timeout=timeout,
+    )
+    panel.refresh()
+    buttons = [
+        panel.question_options.itemAt(i).widget()
+        for i in range(panel.question_options.count())
+        if panel.question_options.itemAt(i).widget()
+    ]
+    next(button for button in buttons if button.text() == APPROVE).click()
+
+
 def test_editor_stays_responsive_during_engine_initialization(qt_app):
     from PySide6.QtTest import QTest
     from test_session import TestEngine

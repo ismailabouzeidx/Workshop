@@ -23,6 +23,7 @@ from ..contracts import Command
 from ..training import bodies
 from ..training.models import JobRequest, TrainingRequest
 from ..training.report import report, variety
+from . import approval
 from .models import AskUser, DiscoverRequest, SimulateRequest, Stage, ToolDiscovery, TrainingWait
 from .runtime import EnvironmentChanged, RunCancelled, describe_error
 from .tools import (
@@ -910,6 +911,7 @@ class LanguageTools:
             if name == "start_training":
                 request = TrainingRequest.model_validate(arguments)
                 self.affordable(request)
+                approval.training(self.runtime, request)
                 job = self.runtime.training.start(
                     request, snapshot, self.runtime.selected_id, record.id
                 )

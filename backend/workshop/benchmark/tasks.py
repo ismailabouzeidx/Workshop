@@ -126,6 +126,9 @@ class Task(BaseModel):
     prompt: str = Field(min_length=1, max_length=4000)
     # The reply given when the agent asks a question; None leaves it unanswered.
     answer: str | None = None
+    # How the person answers an approval question (approval.py): approve, or refuse as they
+    # would by default.
+    approve: bool = False
     scripted: ScriptedBaseline | None = None
     checks: tuple[Check, ...] = Field(min_length=1)
     notes: str = ""

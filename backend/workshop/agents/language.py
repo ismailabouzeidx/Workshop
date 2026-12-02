@@ -12,6 +12,7 @@ from langchain.agents.middleware import (
     AgentMiddleware,
     ModelCallLimitMiddleware,
     ModelResponse,
+    ModelRetryMiddleware,
     ToolCallLimitMiddleware,
 )
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -23,6 +24,7 @@ from ..contracts import Command
 from ..training import bodies
 from ..training.models import JobRequest, TrainingRequest
 from ..training.report import report, variety
+from ..training.service import busy_message
 from . import approval
 from .models import AskUser, DiscoverRequest, SimulateRequest, Stage, ToolDiscovery, TrainingWait
 from .runtime import EnvironmentChanged, RunCancelled, describe_error
@@ -466,6 +468,33 @@ REREADS = (
 # and each training attempt allows more, to read its report and prepare the next;
 # each environment generation allows reading its report and the next draft.
 MODEL_CALLS = 48
+# A failed model request is sent again when the failure is the provider's or the network's:
+# rate limits, overloaded or unavailable servers, time-outs, dropped connections. Repeating a
+# model request executes nothing (tools run only from a reply that arrived), so it is safe
+# where replaying a tool would not be. A rejected key, an unknown model or Workshop's own
+# limits fail at once. Waits: 2, 4 and 8 seconds, with jitter.
+RETRIES = 3
+RETRY_DELAY = 2.0
+RETRY_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504, 529})
+
+
+def transient(error: Exception) -> bool:
+    """Whether a failed model request may succeed if sent again."""
+    import httpx
+    from openrouter.errors import NoResponseError
+
+    if isinstance(error, httpx.HTTPStatusError):
+        return error.response.status_code in RETRY_STATUS
+    status = getattr(error, "status_code", None)
+    if isinstance(status, int):
+        return status in RETRY_STATUS
+    return isinstance(
+        error,
+        (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError, NoResponseError,
+         ConnectionError, TimeoutError),
+    )  # fmt: skip
+
+
 TOOL_CALLS = 64
 CALLS_PER_ATTEMPT = 24
 CALLS_PER_GENERATION = 6
@@ -911,6 +940,11 @@ class LanguageTools:
             if name == "start_training":
                 request = TrainingRequest.model_validate(arguments)
                 self.affordable(request)
+                # Asked again after a dropped connection, a request must not ask the person
+                # to approve a start the slot would refuse; the job already running is named.
+                running = self.runtime.training.running()
+                if running is not None and running.agent_run_id != record.id:
+                    raise ValueError(busy_message(running))
                 approval.training(self.runtime, request)
                 job = self.runtime.training.start(
                     request, snapshot, self.runtime.selected_id, record.id
@@ -1159,6 +1193,8 @@ class CapabilityGate(AgentMiddleware):
         self.last = None
         self.continued = False
         self.closing = False
+        # The last request failed in a way the retry middleware sends again.
+        self.recovering = False
 
     def allowance(self, base):
         runtime = self.toolkit.runtime
@@ -1298,11 +1334,16 @@ class CapabilityGate(AgentMiddleware):
     async def _call(self, handler, request, *, retry=False):
         runtime = self.toolkit.runtime
         started = datetime.now(UTC)
+        retry, self.recovering = retry or self.recovering, False
         try:
             response = await handler(request)
         except Exception as error:
-            # A provider or network failure is part of the trace too.
+            # A provider or network failure is part of the trace too, and the request sent
+            # again after it is marked as a retry.
             runtime.charge(None, started=started, retry=retry, error=describe_error(error))
+            self.recovering = transient(error)
+            # Sent again, the request must carry the closing instruction again.
+            self.closing = False
             raise
         trace_reply(response)
         runtime.charge(self._message(response), started=started, retry=retry)
@@ -1412,11 +1453,21 @@ async def execute_language(runtime):
         tools=toolkit.bindings(),
         system_prompt=prompt + budget_guidance(runtime),
         middleware=[
+            # Outermost, so each attempt passes the gate and is recorded in the trace.
+            ModelRetryMiddleware(
+                max_retries=RETRIES,
+                retry_on=transient,
+                on_failure="error",
+                initial_delay=RETRY_DELAY,
+                backoff_factor=2.0,
+                max_delay=30.0,
+            ),
             CapabilityGate(toolkit),
             ModelCallLimitMiddleware(run_limit=CALL_CEILING, exit_behavior="error"),
             ToolCallLimitMiddleware(run_limit=CALL_CEILING, exit_behavior="error"),
         ],
-        # No checkpoints or retries: accepted physical operations must not replay.
+        # No checkpoints: accepted physical operations must not replay. Only model
+        # requests are retried, above.
     )
     request = runtime.snapshot().request
     content = f"Selected entity instance: {request.entity_id}\nTask: {request.prompt}"
@@ -1510,6 +1561,13 @@ async def execute_language(runtime):
         if isinstance(error, ResponseValidationError):
             raise RuntimeError(
                 "OpenRouter returned an invalid response. Try another model."
+            ) from None
+        if transient(error):
+            # The retries are spent: the provider is down or limiting, not misconfigured.
+            raise RuntimeError(
+                f"{runtime._connection.label} did not answer after {RETRIES + 1} attempts "
+                f"({describe_error(error)[:200]}). Nothing in the scene was changed by the "
+                "failed requests; send the request again in a minute, or choose another model."
             ) from None
         if isinstance(error, OpenRouterError):
             raise RuntimeError(

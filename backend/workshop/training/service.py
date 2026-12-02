@@ -176,6 +176,17 @@ def hurdle_ground(scene):
     )
 
 
+def busy_message(job: TrainingJob | None) -> str:
+    """Why another job cannot start, and what to do instead."""
+    if job is None:
+        return "A training job already owns this project's training slot."
+    return (
+        f"Training job {job.id} is already running in this project (started by an earlier "
+        "request); one job trains at a time. Follow it with training_report or "
+        "wait_for_training, or cancel_training it before starting another."
+    )
+
+
 class TrainingService:
     def __init__(self, root: Path, *, python=None, environments=None):
         self.root = root.resolve()
@@ -203,6 +214,14 @@ class TrainingService:
                     self._jobs[job.id] = job
                 except (ValueError, OSError):
                     continue
+
+    def _running(self) -> TrainingJob | None:
+        return next((job for job in self._jobs.values() if job.active), None)
+
+    def running(self) -> TrainingJob | None:
+        """The job training in this project's one slot, if any."""
+        with self._lock:
+            return self._running()
 
     def jobs(self) -> tuple[TrainingJob, ...]:
         with self._lock:
@@ -313,10 +332,9 @@ class TrainingService:
             )
             if repeated:
                 return repeated
-            if any(j.active for j in self._jobs.values()) or (
-                self._process is not None and self._process.poll() is None
-            ):
-                raise ValueError("A training job already owns this project's training slot.")
+            running = self._running()
+            if running is not None or (self._process is not None and self._process.poll() is None):
+                raise ValueError(busy_message(running))
             # Named after the task actually trained: a custom spec's own id, not the
             # request's default task.
             evaluation_scene = self._evaluation_scene(scene)

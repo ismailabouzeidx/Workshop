@@ -490,6 +490,7 @@ def test_openrouter_sdk_tool_roundtrip_and_failure(world, monkeypatch, status):
     """Actual provider SDK and agent loop against HTTP fixtures, with no paid requests."""
     import httpx
     import openrouter
+    from workshop.agents import language
 
     sdk = openrouter.OpenRouter
     requests = []
@@ -544,6 +545,7 @@ def test_openrouter_sdk_tool_roundtrip_and_failure(world, monkeypatch, status):
         )
 
     monkeypatch.setattr(openrouter, "OpenRouter", client)
+    monkeypatch.setattr(language, "RETRY_DELAY", 0.01)
     connection = ModelConnection(model="test/model", provider="openrouter", api_key="test-secret")
     runtime = AgentRuntime(SessionEnvironment(world))
     runtime.connection = connection
@@ -560,6 +562,11 @@ def test_openrouter_sdk_tool_roundtrip_and_failure(world, monkeypatch, status):
             assert record.status == "completed", record.message
             assert len(requests) == 2
             assert any(m["role"] == "tool" for m in requests[1]["messages"])
+        elif status == 500:
+            # The provider's own error, through the real SDK, is sent again, then explained.
+            assert record.status == "failed"
+            assert f"did not answer after {language.RETRIES + 1} attempts" in record.message
+            assert len(requests) == language.RETRIES + 1
         else:
             assert record.status == "failed"
             assert f"OpenRouter request failed (HTTP {status})" in record.message

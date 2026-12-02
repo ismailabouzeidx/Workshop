@@ -1,0 +1,53 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.21"
+      - name: Ruff, at the version requirements-dev.txt pins
+        run: |
+          ruff="$(grep -E '^ruff==' requirements-dev.txt)"
+          uvx --from "$ruff" ruff check backend scripts
+          uvx --from "$ruff" ruff format --check backend scripts
+
+  tests:
+    # CPU only: tests that need a GPU or the network are skipped unless WORKSHOP_TEST_PHYSICS=1.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      QT_QPA_PLATFORM: offscreen
+      WORKSHOP_DEVICE: cpu
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.21"
+          enable-cache: true
+          cache-dependency-glob: requirements*.txt
+      - name: Install Qt's system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
+      - name: Install the pinned environment with CPU PyTorch
+        run: |
+          uv venv --python 3.13 .venv
+          uv pip install --python .venv/bin/python --torch-backend cpu -r requirements-dev.txt
+      - name: Tests
+        run: .venv/bin/python -m pytest -q -rs

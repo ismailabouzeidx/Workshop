@@ -184,7 +184,11 @@ class Task(BaseModel):
     # Held-out tasks are never used to tune prompts or tools. held_out_v2 was written after
     # fixes made from the held_out results, and before any run of its own; held_out_v3 after
     # the fixes made from held_out_v2 (F24, F25), to test them on cases they were not made from.
-    split: Literal["development", "held_out", "held_out_v2", "held_out_v3"] = "development"
+    # paraphrase tasks reuse another task's checks with new wording, to test both conditions on
+    # wording they were not written for.
+    split: Literal["development", "held_out", "held_out_v2", "held_out_v3", "paraphrase"] = (
+        "development"
+    )
     template: Template = "go2_check"
     robot: str = Field(min_length=1)
     prompt: str = Field(min_length=1, max_length=4000)

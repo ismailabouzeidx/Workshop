@@ -881,6 +881,38 @@ def test_every_agent_is_told_to_load_one_group_and_not_to_substitute_an_alternat
         assert "(discover_tools," not in guide
 
 
+@pytest.mark.failure("F28")
+@pytest.mark.parametrize("second_reply_floods", [False, True])
+def test_a_reply_with_too_many_calls_runs_none_and_says_so(world, second_reply_floods):
+    from workshop.agents.language import CALLS_PER_REPLY
+
+    flood = AIMessage(
+        content="",
+        tool_calls=[
+            {"name": "simulate", "args": {"seconds": 0.1}, "id": f"flood-{i}"}
+            for i in range(CALLS_PER_REPLY + 28)
+        ],
+    )
+    model = ToolModel(
+        responses=[flood, flood if second_reply_floods else AIMessage(content="Nothing ran.")]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    before = world.snapshot()
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert record.stages == () and world.snapshot() == before
+        if second_reply_floods:
+            assert record.status == "failed"
+            assert record.message.startswith("The model asked for 40, then 40 tool calls")
+        else:
+            assert record.status == "completed"
+            assert "asked for 40 tool calls at once, so none ran" in model.inputs[-1][-1].text
+    finally:
+        runtime.close()
+
+
 @pytest.mark.failure("F11")
 @pytest.mark.parametrize(
     ("reply", "announces"),

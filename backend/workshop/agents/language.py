@@ -460,6 +460,8 @@ MAX_REJECTIONS = 5
 NO_PROGRESS = ("discover_tools", "observe")
 # Reads whose answer cannot change until something else happens: asking again at once
 # is refused, since a model once listed its training runs fourteen times in a row.
+# A reply that asks for more calls than this at once is not used (F28): none of them runs.
+CALLS_PER_REPLY = 12
 REREADS = (
     "observe",
     "list_training_runs",
@@ -1289,6 +1291,26 @@ class CapabilityGate(AgentMiddleware):
             tools=[tool for tool in request.tools if tool.name in allowed], messages=messages
         )
         response = await self._call(handler, request)
+        if (flood := len(self._message(response).tool_calls)) > CALLS_PER_REPLY:
+            response = await self._call(
+                handler,
+                retry=True,
+                request=request.override(
+                    messages=[
+                        *request.messages,
+                        AIMessage(content=""),
+                        HumanMessage(
+                            f"Your reply asked for {flood} tool calls at once, so none ran. "
+                            "Make one tool call per turn, except lookups that change nothing."
+                        ),
+                    ]
+                ),
+            )
+            if (again := len(self._message(response).tool_calls)) > CALLS_PER_REPLY:
+                raise RuntimeError(
+                    f"The model asked for {flood}, then {again} tool calls in one reply; none "
+                    "ran, and nothing in the scene changed. Try again, or choose another model."
+                )
         if not self._unusable(response):
             if self._announces_action(response, allowed) and not self.continued:
                 # A reply that only says what it will do next ends the run with nothing

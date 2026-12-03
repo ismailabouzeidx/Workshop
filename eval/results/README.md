@@ -365,3 +365,24 @@ Records: `2026-12-03-rules-held_out*/`, [`2026-12-03-paraphrase/`](2026-12-03-pa
 **The recommendation.** For a request whose wording is known in advance, a rules pipeline is
 cheaper, faster and at least as reliable. The agent earns its cost when the wording varies, and
 when the result of a step must change the next step.
+
+# Two models on held-out v3, on the same code (2026-12-03)
+
+Both models ran the seven v3 tasks twice on commit `973cd50` (with the F29 fix and the corrected
+guide), with the same $0.10 limit for each run. Records: `2026-12-03-heldout-v3-deepseek-same-code/`
+and `2026-12-03-heldout-v3-haiku/`; [report](2026-12-03-v3-models-report.md).
+
+| | DeepSeek V4.1 Flash | Claude Haiku 5.5 |
+|---|---|---|
+| Task success | 14/14 (78–100%) | 14/14 (78–100%) |
+| Cost per successful task | **$0.0046** | $0.0112 |
+| Median run time | 10 s | **6 s** |
+| Refused calls | 8% | 25% |
+
+1. **On these tasks, cost decides between the models.** Both passed every run; Haiku cost 2.4
+   times as much for each success and was faster. Haiku's run time is the better choice only
+   where the time of the person costs more than the model.
+2. **The corrected guide reduced the refused calls.** On the same v3 tasks, DeepSeek's share of
+   refused calls fell from 40% (commit `21bb02a`, before the correction) to 8%, because the guide
+   no longer tells agents to load two tool groups in one turn.
+3. **F29 did not occur again** in 4 runs of the two limit tasks.

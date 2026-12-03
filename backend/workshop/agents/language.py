@@ -914,8 +914,12 @@ class LanguageTools:
             return {
                 "answer": answer
                 if answer
-                else "No answer came. Continue with sensible choices and list them as "
-                "assumptions, or stop if the task cannot be done without the answer."
+                # No answer is not consent (Failure Matrix F25): fill in only what the request left
+                # open; never put something else in place of what the person asked for.
+                else "No answer came. Choose sensible values only for details the request left "
+                "open, and list them as assumptions. Do not do something other than what was "
+                "asked, such as another target or an action the person did not request: offer it "
+                "in your answer instead. Stop if the task cannot be done without the answer."
             }
         if name in {t.name for t in ASSET_CONTRACTS}:
             from .asset_tools import invoke_assets
@@ -1188,6 +1192,8 @@ class CapabilityGate(AgentMiddleware):
     def __init__(self, toolkit):
         self.toolkit = toolkit
         self.parallel = False
+        # Groups a turn asked discover_tools for, when it asked for more than one.
+        self.loads = ()
         self.model_calls = 0
         self.tool_calls = 0
         self.last = None
@@ -1398,12 +1404,28 @@ class CapabilityGate(AgentMiddleware):
     async def aafter_model(self, state, runtime):
         self.toolkit.runtime._observe()
         calls = getattr(state["messages"][-1], "tool_calls", ())
-        self.parallel = len(calls) > 1 and any(call["name"] not in READ_ONLY for call in calls)
+        # discover_tools changes nothing in the world, but it changes which tools the model has,
+        # and one group is bound at a time: two loads in one turn would leave only the last one
+        # bound, without saying so (Failure Matrix F24).
+        loads = [
+            call["args"].get("group", "core") for call in calls if call["name"] == "discover_tools"
+        ]
+        self.loads = tuple(loads) if len(loads) > 1 else ()
+        self.parallel = len(calls) > 1 and (
+            bool(self.loads) or any(call["name"] not in READ_ONLY for call in calls)
+        )
 
     async def awrap_tool_call(self, request, handler):
         call = request.tool_call
         self.tool_calls += 1
-        if self.parallel:
+        if self.parallel and self.loads:
+            reason = (
+                "One tool group is bound at a time, so loading "
+                f"{', '.join(self.loads)} in one turn would leave only the last. None of this "
+                "turn's calls ran. Call discover_tools once, for the group whose tools you need "
+                "next."
+            )
+        elif self.parallel:
             reason = (
                 "Model returned parallel tools; none of them ran. Make one tool call per turn, "
                 "except lookups that change nothing."

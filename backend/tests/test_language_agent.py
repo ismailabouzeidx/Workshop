@@ -377,18 +377,48 @@ def test_lookups_that_change_nothing_run_side_by_side(world):
     lookups = AIMessage(
         content="",
         tool_calls=[
-            {"name": "discover_tools", "args": {}, "id": "one"},
-            {"name": "discover_tools", "args": {"group": "world"}, "id": "two"},
+            {"name": "observe", "args": {}, "id": "one"},
+            {"name": "list_robots", "args": {}, "id": "two"},
         ],
     )
+    first = call("discover_tools", {"group": "robots"})
     runtime = AgentRuntime(
-        SessionEnvironment(world), model_factory=lambda: ToolModel(responses=[lookups])
+        SessionEnvironment(world),
+        model_factory=lambda: ToolModel(responses=[first, lookups]),
     )
     try:
         runtime.start(language_request(world))
         wait_for(lambda: not runtime.working)
         stages = runtime.snapshot().stages
-        assert [s.status for s in stages][:2] == ["succeeded", "succeeded"], stages
+        assert [s.status for s in stages][:3] == ["succeeded"] * 3, stages
+    finally:
+        runtime.close()
+
+
+@pytest.mark.failure("F24")
+def test_two_tool_groups_loaded_in_one_turn_are_refused_so_none_is_silently_unbound(world):
+    """In held-out v2 a model loaded the training and core groups in one turn; core replaced
+    training without saying so, validate_training was never available, and the run looped."""
+    both = AIMessage(
+        content="",
+        tool_calls=[
+            {"name": "discover_tools", "args": {"group": "training"}, "id": "one"},
+            {"name": "discover_tools", "args": {}, "id": "two"},
+        ],
+    )
+    model = ToolModel(
+        responses=[both, call("discover_tools", {"group": "training"}), AIMessage(content="Ok.")]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(world, "Check a training setup."))
+        wait_for(lambda: not runtime.working)
+        stages = runtime.snapshot().stages
+        assert [s.status for s in stages] == ["rejected", "rejected", "succeeded"], stages
+        assert "One tool group is bound at a time" in stages[0].message
+        assert "training, core" in stages[0].message
+        # The group loaded alone stays bound: its tools reach the model's next call.
+        assert "validate_training" in model.bindings[-1]
     finally:
         runtime.close()
 

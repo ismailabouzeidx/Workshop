@@ -123,6 +123,7 @@ def test_a_failure_after_tools_ran_keeps_their_record_and_names_the_outage(world
     assert [(s.title, s.status) for s in record.stages] == [("discover_tools", "succeeded")]
 
 
+@pytest.mark.failure("F25")
 def test_a_question_nobody_answers_lets_the_run_go_on_with_assumptions(world, monkeypatch):  # noqa: F811
     from workshop.agents import runtime as runtime_module
 
@@ -138,6 +139,10 @@ def test_a_question_nobody_answers_lets_the_run_go_on_with_assumptions(world, mo
     (stage,) = record.stages
     assert stage.title == "ask_user" and stage.message == "No answer"
     assert "No answer came" in stage.result["answer"]
+    # No answer is not consent: assumptions may fill in details the request left open, but
+    # not replace what was asked (in held-out v2, the agent moved a hip to its limit in place
+    # of an impossible target after an unanswered question, and the robot fell).
+    assert "Do not do something other than what was asked" in stage.result["answer"]
 
 
 def test_asking_again_after_a_dropped_connection_never_starts_a_second_job(world, tmp_path):  # noqa: F811

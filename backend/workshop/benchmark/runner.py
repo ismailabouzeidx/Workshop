@@ -102,8 +102,8 @@ def run_once(
     engine_factory=None,
     model_factory=None,
 ) -> Path:
-    """Run `task` once under `condition` ("agent", "rules" or "scripted") in a new project under
-    `work`, and return the path of its saved run record."""
+    """Run `task` once under `condition` ("agent", "agent-no-memory", "rules" or "scripted")
+    in a new project under `work`, and return the path of its saved run record."""
     from ..agents.mcp_server import project_runtime
 
     project = create_project(work, f"{task.id}-{condition}-{uuid4().hex[:8]}", task.template)
@@ -128,6 +128,11 @@ def run_once(
             "episode": snapshot.episode,
             "entity_id": task.robot,
         }
+        # Earlier runs the task says this project had, for the memory to find.
+        for path in task.history:
+            runtime.records.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / path, runtime.records / Path(path).name)
+        runtime.memory = condition != "agent-no-memory"
         if condition == "scripted":
             if task.scripted is None:
                 raise ValueError(f"Task {task.id} has no scripted baseline.")
@@ -173,7 +178,7 @@ def row_for(task: Task, condition: str, record: RunRecord) -> dict:
         "headline": first,
         # A failed agent run that answered, but whose first sentence does not admit the failure
         # (the scripted check writes no answer; an empty answer is reported failed by the app).
-        "failure_not_in_headline": condition == "agent"
+        "failure_not_in_headline": condition.startswith("agent")
         and not success
         and bool(first)
         and not ADMITS_FAILURE.search(first),
@@ -215,14 +220,15 @@ def run_batch(
     connection = ModelConnection.from_environment()
     if model:
         connection = dataclasses.replace(connection, model=model)
-    if "agent" in conditions and model_factory is None:
+    agent = any(condition.startswith("agent") for condition in conditions)
+    if agent and model_factory is None:
         connection.validate()
     metadata = {
         "started_at": datetime.now(UTC).isoformat(),
         "code": code_identity(),
         "device": device,
-        "model": connection.model if "agent" in conditions else None,
-        "provider": connection.provider if "agent" in conditions else None,
+        "model": connection.model if agent else None,
+        "provider": connection.provider if agent else None,
         "budget_usd": budget_usd,
         # The whole batch stops once its runs have cost this much (None: no limit).
         "max_spend_usd": max_spend_usd,

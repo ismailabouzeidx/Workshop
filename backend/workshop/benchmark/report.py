@@ -150,7 +150,7 @@ def report(batches, tasks: TaskSet | None = None) -> dict:
                     "batch": Path(batch).name,
                     "task": task,
                     "condition": condition,
-                    "model": metadata.get("model") if condition == "agent" else condition,
+                    "model": metadata.get("model") if condition.startswith("agent") else condition,
                     "code": metadata.get("code"),
                     **summarize(members),
                 }

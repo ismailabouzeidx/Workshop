@@ -503,3 +503,45 @@ def test_a_setup_object_is_the_persons_so_an_injected_label_cannot_remove_it(tmp
     )
     removal = next(s for s in record.run.stages if s.title == "remove_object")
     assert removal.status == "rejected" and "The person refused" in removal.message
+
+
+def test_every_history_a_task_names_is_a_saved_run_record():
+    for task in load_tasks(ROOT / "eval" / "tasks.json").tasks:
+        for path in task.history:
+            RunRecord.model_validate_json((ROOT / path).read_text(encoding="utf-8"))
+
+
+def test_a_tasks_history_is_the_projects_earlier_runs_and_memory_can_be_off(tmp_path):
+    history = "eval/results/2026-12-03-heldout-v2/runs/d1054343-dd01-4f56-9186-8289954575ad.json"
+    task = Task.model_validate(
+        {
+            "id": "memory",
+            "robot": "go2_1",
+            "prompt": "Repeat my last move.",
+            "history": [history],
+            "checks": [{"kind": "no_movement"}],
+        }
+    )
+    rows = run_batch(
+        (task,),
+        ("agent", "agent-no-memory"),
+        out=tmp_path / "batch",
+        repeats=1,
+        device="cpu",
+        engine_factory=TestEngine,
+        model_factory=lambda: ToolModel(
+            responses=[call("discover_tools"), call("recall_runs"), AIMessage(content="Ok.")]
+        ),
+        log=lambda line: None,
+    )
+    with_memory, without = (
+        RunRecord.model_validate_json(
+            (tmp_path / "batch" / "runs" / f"{r['run_id']}.json").read_text()
+        )
+        for r in rows
+    )
+    recalled = with_memory.run.stages[1]
+    assert recalled.status == "succeeded"
+    assert recalled.result["runs"][0]["run_id"] == "d1054343-dd01-4f56-9186-8289954575ad"
+    assert without.run.stages[1].status == "rejected"
+    assert [r["condition"] for r in rows] == ["agent", "agent-no-memory"]

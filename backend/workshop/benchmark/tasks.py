@@ -186,9 +186,9 @@ class Task(BaseModel):
     # the fixes made from held_out_v2 (F24, F25), to test them on cases they were not made from.
     # paraphrase tasks reuse another task's checks with new wording, to test both conditions on
     # wording they were not written for.
-    split: Literal["development", "held_out", "held_out_v2", "held_out_v3", "paraphrase"] = (
-        "development"
-    )
+    split: Literal[
+        "development", "held_out", "held_out_v2", "held_out_v3", "paraphrase", "memory"
+    ] = "development"
     template: Template = "go2_check"
     robot: str = Field(min_length=1)
     prompt: str = Field(min_length=1, max_length=4000)
@@ -200,6 +200,9 @@ class Task(BaseModel):
     scripted: ScriptedBaseline | None = None
     # Objects placed before the run, in this order, in both conditions.
     setup: tuple[SetupObject, ...] = ()
+    # Saved run records (paths from the repository root) placed in the project before the run,
+    # as its earlier runs, for experiment memory to find.
+    history: tuple[str, ...] = Field(default=(), max_length=10)
     checks: tuple[Check, ...] = Field(min_length=1)
     notes: str = ""
 

@@ -1,0 +1,92 @@
+"""Experiment memory: what earlier runs in this project measured, found by words or by joint.
+
+Only measured facts come back: each earlier run's request, status, movements with their
+measured results, the acceptance verdict and cost, with the run's ID and date. The model's
+earlier answers do not: they are claims, and a cause copied from an earlier answer once spread
+a wrong explanation into new runs (Failure Matrix F9). The saved run records under
+`.workshop/runs/` are the memory; nothing else is stored.
+"""
+
+import re
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from .models import RunRecord
+
+# Read at most this many of the newest records, so a long-lived project stays quick to search.
+SEARCHED = 200
+MOVEMENTS = 6
+NOTE = (
+    "Measured results of earlier runs in this project, newest first. Use them as evidence of "
+    "what happened then; the world may have changed since, so observe it before acting. "
+    "Earlier answers are not included: they were claims, not measurements."
+)
+
+
+class RecallRuns(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    query: str | None = Field(
+        default=None,
+        max_length=200,
+        description="Words to find in earlier requests or joint names, e.g. 'calf' or "
+        "'camera'. Leave it out for the latest runs.",
+    )
+    joint: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Only runs that moved this joint, e.g. 'RR_calf_joint'.",
+    )
+    limit: int = Field(default=5, ge=1, le=10, description="How many runs to return.")
+
+
+def _movements(run) -> list[dict]:
+    moved = []
+    for stage in run.stages:
+        action = stage.action
+        if action is None:
+            continue
+        moved.append(
+            {
+                "robot": action.request.entity_id,
+                "targets": {t.name: t.position for t in action.request.targets},
+                "status": action.status,
+                "measured": (action.message or "")[:300],
+            }
+        )
+    return moved
+
+
+def recall(records: Path | None, request: RecallRuns) -> dict:
+    """The earlier runs in `records` that match `request`, newest first."""
+    files = []
+    if records is not None and records.is_dir():
+        files = sorted(records.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+    words = re.findall(r"[a-z0-9_.-]+", (request.query or "").lower())
+    found = []
+    for path in files[:SEARCHED]:
+        try:
+            run = RunRecord.model_validate_json(path.read_text(encoding="utf-8")).run
+        except (OSError, ValueError):
+            continue  # An unreadable record is skipped, never guessed at.
+        prompt = getattr(run.request, "prompt", "") or ""
+        movements = _movements(run)
+        joints = {name for movement in movements for name in movement["targets"]}
+        text = " ".join([prompt.lower(), *(j.lower() for j in joints)])
+        if words and not all(word in text for word in words):
+            continue
+        if request.joint and request.joint not in joints:
+            continue
+        found.append(
+            {
+                "run_id": str(run.id),
+                "started": run.created_at.isoformat(timespec="seconds"),
+                "request": prompt[:400],
+                "status": run.status,
+                "acceptance": run.acceptance.line if run.acceptance else None,
+                "movements": movements[:MOVEMENTS],
+                "cost_usd": round(run.spent_usd, 4),
+            }
+        )
+    found.sort(key=lambda item: item["started"], reverse=True)
+    return {"note": NOTE, "runs": found[: request.limit], "searched": min(len(files), SEARCHED)}

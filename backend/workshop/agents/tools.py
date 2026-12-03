@@ -62,6 +62,7 @@ from ..worlds.tools import (
     SetSky,
     SetSurface,
 )
+from .memory import RecallRuns
 from .models import (
     AskUser,
     CaptureRequest,
@@ -148,8 +149,9 @@ LANGUAGE_CONTRACTS = (
         description="Discover implemented tools and world identity. {} loads core tools. "
         "Use group='world', 'robots', 'cameras', 'datasets', 'training' or 'assets'. "
         "core: observe, simulate, move_joints and cancel_action for the selected robot, "
-        "and training jobs. world: terrain, objects, catalog models, structures, surfaces, "
-        "lights, sky, looks and checks. robots: list, spawn and "
+        "training jobs, and recall_runs for earlier runs in this project. world: terrain, "
+        "objects, catalog models, structures, surfaces, lights, sky, looks and checks. "
+        "robots: list, spawn and "
         "select robots. cameras: RGB-D cameras. datasets: record and export LeRobot or COCO. "
         "training: tasks and configuration checks. "
         "assets: the asset catalog, and environments authored in Blender.",
@@ -185,6 +187,20 @@ LANGUAGE_CONTRACTS = (
             "The harness coordinates Play/Pause through the existing owner.",
             "Requires discovery and a prepared, current episode with no active movement.",
         ),
+    ),
+    ToolContract(
+        name="recall_runs",
+        title="Recall earlier runs in this project",
+        request_model=RecallRuns,
+        description="Find what earlier runs in this project measured, newest first: each "
+        "run's request, status, movements with their measured results, acceptance verdict "
+        "and cost. Use it when the person refers to an earlier run ('last time', 'again', "
+        "'the joint that stopped short').",
+        rules=(
+            "Read-only. Returns measured results only; earlier answers are not stored here.",
+            "Earlier results describe the world then: observe it now before acting.",
+        ),
+        result_model=None,
     ),
 )
 

@@ -173,7 +173,7 @@ def test_language_training_discovery_start_and_cancel_own_process(tmp_path):
         assert record.status == "completed", record.message
         assert model.bindings[0] == ("discover_tools", "ask_user")
         assert "start_training" in model.bindings[1]
-        assert len(record.stages[0].result["tools"]) == 12
+        assert len(record.stages[0].result["tools"]) == 13  # recall_runs joined the core tools.
         # The model reads which spec trained, not the whole spec.
         reply = next(s.result for s in record.stages if s.result and "spec_sha256" in s.result)
         assert "spec" not in reply and reply["spec_id"] == "walk"

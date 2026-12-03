@@ -155,6 +155,7 @@ def test_language_model_discovers_selects_tools_and_receives_measured_feedback(w
             "simulate",
             "move_joints",
             "cancel_action",
+            "recall_runs",
         }
         assert request.prompt in model.inputs[0][-1].content
         assert [s.title for s in record.stages] == [

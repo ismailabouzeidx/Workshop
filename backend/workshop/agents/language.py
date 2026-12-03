@@ -27,7 +27,8 @@ from ..training import bodies
 from ..training.models import JobRequest, TrainingRequest
 from ..training.report import report, variety
 from ..training.service import busy_message
-from . import approval
+from . import approval, memory
+from .memory import RecallRuns
 from .models import AskUser, DiscoverRequest, SimulateRequest, Stage, ToolDiscovery, TrainingWait
 from .runtime import EnvironmentChanged, RunCancelled, describe_error
 from .tools import (
@@ -165,6 +166,8 @@ It reports where each joint settled, so keep its default tolerance unless the us
 precision. When they do, use it; if a joint settles outside it, report the measured position
 and carry on with the task, since the same movement under the same load stops short again.
 Use conservative small joint changes. Observe and report physical evidence, including failures.
+When the person refers to an earlier run ("last time", "again", "as before"), call recall_runs:
+its measured results are evidence; earlier conversation is context, not evidence.
 Report a failed or partial result with the measured numbers a tool returned. Name a cause
 only when a tool result shows it; otherwise say the cause is not known.
 Open the final answer with the outcome. If any requested step failed or ended outside its
@@ -479,6 +482,7 @@ REREADS = (
     "list_training_tasks",
     "describe_training_task",
     "list_training_terms",
+    "recall_runs",
     # The same setup validates the same way: a model once validated one setup 22 times (F27).
     "validate_training",
     "preflight_training",
@@ -545,6 +549,7 @@ READ_ONLY = frozenset(
         "critique",
         "check_world",
         "list_objects",
+        "recall_runs",
     }
 )
 # Training tools that only read earlier jobs.
@@ -648,6 +653,7 @@ class LanguageTools:
             "discover_tools",
             "simulate",
             "ask_user",
+            *(("recall_runs",) if self.runtime.memory else ()),
             *caps.tools,
             *(t.name for t in self.training_contracts()),
         }
@@ -926,6 +932,8 @@ class LanguageTools:
                     "Returns a snapshot; the trace retains completion measurements.",
                 }
             ).model_dump(mode="json")
+        if name == "recall_runs":
+            return memory.recall(self.runtime.records, RecallRuns.model_validate(arguments))
         if name == "ask_user":
             request = AskUser.model_validate(arguments)
             answer = self.runtime.ask(request)

@@ -129,6 +129,8 @@ class AgentRuntime:
         # Folder where each finished run is saved as <run id>.json (RunRecord); None keeps
         # runs in memory only. A project sets its .workshop/runs.
         self.records: Path | None = None
+        # Experiment memory (recall_runs over the saved run records); off for a comparison.
+        self.memory = True
         # Why the last finished run could not be saved; empty when it was.
         self.record_error = ""
 

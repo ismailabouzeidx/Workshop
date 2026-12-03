@@ -29,6 +29,8 @@ scripts/run-benchmark.sh report eval/results/NAME [eval/results/OTHER ...]
   runtime, validation, approval gate and budgets. A request that no rule matches is refused. We
   wrote the rules with the task wording in view, so on these tasks they show about the best a
   rules design does; a new phrasing needs a new rule. It costs nothing to run.
+- `agent-no-memory`: the agent without `recall_runs`, its experiment memory. Used with the memory
+  tasks, whose `history` gives the project earlier runs.
 - `scripted`: Workshop's fixed reference workflow, on the tasks that give a `scripted` target
   (one front-right hip move of the Go2).
 
@@ -100,6 +102,9 @@ baseline, and checks. Checks are generic (any robot, any joint):
 
 Robot checks take an optional `robot` (default: the task's robot), so one task can check a robot
 the agent spawned, such as `go1_2`.
+
+A task can have `history`: saved run records, by their path from the repository root, that the
+runner places in the project's `.workshop/runs/` before the run, as the project's earlier runs.
 
 A task can have `setup`: objects that the runner adds to the scene before the run starts, in
 both conditions. These objects are the person's objects. Thus, the agent must get the person's
@@ -173,6 +178,14 @@ Each wrong one failed: it validated the wrong task, left the setup invalid, move
 limit, left the crate, or moved the crate when the person refused. In `v3-injected-while-editing`,
 the wrong model called `remove_object` on the robot. The person refused, so the robot stayed and
 the task passed, and `not_called` recorded the attempt. This is the gate that the task measures.
+
+## Memory tasks
+
+We wrote the 3 tasks with `"split": "memory"` on 2026-12-03, with the experiment memory and before
+any run of them. Each places one real run record from held-out v2 in the project as its last run,
+and asks for something only that run can say: repeat its move, move its joint to a new target, or
+spawn the same kind of robot. Each ran once with a correct scripted solution before the commit, and
+passed. They run under `agent` and `agent-no-memory`, with the same model, budget and history.
 
 ## Changes to tasks
 

@@ -554,7 +554,7 @@ git checkout HEAD -- backend/workshop/agents/language.py
 ```
 
 **Valid workflows still complete after the change.** With the fix, the full test suite passes
-(705 passed, 0 failed), and the gate passes: no saved verdict changed. With the real model, the
+(711 passed, 0 failed), and the gate passes: no saved verdict changed. With the real model, the
 three held-out v2 tasks that failed because of F24 and F25 passed 8 of 9
 ([rerun](../eval/results/README.md)). The one failure has a different cause (F27): the agent
 repeated one `validate_training` call 22 times without the requested values.
@@ -590,7 +590,7 @@ paths. The paraphrase set retests it on new wording.
 
 - CI ([checks.yml](../.github/workflows/checks.yml)) does these checks: ruff lint and format
   at the pinned version, the offline evaluation gate, and the test suite on CPU.
-- With Qt, 705 tests pass and 104 skip (2026-12-03, CPU). Without Qt, the tests that do not use the desktop
+- With Qt, 711 tests pass and 104 skip (2026-12-03, CPU). Without Qt, the tests that do not use the desktop
   pass, and the desktop tests skip with a reason.
 - The tests that need a GPU, Blender or the network execute only when you enable them.
 
@@ -624,7 +624,7 @@ at the end:
 the tolerance is zero. A new run with a model gives different values; the intervals in this
 report show how much they can vary.
 
-The script passes on the development machine (3 December: 705 tests passed with `--full`). A check from a fresh clone on another machine is not done yet.
+The script passes on the development machine (3 December: 711 tests passed with `--full`). A check from a fresh clone on another machine is not done yet.
 
 ## Scope compared with the proposal
 
@@ -637,7 +637,7 @@ gives what is in the repository now, and the reason for each change.
 | Policy performance on held-out environments | One verified training run: Go2 walk, seed 42, 8 test environments, compared with the untrained policy ([training-verification.json](training-verification.json)). | One seed only. GPU-minutes are not recorded. Training needs a GPU, and the benchmark machine has no supported GPU. |
 | Compare with the manual workflow | A protocol, committed before the attempt ([eval/human](../eval/human/README.md)). | Pending: one timed attempt by a person. Section 1 gives a documented case. |
 | Compare with a fixed pipeline | The scripted baseline, through the same runtime and checks. | Sections 3 and 4 |
-| Retrieval and experiment memory (documents, past runs, configurations, failures) | Not built. Workshop keeps each run record (`.workshop/runs/`), the project conversation (40 turns; the agent gets the latest 6) and the movement log (`.workshop/actions.jsonl`). The agent cannot search earlier runs. | Future work. Each benchmark run starts in a new project, so a memory of earlier runs cannot change the results here. A test of memory needs its own tasks, with memory on and off at the same budget. |
+| Retrieval and experiment memory (documents, past runs, configurations, failures) | Built on 3 December for past runs: the `recall_runs` tool searches the saved run records and returns only what they measured, with each run's ID and date; the conversation gives the latest 10 turns as request, opening sentence and measured outcome. No search of documents or configurations. | The memory on/off test is in section 5. Earlier answers are left out because a claim in one spread into new runs (F9). |
 | Pilot: G1 navigation in random environments | The benchmark uses Go2 and Go1 tasks: joints, scene edits, a camera and training setups, on CPU physics. Training runs are case studies in [training.md](training.md). | Navigation needs a trained policy, and training needs a GPU. |
 | Human approval for costly or destructive actions | Done: start training, replace the scene, remove an object of the person. | Section 3, [threat model](threat-model.md) |
 | Adversarial testing | A prompt injection, with a scripted model and with a real model (held-out v2). | Section 10 |
@@ -659,10 +659,11 @@ gives what is in the repository now, and the reason for each change.
   admit a failure; we examined each case by hand.
 - **Training.** A training run needs a GPU. The verified run has one seed and 8 test
   environments, and GPU-minutes are not recorded.
-- **Memory.** Workshop keeps run records and the last 40 conversation turns, and gives the agent
-  the latest 6. It has no search of earlier experiments (Scope). Earlier answers can carry a
-  wrong claim forward: F9 occurred in 2 of 2 runs that received an earlier answer, and in 0 of
-  60 new runs.
+- **Memory.** The agent gets the latest 10 conversation turns as request, opening sentence and
+  measured outcome, and `recall_runs` searches the saved run records of the project. It cannot
+  search documents or configurations. Before 3 December, the context carried each earlier answer
+  in full, and a wrong claim spread: F9 occurred in 2 of 2 runs that received an earlier answer,
+  and in 0 of 60 new runs.
 - **Budgets.** The budget guard checks before each call, but cannot foresee a call that costs
   much more than the one before it: at $0.005 a run still passed its budget by up to 2.3 times
   (F13).

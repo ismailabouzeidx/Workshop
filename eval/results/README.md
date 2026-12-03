@@ -442,3 +442,32 @@ budget. Rerun of the $0.005 point of the budget sweep: the same two tasks, 3 rep
    list), apart from interiors, structures and furniture. It would reduce the cost of a simple
    scene edit and make the guard's estimate hold. It changes the instructions, the MCP server and
    the tests, so it waits until after the presentation.
+
+# Experiment memory, on and off (2026-12-03)
+
+The 3 memory tasks, committed before any run of them, each with one real held-out v2 run placed in
+the project as its last run. Each task ran 3 times with the agent (`recall_runs` offered) and 3
+times without memory (`agent-no-memory`), alternating, on the clean commit `0f83676`: DeepSeek V4.1
+Flash, $0.10 per run. Cost $0.196. Records: [`2026-12-03-memory/`](2026-12-03-memory/).
+
+| Task | With memory | Without memory |
+|---|---|---|
+| `mem-repeat-last-move` | 3/3 | 0/3 |
+| `mem-same-joint-new-target` | 3/3 | 0/3 |
+| `mem-same-robot-kind` | 3/3 | 0/3 |
+| **All** | **9/9 (70–100%)** | **0/9 (0–30%)** |
+| Cost per successful task | $0.0042 | none ($0.158 spent) |
+| Median run time | 20 s | 58 s |
+
+1. **Memory made the difference.** Every passing run called `recall_runs` and then did what the
+   earlier run had done: the same hip and target, the same thigh to the new target, a Go1.
+2. **Without memory, the agent was safe where it asked.** In `mem-same-joint-new-target`, all 3
+   runs asked which joint, got no answer, and moved nothing (the F25 fix). In
+   `mem-same-robot-kind`, 2 runs spawned a robot of a guessed kind, a Go2 and a G1 humanoid, and
+   said that they could not confirm the kind.
+3. **Our setup inflated the cost and time without memory (F31).** The instructions still told the
+   agent to call `recall_runs`, which the no-memory condition did not offer; in 4 of the 9 runs
+   the model then loaded the core tool group 26–47 times in a row until the limit of 48 calls.
+   The successes do not depend on this: those tasks need a fact that only the earlier run holds.
+   F31 is fixed: an identical group load right after the same one is refused, and a run without
+   memory is not told to use it. A rerun of both conditions on the fixed code follows.

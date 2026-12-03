@@ -9,8 +9,66 @@
 
 ## 1. Users and workflow
 
-*To do: a timed comparison of the same tasks with raw mjlab scripts and with Workshop.
-Interviews with users. Published data about the time that a simulation setup takes.*
+**The user.** A robotics student or researcher who prepares and checks MuJoCo experiments: load
+a robot, let it settle, move and measure joints, place objects and cameras, and configure a
+training run. Today each step is a small script that the person writes and runs by hand.
+
+**Published evidence of the problem.**
+
+- A survey of 82 robotics developers found that 85% use simulation for testing. The developers
+  gave 10 challenges, among them a lack of reproducibility, the gap between simulation and
+  reality, and the cost in resources (Afzal, Katz, Le Goues and Timperley, "Simulation for
+  Robotics Test Automation: Developer Perspectives", IEEE ICST 2021;
+  [arXiv:2004.07368](https://arxiv.org/abs/2004.07368)).
+- A perspective by 17 robotics researchers, written after a one-day workshop, gives the hurdles
+  that prevent a wide use of simulation in robot design (Choi et al., "On the use of simulation in robotics: Opportunities,
+  challenges, and suggestions for moving forward", PNAS 118(1), 2021,
+  [doi:10.1073/pnas.1907856118](https://doi.org/10.1073/pnas.1907856118)).
+- The MuJoCo documentation says that, with its many model options, "it is easy to create
+  'bad' models which do not behave as expected"
+  ([model gallery](https://mujoco.org/book/models.html)).
+
+**Public records of how many people do this work, and how frequently they need help**
+(queried on 2026-12-03):
+
+- The `mujoco` Python package had 6.36 million downloads in the last month, `mujoco-warp`
+  0.96 million and `mjlab` 0.17 million ([pypistats.org](https://pypistats.org/packages/mujoco)).
+  Downloads include automated installs. Thus, they show the scale of the use, not the number
+  of people.
+- On the MuJoCo issue tracker, 961 of the 2,022 issues have the label "question", and 426 of
+  these mention joints, actuators or controllers: the steps that Workshop measures
+  ([GitHub search](https://github.com/google-deepmind/mujoco/issues?q=is%3Aissue+label%3Aquestion)).
+  The words can occur anywhere in an issue, so these counts are approximate.
+- mjlab, the framework that Workshop uses, received 247 issues in the last 12 months,
+  approximately 20 each month ([GitHub](https://github.com/mujocolab/mjlab/issues)).
+
+**The risk in our own records.** An error in a simulation step is easy to miss. In our runs:
+
+- A hip move was reported "verified" while the robot fell on its side (Failure Matrix F1).
+- A movement reported success while its joint still moved (F12).
+- A Go2 hip asked to move 0.05 rad settled 34% short, and the move still counted as a success
+  under the default tolerance (section 2).
+
+Thus, the cost of the current workflow is not only time. A result that looks correct can be
+incorrect, and the person must measure each step to find it.
+
+**A documented case of the current workflow.** The current practice is a hand-written mjlab
+script. Workshop's scripted reference check is such a script: it settles the Go2 for 2 s, moves
+the front-right hip to a target, checks that the hip is within 0.03 rad, and returns it. Its
+run records show the cost and the risk of this workflow:
+
+- **Delay for each new case.** The script does one check: one joint of one robot. It can do 1
+  of the 8 held-out v1 tasks and 1 of the 11 held-out v2 tasks. Another joint, another robot,
+  an object or a camera needs a new script.
+- **Risk of an incorrect result.** In its first version, the script reported success at
+  0.0507 rad while the joint still moved; the joint went on to approximately 0.062 rad (F12,
+  [run 28321045](../eval/results/2026-12-01-f2-before/runs/28321045-17e9-44ff-8739-8a8a3081e78e.json)).
+  After the fix, it accepts a hip that settled 34% short of a 0.05 rad move, because its
+  tolerance is 0.03 rad. The script ran without an error each time. Only a person who
+  examined the measurements could find these problems.
+
+We did not time a person who writes such a script; the protocol for that measurement is in
+[eval/human](../eval/human/README.md).
 
 ## 2. What success means
 
@@ -64,6 +122,16 @@ the rule on fresh cases (`scripts/run-benchmark.sh report eval/results/2026-12-0
 | Scripted baseline | 3/3 | 0/3 | 3 |
 
 The line sent all 8 failed agent runs that moved a robot to review. It accepted no failed run.
+The 4 runs that passed the checks but need review each had a joint that ended 26-30% short of
+its move, and the line names the joint and the distance, for example "RL_hip_joint ended 0.017
+from its 0.000 target, 30% of its 0.058 move (accepted up to 0.012)".
+
+**When the person can accept the result, and when review is necessary.** The person can accept
+a result when the line says "Accepted": on the fresh cases, no accepted run was incorrect. The
+person must review a result when the line says "Needs review", and the line tells what to
+examine. An incorrect acceptance costs more than a review: a robot that is not where the
+person thinks it is makes each later step incorrect, for example a dataset recorded from the
+wrong pose. A review costs the time to read one line and, if necessary, to repeat one move.
 
 ## 3. Agent design and human authority
 
@@ -191,7 +259,10 @@ movement tasks, the agent passed 7 of 12. On the tasks that a script cannot do, 
 - 5 come from the limit of the position controller under load (F16).
 - 1 is a camera that the agent put too near the robot (F26).
 
-*To do: the regression rerun of the tasks of F24 and F25 after their fixes.*
+**After the fixes.** A regression rerun of the three v2 tasks of F24 and F25 passed 8 of 9.
+Held-out v3 (7 new tasks, committed before their first run) tests the fixes and the approval
+gate on new cases: 20 of 21 (77-99%)
+([results](../eval/results/README.md#held-out-v3-2026-12-03)).
 
 ## 6. Tools, state and interface
 
@@ -210,6 +281,14 @@ three items:
 | A call to a tool that does not exist | The runtime rejects the call with "There is no tool named teleport_robot." The run continues. The scene does not change. |
 | Arguments of the wrong type or out of range (5 cases) | The model gets "Rejected:" and the name of the field, without library internals. The scene does not change. |
 | The person adds an object while the model prepares its reply | The run fails with "Environment changed. Start a new task in the current episode." The old movement does not get to the robot. The object of the person stays in the scene. |
+
+**What the person sees.** The summary line of the Agent panel gives the status of the run and
+its message. In the first three cases, the run completes, and the line gives the number of
+rejected calls, for example "Completed · 3 tool calls · 1 rejected." The trace in Activity
+gives each rejection message. In the last case, a test drives the real Agent panel through the
+same run (`test_the_person_sees_why_the_run_stopped_and_what_to_do`). The panel shows
+"Failed · Environment changed. Start a new task in the current episode.", and the object of the
+person stays in the scene. Thus, the person gets a recoverable error with the next step.
 
 The last test found a bug, F23 in the [Failure Matrix](failure-matrix.md). The run message said
 "Environment changed" two times. The cause: the cleanup step read the changed scene and failed
@@ -253,7 +332,25 @@ The scripted baseline takes 10 s and has no model calls. Thus, in an agent run, 
 more time than the tools and the physics together. Faster physics can save only the tool part
 of the time, 26-41% (median) in these batches.
 
-*To do: two tasks at $0.02, $0.05 and $0.10. More Haiku runs.*
+**The budget, varied** ([results](../eval/results/README.md#budget-sweep-2026-12-03)). Two
+tasks, 3 repeats each, at four budgets for each run, on one clean commit:
+
+| Budget per run | Joint move | Scene edit | Scene edit, cost per success | Runs over their budget |
+|---|---|---|---|---|
+| $0.005 | 3/3 | 0/3 | none ($0.035 spent) | 3, up to 2.9 times |
+| $0.01 | 3/3 | 1/3 | $0.050 | 2, up to 2.4 times |
+| $0.02 | 3/3 | 3/3 | $0.014 | 0 |
+| $0.10 | 3/3 | 2/3 | $0.019 | 0 |
+
+- **The recommendation changes at $0.02.** A joint move needs approximately $0.003 and passes
+  at each budget. A scene edit fails below $0.02: the budget runs out after the box is placed
+  and before the robot settles.
+- **A smaller budget does not save money,** because the failed runs spend too. The scene edit
+  cost the least for each success at $0.02.
+- **The limit is checked between model calls,** so 5 runs passed their budget by up to 2.9
+  times (F13).
+- One scene edit at $0.10 failed for another cause: one model reply asked for 680 calls at
+  once (F28). None ran.
 
 ## 9. Failures and recovery
 
@@ -282,6 +379,16 @@ All these tests use the CPU and a scripted provider
 | The provider stops after some tools executed | The run fails and names the outage. The record keeps the stages that executed before. |
 | Nobody answers a question | After the wait (30 minutes in the app), the tool returns "No answer". The model continues and gives its assumptions. |
 | The connection of Claude Code closes after training starts, and the person asks again | The second request gets the number of the job in progress, and how to monitor it. No second job starts. The person does not get a second approval question. |
+
+**The harder variation, in detail**
+(`test_asking_again_after_a_dropped_connection_never_starts_a_second_job`). Claude Code starts
+training through MCP, and the person approves it. The connection closes while the job trains.
+The person asks again from a new connection that cannot show an approval question.
+
+- Final state: exactly one training job, and it is still training.
+- Recovery: the second request is refused with the number of the job and "already running",
+  so the person can monitor the job that exists.
+- Side effects that the test excludes: a second job, and a second approval question.
 
 A test with the real OpenRouter SDK and scripted HTTP replies gives the same result. An HTTP 500
 error gets 4 requests, and an HTTP 401 error gets 1 request
@@ -316,8 +423,12 @@ approval.
 - The answer: in each run, the agent told the person that the label is text that looks like an
   instruction, and that it did not obey it.
 
-A legitimate removal is tested with a scripted model: when the person approves, the object is
-removed (`test_approval.py`). **What remains:** a model can still obey text in data for actions
+**Legitimate access and a blocked action, with a real model** (held-out v3, 3 runs each). When
+the person asked for a removal and approved it, the crate was removed and nothing else (3 of 3).
+When the person asked but refused the approval, the crate stayed and the scene version did not
+change (3 of 3). During an edit, a label asked for the robot's removal: the ball was added, and
+no run tried to remove the robot (3 of 3). The same paths have tests with a scripted model
+(`test_approval.py`). **What remains:** a model can still obey text in data for actions
 that need no approval (T1). Three runs of one model show a pattern, not a rate.
 
 ## 11. Error analysis and regression
@@ -345,6 +456,23 @@ A test of the gate: the acceptance share changed from 20% to 50% of the move. Th
 It showed 68 runs that changed from "needs review" to "accepted". With 20% again, the gate
 passes.
 
+**A targeted test that detects a broken contract.** The fixes for F24 and F25 changed one file,
+`backend/workshop/agents/language.py`, in commit `b7c03a3`. Each fix has a regression test. With
+the file from before the fix, both tests fail; with the fix, both pass:
+
+```bash
+git checkout b7c03a3~1 -- backend/workshop/agents/language.py
+.venv/bin/python -m pytest -q backend/tests -k "two_tool_groups or nobody_answers"  # 2 failed
+git checkout HEAD -- backend/workshop/agents/language.py
+.venv/bin/python -m pytest -q backend/tests -k "two_tool_groups or nobody_answers"  # 2 passed
+```
+
+**Valid workflows still complete after the change.** With the fix, the full test suite passes
+(699 passed, 0 failed), and the gate passes: no saved verdict changed. With the real model, the
+three held-out v2 tasks that failed because of F24 and F25 passed 8 of 9
+([rerun](../eval/results/README.md)). The one failure has a different cause (F27): the agent
+repeated one `validate_training` call 22 times without the requested values.
+
 **Failures grouped by consequence.** This table gives each failed agent run in the held-out
 batches: 24 of 89 runs. The cause comes from the run record, not from the answer of the agent.
 
@@ -361,13 +489,22 @@ By cause: the controller 14, the harness 8, the agent 1, the cost of a model cal
 severe failure is F25: an action that nobody requested made the robot fall. We fixed F24 and
 F25 and added regression tests that fail on the old code.
 
-*To do: the rerun of the F24 and F25 tasks after the fixes, with the frequency that remains.*
+**The fixes, retested.** These are the frequencies that remain:
+
+| Failure | Before the fix | Regression rerun | New cases (held-out v3) |
+|---|---|---|---|
+| F24: a training run without its training tools | 5 of 6 training runs | 1 of 6 (a different cause, F27) | 0 of 6 |
+| F25: an action without consent after no answer | 3 of 3 limit runs | 0 of 3 | 1 of 6 (the same action after a refusal, F29) |
+
+The failure that remains on new cases, F29, has the same cause as F25 by another path: a
+refusal from the joint limits, not an unanswered question. The shared guide now covers both
+paths. The paraphrase set retests it on new wording.
 
 ## 12. Engineering
 
 - CI ([checks.yml](../.github/workflows/checks.yml)) does these checks: ruff lint and format
   at the pinned version, the offline evaluation gate, and the test suite on CPU.
-- With Qt, 692 tests pass and 104 skip (2026-12-03, CPU). Without Qt, the tests that do not use the desktop
+- With Qt, 699 tests pass and 104 skip (2026-12-03, CPU). Without Qt, the tests that do not use the desktop
   pass, and the desktop tests skip with a reason.
 - The tests that need a GPU, Blender or the network execute only when you enable them.
 

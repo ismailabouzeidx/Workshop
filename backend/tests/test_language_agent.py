@@ -171,9 +171,19 @@ def test_language_model_discovers_selects_tools_and_receives_measured_feedback(w
             assert stage.status == "succeeded" and stage.action.status == "succeeded"
             joint = next(j for j in stage.observation.robot.joints if j.name == "FR_hip_joint")
             assert joint.position == pytest.approx(target)
-        results = [json.loads(m.content) for m in model.inputs[-1] if isinstance(m, ToolMessage)]
-        assert results[3]["action"]["status"] == "succeeded"
-        assert results[3]["action"]["id"] == str(record.stages[3].action.id)
+        # The model received the measured result of its move in the call after it. Older results
+        # may leave its context later, once the context grows; the record keeps them all.
+        received = [
+            json.loads(m.content)
+            for inputs in model.inputs
+            for m in inputs
+            if isinstance(m, ToolMessage) and '"action": {' in m.content
+        ]
+        assert any(
+            r["action"]["id"] == str(record.stages[3].action.id)
+            and r["action"]["status"] == "succeeded"
+            for r in received
+        )
         assert "2 movements reached their joint targets" in record.message
         assert record.model_response.startswith("The hip")
         assert world.snapshot().status == "paused" and world.snapshot().scene == before.scene
@@ -879,6 +889,32 @@ def test_every_agent_is_told_to_load_one_group_and_not_to_substitute_an_alternat
         assert "do not do the alternative unless\nthe person agrees" in guide
         assert "discover_tools binds one tool group at a time, so call it alone" in guide
         assert "(discover_tools," not in guide
+
+
+def test_old_tool_results_leave_the_models_context_but_stay_in_the_record(world, monkeypatch):
+    from workshop.agents import language
+
+    monkeypatch.setattr(language, "CONTEXT_TRIGGER", 200)
+    monkeypatch.setattr(language, "CONTEXT_KEEP", 1)
+    model = ToolModel(
+        responses=[
+            call("discover_tools"),
+            call("observe"),
+            call("simulate", {"seconds": 0.1}),
+            AIMessage(content="Observed."),
+        ]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(world, "Look at the scene."))
+        wait_for(lambda: not runtime.working)
+        results = [m for m in model.inputs[-1] if isinstance(m, ToolMessage)]
+        assert [m.content == language.CLEARED for m in results] == [True, True, False]
+        # The saved record keeps every result in full.
+        record = runtime.snapshot()
+        assert record.status == "completed" and record.stages[0].result["scene_id"]
+    finally:
+        runtime.close()
 
 
 @pytest.mark.failure("F28")

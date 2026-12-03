@@ -10,11 +10,13 @@ from pathlib import Path
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
     AgentMiddleware,
+    ContextEditingMiddleware,
     ModelCallLimitMiddleware,
     ModelResponse,
     ModelRetryMiddleware,
     ToolCallLimitMiddleware,
 )
+from langchain.agents.middleware.context_editing import ClearToolUsesEdit
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict
@@ -460,6 +462,15 @@ MAX_REJECTIONS = 5
 NO_PROGRESS = ("discover_tools", "observe")
 # Reads whose answer cannot change until something else happens: asking again at once
 # is refused, since a model once listed its training runs fourteen times in a row.
+# Old tool results are cleared from what the model reads once the conversation passes this
+# many tokens (approximate); the newest results stay, and the run record keeps them all.
+# Measured on 3 Dec at 8,000: late calls were 21-35% smaller, but cost per success stayed the
+# same or rose 33%, because a trimmed context misses the provider's prompt cache. So it acts
+# only above where a normal run ends (median last call 19,000-25,000 tokens), as a cap for
+# long runs (up to 116,000 tokens seen).
+CONTEXT_TRIGGER = 40_000
+CONTEXT_KEEP = 3
+CLEARED = "[Cleared to keep the context short. Call the tool again if you need this result.]"
 # A reply that asks for more calls than this at once is not used (F28): none of them runs.
 CALLS_PER_REPLY = 12
 REREADS = (
@@ -1513,6 +1524,16 @@ async def execute_language(runtime):
                 max_delay=30.0,
             ),
             CapabilityGate(toolkit),
+            ContextEditingMiddleware(
+                edits=[
+                    ClearToolUsesEdit(
+                        trigger=CONTEXT_TRIGGER,
+                        keep=CONTEXT_KEEP,
+                        exclude_tools=("ask_user",),
+                        placeholder=CLEARED,
+                    )
+                ]
+            ),
             ModelCallLimitMiddleware(run_limit=CALL_CEILING, exit_behavior="error"),
             ToolCallLimitMiddleware(run_limit=CALL_CEILING, exit_behavior="error"),
         ],

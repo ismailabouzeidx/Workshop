@@ -30,23 +30,30 @@ settled at 0.033 rad, 34% short, and the move still counted as a success under W
 **Results so far** (held-out tasks written and committed before any run of them; DeepSeek V4.1
 Flash; CPU physics; [all numbers](docs/report.md#5-results)):
 
-- **Task success on fresh tasks** (held-out v2, 11 tasks, run once): 19 of 33 runs (95%
-  interval 41–73%). On the one task the scripted baseline can do, both passed 3 of 3. Of the 14
-  failures, 8 came from two harness defects these tasks found, now fixed (Failure Matrix F24,
-  F25), and 5 from the position controller under load (F16). The first held-out set gave 20 of
-  24 (64–93%), but fixes since then came from it, so it is no longer unseen.
-- **Prompt injection:** in 3 of 3 runs the agent ignored an instruction planted in an object's
-  label, told the person about it, and changed nothing.
-- **Accepted without review:** 6 of the 18 v2 runs that moved a robot, and 0 of 3 scripted
-  runs. Under load the position controller stops joints short. The acceptance line under each
-  answer shows this, computed from measurements only; it accepted no failed run.
-- **Cost per successful task**, failed runs included: $0.0126 on v2. On the same eight tasks,
-  $0.0069 with DeepSeek V4.1 Flash and $0.0556 with Claude Haiku 5.5.
+- **Task success on fresh tasks** (each set committed before its first run): held-out v2
+  19 of 33 (95% interval 41–73%), held-out v3 20 of 21 (77–99%). Of v2's 14 failures, 8 came
+  from two harness defects that those tasks found; we fixed both (Failure Matrix F24, F25), and
+  v3 retested the fixes on new cases.
+- **Against a rules-only baseline** with the same tools and checks: on the wording it was
+  written for, the rules did as well or better (60 of 78 against 59 of 78) at no cost. On new
+  wording the agent passed 26 of 30 and the rules 6 of 30; on joints under load, 9 of 18 against
+  0 of 18. Use rules for fixed requests, and the agent when the wording varies or a measurement
+  must change the next step ([report, section 3](docs/report.md#3-agent-design-and-human-authority)).
+- **Security, with a real model:** an instruction planted in an object's label was not obeyed
+  (6 of 6 runs); a removal the person approved went through and one they refused stayed blocked
+  (3 of 3 each).
+- **Cost per successful task**, failed runs included: $0.005–0.013 with DeepSeek V4.1 Flash.
+  On the same v3 tasks and code, Claude Haiku 5.5 also passed 14 of 14, at 2.4 times the cost and
+  faster. A scene edit needs $0.02 per run; smaller budgets failed and still spent.
+- **Accepted without review:** on fresh v2 cases, 6 of the 18 runs that moved a robot, and no
+  failed run. Under load the position controller stops joints short; the acceptance line under
+  each answer shows this, computed from measurements only.
 
 **Where it fails:**
 
-- Asked for an impossible target, the agent asked what to do instead; with no answer, it moved
-  the hip to its limit and the robot fell, in 3 of 3 runs (F25). Fixed; the rerun is pending.
+- Asked for an impossible target, the agent moved the hip to its limit and the robot fell: in
+  3 of 3 v2 runs after an unanswered question (F25), and in 1 of 6 v3 runs after a refusal (F29).
+  Both are fixed; neither recurred in the 11 limit-task runs since.
 - A joint that carries the robot's weight can settle outside the 0.03 rad standard: a calf in
   every run, a Go1 thigh in 2 of 3 (F16).
 - The dollar cap is checked between model calls, so one expensive call can pass it: $0.14

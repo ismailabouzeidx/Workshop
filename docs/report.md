@@ -1,11 +1,49 @@
 # Workshop: evaluation report
 
-> **Draft.** A section marked *To do* gets its text when its work is complete. The summary
-> comes last. A command in [Reproduce](#reproduce) gives each number in this report again.
+> `scripts/reproduce.sh` gives the main numbers of this report again from the saved run records,
+> with no GPU and no model calls ([Reproduce](#reproduce)). Two items wait for a person: a timed
+> case of the current workflow (section 1) and a reproduction on another machine.
 
 ## Summary
 
-*To do: write the summary last.*
+**The problem.** Robotics students and researchers prepare MuJoCo experiments one step at a
+time, with hand-written scripts. A step can report success while its result is incorrect: in
+our records, a hip settled 34% short of a 0.05 rad move, and the move still counted as a success.
+
+**What Workshop does.** A person asks in plain language. An agent selects typed tools that act
+on one mjlab simulation. Workshop validates each call before it has an effect, and reports what
+it measured. It asks the person before it trains, replaces a scene or removes their objects.
+An acceptance line under each answer, calculated from measurements only, tells the person if
+they can use the result or must review it.
+
+**Main results** (DeepSeek V4.1 Flash, CPU physics; each task set committed before its first
+run; section 5):
+
+- **Fresh tasks:** held-out v2 19/33 (41-73%), held-out v3 20/21 (77-99%). On v2, 8 of the 14
+  failures came from two harness defects that the new tasks found (F24, F25). We located them
+  in the traces, fixed them, and retested them: the rerun passed 8 of 9, and v3 tested the
+  fixes on new cases.
+- **Against a rules baseline** with the same tools and checks: on the wording that the rules
+  were written for, the rules did as well or better (60/78 against 59/78) at no cost. On new
+  wording, the agent passed 26 of 30 and the rules 6 of 30. On joints under load, the agent
+  passed 9 of 18 and the rules 0 of 18, because the agent made a second reach after a measured
+  short stop.
+- **Security:** with a real model, an instruction planted in the label of an object was not
+  obeyed in v2 and v3 (6 of 6 runs). A removal that the person approved went through, and a
+  removal that the person refused stayed blocked (3 of 3 each).
+- **Cost:** $0.005-0.013 for each successful task with DeepSeek. Claude Haiku passed the same v3
+  tasks at 2.4 times the cost for each success, and faster. A scene edit needs a budget of $0.02
+  for each run: with less, it failed and still spent money.
+- **Acceptance:** on the fresh v2 cases, the line accepted no failed run, and accepted 6 of the 18
+  runs that moved a robot. The others went to review with the joint and the distance.
+
+**Recommendation.** Use a rules pipeline for a request whose wording is known in advance. Use the
+agent when the wording varies, or when a measured result must change the next step, with a
+budget of $0.02 for each scene edit.
+
+**Limits.** CPU physics; 2 or 3 repeats of each task; one main model. Training runs need a GPU
+and are case studies, not benchmark tasks. No person was timed on the current workflow, and no
+person outside the team has reproduced the results yet (section [Limits](#limits)).
 
 ## 1. Users and workflow
 
@@ -155,25 +193,37 @@ The [threat model](threat-model.md#who-decides-what) tells **who decides what**:
 The approval gate is in the shared dispatch. Thus, it applies to Claude Code through MCP and to
 the built-in agent. It also applies when a tool result contains injected instructions.
 
-**Why rules alone are not sufficient.** The scripted baseline is the rule-based design. It is a
-fixed workflow in [runtime.py](../backend/workshop/agents/runtime.py). It moves one joint, the
-front-right hip of the Go2, to a target that it gets as a number. It does not read the request.
-Thus, it can do 1 of the 8 held-out v1 tasks and 1 of the 11 held-out v2 tasks. The other tasks
-need decisions that a fixed rule does not make:
+**A simpler design on the same cases.** We tested two designs without a model:
 
-- Which robot and which joint the text names, for example "the Go1's rear-left thigh". Each new
-  phrase needs a new parser rule.
-- If the request is complete. "Move the Go2's hip" can mean four joints. The agent must ask.
-- If the request is possible. The Go2 has no head, and its hip turns 1.0472 rad at most. The
-  agent must refuse and change nothing.
-- Where an object or a camera goes, for example "half a metre to the Go2's left".
+- The **scripted check**: a fixed workflow in [runtime.py](../backend/workshop/agents/runtime.py)
+  that moves the front-right hip of the Go2 to a target that it gets as a number. It can do 1
+  task in each held-out set.
+- The **rules baseline** ([rules.py](../backend/workshop/benchmark/rules.py)): fixed patterns read
+  the request, and fixed steps call the agent's own tools, through the same runtime, approval
+  gate and checks. It asks when a leg is not named, refuses a target outside the joint's range,
+  and handles placements, cameras, training setups and removals. We wrote it with the task
+  wording in view, so it shows about the best that a rules design does on these tasks.
 
-On held-out v1, the agent passed 9 of 9 runs of the tasks that the script cannot do (a
-question, a refusal and a scene edit). The regression rerun gave 9 of 9 again. On the one task
-that both designs can do (`held-hip-0.10`), both passed 3 of 3. The script took 10 s (median) and
-cost nothing. The agent took 22-24 s (median) and $0.003-0.006 for each run. **Our
-recommendation:** use the scripted check for a known check with numeric parameters. Use the
-agent when the form of the request changes, or when the request needs a decision.
+Results on the same tasks and checks
+([results](../eval/results/README.md#the-rules-baseline-and-the-paraphrases-2026-12-03)):
+
+| Tasks | Agent | Rules |
+|---|---|---|
+| Original wording: joints under load | 9/18 | 0/18 |
+| Original wording: other joint moves | 9/9 | 9/9 |
+| Original wording: questions, refusals, scene edits, training setups, security | 41/51 | 51/51 |
+| New wording: 10 paraphrases, written after the rules | 26/30 | 6/30 |
+
+**Why rules alone struggle, and where they do not.** On the wording they were written for, the
+rules did as well as the agent or better, at no cost and faster. They failed in two cases:
+
+- **A result that must change the next step.** Under load, the first move of a joint stops
+  short (F16). The agent made a second reach in some runs; the rules have no such step.
+- **Wording that no rule expects.** No rule matched any paraphrase. The rules passed only the
+  two tasks where doing nothing is correct.
+
+**Our recommendation:** use a rules pipeline for a request whose wording is known in advance.
+Use the agent when the wording varies, or when a measured result must change the next step.
 
 **A traced decision that changed the outcome**
 ([traces, section 3](traces.md#3-a-decision-that-changed-the-outcome-try-the-move-again)). In
@@ -183,17 +233,16 @@ joint without a second attempt, and the 2 runs failed. Held-out v2 gave the same
 Go1 thigh: 1 run made a second reach and passed, and 2 runs did not and failed. Thus, 4 of 4
 runs with a second reach passed, and 0 of 4 runs without one.
 
-*To do: compare the training setup of the agent with the default template, the simple
-baseline.*
-
 ## 4. Evaluation design
 
 The tasks, the checks and the thresholds are in [eval/README.md](../eval/README.md). The checks
 read the measured state in each run record. They do not read the answer of the agent or the
-status of the run. There are two conditions:
+status of the run. There are three conditions:
 
 - The agent.
-- A scripted baseline. It does the same reach-and-return movement through the same runtime.
+- The rules baseline: fixed patterns and fixed steps in the place of the model, through the same
+  runtime, tools, approval gate and checks (section 3).
+- The scripted check. It does one reach-and-return movement through the same runtime.
 
 **Held-out v2.** We made fixes from the results of held-out v1 (F14-F22). Thus, v1 is not
 unseen now. On 2 December, we wrote 11 new tasks and committed them before their first run
@@ -226,13 +275,36 @@ provider speed has an effect on each condition. These differences remain:
 - The scripted baseline has no model and no cost limit. Each agent run has a limit of $0.10.
 - DeepSeek and Haiku got the same tasks, code and limit. Haiku did 1 repeat, DeepSeek 3.
 - The human uses their usual tools, also an AI assistant. The protocol records each tool.
+- We wrote the rules baseline after the tasks, with their wording in view. This helps the
+  rules. The paraphrase set, written after the rules, measures how much: 6 of 30 against 60 of
+  78 on the original wording.
 - Our team wrote the tasks, and our team knows the system. Thus, we committed each held-out set
   before its first run. Held-out v2 also has a case where we know that the controller fails (a
   calf under load, F16), so that the set does not contain only tasks that we expect to pass.
 
-*To do: the result of the human baseline.*
+*Pending: the timed attempt by a person, with this protocol. Until then, the comparison with
+the current workflow rests on the documented case in section 1.*
 
 ## 5. Results
+
+**All results at a glance.** Each set was written and committed before its first run. The checks
+read the measured state in the run records
+([eval/results/README.md](../eval/results/README.md)).
+
+| Task set | Condition | Task success (95% CI) | Cost per successful task |
+|---|---|---|---|
+| Held-out v1, 8 tasks (fixes since then came from it) | Agent, DeepSeek | 20/24 (64-93%) | $0.0104 |
+| | Rules | 15/24 (43-79%) | $0 |
+| Held-out v2, 11 tasks | Agent, DeepSeek | 19/33 (41-73%) | $0.0126 |
+| | Rules | 24/33 (56-85%) | $0 |
+| | Scripted check (1 task) | 3/3 (44-100%) | $0 |
+| Held-out v3, 7 tasks | Agent, DeepSeek | 20/21 (77-99%) | $0.0065 |
+| | Rules | 21/21 (85-100%) | $0 |
+| Held-out v3, same code for both models | Agent, DeepSeek | 14/14 (78-100%) | $0.0046 |
+| | Agent, Claude Haiku 5.5 | 14/14 (78-100%) | $0.0112 |
+| Paraphrases, 10 tasks with new wording | Agent, DeepSeek | 26/30 (70-95%) | $0.0073 |
+| | Rules | 6/30 (10-37%) | $0 |
+
 
 Results of held-out v1 and of the regression rerun
 ([eval/results/README.md](../eval/results/README.md)):
@@ -310,7 +382,9 @@ model or start the physics.
 - A decision that changed the outcome: see section 3 of this report.
 - The fault, the fix and the retest of F12, from three batches.
 
-*To do: one training-setup run and its trace. This needs a GPU run.*
+- A training setup: the agent finds a setup that is not valid and corrects it
+  ([traces, section 5](traces.md#5-training-setup-find-the-error-and-correct-it)). A training
+  run itself needs a GPU and has no trace here.
 
 ## 8. Cost and constraints
 
@@ -351,6 +425,18 @@ tasks, 3 repeats each, at four budgets for each run, on one clean commit:
   times (F13).
 - One scene edit at $0.10 failed for another cause: one model reply asked for 680 calls at
   once (F28). None ran.
+
+**Two engineering changes, measured** ([results](../eval/results/README.md#context-trimming-measured-2026-12-03)):
+
+- **Trimming of old tool results** (LangChain's `ContextEditingMiddleware`). On the same tasks, it
+  made late calls 21-35% smaller and runs 1-2 s faster, but the cost for each success stayed the
+  same or rose 33%: a trimmed context misses the provider's cache. Thus, trimming now starts only
+  at 40,000 tokens, above the size at which a normal run ends.
+- **A budget guard** (F13). Before each call, the run closes when another tool round and the final
+  answer would pass the budget. At $0.005, the largest overshoot fell from 2.9 to 2.3 times. It
+  cannot foresee the first call after the world group is loaded: that call reads about 51,000
+  tokens, against 6,000 before, because the 19 world tools have about 19,000 tokens of
+  definitions. A smaller group for simple objects is the next improvement.
 
 ## 9. Failures and recovery
 
@@ -468,7 +554,7 @@ git checkout HEAD -- backend/workshop/agents/language.py
 ```
 
 **Valid workflows still complete after the change.** With the fix, the full test suite passes
-(699 passed, 0 failed), and the gate passes: no saved verdict changed. With the real model, the
+(705 passed, 0 failed), and the gate passes: no saved verdict changed. With the real model, the
 three held-out v2 tasks that failed because of F24 and F25 passed 8 of 9
 ([rerun](../eval/results/README.md)). The one failure has a different cause (F27): the agent
 repeated one `validate_training` call 22 times without the requested values.
@@ -504,11 +590,13 @@ paths. The paraphrase set retests it on new wording.
 
 - CI ([checks.yml](../.github/workflows/checks.yml)) does these checks: ruff lint and format
   at the pinned version, the offline evaluation gate, and the test suite on CPU.
-- With Qt, 699 tests pass and 104 skip (2026-12-03, CPU). Without Qt, the tests that do not use the desktop
+- With Qt, 705 tests pass and 104 skip (2026-12-03, CPU). Without Qt, the tests that do not use the desktop
   pass, and the desktop tests skip with a reason.
 - The tests that need a GPU, Blender or the network execute only when you enable them.
 
-*To do: a CI run on GitHub where a check found a real defect.*
+- Defects that checks found: a test with a scripted model found F23, and the benchmark
+  checks found F24 and F25 on held-out v2. Each fix now has a regression test that fails on the
+  old code. No CI run on GitHub has yet stopped a defect that was pushed.
 
 ## Reproduce
 
@@ -516,22 +604,27 @@ Clone the repository and follow the
 [README](../README.md#build-and-run-from-a-fresh-checkout). Then do these commands:
 
 ```bash
-make lint        # expected: "All checks passed!" and all files already formatted
-make test        # expected: 0 failed; the GPU, Blender and network tests skip
-make gate        # expected: "Gate passed: every saved run is judged as on record."
-# Judge the saved held-out v1 records again with the current checks (no GPU, no model calls):
-scripts/run-benchmark.sh report eval/results/2026-12-01-heldout
+scripts/reproduce.sh          # approximately 1 minute; no GPU and no model calls
+scripts/reproduce.sh --full   # also the whole CPU test suite, approximately 5 minutes
 ```
 
-The report must show these values in the rows "all tasks":
+The script judges the saved run records again with the current checks and compares each value
+with this report. It prints PASS or FAIL for each check, and "Every check matches the report."
+at the end:
 
-- Agent: **20/24 (64%-93%)**, accepted **2/15**, task passed but needs review **9**.
-- Scripted: **3/3**, accepted **0/3**.
+- Lint, and the gate: every saved run is judged as on record.
+- Held-out v1, agent: **20/24 (64%-93%)**, accepted **2/15**, task passed but needs review **9**.
+  Scripted: **3/3**.
+- Held-out v2, agent: **19/33 (41%-73%)**, accepted **6/18**, task passed but needs review **4**.
+  Scripted: **3/3**.
+- A failure case, printed as a trace: the loaded calf (F16), "settled outside 0.03".
+- The regression test of each fixed failure in the Failure Matrix.
 
-The report reads saved measurements. Thus, these values are the same each time. A new run with
-a model gives different values (see the intervals).
+**Tolerance.** The script reads saved measurements, so each value must be the same each time:
+the tolerance is zero. A new run with a model gives different values; the intervals in this
+report show how much they can vary.
 
-*To do: the fresh-clone check, with the commit that it used.*
+The script passes on the development machine (3 December: 705 tests passed with `--full`). A check from a fresh clone on another machine is not done yet.
 
 ## Scope compared with the proposal
 
@@ -542,7 +635,7 @@ gives what is in the repository now, and the reason for each change.
 |---|---|---|
 | Six metrics | `report` calculates five for each batch: tool-call success, invalid calls, completion time, success after a failed call, and cost per successful task in USD (failed runs included). | Section 5 |
 | Policy performance on held-out environments | One verified training run: Go2 walk, seed 42, 8 test environments, compared with the untrained policy ([training-verification.json](training-verification.json)). | One seed only. GPU-minutes are not recorded. Training needs a GPU, and the benchmark machine has no supported GPU. |
-| Compare with the manual workflow | A protocol, committed before the attempt ([eval/human](../eval/human/README.md)). | *To do: the result.* |
+| Compare with the manual workflow | A protocol, committed before the attempt ([eval/human](../eval/human/README.md)). | Pending: one timed attempt by a person. Section 1 gives a documented case. |
 | Compare with a fixed pipeline | The scripted baseline, through the same runtime and checks. | Sections 3 and 4 |
 | Retrieval and experiment memory (documents, past runs, configurations, failures) | Not built. Workshop keeps each run record (`.workshop/runs/`), the project conversation (40 turns; the agent gets the latest 6) and the movement log (`.workshop/actions.jsonl`). The agent cannot search earlier runs. | Future work. Each benchmark run starts in a new project, so a memory of earlier runs cannot change the results here. A test of memory needs its own tasks, with memory on and off at the same budget. |
 | Pilot: G1 navigation in random environments | The benchmark uses Go2 and Go1 tasks: joints, scene edits, a camera and training setups, on CPU physics. Training runs are case studies in [training.md](training.md). | Navigation needs a trained policy, and training needs a GPU. |
@@ -554,3 +647,26 @@ gives what is in the repository now, and the reason for each change.
 - The machine for this report does not use the pinned builds. It uses PyTorch 2.14 for CUDA
   12.6, Warp for CUDA 12, and PySide6 6.9.3. Its OS and its driver cannot use the pinned
   builds. The demo machine of the team uses the pinned builds.
+- **Physics on the CPU only.** Each benchmark run used CPU physics. The GPU path runs the same
+  MuJoCo Warp code, but the two were not compared here.
+- **Small samples.** Each task ran 2 or 3 times, so a task's success rate has a wide interval;
+  the report gives each interval.
+- **One main model.** DeepSeek V4.1 Flash ran every set; Claude Haiku 5.5 ran held-out v1 once and
+  v3 twice.
+- **Tasks that the team wrote.** We committed each set before its first run, and we ran the
+  paraphrases to measure how much the wording of the tasks helps a design written for it.
+- **One measure is a keyword rule.** "Failure not in the first sentence" looks for words that
+  admit a failure; we examined each case by hand.
+- **Training.** A training run needs a GPU. The verified run has one seed and 8 test
+  environments, and GPU-minutes are not recorded.
+- **Memory.** Workshop keeps run records and the last 40 conversation turns, and gives the agent
+  the latest 6. It has no search of earlier experiments (Scope). Earlier answers can carry a
+  wrong claim forward: F9 occurred in 2 of 2 runs that received an earlier answer, and in 0 of
+  60 new runs.
+- **Budgets.** The budget guard checks before each call, but cannot foresee a call that costs
+  much more than the one before it: at $0.005 a run still passed its budget by up to 2.3 times
+  (F13).
+- **Tool definitions.** A scene edit carries about 19,000 tokens of world-tool definitions, most
+  of them for tools that it does not use. This is the main cost of a scene edit.
+- **People.** No person was timed on the current workflow, and no person outside the team has
+  run `scripts/reproduce.sh` on another machine.

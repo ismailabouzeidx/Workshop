@@ -868,6 +868,19 @@ def test_every_agent_is_told_to_keep_the_default_tolerance_and_not_to_guess_caus
         assert 'never open with "Done" unless every step succeeded' in guide
 
 
+@pytest.mark.failure("F24", "F29")
+def test_every_agent_is_told_to_load_one_group_and_not_to_substitute_an_alternative():
+    """Held-out v3: a target outside the joint's limits was refused, and the agent moved the
+    joint to its limit instead; the robot fell (F29). The guide also told agents that
+    discover_tools may run side by side, which the runtime refuses since F24."""
+    from workshop.agents.language import DOMAIN_GUIDE, SYSTEM_PROMPT
+
+    for guide in (SYSTEM_PROMPT, "".join(DOMAIN_GUIDE)):
+        assert "do not do the alternative unless\nthe person agrees" in guide
+        assert "discover_tools binds one tool group at a time, so call it alone" in guide
+        assert "(discover_tools," not in guide
+
+
 @pytest.mark.failure("F11")
 @pytest.mark.parametrize(
     ("reply", "announces"),

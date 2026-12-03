@@ -155,6 +155,9 @@ Read named joints, held targets, source limits, units and scene/episode identity
 Use simulate when settling or advancing dynamics is needed. Physics pauses between tool calls.
 For a staged arm, discover the robots tools plan_arm_motion and pick_place. Give the local
 grip and release points. Report the measured outcome from pick_place.
+If a requested target, object or action cannot be done as asked (for example a target outside
+a joint's limits), say so and offer the nearest alternative; do not do the alternative unless
+the person agrees.
 move_joints accepts absolute radians, validates limits, waits for measured completion, and pauses.
 It reports where each joint settled, so keep its default tolerance unless the user asks for a
 precision. When they do, use it; if a joint settles outside it, report the measured position
@@ -164,9 +167,9 @@ Report a failed or partial result with the measured numbers a tool returned. Nam
 only when a tool result shows it; otherwise say the cause is not known.
 Open the final answer with the outcome. If any requested step failed or ended outside its
 tolerance, say so in the first sentence; never open with "Done" unless every step succeeded.
-Make one tool call per turn, except lookups that change nothing in the scene (discover_tools,
-observe, browse_assets, search_assets, fetch_asset, list_* and the like), which may run side
-by side. Never invent
+Make one tool call per turn, except lookups that change nothing in the scene (observe,
+browse_assets, search_assets, fetch_asset, list_* and the like), which may run side by side.
+discover_tools binds one tool group at a time, so call it alone. Never invent
 tools, contacts, motions, or task success.
 """
 ATTEMPTS_GUIDE = """\

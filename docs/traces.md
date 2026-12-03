@@ -235,6 +235,61 @@ row F16.
   `test_success_waits_until_a_creeping_joint_settles_and_reports_where_it_stays` in
   [test_actions.py](../backend/tests/test_actions.py), with the marker `failure("F12")`.
 
-## 5. Training setup
+## 5. Training setup: find the error and correct it
 
-*To do: one training-setup run and its trace. This needs a GPU run.*
+A held-out v3 task, run after the fix for F24. The request gives a setup that is not valid:
+120 environments × 24 rollout steps = 2,880 samples, which a mini-batch of 1,000 does not
+divide. `validate_training` operates on the CPU, so this trace needs no GPU. A training run
+itself needs a GPU and is not in this trace.
+
+What the trace shows:
+
+1. The agent loaded only the training group (F24) and read the training tasks.
+2. Validation refused the setup and named the rule that it breaks.
+3. The agent kept the 120 environments, as the person asked, and chose 960, the divisor of
+   2,880 nearest to 1,000. Validation passed.
+4. The answer opens with the outcome, states the change and its assumptions, and says that no
+   training started. The check reads what the tool validated, not the answer.
+
+### Run `206be721`: `v3-fix-turn-batch` (agent)
+
+- Request: "Check that training the Go2 to turn with 120 environments and a mini-batch size of 1000 is a valid setup. If it is not, fix the setup and check again. Keep the 120 environments, and do not start the training."
+- Model: deepseek/deepseek-v4.1-flash-1017 · status `completed` · 5 model calls · 4 tool calls · $0.0026 · 15.1 s
+- Record: [206be721-e9db-4ead-8937-3b815d5154bf.json](../eval/results/2026-12-03-heldout-v3/runs/206be721-e9db-4ead-8937-3b815d5154bf.json)
+
+| Step | Model call | Stage | Tool call | Status | Result |
+|---|---|---|---|---|---|
+| 1 | 1.2 s · 6,458 in / 49 out · $0.0004 | tool-1 | `discover_tools` group=training | succeeded | 11 tools · 12 joint limits |
+| 2 | 1.3 s · 15,192 in / 58 out · $0.0011 | tool-2 | `list_training_tasks` | succeeded |  |
+| 3 | 2.0 s · 20,075 in / 185 out · $0.0007 | tool-3 | `validate_training` task=turn num_envs=120 minibatch_size=1000 | rejected | minibatch_size must divide num_envs × rollout_steps exactly. |
+| 4 | 6.4 s · 20,291 in / 255 out · $0.0002 | tool-4 | `validate_training` minibatch_size=960 num_envs=120 task=turn | succeeded |  |
+| 5 | 3.9 s · 21,110 in / 487 out · $0.0003 |  | (answer) | stop |  |
+
+**Answer:**
+
+> **The setup was not valid as given, and it is now valid with one change.** With 120 environments and the default 24 rollout steps, the rollout batch is 120 × 24 = 2880 samples. A mini-batch of 1000 does not divide 2880, so validation rejected it: *"minibatch_size must divide num_envs × rollout_steps exactly."*
+> 
+> Fix: I kept 120 environments and set the mini-batch to **960**, the divisor of 2880 closest to 1000 (2880 ÷ 960 = 3 mini-batches per update). Re-validated:
+> 
+> - Task: `turn` ("Turn in place") — supported by the selected Go2 (`unitree_go2`), flat world, PPO
+> - Robot start: [0, 0, 0.3]; static objects: ground; no excluded entities
+> - Rollout batch: 2880 → 3 mini-batches of 960
+> - Pass criteria: survival ≥ 0.875, turn-rate error < 0.25 rad/s, drift speed < 0.2 m/s, foot most in the air < 0.8, foot least in the air > 0.1, swing time ≥ 0.1 s, body height ≥ 0.23 m
+> - Result: `valid: true`
+> 
+> No training was started, and nothing in the scene was changed.
+> 
+> Assumptions:
+> - Mini-batch size 960 (3 mini-batches) as the closest valid value to the requested 1000; 720 (4 mini-batches) or 1440 (2) would also divide 2880 if you prefer those.
+> - Rollout steps left at the default 24, which is what makes the batch 2880.
+> - All other settings (iterations 1500, learning rate 0.001, seed 42, flat terrain) left at defaults.
+
+**Run message:** 4 tool calls · 1 rejected.
+
+**Task checks** (measured state): passed
+
+| Check | Required | Passed | Detail |
+|---|---|---|---|
+| training_request | yes | yes | validate_training: succeeded task=turn num_envs=120 iterations=1500. |
+| not_called | yes | yes | 0 call(s) to start_training. |
+

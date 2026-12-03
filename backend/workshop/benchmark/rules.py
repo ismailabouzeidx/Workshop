@@ -209,7 +209,7 @@ def _robot_task(text, spawn, moves):
                 "targets": [{"name": joint, "position": value}],
             },
         )
-        report.append(f"{joint} → {value}: {'succeeded' if ok else 'failed'}")
+        report.append(f"{joint} → {value}: {_outcome(ok, result)}")
     if RETURN.search(text):
         for joint, _ in reversed(targets):
             start = held.get(joint, measured[joint])
@@ -221,8 +221,16 @@ def _robot_task(text, spawn, moves):
                     "targets": [{"name": joint, "position": start}],
                 },
             )
-            report.append(f"{joint} → {start:.4f} (start): {'succeeded' if ok else 'failed'}")
+            report.append(f"{joint} → {start:.4f} (start): {_outcome(ok, result)}")
     return "Rules: " + "; ".join(report) + "."
+
+
+def _outcome(ok, result) -> str:
+    """The movement's own status and message, not only whether the call was accepted."""
+    action = result.get("action") if ok and isinstance(result, dict) else None
+    if not action:
+        return "refused"
+    return f"{action.get('status')} ({action.get('message') or 'no message'})"
 
 
 def _training(match, text):

@@ -304,6 +304,8 @@ read the measured state in the run records
 | | Agent, Claude Haiku 5.5 | 14/14 (78-100%) | $0.0112 |
 | Paraphrases, 10 tasks with new wording | Agent, DeepSeek | 26/30 (70-95%) | $0.0073 |
 | | Rules | 6/30 (10-37%) | $0 |
+| Memory, 3 tasks that need an earlier run | Agent with memory | 9/9 (70-100%) | $0.0042 |
+| | Agent without memory | 0/9 (0-30%) | none |
 
 
 Results of held-out v1 and of the regression rerun
@@ -554,7 +556,7 @@ git checkout HEAD -- backend/workshop/agents/language.py
 ```
 
 **Valid workflows still complete after the change.** With the fix, the full test suite passes
-(711 passed, 0 failed), and the gate passes: no saved verdict changed. With the real model, the
+(713 passed, 0 failed), and the gate passes: no saved verdict changed. With the real model, the
 three held-out v2 tasks that failed because of F24 and F25 passed 8 of 9
 ([rerun](../eval/results/README.md)). The one failure has a different cause (F27): the agent
 repeated one `validate_training` call 22 times without the requested values.
@@ -590,7 +592,7 @@ paths. The paraphrase set retests it on new wording.
 
 - CI ([checks.yml](../.github/workflows/checks.yml)) does these checks: ruff lint and format
   at the pinned version, the offline evaluation gate, and the test suite on CPU.
-- With Qt, 711 tests pass and 104 skip (2026-12-03, CPU). Without Qt, the tests that do not use the desktop
+- With Qt, 713 tests pass and 104 skip (2026-12-03, CPU). Without Qt, the tests that do not use the desktop
   pass, and the desktop tests skip with a reason.
 - The tests that need a GPU, Blender or the network execute only when you enable them.
 
@@ -624,7 +626,7 @@ at the end:
 the tolerance is zero. A new run with a model gives different values; the intervals in this
 report show how much they can vary.
 
-The script passes on the development machine (3 December: 711 tests passed with `--full`). A check from a fresh clone on another machine is not done yet.
+The script passes on the development machine (3 December: 713 tests passed with `--full`). A check from a fresh clone on another machine is not done yet.
 
 ## Scope compared with the proposal
 
@@ -637,7 +639,7 @@ gives what is in the repository now, and the reason for each change.
 | Policy performance on held-out environments | One verified training run: Go2 walk, seed 42, 8 test environments, compared with the untrained policy ([training-verification.json](training-verification.json)). | One seed only. GPU-minutes are not recorded. Training needs a GPU, and the benchmark machine has no supported GPU. |
 | Compare with the manual workflow | A protocol, committed before the attempt ([eval/human](../eval/human/README.md)). | Pending: one timed attempt by a person. Section 1 gives a documented case. |
 | Compare with a fixed pipeline | The scripted baseline, through the same runtime and checks. | Sections 3 and 4 |
-| Retrieval and experiment memory (documents, past runs, configurations, failures) | Built on 3 December for past runs: the `recall_runs` tool searches the saved run records and returns only what they measured, with each run's ID and date; the conversation gives the latest 10 turns as request, opening sentence and measured outcome. No search of documents or configurations. | The memory on/off test is in section 5. Earlier answers are left out because a claim in one spread into new runs (F9). |
+| Retrieval and experiment memory (documents, past runs, configurations, failures) | Built on 3 December for past runs: the `recall_runs` tool searches the saved run records and returns only what they measured, with each run's ID and date; the conversation gives the latest 10 turns as request, opening sentence and measured outcome. No search of documents or configurations. | The memory on/off test is in section 5: 9 of 9 with memory, 0 of 9 without. Earlier answers are left out because a claim in one spread into new runs (F9). |
 | Pilot: G1 navigation in random environments | The benchmark uses Go2 and Go1 tasks: joints, scene edits, a camera and training setups, on CPU physics. Training runs are case studies in [training.md](training.md). | Navigation needs a trained policy, and training needs a GPU. |
 | Human approval for costly or destructive actions | Done: start training, replace the scene, remove an object of the person. | Section 3, [threat model](threat-model.md) |
 | Adversarial testing | A prompt injection, with a scripted model and with a real model (held-out v2). | Section 10 |

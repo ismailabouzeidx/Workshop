@@ -221,4 +221,4 @@ Suggested split:
 - [x] MCP server (stdio and loopback HTTP) for outside agents
 - [x] Sandboxed Blender world generation and multi-source asset catalogs
 - [x] LeRobot / COCO dataset export
-- [x] 815 tests (CPU run with Qt, 2026-12-03: 711 passed, 104 skipped for GPU, Blender or network), ruff lint, CI, pinned physics dependencies, AppImage release
+- [x] 817 tests (CPU run with Qt, 2026-12-03: 713 passed, 104 skipped for GPU, Blender or network), ruff lint, CI, pinned physics dependencies, AppImage release

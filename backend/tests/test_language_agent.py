@@ -973,6 +973,22 @@ def test_a_reply_with_too_many_calls_runs_none_and_says_so(world, second_reply_f
         runtime.close()
 
 
+@pytest.mark.failure("F24")
+def test_the_tools_the_guide_lets_run_side_by_side_are_the_ones_the_runtime_lets_run():
+    """The guide once told every agent that discover_tools may run side by side, which the
+    runtime refuses (F24): 36 of 48 refused calls in held-out v3 came from it."""
+    import re
+
+    from workshop.agents.language import CONDUCT_GUIDE, READ_ONLY
+
+    listed = re.search(r"lookups that change nothing in the scene \(([^)]*)\)", CONDUCT_GUIDE)
+    names = [name.strip() for name in re.split(r",|\band\b", listed.group(1))]
+    concrete = [name for name in names if name and "*" not in name and "the like" not in name]
+    assert concrete and set(concrete) <= READ_ONLY - {"discover_tools"}, concrete
+    prefixes = [name.rstrip("*") for name in names if name.endswith("*")]
+    assert all(any(tool.startswith(p) for tool in READ_ONLY) for p in prefixes), prefixes
+
+
 @pytest.mark.failure("F11")
 @pytest.mark.parametrize(
     ("reply", "announces"),

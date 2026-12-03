@@ -4,6 +4,7 @@ Only prose is carried between model turns. Tool calls and scene transactions
 are never restored from the transcript.
 """
 
+import re
 from pathlib import Path
 from uuid import UUID
 
@@ -70,6 +71,34 @@ def activity_summary(record):
     return active or "Thinking…"
 
 
+# Each new request gets this many earlier turns as context: what was asked, how the answer
+# opened, and what was measured. Not the answer's full text: a claim in an earlier answer is not
+# evidence, and one once spread a wrong cause into new runs (Failure Matrix F9). The agent
+# reads earlier measurements in full with recall_runs.
+CONTEXT_TURNS = 10
+OPENING = re.compile(r"^(.+?[.!?])(\s|$)", re.S)
+
+
+def opening(text: str) -> str:
+    """An answer's first sentence, which states its outcome."""
+    text = " ".join((text or "").split())
+    match = OPENING.match(text)
+    return (match.group(1) if match else text)[:300]
+
+
+def measured(record) -> str:
+    """What a run measured: its acceptance verdict and its movements' results."""
+    parts = []
+    verdict = getattr(record, "acceptance", None)
+    if verdict is not None:
+        parts.append(verdict.line)
+    for stage in getattr(record, "stages", ()):
+        action = getattr(stage, "action", None)
+        if action is not None and action.message:
+            parts.append(action.message[:240])
+    return " ".join(parts[:7])[:2000]
+
+
 class Turn(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     id: UUID
@@ -77,6 +106,8 @@ class Turn(BaseModel):
     response: str = Field(max_length=8000)
     status: str = Field(max_length=32)
     summary: str = Field(max_length=2000)
+    # The acceptance verdict and movement results the run measured; empty for older turns.
+    outcome: str = Field(default="", max_length=2000)
     reference: SceneReference | None = None
     datasets: tuple[DatasetLink, ...] = ()
 
@@ -105,14 +136,15 @@ class Conversation:
     def context(self):
         return tuple(
             message
-            for turn in self.data.turns[-6:]
+            for turn in self.data.turns[-CONTEXT_TURNS:]
             for message in (
                 {"role": "user", "content": turn.prompt},
                 {
                     "role": "assistant",
                     "content": (
-                        turn.response[:2500]
-                        + f"\nRecorded outcome: {turn.status}. {turn.summary[:500]}"
+                        f"Answer opened: {opening(turn.response)}\n"
+                        f"Recorded outcome: {turn.status}. {turn.summary[:500]}"
+                        + (f"\nMeasured: {turn.outcome}" if turn.outcome else "")
                     ),
                 },
             )
@@ -126,6 +158,7 @@ class Conversation:
             response=(record.model_response or "")[:8000],
             status=record.status,
             summary=record.message[:2000],
+            outcome=measured(record),
             reference=getattr(record.request, "reference", None),
         )
         self.data.turns = (*tuple(t for t in self.data.turns if t.id != turn.id), turn)[-40:]

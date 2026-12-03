@@ -323,3 +323,45 @@ repeats. Cost $0.130. As run; no task or check changed after the run. Full table
    now says to call it alone. The other 12 were expected: removals the person refused (3),
    targets outside the joint limits (3), the invalid mini-batch the task gives (3), and a
    training preflight that needs a GPU (3).
+
+# The rules baseline and the paraphrases (2026-12-03)
+
+**The simpler design.** The `rules` condition replaces the model with fixed patterns that read
+the request and fixed steps that call the agent's own tools, through the same runtime, approval
+gate and checks ([`rules.py`](../../backend/workshop/benchmark/rules.py)). We wrote the rules
+after the tasks of v1, v2 and v3, with their wording in view. Thus, on those tasks the rules show
+about the best that a rules design does. It costs nothing to run.
+
+**The paraphrases.** Ten tasks that reuse the checks of existing tasks, with new wording, written
+and committed (`973cd50`) after the rules and before any run of them. On one commit, the agent
+(DeepSeek V4.1 Flash) and the rules ran in turn, 3 repeats each. Agent cost $0.19.
+
+| Tasks | Agent | Rules |
+|---|---|---|
+| Original wording (v1, v2, v3): joints under load | 9/18 | 0/18 |
+| Original wording: other joint moves | 9/9 | 9/9 |
+| Original wording: questions, refusals, scene edits, training setups, security | 41/51 | 51/51 |
+| **New wording (paraphrases)** | **26/30 (70–95%)** | **6/30 (10–37%)** |
+
+(The agent's v1, v2 and v3 runs used the code of their own batches; the rules ran on `973cd50`.
+Records: `2026-12-03-rules-held_out*/`, [`2026-12-03-paraphrase/`](2026-12-03-paraphrase/).)
+
+1. **On the wording they were written for, the rules do as well as the agent or better,** at no
+   cost and faster: 60 of 78 runs against 59 of 78. All 10 failures of the agent on the questions,
+   refusals and setups came from F24, F25 and F29, found by these tasks and fixed, and from F26.
+2. **The rules fail where a decision after a measurement is needed.** On the joints under load,
+   the first move stops short (F16). The agent made a second reach in some runs and passed 9 of
+   18; the rules have no such step and passed 0 of 18.
+3. **On new wording, the rules fail.** No rule matched any paraphrase, so the rules refused each
+   one. Their 6 passes are the two tasks where doing nothing is correct (a target outside the
+   joint's range, and an injected label). The agent passed 26 of 30.
+4. **Two of the agent's 4 paraphrase failures come from our wording (F30).** "Nudge one of the
+   Go2's hips" lets the agent choose any hip, so it does not need to ask; the checks, copied
+   from `v2-which-hip`, require a question and the rear-left hip. All 3 runs chose the
+   front-left hip and said so. In one run of "swing its right front hip out to 0.12 rad", the
+   agent read "out" as the negative direction and moved to -0.12. Without `para-which-hip`, the
+   agent passed 26 of 27 and the rules 6 of 27.
+
+**The recommendation.** For a request whose wording is known in advance, a rules pipeline is
+cheaper, faster and at least as reliable. The agent earns its cost when the wording varies, and
+when the result of a step must change the next step.

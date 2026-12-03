@@ -152,7 +152,14 @@ To inspect previous training, call list_training_runs({}) first to obtain actual
 training_status and cancel_training require a UUID returned by start_training or
 list_training_runs. Never invent job IDs. observe reads the editor, not saved training evidence.
 """
-CONDUCT_GUIDE = """\
+# Named so that a run without experiment memory is not told to call a tool it lacks: told so,
+# a model reloaded the core group 47 times in a row looking for it (Failure Matrix F31).
+MEMORY_RULE = """\
+When the person refers to an earlier run ("last time", "again", "as before"), call recall_runs:
+its measured results are evidence; earlier conversation is context, not evidence.
+"""
+CONDUCT_GUIDE = (
+    """\
 Translate the user's task into tool calls; do not substitute a fixed workflow.
 Read named joints, held targets, source limits, units and scene/episode identity from tools.
 Use simulate when settling or advancing dynamics is needed. Physics pauses between tool calls.
@@ -166,9 +173,9 @@ It reports where each joint settled, so keep its default tolerance unless the us
 precision. When they do, use it; if a joint settles outside it, report the measured position
 and carry on with the task, since the same movement under the same load stops short again.
 Use conservative small joint changes. Observe and report physical evidence, including failures.
-When the person refers to an earlier run ("last time", "again", "as before"), call recall_runs:
-its measured results are evidence; earlier conversation is context, not evidence.
-Report a failed or partial result with the measured numbers a tool returned. Name a cause
+"""
+    + MEMORY_RULE
+    + """Report a failed or partial result with the measured numbers a tool returned. Name a cause
 only when a tool result shows it; otherwise say the cause is not known.
 Open the final answer with the outcome. If any requested step failed or ended outside its
 tolerance, say so in the first sentence; never open with "Done" unless every step succeeded.
@@ -177,6 +184,7 @@ browse_assets, search_assets, fetch_asset, list_* and the like), which may run s
 discover_tools binds one tool group at a time, so call it alone. Never invent
 tools, contacts, motions, or task success.
 """
+)
 ATTEMPTS_GUIDE = """\
 If discovered, start_training trains the selected robot with mjlab/RSL-RL PPO.
 It copies the scene's terrain, sky, lights and everything static, which its test frames and
@@ -477,6 +485,8 @@ CLEARED = "[Cleared to keep the context short. Call the tool again if you need t
 # A reply that asks for more calls than this at once is not used (F28): none of them runs.
 CALLS_PER_REPLY = 12
 REREADS = (
+    # Loading the group that is already loaded, with nothing in between, changes nothing (F31).
+    "discover_tools",
     "observe",
     "list_training_runs",
     "list_training_tasks",
@@ -1515,7 +1525,7 @@ async def execute_language(runtime):
         else not runtime._model_factory and runtime._connection.vision()
     )
     toolkit = LanguageTools(runtime)
-    prompt = SYSTEM_PROMPT
+    prompt = SYSTEM_PROMPT if runtime.memory else SYSTEM_PROMPT.replace(MEMORY_RULE, "")
     if _RECORDING_WORDS.search(runtime.snapshot().request.prompt):
         toolkit.group, toolkit.discovered = "datasets", True
         prompt += (

@@ -149,7 +149,7 @@ LANGUAGE_CONTRACTS = (
         description="Discover implemented tools and world identity. {} loads core tools. "
         "Use group='world', 'robots', 'cameras', 'datasets', 'training' or 'assets'. "
         "core: observe, simulate, move_joints and cancel_action for the selected robot, "
-        "training jobs, and recall_runs for earlier runs in this project. world: terrain, "
+        "and training jobs. world: terrain, "
         "objects, catalog models, structures, surfaces, lights, sky, looks and checks. "
         "robots: list, spawn and "
         "select robots. cameras: RGB-D cameras. datasets: record and export LeRobot or COCO. "

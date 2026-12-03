@@ -455,7 +455,8 @@ def test_stop_interrupts_model_request_and_changed_episode_stops_policy(world):
 
 
 def test_framework_call_limit_ends_run_without_marking_task_success(world):
-    model = ToolModel(responses=[call("discover_tools")])
+    # Calls that alternate, since an identical call right after the same one is refused (F31).
+    model = ToolModel(responses=[call("discover_tools"), call("observe")])
     runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
     try:
         runtime.start(language_request(world))
@@ -988,6 +989,40 @@ def test_the_tools_the_guide_lets_run_side_by_side_are_the_ones_the_runtime_lets
     assert concrete and set(concrete) <= READ_ONLY - {"discover_tools"}, concrete
     prefixes = [name.rstrip("*") for name in names if name.endswith("*")]
     assert all(any(tool.startswith(p) for tool in READ_ONLY) for p in prefixes), prefixes
+
+
+@pytest.mark.failure("F31")
+def test_loading_the_loaded_group_again_at_once_is_refused(world):
+    """Without memory, a model once loaded the core group 47 times in a row, until the call
+    limit; an identical load right after the same one now changes nothing and is refused."""
+    model = ToolModel(
+        responses=[call("discover_tools"), call("discover_tools"), AIMessage(content="Ok.")]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        first, again = runtime.snapshot().stages
+        assert first.status == "succeeded"
+        assert again.status == "rejected" and "just gave this answer" in again.message
+    finally:
+        runtime.close()
+
+
+@pytest.mark.failure("F31")
+def test_a_run_without_memory_is_not_told_to_use_it(world):
+    from workshop.agents.language import MEMORY_RULE
+
+    for memory in (True, False):
+        model = ToolModel(responses=[AIMessage(content="Hello.")])
+        runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda m=model: m)
+        runtime.memory = memory
+        try:
+            runtime.start(language_request(world, "Hello"))
+            wait_for(lambda r=runtime: not r.working)
+            assert (MEMORY_RULE in model.inputs[0][0].content) == memory
+        finally:
+            runtime.close()
 
 
 @pytest.mark.failure("F11")

@@ -240,6 +240,35 @@ def test_training_runs_are_listed_briefly_and_not_reread_at_once(tmp_path):
         session.close()
 
 
+@pytest.mark.failure("F27")
+def test_the_same_setup_is_not_validated_twice_in_a_row(tmp_path):
+    """A model once validated one setup 22 times; asking again at once is refused."""
+    session = world()
+    service = TrainingService(tmp_path / "runs", python="/bin/false")
+    setup = {"task": "walk", "num_envs": 64, "iterations": 100}
+    model = ToolModel(
+        responses=[
+            call("discover_tools", {"group": "training"}),
+            call("validate_training", setup),
+            call("validate_training", setup),
+            AIMessage(content="The setup is valid."),
+        ]
+    )
+    runtime = AgentRuntime(
+        SessionEnvironment(session), model_factory=lambda: model, training=service
+    )
+    try:
+        runtime.start(language_request(session, "Check this training setup."))
+        wait_for(lambda: not runtime.working, timeout=20)
+        stages = runtime.snapshot().stages
+        assert stages[1].title == "validate_training" and stages[1].status == "succeeded"
+        assert stages[2].status == "rejected" and "just gave this answer" in stages[2].message
+    finally:
+        runtime.close()
+        service.close()
+        session.close()
+
+
 class JobModel(ToolModel):
     """Scripted calls whose job_id "JOB" becomes the job the run started last."""
 

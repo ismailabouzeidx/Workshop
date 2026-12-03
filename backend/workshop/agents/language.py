@@ -466,6 +466,9 @@ REREADS = (
     "list_training_tasks",
     "describe_training_task",
     "list_training_terms",
+    # The same setup validates the same way: a model once validated one setup 22 times (F27).
+    "validate_training",
+    "preflight_training",
 )
 # Per run. Setting up a world and then a custom training task takes about 30 calls,
 # and each training attempt allows more, to read its report and prepare the next;

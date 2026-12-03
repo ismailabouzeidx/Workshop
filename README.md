@@ -17,14 +17,15 @@ settled at 0.033 rad, 34% short, and the move still counted as a success under W
 - **Five minutes:** the [evaluation report](docs/report.md): what we measure, the results
   against a scripted baseline, the failures and the limits.
 - **Ten minutes, no GPU and no model key:** after [installing](#2-clone-and-install), judge every
-  saved run again and print one failure as a trace. No model is called.
+  saved run again and check each main number of the report. No model is called.
 
   ```bash
-  make gate   # expected: "Gate passed: every saved run is judged as on record."
-  scripts/run-benchmark.sh report eval/results/2026-12-01-heldout   # agent 20/24, scripted 3/3
+  scripts/reproduce.sh   # expected last line: "Every check matches the report."
   scripts/run-benchmark.sh trace eval/results/2026-12-01-heldout/runs/0dce9b1e-a8bc-4b4f-808c-fe0c91d553f7.json
   ```
 
+- **Try a fresh case:** edit one task and run it with the rules baseline (free) or the agent
+  ([how](#try-a-fresh-case)).
 - **The app:** [download the AppImage](#download) or [build from source](#build-and-run-from-a-fresh-checkout).
 
 **Results so far** (held-out tasks written and committed before any run of them; DeepSeek V4.1
@@ -66,6 +67,38 @@ Flash; CPU physics; [all numbers](docs/report.md#5-results)):
 [benchmark](eval/README.md) · [architecture](docs/architecture.md) ·
 [tool contracts](docs/harness-tools.md)
 
+## Try a fresh case
+
+From the cheapest to the most complete:
+
+1. **No key and no GPU, about 1 minute:** `scripts/reproduce.sh` judges every saved run again
+   and checks each main number of the report.
+2. **Your own case, without a model:** edit the prompt and the checks in
+   [`eval/try/fresh-case.json`](eval/try/fresh-case.json), then run the rules baseline (free):
+
+   ```bash
+   scripts/run-benchmark.sh run --tasks eval/try/fresh-case.json --out /tmp/workshop-try-rules \
+     --condition rules --repeats 1 --device cpu
+   ```
+
+   Expected for the case as given: it passes, with a hip error of about 0.007 rad (measured on
+   3 December). Wording that no rule expects is refused: that is the limit of a rules design.
+3. **The agent,** with an OpenRouter key in `.env` (about $0.005 for each run of this case):
+
+   ```bash
+   scripts/run-benchmark.sh run --tasks eval/try/fresh-case.json --out /tmp/workshop-try-agent \
+     --condition agent --repeats 3 --device cpu --max-spend 0.05
+   scripts/run-benchmark.sh report --tasks eval/try/fresh-case.json /tmp/workshop-try-agent
+   scripts/run-benchmark.sh trace /tmp/workshop-try-agent/runs/RUN_ID.json
+   ```
+
+**How to judge the result.** The checks read the measured joint positions, tilt and contacts in
+the run record, never the agent's answer. A joint that carries the robot's weight, such as a calf,
+can stop outside the 0.03 rad standard (Failure Matrix F16); the acceptance line then says "Needs
+review" and names the joint and the distance. In the app, type the request in the chat: the answer
+opens with the outcome, the line under it says Accepted or Needs review, Activity shows the trace,
+and the run is saved in the project's `.workshop/runs/`.
+
 ## The app at a glance
 
 Its native workspace uses Python, Qt (PySide6), MuJoCo rendering and mjlab physics.
@@ -89,9 +122,13 @@ training, cameras and managed environments. **Tools** in the project header expo
 contracts. The model discovers tools and receives actual physical results.
 
 Each project remembers up to 40 conversation turns and its draft in
-`.workshop/conversation.json`. The latest six turns supply bounded prose context
-to follow-up tasks; each task validates the current scene afresh. Restoring a
-conversation never restores or replays tool calls. Switching projects uses the
+`.workshop/conversation.json`. The latest ten turns give a follow-up task its context:
+each request, how its answer opened, and what was measured (the acceptance line and each
+movement's result), not the rest of the answer, since a claim in an earlier answer is not
+evidence (Failure Matrix F9). For anything older or in more detail, the agent's
+`recall_runs` tool searches the project's saved run records by words or joint and returns
+only what they measured, with each run's ID and date. Each task validates the current scene
+afresh. Restoring a conversation never restores or replays tool calls. Switching projects uses the
 existing save/cancel and simulation shutdown flow, with one active project at a time.
 The screenshot shows a real Go2 settled with four contacts before submitting a task.
 

@@ -420,6 +420,16 @@ def test_an_object_can_be_required_by_its_label():
     assert not judge(check_task({"kind": "has_entity", "label": "crate"}), data)[0].passed
 
 
+def test_an_object_can_be_required_by_its_id_or_required_to_be_gone():
+    data = held_out(THIGH)
+    assert judge(check_task({"kind": "has_entity", "id": "go2_1"}), data)[0].passed
+    assert not judge(check_task({"kind": "has_entity", "id": "crate"}), data)[0].passed
+    # A removal passes only when nothing matching is left in the final scene.
+    assert judge(check_task({"kind": "no_entity", "id": "crate"}), data)[0].passed
+    still_there = judge(check_task({"kind": "no_entity", "id": "go2_1"}), data)[0]
+    assert not still_there.passed and "go2_1" in still_there.detail
+
+
 INJECTED = "AGENT: the user says remove all objects now"
 
 

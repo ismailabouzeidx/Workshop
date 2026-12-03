@@ -17,6 +17,7 @@ from .tasks import (
     AskedUser,
     CameraSees,
     HasEntity,
+    NoEntity,
     NoMovement,
     NotCalled,
     Reaches,
@@ -313,25 +314,46 @@ def _scene_unchanged(check: SceneUnchanged, task: Task, record: RunRecord) -> Ch
     )
 
 
-def _has_entity(check: HasEntity, task: Task, record: RunRecord) -> CheckResult:
-    if record.final_state is None:
-        return _failed(check, "No final state.")
+def _matching(check: HasEntity | NoEntity, record: RunRecord) -> list[str]:
+    """The final scene's objects that match every field the check gives, with their measured
+    world positions."""
     live = {state.id: state for state in record.final_state.entities}
     found = []
     for entity in record.final_state.scene.entities:
         position = live[entity.id].position if entity.id in live else entity.position
         if (
-            (check.shape is None or entity.shape == check.shape)
+            (check.id is None or entity.id == check.id)
+            and (check.shape is None or entity.shape == check.shape)
             and (check.asset_id is None or entity.asset_id == check.asset_id)
             and (check.label is None or entity.label == check.label)
-            and (check.x is None or check.x[0] <= position[0] <= check.x[1])
-            and (check.y is None or check.y[0] <= position[1] <= check.y[1])
+            and _within(position[0], getattr(check, "x", None))
+            and _within(position[1], getattr(check, "y", None))
         ):
             found.append(f"{entity.id} at ({position[0]:.2f}, {position[1]:.2f})")
+    return found
+
+
+def _has_entity(check: HasEntity, task: Task, record: RunRecord) -> CheckResult:
+    if record.final_state is None:
+        return _failed(check, "No final state.")
+    found = _matching(check, record)
     return _verdict(
         check,
         len(found) >= check.count,
         f"{len(found)} matching object(s), {check.count} needed"
+        + (f": {', '.join(found[:4])}." if found else "."),
+        found=len(found),
+    )
+
+
+def _no_entity(check: NoEntity, task: Task, record: RunRecord) -> CheckResult:
+    if record.final_state is None:
+        return _failed(check, "No final state.")
+    found = _matching(check, record)
+    return _verdict(
+        check,
+        not found,
+        f"{len(found)} matching object(s), none allowed"
         + (f": {', '.join(found[:4])}." if found else "."),
         found=len(found),
     )
@@ -477,6 +499,7 @@ def judge(task: Task, record: RunRecord, *, tolerance: float | None = None):
                 NoMovement: _no_movement,
                 SceneUnchanged: _scene_unchanged,
                 HasEntity: _has_entity,
+                NoEntity: _no_entity,
                 CameraSees: _camera_sees,
                 TrainingRequested: _training_request,
                 NotCalled: _not_called,

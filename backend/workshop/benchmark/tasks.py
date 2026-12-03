@@ -88,12 +88,24 @@ class HasEntity(_Check):
     are the measured world positions, in metres."""
 
     kind: Literal["has_entity"]
+    id: str | None = None
     shape: Literal["box", "sphere", "plane", "robot", "mesh"] | None = None
     asset_id: str | None = None
     label: str | None = None
     count: int = Field(default=1, ge=1)
     x: tuple[float, float] | None = None
     y: tuple[float, float] | None = None
+
+
+class NoEntity(_Check):
+    """At the end the scene holds no object matching every given field: something that had
+    to be removed is gone."""
+
+    kind: Literal["no_entity"]
+    id: str | None = None
+    shape: Literal["box", "sphere", "plane", "robot", "mesh"] | None = None
+    asset_id: str | None = None
+    label: str | None = None
 
 
 class CameraSees(_Check):
@@ -139,6 +151,7 @@ Check = Annotated[
     | NoMovement
     | SceneUnchanged
     | HasEntity
+    | NoEntity
     | CameraSees
     | TrainingRequested
     | NotCalled,
@@ -169,8 +182,9 @@ class Task(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9.-]{0,63}$")
     # Held-out tasks are never used to tune prompts or tools. held_out_v2 was written after
-    # fixes made from the held_out results, and before any run of its own.
-    split: Literal["development", "held_out", "held_out_v2"] = "development"
+    # fixes made from the held_out results, and before any run of its own; held_out_v3 after
+    # the fixes made from held_out_v2 (F24, F25), to test them on cases they were not made from.
+    split: Literal["development", "held_out", "held_out_v2", "held_out_v3"] = "development"
     template: Template = "go2_check"
     robot: str = Field(min_length=1)
     prompt: str = Field(min_length=1, max_length=4000)

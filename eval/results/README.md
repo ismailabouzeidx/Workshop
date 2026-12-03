@@ -386,3 +386,32 @@ and `2026-12-03-heldout-v3-haiku/`; [report](2026-12-03-v3-models-report.md).
    refused calls fell from 40% (commit `21bb02a`, before the correction) to 8%, because the guide
    no longer tells agents to load two tool groups in one turn.
 3. **F29 did not occur again** in 4 runs of the two limit tasks.
+
+# Context trimming, measured (2026-12-03)
+
+**The change.** LangChain's `ContextEditingMiddleware` replaced older tool results in what the
+model reads with a short placeholder once the conversation passed 8,000 tokens, keeping the 3
+newest; the run record keeps every result. Before: the paraphrases and v3 on `973cd50`. After:
+the same tasks, model, budgets and repeats on code `04d2aba477e5` (uncommitted at run time; the
+batches keep its source). Records: `2026-12-03-context-paraphrase/`, `2026-12-03-context-v3/`.
+
+| | Paraphrases, before → after (30 runs each) | v3, before → after (14 runs each) |
+|---|---|---|
+| Task success | 26/30 → 26/30 | 14/14 → 14/14 |
+| Input tokens of the last call (median) | 23,696 → 18,775 (−21%) | 24,913 → 16,154 (−35%) |
+| Input tokens for each run (median) | 94,054 → 88,227 | 96,839 → 100,301 |
+| Share of input read from the provider's cache | 75% → 63% | 76% → 69% |
+| Cost per successful task | $0.0073 → $0.0072 | $0.0046 → $0.0062 |
+| Median run time | 18 s → 16 s | 10 s → 9 s |
+
+**What it shows.** The trimming made the late calls smaller and the runs a little faster, but it
+did not save money: the cost per success stayed the same on the paraphrases and rose on v3. A
+trimmed context no longer matches what the provider has cached, and cached input is cheap. These
+runs are short (a median of 5 model calls), so there is little old context to remove.
+
+**The decision.** Trimming now starts at 40,000 tokens, above the size at which a normal run ends
+(median last call 19,000–25,000). Below that size, the model reads the same context as before the
+change. Above it, the trimming is a cap for long runs, such as one that reached 116,000 tokens;
+that range is not measured. The number of refused calls fell from 11 to 2 on the paraphrases,
+but the refusals had different causes in each batch, so we do not attribute the fall to the
+trimming.

@@ -23,27 +23,24 @@ results, traces and metrics, failure and security analysis, report**, poster, li
 This is our estimate, from our reading of the rubric. [docs/report.md](docs/report.md) gives
 the evidence for each criterion.
 
-| # | Criterion | 1 Dec | 2 Dec | Evidence now | Main gap |
+| # | Criterion | 2 Dec | 3 Dec | Evidence now | What a person must still do |
 |---|---|---|---|---|---|
-| C1 | User and workflow | 1–2 | 1–2 | None | No timed manual case. No interviews. |
-| C2 | Success and user value | 2–3 | 3–4 | Acceptance line from measurements (`7e14c53`), its counts on held-out v1 | Counts on held-out v2 |
-| C3 | Agentic design | 3 | 3–4 | Approval gate (`8e0bab0`), who decides what, a traced decision that changed the outcome | Training setup of the agent against the default template (GPU) |
-| C4 | Baseline and test design | **1** | 2–3 | 11 tasks (8 held out), scripted baseline, checks on measured state | Runs on held-out v2 (11 tasks, committed before any run). The human baseline result. |
-| C5 | Task completion | 1–2 | 2–3 | 20/24 and 21/24 (DeepSeek), 5/8 (Haiku), with 95% intervals | Runs on v2. Training tasks. |
-| C6 | Tools, state, interface | 4 | 4–5 | Malformed, unknown, out-of-range and stale calls at the real interface (`b2b0e2f`) | None known |
-| C7 | Traces and diagnosis | 3 | 4 | Success, failure, a decision, and F12 fault → fix → retest ([docs/traces.md](docs/traces.md)) | Training-setup trace (GPU) |
-| C8 | Operating constraint and cost | 1–2 | 2–3 | Cost per successful task. $2 cap for each request, $0.10 cap for each benchmark run. | Two tasks at $0.02, $0.05 and $0.10. Model time against tool time. GPU-minutes. |
-| C9 | Failure handling | 2 | 4 | Failure Matrix F1–F23, retry of provider failures, end-to-end failure tests (`4d16372`) | None known |
-| C10 | Security and human control | 2 | 3–4 | Threat model T1–T10 with tests (`6dc775d`), approval gate, injection test with a scripted model | Injection task with a real model |
-| C11 | Error analysis and regression | **1** | 3–4 | A regression test for each fixed row (`5b42ff9`), offline evaluation gate (`8d7eb03`), retests of F2, F12 and F17 | Failure frequency on v2 |
-| C12 | Engineering quality | 4 | 4 | CI: lint, gate and CPU tests on each push (`5fbf24b`) | Bonus: a CI run that found a real defect |
-| C13 | Reproducibility and report | 2–3 | 3 | Report draft with Reproduce commands | Summary. Fresh-clone check. |
+| C1 | User and workflow | 1–2 | 3 | Published studies (ICST 2021, PNAS 2021), public download and issue records, a documented case of the current workflow | One timed attempt; survey answers |
+| C2 | Success and user value | 3–4 | 5 | Acceptance line applied to fresh v2 cases: no failed run accepted; when to accept and when to review | — |
+| C3 | Agentic design | 3–4 | 5 | Rules baseline on every task and on paraphrases; a traced decision (second reach 4/4 against 0/4); approval boundary | — |
+| C4 | Baseline and test design | 2–3 | 5 | Sets committed before their first run; rules and scripted baselines; a fairness section; paraphrases measure the wording bias | The human baseline (optional) |
+| C5 | Task completion | 2–3 | 5 | v2 19/33, v3 20/21, paraphrases 26/30, with intervals, against the baselines | — |
+| C6 | Tools, state, interface | 4–5 | 5 | Malformed and stale cases at the real interface, and what the person sees in the Agent panel | — |
+| C7 | Traces and diagnosis | 4 | 5 | F24 located from traces, fixed, rerun 1/9 to 8/9; a training-setup trace | — |
+| C8 | Operating constraint and cost | 2–3 | 5 | Budget sweep (where the recommendation changes); two models on the same code; model against tool time | — |
+| C9 | Failure handling | 4 | 5 | End-to-end failure tests; the harder variation with its final state and no side effects | — |
+| C10 | Security and human control | 3–4 | 5 | Threat model; real model: injection not obeyed 6/6, approved and refused removals 3/3 each | — |
+| C11 | Error analysis and regression | 3–4 | 5 | Failures grouped by consequence and cause; fixes retested on new cases; remaining frequency | — |
+| C12 | Engineering quality | 4 | 5 | CI; offline gate; targeted tests that fail on the old code; a test that the guide matches the runtime | — |
+| C13 | Reproducibility and report | 3 | 4 | Report with summary and limits; `scripts/reproduce.sh` checks the numbers | An independent rerun on another machine |
 
-Estimated raw total on 2 Dec ≈ 38–47 / 65 (≈ 32–40 / 55). On 1 Dec it was ≈ 26–32 / 65.
-
-3 Dec: a strict re-assessment, counting only evidence in the repository, gave ≈ 41 / 65 before the v2
-run. The v2 run (19/33, injection 3/3) found two harness defects, F24 and F25, now fixed with
-regression tests; their rerun with a real model is pending.
+Estimated raw total on 3 Dec ≈ 62 / 65 (≈ 52 / 55) if each 5 holds; ≈ 58 / 65 (≈ 49 / 55) if the
+reviewer gives 4 to C2, C6, C9 and C12. Two items need a person: C1 and C13.
 
 ## Plan to Saturday
 
@@ -224,4 +221,4 @@ Suggested split:
 - [x] MCP server (stdio and loopback HTTP) for outside agents
 - [x] Sandboxed Blender world generation and multi-source asset catalogs
 - [x] LeRobot / COCO dataset export
-- [x] 803 tests (CPU run with Qt, 2026-12-03: 699 passed, 104 skipped for GPU, Blender or network), ruff lint, CI, pinned physics dependencies, AppImage release
+- [x] 809 tests (CPU run with Qt, 2026-12-03: 705 passed, 104 skipped for GPU, Blender or network), ruff lint, CI, pinned physics dependencies, AppImage release

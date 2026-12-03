@@ -503,6 +503,19 @@ class AgentRuntime:
     def exhausted(self) -> bool:
         return self._budget is not None and self._spent >= self._budget
 
+    def last_call_cost(self) -> float:
+        """What the run's latest agent model call cost; 0 before the first."""
+        with self._lock:
+            calls = self._run.model_calls if self._run is not None else ()
+        return next((call.cost_usd for call in reversed(calls) if call.role == "agent"), 0.0)
+
+    def leaves_no_room(self) -> bool:
+        """The budget would not cover another tool round and then the final answer, each
+        assumed to cost what the last call did (the context only grows, so calls rarely get
+        cheaper). The budget is checked before a call, not after it (Failure Matrix F13)."""
+        last = self.last_call_cost()
+        return self._budget is not None and last > 0 and self._spent + 2 * last > self._budget
+
     def budget(self) -> dict | None:
         """What the task may still spend, for tool results; None without a budget."""
         if self._budget is None:

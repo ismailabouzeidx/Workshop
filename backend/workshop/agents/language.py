@@ -1258,17 +1258,22 @@ class CapabilityGate(AgentMiddleware):
         runtime = self.toolkit.runtime
         left = RUN_SECONDS - runtime.working_seconds()
         calls_left = self.allowance(MODEL_CALLS) - self.model_calls
-        if runtime.exhausted or left <= 0 or calls_left == 0:
+        if runtime.exhausted or runtime.leaves_no_room() or left <= 0 or calls_left == 0:
             # The budget or the time is spent: no more tools, just the account of what
             # was done.
             allowed = set()
             if not self.closing:
                 self.closing = True
+                budget = runtime.budget()
                 if runtime.exhausted:
-                    budget = runtime.budget()
                     spent = (
                         f"The spend budget is used up (${budget['spent_usd']:.2f} of "
                         f"${budget['limit_usd']:.2f})."
+                    )
+                elif runtime.leaves_no_room():
+                    spent = (
+                        f"The spend budget has room for this answer only "
+                        f"(${budget['spent_usd']:.2f} of ${budget['limit_usd']:.2f} spent)."
                     )
                 elif not calls_left:
                     spent = "This is the final model call."

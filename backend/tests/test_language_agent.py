@@ -710,9 +710,11 @@ def test_a_reply_that_only_announces_the_next_step_is_asked_to_make_the_call(wor
 
 
 def test_spend_budget_is_metered_and_ends_the_run_in_text(world):
-    responses = [call("discover_tools"), call("observe"), AIMessage(content="Done, in budget.")]
-    for response in responses:
-        response.response_metadata = {"cost": 0.4}
+    """A first call that alone passes the budget cannot be foreseen: the next call binds no
+    tools and asks for the account in text."""
+    responses = [call("discover_tools"), AIMessage(content="Done, over budget.")]
+    responses[0].response_metadata = {"cost": 0.6}
+    responses[1].response_metadata = {"cost": 0.1}
     model = ToolModel(responses=responses)
     runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
     with pytest.raises(ValueError):
@@ -722,15 +724,37 @@ def test_spend_budget_is_metered_and_ends_the_run_in_text(world):
     wait_for(lambda: not runtime.working, timeout=20)
     record = runtime.snapshot()
     assert record.status == "completed", record.message
-    assert record.spent_usd == pytest.approx(1.2)
-    assert [s.title for s in record.stages] == ["discover_tools", "observe"]
-    # The first result already carried the budget; the second call used it up, so the
-    # third bound no tools and asked for the account in text.
+    assert record.spent_usd == pytest.approx(0.7)
+    assert [s.title for s in record.stages] == ["discover_tools"]
     discovered = next(m for m in model.inputs[-1] if isinstance(m, ToolMessage))
-    assert '"left_usd": 0.1' in discovered.content
-    assert "budget is used up ($0.80 of $0.50)" in model.inputs[-1][-1].content
-    assert model.bindings[-1] == () if len(model.bindings) == 3 else len(model.bindings) == 2
+    assert '"left_usd": 0.0' in discovered.content
+    assert "budget is used up ($0.60 of $0.50)" in model.inputs[-1][-1].content
     assert "Spend budget" in model.inputs[0][0].content and "$0.50" in model.inputs[0][0].content
+
+
+@pytest.mark.failure("F13")
+def test_the_run_closes_while_the_budget_still_covers_the_final_answer(world):
+    """Before each call, the next call is assumed to cost what the last one did. When another
+    tool round and the final answer would not both fit, this call is the final answer."""
+    responses = [
+        call("discover_tools"),
+        call("observe"),
+        call("simulate", {"seconds": 0.1}),
+        AIMessage(content="Closed within the budget."),
+    ]
+    for response in responses:
+        response.response_metadata = {"cost": 0.2}
+    model = ToolModel(responses=responses)
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    request = language_request(world).model_copy(update={"budget_usd": 0.9})
+    runtime.start(request)
+    wait_for(lambda: not runtime.working, timeout=20)
+    record = runtime.snapshot()
+    assert record.status == "completed", record.message
+    assert [s.title for s in record.stages] == ["discover_tools", "observe", "simulate"]
+    # Before the fourth call: $0.60 spent, and two more calls at $0.20 would reach $1.00.
+    assert "room for this answer only ($0.60 of $0.90 spent)" in model.inputs[3][-1].content
+    assert record.spent_usd == pytest.approx(0.8) and record.spent_usd <= 0.9
 
 
 def test_a_run_out_of_working_time_is_warned_then_ends_in_text(world, monkeypatch):

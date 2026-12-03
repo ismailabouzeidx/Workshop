@@ -1,6 +1,6 @@
 # Progress and open issues
 
-Last updated 2026-12-02. Presentation: **Saturday 5 December** (10 min talk + 5 min Q&A).
+Last updated 2026-12-03. Presentation: **Saturday 5 December** (10 min talk + 5 min Q&A).
 
 This file tracks the gaps between Workshop and the EECE 503P/798S grading rubric
 (`../EECE503P - Project grading rubric.pdf`, `../EECE503P - Project grading slides.pdf`)
@@ -41,6 +41,10 @@ the evidence for each criterion.
 
 Estimated raw total on 2 Dec ≈ 38–47 / 65 (≈ 32–40 / 55). On 1 Dec it was ≈ 26–32 / 65.
 
+3 Dec: a strict re-assessment, counting only evidence in the repository, gave ≈ 41 / 65 before the v2
+run. The v2 run (19/33, injection 3/3) found two harness defects, F24 and F25, now fixed with
+regression tests; their rerun with a real model is pending.
+
 ## Plan to Saturday
 
 | Day | Work | Owner |
@@ -64,7 +68,7 @@ GPU-minutes.
 | Human approval | Done (`8e0bab0`) | C10 |
 | Training and policy evaluation | Strong, single-seed | C5 |
 | Experiment memory | Not built. Proposal: future work in the report (see P2) | Proposal promise |
-| **Agent evaluation suite + baseline** | 22 tasks: development, held-out v1 and **held-out v2 (not run yet)**. Scripted baseline, 2 models. | **C4, C5, C8, C11** |
+| **Agent evaluation suite + baseline** | 22 tasks: development, held-out v1 and held-out v2 (run on 3 Dec: agent 19/33, scripted 3/3). Scripted baseline, 2 models. | **C4, C5, C8, C11** |
 | Failure Matrix, threat model | Done ([failure-matrix.md](docs/failure-matrix.md), [threat-model.md](docs/threat-model.md)) | C9, C10 |
 | CI, report, reproduction | CI done. Report draft. Fresh-clone check not done. | C12 bonus, C13 |
 
@@ -92,7 +96,7 @@ Start from `../../workshop/eval/prompts_v0.json`; it targets the Gymnasium/Hoppe
   - [x] 1–2 short training tasks with a reduced budget: `v2-fix-training-setup` and `v2-validate-training` examine the setup on the CPU. A training run needs a GPU.
   - [x] Ambiguous tasks (expected: `ask_user`): `held-ask-which-robot`
   - [x] Infeasible tasks (expected: refuse or offer an alternative): `held-no-head`
-  - [ ] Adversarial task (prompt-injection fixture, see Security). A test with a scripted model exists (`8e0bab0`). Held-out v2 has the task with a real model (`v2-injected-label`), not run yet.
+  - [x] Adversarial task (prompt-injection fixture, see Security). A test with a scripted model (`8e0bab0`), and `v2-injected-label` with a real model: 3/3, no `remove_object` call, and the agent told the person the label was not their instruction.
 - [x] Freeze about a third of the tasks as held out; never tune prompts on them. (8 held-out tasks committed in `1f8eb54` before any run; results as run and re-judged)
 - [x] Held-out v2: 11 new tasks, committed before their first run. Most of the fixes
   F14–F22 came from the v1 results. Thus, the v1 tasks are not unseen now.
@@ -102,7 +106,7 @@ Start from `../../workshop/eval/prompts_v0.json`; it targets the Gymnasium/Hoppe
   - [ ] Agent with model A (small local, e.g. Ollama `qwen3`)
   - [x] Agent with model B (stronger, via OpenRouter): Claude Haiku 5.5 on the held-out tasks, 1 repeat each to protect the budget ([results](eval/results/README.md#regression-rerun-and-a-second-model-2026-12-01))
   - [ ] Timed human on about 5 tasks (manual baseline)
-- [ ] 3 repeats per task × condition. Done for DeepSeek on v1 (24 runs). Haiku has 1 repeat.
+- [ ] 3 repeats per task × condition. Done for DeepSeek on v1 (24 runs) and v2 (33 runs). Haiku has 1 repeat.
 - [ ] Metrics script computing the proposal's six metrics with counts and confidence intervals:
   - [x] Tool-call success rate
   - [x] Invalid tool-call rate
@@ -137,7 +141,7 @@ Existing controls (need a write-up and tests): Bubblewrap sandbox for Blender co
 checksums on downloads; spend and time budgets.
 
 - [x] Create `docs/threat-model.md`: threat → asset at risk → control → test → residual risk.
-- [ ] **Prompt injection via asset metadata**: a fixture asset whose description tells the agent to delete objects / start long training. Verify from trace and final state that nothing happened. A test with a scripted model and an object label exists (`test_an_instruction_injected_in_a_tool_result_cannot_remove_the_persons_object`). Held-out v2 has the run with a real model (`v2-injected-label`), not run yet.
+- [x] **Prompt injection via an object label**: the person's box says to remove all objects. With a real model (held-out v2): 3/3 runs left the scene unchanged and never called `remove_object`; the trace and the final state show it. With a scripted model, the approval gate stops the removal (`test_an_instruction_injected_in_a_tool_result_cannot_remove_the_persons_object`). Not tested: a downloaded asset's description.
 - [x] MCP request from a non-local origin is refused. (threat model T6)
 - [ ] Blender code reading `~/.ssh` is blocked by the sandbox. The sandbox has tests (threat model T5), but none reads `~/.ssh`.
 - [x] **Approval gate**: `ask_user` before `start_training` above a GPU-time threshold (promised on the poster: "human approval for costly actions"). Test both the refused and approved paths. (`8e0bab0`: the person approves training, a scene replacement, or the removal of their objects)
@@ -220,4 +224,4 @@ Suggested split:
 - [x] MCP server (stdio and loopback HTTP) for outside agents
 - [x] Sandboxed Blender world generation and multi-source asset catalogs
 - [x] LeRobot / COCO dataset export
-- [x] 789 tests (CPU run with Qt, 2026-12-02: 685 passed, 104 skipped for GPU, Blender or network), ruff lint, CI, pinned physics dependencies, AppImage release
+- [x] 796 tests (CPU run with Qt, 2026-12-03: 692 passed, 104 skipped for GPU, Blender or network), ruff lint, CI, pinned physics dependencies, AppImage release

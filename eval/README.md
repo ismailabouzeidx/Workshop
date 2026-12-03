@@ -11,9 +11,10 @@ status, the agent's answer, or the tolerance a client asked for.
 scripts/run-benchmark.sh run --out eval/results/NAME --repeats 5
 # Only the held-out tasks:
 scripts/run-benchmark.sh run --out eval/results/NAME --split held_out --repeats 3
-# Only the held-out v2 tasks, on the CPU as the v1 batches, with a spend limit for the batch:
+# Only the held-out v2 tasks, on the CPU as the v1 batches, with a spend limit for the batch
+# (about $0.40 with DeepSeek V4.1 Flash, estimated from the v1 records):
 scripts/run-benchmark.sh run --out eval/results/NAME --split held_out_v2 --repeats 3 \
-  --device cpu --max-spend 5
+  --device cpu --max-spend 0.75
 # One task, one condition:
 scripts/run-benchmark.sh run --out eval/results/NAME --task hip-reach-return-0.08 --condition scripted
 # Summary table for one or more batches:
@@ -39,7 +40,7 @@ A batch folder holds:
 | File | Content |
 |---|---|
 | `metadata.json` | Start and end time, git commit, whether the tree had changes, a SHA-256 of the Workshop source the batch loaded, device, model, budget, tasks |
-| `rows.jsonl` | One row per run: every check with its measurements, success at the standard and stricter tolerances, time, cost, tokens, tool calls, rejected and failed calls, the tolerances requested, movement messages and the agent's answer |
+| `rows.jsonl` | One row per run: every check with its measurements, success at the standard and stricter tolerances, time (also the seconds spent in model calls and in tools), cost, tokens, tool calls, rejected and failed calls, the tolerances requested, movement messages and the agent's answer |
 | `runs/<run id>.json` | The full run record (`RunRecord`): request, model calls, tool calls, timings, final scene |
 | `source.tar.gz` | The Workshop source the batch loaded; hashing its `backend/workshop/**/*.py` as `code_identity` does gives `metadata.json`'s `source_sha256` |
 

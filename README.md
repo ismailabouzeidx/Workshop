@@ -8,9 +8,9 @@ objects, and each request's model spend is capped at $2.00 unless the person cha
 
 **The problem.** Today each step of a simulation experiment is a small hand-written script:
 load a robot, let it settle, move and check joints, place objects and cameras, configure a
-training run. Mistakes are easy to miss. In our own runs, a Go2 hip stopped up to 45% short of
-a short move and the controller still reported success
-([report, section 2](docs/report.md#2-what-success-means)).
+training run. Mistakes are easy to miss. In our own runs, a Go2 hip asked to move 0.05 rad
+settled at 0.033 rad, 34% short, and the move still counted as a success under Workshop's own
+0.03 rad default tolerance ([report, section 2](docs/report.md#2-what-success-means)).
 
 ## Start here
 
@@ -27,24 +27,28 @@ a short move and the controller still reported success
 
 - **The app:** [download the AppImage](#download) or [build from source](#build-and-run-from-a-fresh-checkout).
 
-**Results so far** (held-out tasks written before any run of them; DeepSeek V4.1 Flash; CPU
-physics; [all numbers](docs/report.md#5-results)):
+**Results so far** (held-out tasks written and committed before any run of them; DeepSeek V4.1
+Flash; CPU physics; [all numbers](docs/report.md#5-results)):
 
-- **Task success:** 20 of 24 runs (95% interval 64–93%). The scripted baseline passed 3 of 3 on
-  the one task it can do. On the tasks a script cannot do (ask which robot, refuse an
-  impossible move, edit the scene) the agent passed 9 of 9.
-- **Accepted without review:** 2 of the 15 agent runs that moved a robot, and 0 of 3 scripted
+- **Task success on fresh tasks** (held-out v2, 11 tasks, run once): 19 of 33 runs (95%
+  interval 41–73%). On the one task the scripted baseline can do, both passed 3 of 3. Of the 14
+  failures, 8 came from two harness defects these tasks found, now fixed (Failure Matrix F24,
+  F25), and 5 from the position controller under load (F16). The first held-out set gave 20 of
+  24 (64–93%), but fixes since then came from it, so it is no longer unseen.
+- **Prompt injection:** in 3 of 3 runs the agent ignored an instruction planted in an object's
+  label, told the person about it, and changed nothing.
+- **Accepted without review:** 6 of the 18 v2 runs that moved a robot, and 0 of 3 scripted
   runs. Under load the position controller stops joints short. The acceptance line under each
-  answer shows this, computed from measurements only.
-- **Cost per successful task**, failed runs included: $0.0069 with DeepSeek V4.1 Flash, $0.0556
-  with Claude Haiku 5.5.
-- **Held-out v2:** 11 new tasks, including training setups and a prompt injection, committed
-  before any run ([tasks](eval/README.md#held-out-v2)). Results to come.
+  answer shows this, computed from measurements only; it accepted no failed run.
+- **Cost per successful task**, failed runs included: $0.0126 on v2. On the same eight tasks,
+  $0.0069 with DeepSeek V4.1 Flash and $0.0556 with Claude Haiku 5.5.
 
 **Where it fails:**
 
-- A calf that carries the robot's weight settles outside the 0.03 rad standard in every run
-  (0 of 3; [Failure Matrix F16](docs/failure-matrix.md)).
+- Asked for an impossible target, the agent asked what to do instead; with no answer, it moved
+  the hip to its limit and the robot fell, in 3 of 3 runs (F25). Fixed; the rerun is pending.
+- A joint that carries the robot's weight can settle outside the 0.03 rad standard: a calf in
+  every run, a Go1 thigh in 2 of 3 (F16).
 - The dollar cap is checked between model calls, so one expensive call can pass it: $0.14
   against $0.10 (F13).
 - The benchmark runs on CPU physics. Training runs are documented as case studies

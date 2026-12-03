@@ -26,6 +26,8 @@ from ..agents.provider import ModelConnection
 from ..contracts import AddObject, Command
 from ..projects import create_project
 from .checks import facts, judge, succeeded
+from .rules import MODEL_NAME as RULES
+from .rules import RulesModel
 from .tasks import STANDARD_TOLERANCE, Task
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -100,7 +102,7 @@ def run_once(
     engine_factory=None,
     model_factory=None,
 ) -> Path:
-    """Run `task` once under `condition` ("agent" or "scripted") in a new project under
+    """Run `task` once under `condition` ("agent", "rules" or "scripted") in a new project under
     `work`, and return the path of its saved run record."""
     from ..agents.mcp_server import project_runtime
 
@@ -258,10 +260,14 @@ def run_batch(
                     condition,
                     work=work,
                     device=device,
-                    connection=connection,
+                    # The rules baseline answers in the model's place, through the same
+                    # runtime, tools, approval gate and checks.
+                    connection=dataclasses.replace(connection, model=RULES)
+                    if condition == "rules"
+                    else connection,
                     budget_usd=budget_usd,
                     engine_factory=engine_factory,
-                    model_factory=model_factory,
+                    model_factory=RulesModel if condition == "rules" else model_factory,
                 )
                 record = RunRecord.model_validate_json(path.read_text(encoding="utf-8"))
                 shutil.copy2(path, out / "runs" / path.name)

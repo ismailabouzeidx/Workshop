@@ -11,10 +11,11 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import get_args
 
 from .report import markdown, report
 from .runner import ROOT, run_batch
-from .tasks import load_tasks
+from .tasks import Task, load_tasks
 
 
 def main(argv=None) -> int:
@@ -26,13 +27,13 @@ def main(argv=None) -> int:
     run.add_argument("--task", action="append", default=[], help="task ID (default: all)")
     run.add_argument(
         "--split",
-        choices=("development", "held_out", "held_out_v2"),
+        choices=get_args(Task.model_fields["split"].annotation),
         help="only tasks of this split",
     )
     run.add_argument(
         "--condition",
         action="append",
-        choices=("agent", "scripted"),
+        choices=("agent", "rules", "scripted"),
         help="condition to run (default: agent and scripted)",
     )
     run.add_argument("--model", help="model ID (default: WORKSHOP_AGENT_MODEL)")

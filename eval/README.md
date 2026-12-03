@@ -21,6 +21,17 @@ scripts/run-benchmark.sh run --out eval/results/NAME --task hip-reach-return-0.0
 scripts/run-benchmark.sh report eval/results/NAME [eval/results/OTHER ...]
 ```
 
+**Conditions.** Each condition runs the same task in a new project, with the same checks:
+
+- `agent`: the language model (`WORKSHOP_AGENT_MODEL`).
+- `rules`: a rules-only stand-in for the model ([`rules.py`](../backend/workshop/benchmark/rules.py)).
+  Fixed patterns read the request, and fixed steps call the agent's own tools through the same
+  runtime, validation, approval gate and budgets. A request that no rule matches is refused. We
+  wrote the rules with the task wording in view, so on these tasks they show about the best a
+  rules design does; a new phrasing needs a new rule. It costs nothing to run.
+- `scripted`: Workshop's fixed reference workflow, on the tasks that give a `scripted` target
+  (one front-right hip move of the Go2).
+
 Add `--max-spend DOLLARS` to stop the whole batch once its runs have cost that much; every agent run
 is also capped by `--budget` (checked between model calls, so one expensive call can pass it).
 

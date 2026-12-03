@@ -126,3 +126,36 @@ def test_a_scene_the_person_changed_mid_run_stops_the_agents_stale_movement(worl
     assert "move_joints" not in [s.title for s in record.stages]
     assert robot(world).targets == held
     assert "crate" in {entity.id for entity in world.snapshot().scene.entities}
+
+
+@pytest.mark.failure("F23")
+def test_the_person_sees_why_the_run_stopped_and_what_to_do(qt_app, world):  # noqa: F811
+    """The same stale run in the real Agent panel: the person reads the outcome and the next
+    step in the panel's summary, and the object they added is still in the scene."""
+    from workshop.desktop.agent_panel import AgentPanel
+
+    panel = AgentPanel(world)
+    model = EditsMidRun(
+        responses=[
+            call("discover_tools"),
+            call("observe"),
+            call("move_joints", movement(world, 0.08)),
+            AIMessage(content="Moved the hip."),
+        ]
+    )
+    model.session = world
+    panel.runtime._model_factory = lambda: model
+    panel.show()
+    try:
+        panel.update_environment(world.snapshot())
+        panel.prompt.setPlainText("Move the front-right hip to 0.08 rad.")
+        panel.run_button.click()
+        wait_for(lambda: bool(model.inputs))
+        wait_for(lambda: not panel.runtime.working, timeout=20)
+        panel.refresh()
+        summary = panel.summary.text()
+        assert summary.startswith("Failed · Environment changed. Start a new task in the current")
+        assert "crate" in {entity.id for entity in world.snapshot().scene.entities}
+    finally:
+        panel.close()
+        panel.runtime.close()

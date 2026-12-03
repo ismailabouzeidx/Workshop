@@ -52,6 +52,15 @@ def _ratio(part, whole):
     return part / whole if whole else None
 
 
+def _median_share(rows):
+    shares = [
+        row["model_seconds"] / (row["model_seconds"] + row["tool_seconds"])
+        for row in rows
+        if row.get("model_seconds") is not None and row["model_seconds"] + row["tool_seconds"] > 0
+    ]
+    return statistics.median(shares) if shares else None
+
+
 def summarize(rows) -> dict:
     """Metrics for one group of rows. A run that crashed counts as a failure."""
     runs = len(rows)
@@ -110,6 +119,9 @@ def summarize(rows) -> dict:
             if any(r["working_seconds"] for r in done)
             else None
         ),
+        # Each run's share of its model and tool time spent waiting for the model; rows from
+        # before run records kept these times have none.
+        "median_model_share": _median_share(done),
         "median_failed_movement_seconds": (
             statistics.median(seconds for row in done for seconds in row["failed_movement_seconds"])
             if any(row["failed_movement_seconds"] for row in done)
@@ -163,9 +175,9 @@ def markdown(batches, tasks: TaskSet | None = None) -> str:
     lines = [
         "| Batch | Task | Condition | Runs | Success (95% CI) | At 0.02 / 0.01 | Failed by status,"
         " met standard | Tight tolerance | Accepted | Passed, needs review | Invalid calls |"
-        " Recovered | Failure not in first sentence | Median time | Failed move time |"
-        " Cost per success |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        " Recovered | Failure not in first sentence | Median time | Time in model calls |"
+        " Failed move time | Cost per success |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for group in summary["groups"]:
         low, high = group["success_ci95"]
@@ -196,6 +208,7 @@ def markdown(batches, tasks: TaskSet | None = None) -> str:
                 else f"{group['failure_not_in_headline']}/{group['failed_runs_with_answer']} | "
             )
             + f"{'—' if time is None else f'{time:.0f} s'} | "
+            f"{_percent(group['median_model_share'])} | "
             f"{_seconds(group['median_failed_movement_seconds'])} | "
             f"{_money(group['cost_per_success_usd'])} |"
         )

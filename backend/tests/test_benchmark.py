@@ -10,8 +10,8 @@ from langchain_core.messages import AIMessage
 from test_language_agent import ToolModel, call
 from test_session import TestEngine
 from workshop.agents.models import RunRecord
-from workshop.benchmark.checks import judge, succeeded
-from workshop.benchmark.report import load, markdown, report
+from workshop.benchmark.checks import facts, judge, succeeded
+from workshop.benchmark.report import load, markdown, report, summarize
 from workshop.benchmark.runner import run_batch
 from workshop.benchmark.tasks import Task, TaskSet, load_tasks
 
@@ -153,6 +153,21 @@ def test_batch_runs_both_conditions_in_fresh_projects_and_reports(tmp_path):
     # The rows stored when the batch ran are left unchanged.
     stored = json.loads((batch / "rows.jsonl").read_text().splitlines()[1])
     assert next(c for c in stored["checks"] if c["kind"] == "reaches")["passed"]
+
+
+def test_model_and_tool_time_come_from_the_record_and_fit_inside_the_run():
+    facts_ = facts(record(B3))
+    assert facts_["model_seconds"] > 0 and facts_["tool_seconds"] > 0
+    # Model calls and tools run one after the other, so together they fit in the run.
+    assert facts_["model_seconds"] + facts_["tool_seconds"] <= facts_["wall_seconds"]
+    share = summarize([{**facts_, "success": False}])["median_model_share"]
+    assert share == pytest.approx(
+        facts_["model_seconds"] / (facts_["model_seconds"] + facts_["tool_seconds"])
+    )
+    # Rows written before these times were kept report no share rather than a false 0%.
+    timed = ("model_seconds", "tool_seconds")
+    older = {key: value for key, value in facts_.items() if key not in timed}
+    assert summarize([{**older, "success": False}])["median_model_share"] is None
 
 
 def check_task(*checks):

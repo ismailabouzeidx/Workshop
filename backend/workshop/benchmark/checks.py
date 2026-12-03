@@ -502,6 +502,16 @@ def facts(record: RunRecord) -> dict:
         "wall_seconds": (finished - run.created_at).total_seconds(),
         "working_seconds": run.working_seconds,
         "cost_usd": run.spent_usd,
+        # Where the run's time went: waiting for the model, and inside tools (physics included).
+        # The benchmark answers questions at once, so no waiting for a person is in either.
+        "model_seconds": sum(
+            (call.finished_at - call.started_at).total_seconds() for call in run.model_calls
+        ),
+        "tool_seconds": sum(
+            (stage.finished_at - stage.started_at).total_seconds()
+            for stage in stages
+            if stage.started_at is not None and stage.finished_at is not None
+        ),
         "model_calls": len(run.model_calls),
         "retries": sum(call.retry for call in run.model_calls),
         "request_errors": sum(call.error is not None for call in run.model_calls),

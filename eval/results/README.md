@@ -415,3 +415,30 @@ change. Above it, the trimming is a cap for long runs, such as one that reached 
 that range is not measured. The number of refused calls fell from 11 to 2 on the paraphrases,
 but the refusals had different causes in each batch, so we do not attribute the fall to the
 trimming.
+
+# The budget guard, measured (2026-12-03)
+
+**The change (F13).** Before each model call, the run now closes, with no more tools, when another
+tool round and the final answer, each assumed to cost what the last call did, would pass the
+budget. Rerun of the $0.005 point of the budget sweep: the same two tasks, 3 repeats. Records:
+`2026-12-03-budget-guard-0.005/`.
+
+| $0.005 per run | Before the guard | With the guard |
+|---|---|---|
+| Joint move: success; cost of each run | 3/3; $0.0018–0.0037 | 3/3; $0.0016–0.0033 |
+| Scene edit: success; cost of each run | 0/3; $0.0095–0.0143 | 0/3; $0.0057–0.0113 |
+| Largest overshoot | 2.9 times | 2.3 times |
+| Cost of all 6 runs | $0.0445 | $0.0318 |
+
+1. **The guard reduces the overshoot, but does not remove it.** It did not change the joint moves.
+2. **Why it cannot remove it: the tool definitions of the world group.** In each scene edit, the
+   first call read about 6,000 input tokens and cost $0.0001–0.0002. After the agent loaded the
+   world group, the next call read about 51,000 tokens, mostly not from the cache, and cost
+   $0.0034–0.0068: 20 to 60 times the call before it. No estimate from the last call foresees
+   this. The 19 tools of the world group have about 19,000 tokens of definitions (estimated at
+   4 characters for each token); `stage_interior` alone has about 4,500, and a request to place
+   one box carries them all.
+3. **The next improvement, not done:** a small group for simple objects (add, move, remove,
+   list), apart from interiors, structures and furniture. It would reduce the cost of a simple
+   scene edit and make the guard's estimate hold. It changes the instructions, the MCP server and
+   the tests, so it waits until after the presentation.

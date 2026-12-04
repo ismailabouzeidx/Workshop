@@ -1,5 +1,8 @@
 # Workshop on Mac
 
+Linux is the best-supported platform for Workshop. Use the Mac preview for local
+simulation and Go2 policy training on Apple Silicon.
+
 The Mac build targets **Apple Silicon (M1 or later) with macOS 15 or later**. In
 About This Mac, check that the processor is listed as an Apple chip. The app
 includes Python and the CPU physics runtime.

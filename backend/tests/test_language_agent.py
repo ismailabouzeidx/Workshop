@@ -135,6 +135,7 @@ def world():
     session.close()
 
 
+@pytest.mark.failure("F1")
 def test_language_model_discovers_selects_tools_and_receives_measured_feedback(world):
     model = reach_return_model(world)
     runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
@@ -154,6 +155,7 @@ def test_language_model_discovers_selects_tools_and_receives_measured_feedback(w
             "simulate",
             "move_joints",
             "cancel_action",
+            "recall_runs",
         }
         assert request.prompt in model.inputs[0][-1].content
         assert [s.title for s in record.stages] == [
@@ -170,10 +172,20 @@ def test_language_model_discovers_selects_tools_and_receives_measured_feedback(w
             assert stage.status == "succeeded" and stage.action.status == "succeeded"
             joint = next(j for j in stage.observation.robot.joints if j.name == "FR_hip_joint")
             assert joint.position == pytest.approx(target)
-        results = [json.loads(m.content) for m in model.inputs[-1] if isinstance(m, ToolMessage)]
-        assert results[3]["action"]["status"] == "succeeded"
-        assert results[3]["action"]["id"] == str(record.stages[3].action.id)
-        assert "2 physical movements verified" in record.message
+        # The model received the measured result of its move in the call after it. Older results
+        # may leave its context later, once the context grows; the record keeps them all.
+        received = [
+            json.loads(m.content)
+            for inputs in model.inputs
+            for m in inputs
+            if isinstance(m, ToolMessage) and '"action": {' in m.content
+        ]
+        assert any(
+            r["action"]["id"] == str(record.stages[3].action.id)
+            and r["action"]["status"] == "succeeded"
+            for r in received
+        )
+        assert "2 movements reached their joint targets" in record.message
         assert record.model_response.startswith("The hip")
         assert world.snapshot().status == "paused" and world.snapshot().scene == before.scene
         assert world.snapshot().episode == before.episode
@@ -376,20 +388,139 @@ def test_lookups_that_change_nothing_run_side_by_side(world):
     lookups = AIMessage(
         content="",
         tool_calls=[
-            {"name": "discover_tools", "args": {}, "id": "one"},
-            {"name": "discover_tools", "args": {"group": "world"}, "id": "two"},
+            {"name": "observe", "args": {}, "id": "one"},
+            {"name": "list_robots", "args": {}, "id": "two"},
         ],
     )
+    first = call("discover_tools", {"group": "robots"})
     runtime = AgentRuntime(
-        SessionEnvironment(world), model_factory=lambda: ToolModel(responses=[lookups])
+        SessionEnvironment(world),
+        model_factory=lambda: ToolModel(responses=[first, lookups]),
     )
     try:
         runtime.start(language_request(world))
         wait_for(lambda: not runtime.working)
         stages = runtime.snapshot().stages
-        assert [s.status for s in stages][:2] == ["succeeded", "succeeded"], stages
+        assert [s.status for s in stages][:3] == ["succeeded"] * 3, stages
     finally:
         runtime.close()
+
+
+@pytest.mark.failure("F24")
+def test_two_tool_groups_loaded_in_one_turn_are_refused_so_none_is_silently_unbound(world):
+    """In held-out v2 a model loaded the training and core groups in one turn; core replaced
+    training without saying so, validate_training was never available, and the run looped."""
+    both = AIMessage(
+        content="",
+        tool_calls=[
+            {"name": "discover_tools", "args": {"group": "training"}, "id": "one"},
+            {"name": "discover_tools", "args": {}, "id": "two"},
+        ],
+    )
+    model = ToolModel(
+        responses=[both, call("discover_tools", {"group": "training"}), AIMessage(content="Ok.")]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(world, "Check a training setup."))
+        wait_for(lambda: not runtime.working)
+        stages = runtime.snapshot().stages
+        assert [s.status for s in stages] == ["rejected", "rejected", "succeeded"], stages
+        assert "One tool group is bound at a time" in stages[0].message
+        assert "training, core" in stages[0].message
+        # The group loaded alone stays bound: its tools reach the model's next call.
+        assert "validate_training" in model.bindings[-1]
+    finally:
+        runtime.close()
+
+
+@pytest.mark.failure("F13")
+def test_a_simple_object_edit_binds_only_the_objects_group(world):
+    """Loaded to place one box, the world group bound all 19 world tools to every later call
+    (about 17,000 tokens) and its discovery answer listed them again. The objects group binds
+    the few an object edit needs, with simulate, so settling needs no second load."""
+    version = world.snapshot().scene.version
+    box = {
+        "scene_version": version, "id": "box", "shape": "box", "size": [0.3, 0.3, 0.3],
+        "position": [1.0, 0.0, 0.15], "mass": 1.0,
+    }  # fmt: skip
+    model = ToolModel(
+        responses=[
+            call("discover_tools", {"group": "objects"}),
+            call("add_object", box),
+            call(
+                "update_object",
+                {"scene_version": version + 1, "entity_id": "box", "position": [1.1, 0.0, 0.15]},
+            ),
+            call("simulate", {"seconds": 0.2}),
+            call("look", {"views": ["overview"]}),
+            AIMessage(content="The box stands about a metre in front of the Go2."),
+        ]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(world, "Put a box about one metre in front of the Go2."))
+        wait_for(lambda: not runtime.working, timeout=20)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        objects = {"add_object", "update_object", "remove_object", "list_objects", "simulate"}
+        assert set(model.bindings[1]) == {"discover_tools", "observe", "ask_user", *objects}
+        # The discovery answer lists the same few tools, and names the group among the others.
+        discovery = record.stages[0].result
+        assert {t["name"] for t in discovery["tools"]} == set(model.bindings[1])
+        assert "objects" in discovery["groups"] and "world" in discovery["groups"]
+        assert [s.status for s in record.stages] == ["succeeded"] * 4 + ["rejected"]
+        # A world tool outside the group is refused, naming the group that has it.
+        assert "Call discover_tools(group='world') first" in record.stages[-1].message
+        (placed,) = [e for e in world.snapshot().scene.entities if e.id == "box"]
+        assert placed.position[0] == pytest.approx(1.1)
+    finally:
+        runtime.close()
+
+
+def test_a_tool_in_two_groups_is_offered_in_both_the_smaller_first(world):
+    from workshop.agents.language import LanguageTools
+    from workshop.agents.tools import ALL_TOOL_CONTRACTS, TOOL_GROUPS
+
+    # The objects group is part of world, so a scene build never switches groups to refine
+    # it, and no tool is bound to the model twice.
+    assert set(TOOL_GROUPS["objects"]) < set(TOOL_GROUPS["world"])
+    names = [c.name for c in ALL_TOOL_CONTRACTS]
+    assert len(names) == len(set(names))
+    runtime = AgentRuntime(SessionEnvironment(world))
+    try:
+        tools = LanguageTools(runtime)
+        assert tools.unavailable("add_object") == (
+            "add_object is not loaded. Call discover_tools(group='objects') or "
+            "discover_tools(group='world') first."
+        )
+        assert tools.unavailable("place_model") == (
+            "place_model is not loaded. Call discover_tools(group='world') first."
+        )
+        assert tools.unavailable("simulate").endswith("Call discover_tools({}) first.")
+    finally:
+        runtime.close()
+
+
+@pytest.mark.failure("F13")
+def test_the_groups_the_guide_names_are_the_groups_discovery_loads():
+    import re
+    from typing import get_args
+
+    from workshop.agents.language import DISCOVERY_RULES
+    from workshop.agents.models import DiscoverRequest
+    from workshop.agents.tools import LANGUAGE_CONTRACTS, TOOL_GROUPS
+
+    groups = set(get_args(DiscoverRequest.model_fields["group"].annotation))
+    assert groups == {"core", *TOOL_GROUPS}
+    description = next(c for c in LANGUAGE_CONTRACTS if c.name == "discover_tools").description
+    for text in (DISCOVERY_RULES, description):
+        offered = re.search(r"group='[^.]*'", text).group(0)
+        assert set(re.findall(r"'(\w+)'", offered)) == groups - {"core"}, text
+        assert "objects: add a box or ball" in text or "Load 'objects' to add a box" in text
+    assert "Load 'world' for terrain, structures, surfaces, lights, sky, catalog" in (
+        DISCOVERY_RULES
+    )
 
 
 def test_stop_interrupts_model_request_and_changed_episode_stops_policy(world):
@@ -413,7 +544,8 @@ def test_stop_interrupts_model_request_and_changed_episode_stops_policy(world):
 
 
 def test_framework_call_limit_ends_run_without_marking_task_success(world):
-    model = ToolModel(responses=[call("discover_tools")])
+    # Calls that alternate, since an identical call right after the same one is refused (F31).
+    model = ToolModel(responses=[call("discover_tools"), call("observe")])
     runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
     try:
         runtime.start(language_request(world))
@@ -448,8 +580,10 @@ def test_physical_timeout_is_returned_to_model_with_failed_action_evidence():
         assert record.status == "completed", record.message
         result = json.loads(model.inputs[-1][-1].content)
         assert result["action"]["status"] == "failed" and result["status"] == "paused"
+        # The model reads the measured shortfall instead of guessing at a cause.
+        assert "FR_hip_joint at 0.0000 (target 0.0800, error 0.0800" in result["action"]["message"]
         assert record.stages[-1].status == "failed" and record.stages[-1].observation
-        assert "0 physical movements verified" in record.message
+        assert "0 movements reached their joint targets" in record.message
         assert "1 movement did not succeed" in record.message
         assert "timed out" in record.model_response
     finally:
@@ -476,7 +610,7 @@ def test_native_ollama_adapter_serializes_tools_and_surfaces_server_failure(worl
             assert world.snapshot() == before
         else:
             assert record.status == "completed", record.message
-            assert "2 physical movements verified" in record.message
+            assert "2 movements reached their joint targets" in record.message
             assert len(requests) == 8 and world.snapshot().status == "paused"
             assert requests[-1]["messages"][-1]["role"] == "tool"
     finally:
@@ -488,6 +622,7 @@ def test_openrouter_sdk_tool_roundtrip_and_failure(world, monkeypatch, status):
     """Actual provider SDK and agent loop against HTTP fixtures, with no paid requests."""
     import httpx
     import openrouter
+    from workshop.agents import language
 
     sdk = openrouter.OpenRouter
     requests = []
@@ -542,6 +677,7 @@ def test_openrouter_sdk_tool_roundtrip_and_failure(world, monkeypatch, status):
         )
 
     monkeypatch.setattr(openrouter, "OpenRouter", client)
+    monkeypatch.setattr(language, "RETRY_DELAY", 0.01)
     connection = ModelConnection(model="test/model", provider="openrouter", api_key="test-secret")
     runtime = AgentRuntime(SessionEnvironment(world))
     runtime.connection = connection
@@ -558,6 +694,11 @@ def test_openrouter_sdk_tool_roundtrip_and_failure(world, monkeypatch, status):
             assert record.status == "completed", record.message
             assert len(requests) == 2
             assert any(m["role"] == "tool" for m in requests[1]["messages"])
+        elif status == 500:
+            # The provider's own error, through the real SDK, is sent again, then explained.
+            assert record.status == "failed"
+            assert f"did not answer after {language.RETRIES + 1} attempts" in record.message
+            assert len(requests) == language.RETRIES + 1
         else:
             assert record.status == "failed"
             assert f"OpenRouter request failed (HTTP {status})" in record.message
@@ -635,6 +776,7 @@ def test_followup_uses_prose_history_and_fresh_identity_without_replaying_action
         runtime.close()
 
 
+@pytest.mark.failure("F11")
 def test_a_reply_that_only_announces_the_next_step_is_asked_to_make_the_call(world):
     model = ToolModel(
         responses=[
@@ -659,9 +801,11 @@ def test_a_reply_that_only_announces_the_next_step_is_asked_to_make_the_call(wor
 
 
 def test_spend_budget_is_metered_and_ends_the_run_in_text(world):
-    responses = [call("discover_tools"), call("observe"), AIMessage(content="Done, in budget.")]
-    for response in responses:
-        response.response_metadata = {"cost": 0.4}
+    """A first call that alone passes the budget cannot be foreseen: the next call binds no
+    tools and asks for the account in text."""
+    responses = [call("discover_tools"), AIMessage(content="Done, over budget.")]
+    responses[0].response_metadata = {"cost": 0.6}
+    responses[1].response_metadata = {"cost": 0.1}
     model = ToolModel(responses=responses)
     runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
     with pytest.raises(ValueError):
@@ -671,15 +815,37 @@ def test_spend_budget_is_metered_and_ends_the_run_in_text(world):
     wait_for(lambda: not runtime.working, timeout=20)
     record = runtime.snapshot()
     assert record.status == "completed", record.message
-    assert record.spent_usd == pytest.approx(1.2)
-    assert [s.title for s in record.stages] == ["discover_tools", "observe"]
-    # The first result already carried the budget; the second call used it up, so the
-    # third bound no tools and asked for the account in text.
+    assert record.spent_usd == pytest.approx(0.7)
+    assert [s.title for s in record.stages] == ["discover_tools"]
     discovered = next(m for m in model.inputs[-1] if isinstance(m, ToolMessage))
-    assert '"left_usd": 0.1' in discovered.content
-    assert "budget is used up ($0.80 of $0.50)" in model.inputs[-1][-1].content
-    assert model.bindings[-1] == () if len(model.bindings) == 3 else len(model.bindings) == 2
+    assert '"left_usd": 0.0' in discovered.content
+    assert "budget is used up ($0.60 of $0.50)" in model.inputs[-1][-1].content
     assert "Spend budget" in model.inputs[0][0].content and "$0.50" in model.inputs[0][0].content
+
+
+@pytest.mark.failure("F13")
+def test_the_run_closes_while_the_budget_still_covers_the_final_answer(world):
+    """Before each call, the next call is assumed to cost what the last one did. When another
+    tool round and the final answer would not both fit, this call is the final answer."""
+    responses = [
+        call("discover_tools"),
+        call("observe"),
+        call("simulate", {"seconds": 0.1}),
+        AIMessage(content="Closed within the budget."),
+    ]
+    for response in responses:
+        response.response_metadata = {"cost": 0.2}
+    model = ToolModel(responses=responses)
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    request = language_request(world).model_copy(update={"budget_usd": 0.9})
+    runtime.start(request)
+    wait_for(lambda: not runtime.working, timeout=20)
+    record = runtime.snapshot()
+    assert record.status == "completed", record.message
+    assert [s.title for s in record.stages] == ["discover_tools", "observe", "simulate"]
+    # Before the fourth call: $0.60 spent, and two more calls at $0.20 would reach $1.00.
+    assert "room for this answer only ($0.60 of $0.90 spent)" in model.inputs[3][-1].content
+    assert record.spent_usd == pytest.approx(0.8) and record.spent_usd <= 0.9
 
 
 def test_a_run_out_of_working_time_is_warned_then_ends_in_text(world, monkeypatch):
@@ -706,6 +872,7 @@ def test_a_run_out_of_working_time_is_warned_then_ends_in_text(world, monkeypatc
         runtime.close()
 
 
+@pytest.mark.failure("F13")
 def test_a_reply_that_only_thought_is_retried_with_its_thinking_capped(world):
     from workshop.agents.provider import ModelConnection
 
@@ -807,5 +974,189 @@ def test_last_call_is_reserved_for_reporting_the_built_scene(world, monkeypatch)
         wait_for(lambda: not runtime.working)
         assert runtime.snapshot().status == "completed"
         assert any("final model call" in str(m.content) for m in model.inputs[-1])
+    finally:
+        runtime.close()
+
+
+@pytest.mark.failure("F2", "F9", "F13", "F17")
+def test_every_agent_is_told_to_keep_the_default_tolerance_and_not_to_guess_causes():
+    from workshop.actions import MoveJoints
+    from workshop.agents.language import DOMAIN_GUIDE, SYSTEM_PROMPT
+
+    tolerance = MoveJoints.model_json_schema()["properties"]["tolerance"]
+    assert tolerance["default"] == 0.03 and "Keep the default unless" in tolerance["description"]
+    # The built-in agent and outside agents over MCP share the same conduct guide.
+    for guide in (SYSTEM_PROMPT, "".join(DOMAIN_GUIDE)):
+        assert "Name a cause\nonly when a tool result shows it" in guide
+        assert "keep its default tolerance unless the user asks for a\nprecision" in guide
+        assert "report the measured position\nand carry on with the task" in guide
+        assert 'never open with "Done" unless every step succeeded' in guide
+
+
+@pytest.mark.failure("F24", "F29")
+def test_every_agent_is_told_to_load_one_group_and_not_to_substitute_an_alternative():
+    """Held-out v3: a target outside the joint's limits was refused, and the agent moved the
+    joint to its limit instead; the robot fell (F29). The guide also told agents that
+    discover_tools may run side by side, which the runtime refuses since F24."""
+    from workshop.agents.language import DOMAIN_GUIDE, SYSTEM_PROMPT
+
+    for guide in (SYSTEM_PROMPT, "".join(DOMAIN_GUIDE)):
+        assert "do not do the alternative unless\nthe person agrees" in guide
+        assert "discover_tools binds one tool group at a time, so call it alone" in guide
+        assert "(discover_tools," not in guide
+
+
+def test_old_tool_results_leave_the_models_context_but_stay_in_the_record(world, monkeypatch):
+    from workshop.agents import language
+
+    monkeypatch.setattr(language, "CONTEXT_TRIGGER", 200)
+    monkeypatch.setattr(language, "CONTEXT_KEEP", 1)
+    model = ToolModel(
+        responses=[
+            call("discover_tools"),
+            call("observe"),
+            call("simulate", {"seconds": 0.1}),
+            AIMessage(content="Observed."),
+        ]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(world, "Look at the scene."))
+        wait_for(lambda: not runtime.working)
+        results = [m for m in model.inputs[-1] if isinstance(m, ToolMessage)]
+        assert [m.content == language.CLEARED for m in results] == [True, True, False]
+        # The saved record keeps every result in full.
+        record = runtime.snapshot()
+        assert record.status == "completed" and record.stages[0].result["scene_id"]
+    finally:
+        runtime.close()
+
+
+@pytest.mark.failure("F28")
+@pytest.mark.parametrize("second_reply_floods", [False, True])
+def test_a_reply_with_too_many_calls_runs_none_and_says_so(world, second_reply_floods):
+    from workshop.agents.language import CALLS_PER_REPLY
+
+    flood = AIMessage(
+        content="",
+        tool_calls=[
+            {"name": "simulate", "args": {"seconds": 0.1}, "id": f"flood-{i}"}
+            for i in range(CALLS_PER_REPLY + 28)
+        ],
+    )
+    model = ToolModel(
+        responses=[flood, flood if second_reply_floods else AIMessage(content="Nothing ran.")]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    before = world.snapshot()
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert record.stages == () and world.snapshot() == before
+        if second_reply_floods:
+            assert record.status == "failed"
+            assert record.message.startswith("The model asked for 40, then 40 tool calls")
+        else:
+            assert record.status == "completed"
+            assert "asked for 40 tool calls at once, so none ran" in model.inputs[-1][-1].text
+    finally:
+        runtime.close()
+
+
+@pytest.mark.failure("F24")
+def test_the_tools_the_guide_lets_run_side_by_side_are_the_ones_the_runtime_lets_run():
+    """The guide once told every agent that discover_tools may run side by side, which the
+    runtime refuses (F24): 36 of 48 refused calls in held-out v3 came from it."""
+    import re
+
+    from workshop.agents.language import CONDUCT_GUIDE, READ_ONLY
+
+    listed = re.search(r"lookups that change nothing in the scene \(([^)]*)\)", CONDUCT_GUIDE)
+    names = [name.strip() for name in re.split(r",|\band\b", listed.group(1))]
+    concrete = [name for name in names if name and "*" not in name and "the like" not in name]
+    assert concrete and set(concrete) <= READ_ONLY - {"discover_tools"}, concrete
+    prefixes = [name.rstrip("*") for name in names if name.endswith("*")]
+    assert all(any(tool.startswith(p) for tool in READ_ONLY) for p in prefixes), prefixes
+
+
+@pytest.mark.failure("F31")
+def test_loading_the_loaded_group_again_at_once_is_refused(world):
+    """Without memory, a model once loaded the core group 47 times in a row, until the call
+    limit; an identical load right after the same one now changes nothing and is refused."""
+    model = ToolModel(
+        responses=[call("discover_tools"), call("discover_tools"), AIMessage(content="Ok.")]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        first, again = runtime.snapshot().stages
+        assert first.status == "succeeded"
+        assert again.status == "rejected" and "just gave this answer" in again.message
+    finally:
+        runtime.close()
+
+
+@pytest.mark.failure("F31")
+def test_a_run_without_memory_is_neither_told_of_it_nor_shown_it(world):
+    """The rerun on the first fix found a second path: discovery still listed recall_runs, and
+    a run alternated group loads with other reads until the call limit."""
+    from workshop.agents.language import MEMORY_RULE
+
+    for memory in (True, False):
+        model = ToolModel(responses=[call("discover_tools"), AIMessage(content="Hello.")])
+        runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda m=model: m)
+        runtime.memory = memory
+        try:
+            runtime.start(language_request(world, "Hello"))
+            wait_for(lambda r=runtime: not r.working)
+            assert (MEMORY_RULE in model.inputs[0][0].content) == memory
+            (discovery,) = runtime.snapshot().stages
+            listed = {tool["name"] for tool in discovery.result["tools"]}
+            assert ("recall_runs" in listed) == memory
+            assert listed <= set(model.bindings[-1])  # Everything listed can be called.
+        finally:
+            runtime.close()
+
+
+@pytest.mark.failure("F11")
+@pytest.mark.parametrize(
+    ("reply", "announces"),
+    [
+        # Seen in a benchmark run: the run ended here and the robot never moved.
+        ("Robot is at z=0.55, in the air. Let it settle: simulate a few seconds.", True),
+        ("Now I'll observe the robot to read its joints.", True),
+        ("The hip reached 0.0612 and returned to 0.0011.\nAssumptions:\n- tolerance 0.03", False),
+        ("I could not observe the training data from here.", False),
+        ("Done. The movement failed: FR_hip_joint stopped 0.0156 short.", False),
+    ],
+)
+def test_announce_only_replies_are_recognized_by_sentence_and_tool_name(reply, announces):
+    from workshop.agents.language import CapabilityGate
+
+    tools = {"discover_tools", "observe", "simulate", "move_joints", "ask_user"}
+    assert CapabilityGate._announces_action(AIMessage(content=reply), tools) is announces
+
+
+@pytest.mark.failure("F11")
+def test_a_reply_naming_its_next_tool_is_asked_to_make_the_call(world):
+    model = ToolModel(
+        responses=[
+            call("discover_tools"),
+            AIMessage(content="Robot is at z=0.55, in the air. Let it settle: simulate 2 seconds."),
+            call("simulate", {"seconds": 2}),
+            AIMessage(content="Settled on four feet."),
+        ]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(world))
+        wait_for(lambda: not runtime.working)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        assert [s.title for s in record.stages] == ["discover_tools", "simulate"]
+        assert "announced a next step" in model.inputs[2][-1].content
+        assert [c.retry for c in record.model_calls] == [False, False, True, False]
     finally:
         runtime.close()

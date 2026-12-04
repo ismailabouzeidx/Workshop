@@ -4,6 +4,8 @@ import threading
 import time
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -12,12 +14,16 @@ from ..actions import CancelAction, JointTarget, MoveJoints
 from ..collection.models import CollectionCommand, CollectionReport
 from ..contracts import CameraFrame, Command, Operation, SceneEdit, SpawnRobot
 from ..scene import Snapshot
+from . import acceptance
 from .environment import Environment
 from .models import (
+    FINISHED_STAGES,
     AgentRun,
     LanguageRequest,
+    ModelCall,
     Observation,
     PendingQuestion,
+    RunRecord,
     RunRequest,
     RunStatus,
     TaskIdentity,
@@ -99,6 +105,10 @@ class AgentRuntime:
         self.relay_question = None
         # Training jobs this run started: when each started and, once seen, ended.
         self._trained: dict = {}
+        # The person's own objects and whether they approved this request's training
+        # (approval.py).
+        self._preexisting: frozenset[str] = frozenset()
+        self._training_approved = False
         self._training_budget = 0.0
         self._budget: float | None = None
         self._spent = 0.0
@@ -116,6 +126,13 @@ class AgentRuntime:
         # The live Blender scene (external.session.BlenderSession).
         self._session = None
         self._session_client: str | None = None
+        # Folder where each finished run is saved as <run id>.json (RunRecord); None keeps
+        # runs in memory only. A project sets its .workshop/runs.
+        self.records: Path | None = None
+        # Experiment memory (recall_runs over the saved run records); off for a comparison.
+        self.memory = True
+        # Why the last finished run could not be saved; empty when it was.
+        self.record_error = ""
 
     def snapshot(self) -> AgentRun | None:
         with self._lock:
@@ -166,17 +183,55 @@ class AgentRuntime:
             return self._finish(status, message)
 
     def _finish(self, status: RunStatus, message: str) -> AgentRun:
+        working = self.working_seconds()
+        now = datetime.now(UTC)
+        try:
+            final_state = self.environment.observe()
+        except Exception:
+            final_state = None
         with self._lock:
             stages = tuple(
-                s.model_copy(update={"status": status, "message": message})
+                s.model_copy(update={"status": status, "message": message, "finished_at": now})
                 if s.status == "running"
                 else s
                 for s in self._run.stages
             )
+            # Judged from measurements alone, so the summary under the answer says whether
+            # its movements can be taken as they are, whatever the model wrote.
+            ended = self._run.model_copy(update={"stages": stages})
+            verdict = acceptance.judge(ended, final_state)
             self._run = self._run.model_copy(
-                update={"status": status, "message": message, "stages": stages}
+                update={
+                    "status": status,
+                    "message": f"{message} {verdict.line}".strip() if verdict else message,
+                    "stages": stages,
+                    "finished_at": now,
+                    "working_seconds": round(working, 3),
+                    "acceptance": verdict,
+                    # Shown beside the status, which says only how the run ended (F3).
+                    "outcome": acceptance.outcome(ended, verdict),
+                }
             )
-            return self._run
+            record = self._run
+        self._save(record, final_state)
+        return record
+
+    def _save(self, record: AgentRun, final_state: Snapshot | None) -> None:
+        """Write the finished run and the world it left; a failure never fails the run."""
+        self.record_error = ""
+        if self.records is None:
+            return
+        try:
+            self.records.mkdir(parents=True, exist_ok=True)
+            path = self.records / f"{record.id}.json"
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(
+                RunRecord(run=record, final_state=final_state).model_dump_json(indent=2),
+                encoding="utf-8",
+            )
+            temporary.replace(path)
+        except OSError as error:
+            self.record_error = f"Could not save the run record: {error}"
 
     def _open(self, request: RunRequest | LanguageRequest, *, hosted_by=None) -> AgentRun:
         request = type(request).model_validate(request.model_dump())
@@ -219,10 +274,15 @@ class AgentRuntime:
         self._waited = 0.0
         self._waiting = 0
         self._trained = {}
+        self._preexisting = frozenset(entity.id for entity in snapshot.scene.entities)
+        self._training_approved = False
         self._training_budget = request.training_hours * 3600 if language else 0.0
         self._budget = request.budget_usd if language else None
         self._spent = 0.0
         self._cycle_marks = []
+        # Each run's working time starts when it opens; the language loop restarts it
+        # once its graph is built.
+        self._started = time.monotonic()
         if self._session is not None and (hosted_by is None or hosted_by != self._session_client):
             # A live scene belongs to the agent that built it; the same agent coming back
             # after a quiet spell keeps it.
@@ -247,6 +307,7 @@ class AgentRuntime:
                         "profile": "language",
                         "stages": (),
                         "model": hosted_by or self._connection.model or "Injected test model",
+                        "context": tuple(self.conversation),
                     }
                     if language
                     else {}
@@ -383,19 +444,41 @@ class AgentRuntime:
             worker.join(timeout=2)
         self.close_session()
 
-    def charge(self, message) -> float:
-        """Add a model reply's reported cost (OpenRouter's usage.cost) to this run's spend."""
+    def charge(self, message, *, started=None, role="agent", retry=False, error=None) -> float:
+        """Add a model reply's reported cost (OpenRouter's usage.cost) to this run's spend,
+        and the call itself to the run's trace. `message` is None when the request failed
+        with `error`; `started` is when the request was sent."""
         metadata = getattr(message, "response_metadata", None) or {}
         try:
-            cost = float(metadata.get("cost") or 0.0)
+            cost = max(float(metadata.get("cost") or 0.0), 0.0)
         except (TypeError, ValueError):
             cost = 0.0
-        if cost <= 0:
-            return 0.0
+        usage = getattr(message, "usage_metadata", None) or {}
+        reason = metadata.get("finish_reason") or metadata.get("done_reason")
+        finished = datetime.now(UTC)
+        call = ModelCall(
+            role=role,
+            started_at=started or finished,
+            finished_at=finished,
+            input_tokens=int(usage.get("input_tokens") or 0),
+            output_tokens=int(usage.get("output_tokens") or 0),
+            cached_tokens=int((usage.get("input_token_details") or {}).get("cache_read") or 0),
+            reasoning_tokens=int((usage.get("output_token_details") or {}).get("reasoning") or 0),
+            cost_usd=cost,
+            tool_calls=tuple(c["name"] for c in getattr(message, "tool_calls", None) or ()),
+            finish_reason=str(reason) if reason else None,
+            retry=retry,
+            error=error[:1000] if error else None,
+        )
         with self._lock:
             self._spent += cost
             if self._run is not None:
-                self._run = self._run.model_copy(update={"spent_usd": round(self._spent, 6)})
+                self._run = self._run.model_copy(
+                    update={
+                        "spent_usd": round(self._spent, 6),
+                        "model_calls": (*self._run.model_calls, call),
+                    }
+                )
         return cost
 
     @contextmanager
@@ -424,6 +507,19 @@ class AgentRuntime:
     @property
     def exhausted(self) -> bool:
         return self._budget is not None and self._spent >= self._budget
+
+    def last_call_cost(self) -> float:
+        """What the run's latest agent model call cost; 0 before the first."""
+        with self._lock:
+            calls = self._run.model_calls if self._run is not None else ()
+        return next((call.cost_usd for call in reversed(calls) if call.role == "agent"), 0.0)
+
+    def leaves_no_room(self) -> bool:
+        """The budget would not cover another tool round and then the final answer, each
+        assumed to cost what the last call did (the context only grows, so calls rarely get
+        cheaper). The budget is checked before a call, not after it (Failure Matrix F13)."""
+        last = self.last_call_cost()
+        return self._budget is not None and last > 0 and self._spent + 2 * last > self._budget
 
     def budget(self) -> dict | None:
         """What the task may still spend, for tool results; None without a budget."""
@@ -532,13 +628,21 @@ class AgentRuntime:
                 self._editing = False
 
     def _stage(self, key: str, **changes) -> None:
+        now = datetime.now(UTC)
+
+        def updated(stage):
+            stamped = dict(changes)
+            status = changes.get("status")
+            if status in ("running", *FINISHED_STAGES) and stage.started_at is None:
+                stamped["started_at"] = now
+            if status in FINISHED_STAGES and stage.finished_at is None:
+                stamped["finished_at"] = now
+            return stage.model_copy(update=stamped)
+
         with self._lock:
             self._run = self._run.model_copy(
                 update={
-                    "stages": tuple(
-                        s.model_copy(update=changes) if s.key == key else s
-                        for s in self._run.stages
-                    )
+                    "stages": tuple(updated(s) if s.key == key else s for s in self._run.stages)
                 }
             )
 
@@ -671,6 +775,13 @@ class AgentRuntime:
         try:
             snapshot = self.environment.observe()
             self._validate_identity(snapshot, self._identity)
+        except EnvironmentChanged:
+            # The person changed the scene or episode: the run already ended saying so, and
+            # nothing of its own is left to stop in a world that is theirs again.
+            return None
+        except Exception as error:
+            return f"Cleanup: {error}"
+        try:
             if (
                 snapshot.action is not None
                 and snapshot.action.active
@@ -704,7 +815,8 @@ class AgentRuntime:
                     from .language import execute_language
 
                     message = asyncio.run(execute_language(self))
-                    # A model's final statement is not proof of task success.
+                    # A model's final statement is not proof of task success: "completed"
+                    # says only that the loop ended. _finish adds the measured outcome.
                     status = "completed"
                 else:
                     for _ in self._graph().stream({}, stream_mode="updates"):

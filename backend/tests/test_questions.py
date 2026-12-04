@@ -68,6 +68,7 @@ def test_stop_ends_a_run_that_is_waiting_for_an_answer(world):  # noqa: F811
 
 
 def test_the_closing_assumptions_are_split_from_the_answer():
+    pytest.importorskip("PySide6", reason="the agent panel is a Qt widget")
     from workshop.desktop.agent_panel import split_assumptions
 
     assert split_assumptions("Added.") == ("Added.", ())

@@ -114,7 +114,7 @@ class ToolInspector(QDialog):
         layout.addWidget(controls)
         discovery = QLabel(
             "Language tasks begin with discover_tools. The model then receives supported "
-            "robot tools and simulate. Discover world, robots, cameras, datasets, "
+            "robot tools and simulate. Discover objects, world, robots, cameras, datasets, "
             "training or assets groups."
         )
         discovery.setObjectName("muted")

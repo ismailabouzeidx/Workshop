@@ -1,6 +1,7 @@
 """Joint action boundaries, library adapters, and execution evidence."""
 
 import os
+import re
 import time
 from uuid import uuid4
 
@@ -10,6 +11,7 @@ from test_session import TestEngine, control
 from workshop.actions import CancelAction, JointTarget, MoveJoints
 from workshop.app import create_app
 from workshop.contracts import RemoveRobot, SpawnRobot
+from workshop.execution import SETTLE_WINDOW
 from workshop.session import SimulationSession
 
 
@@ -51,12 +53,17 @@ def test_joint_action_follows_physics_clock_and_requires_measured_completion(rob
     assert completed.scene == before.scene and completed.episode == before.episode
     actual = next(joint for joint in completed.entities[-1].joints if joint.name == "FR_hip_joint")
     assert actual.position == pytest.approx(0.08)
+    # Success also states what was measured, not only that the tolerance was met.
+    assert completed.action.message.startswith(
+        "Settled within 0.03: FR_hip_joint at 0.0800 (target 0.0800, error 0.0000"
+    )
     reset = control(robot_session, "reset")
     assert reset.steps == 0 and reset.entities == reset.scene.initial_states()
     with pytest.raises(ValueError, match="episode"):
         control(robot_session, request(before))
 
 
+@pytest.mark.failure("F10")
 def test_invalid_and_conflicting_actions_preserve_the_world(robot_session):
     before = robot_session.snapshot()
     for invalid in (
@@ -94,7 +101,9 @@ def test_invalid_and_conflicting_actions_preserve_the_world(robot_session):
     assert robot_session.snapshot().entities[-1].targets == held
 
 
-def test_action_timeout_reports_failure_without_faulting_physics():
+@pytest.mark.failure("F18")
+def test_stalled_action_fails_early_with_measured_joints():
+    # The joint never leaves its start and stops: waiting for the timeout cannot help.
     class StuckEngine(TestEngine):
         def step(self):
             super().step()
@@ -108,12 +117,102 @@ def test_action_timeout_reports_failure_without_faulting_physics():
         control(session, SpawnRobot(asset_id="unitree_go2", scene_version=0))
         queued = control(session, request(session.snapshot(), minimum_duration=0.5, timeout=1.5))
         for _ in range(360):
+            if not session.snapshot().action.active:
+                break
+            control(session, "step")
+        failed = session.snapshot()
+        assert failed.action.id == queued.action.id and failed.action.status == "failed"
+        # Right after the planned path and one progress window, not at the 1.5 s timeout.
+        failed_at = failed.action.finished_step * failed.timestep
+        window = failed.action.trajectory_duration + SETTLE_WINDOW
+        assert window <= failed_at <= window + 1 / 30 + 1e-9 and failed_at < 1.5
+        assert failed.action.message.startswith("Settled outside 0.03 of the target")
+        assert "FR_hip_joint at 0.0000 (target 0.0800, error 0.0800" in failed.action.message
+        assert failed.ready and failed.error is None and failed.status == "paused"
+        assert control(session, "step").steps == failed.steps + 1
+    finally:
+        session.close()
+
+
+@pytest.mark.failure("F12")
+def test_success_waits_until_a_creeping_joint_settles_and_reports_where_it_stays():
+    # Within tolerance soon after the planned path, but still creeping toward 0.08, as a
+    # loaded joint does: the result must report where it stops, not where it passed.
+    class SettlingEngine(TestEngine):
+        ticks = 0
+
+        def step(self):
+            super().step()
+            self.ticks += 1
+            offset = 0.02 * 0.995**self.ticks
+            creeping = {"position": 0.08 - offset, "velocity": offset * 0.005 * 240}
+            self.entities = tuple(
+                entity.model_copy(
+                    update={
+                        "joints": tuple(
+                            joint.model_copy(update=creeping)
+                            if joint.name == "FR_hip_joint"
+                            else joint
+                            for joint in initial.joints
+                        )
+                    }
+                )
+                for entity, initial in zip(self.entities, self.initial, strict=True)
+            )
+
+    session = SimulationSession(engine_factory=SettlingEngine)
+    try:
+        control(session, SpawnRobot(asset_id="unitree_go2", scene_version=0))
+        control(session, request(session.snapshot(), minimum_duration=0.5, timeout=5))
+        for _ in range(1200):
+            if not session.snapshot().action.active:
+                break
+            control(session, "step")
+        done = session.snapshot()
+        hip = next(j for j in done.entities[-1].joints if j.name == "FR_hip_joint")
+        assert done.action.status == "succeeded" and done.action.message.startswith("Settled")
+        # Within 0.03 from about step 160, it settles to within 0.0015 only after step 500.
+        assert done.action.finished_step > 500 and abs(hip.position - 0.08) < 0.0015
+    finally:
+        session.close()
+
+
+def test_moving_action_is_not_cut_short_and_times_out_with_measured_joints():
+    # Still moving, though too slowly: only the timeout may end it.
+    class CreepingEngine(TestEngine):
+        ticks = 0
+
+        def step(self):
+            super().step()
+            self.ticks += 1
+            creeping = {"position": self.ticks * 1e-4, "velocity": 0.05}
+            self.entities = tuple(
+                entity.model_copy(
+                    update={
+                        "joints": tuple(
+                            joint.model_copy(update=creeping)
+                            if joint.name == "FR_hip_joint"
+                            else joint
+                            for joint in initial.joints
+                        )
+                    }
+                )
+                for entity, initial in zip(self.entities, self.initial, strict=True)
+            )
+
+    session = SimulationSession(engine_factory=CreepingEngine)
+    try:
+        control(session, SpawnRobot(asset_id="unitree_go2", scene_version=0))
+        queued = control(session, request(session.snapshot(), minimum_duration=0.5, timeout=1.5))
+        for _ in range(360):
             control(session, "step")
         failed = session.snapshot()
         assert failed.action.id == queued.action.id and failed.action.status == "failed"
         assert failed.action.finished_step == 360 and "timeout" in failed.action.message
-        assert failed.ready and failed.error is None and failed.status == "paused"
-        assert control(session, "step").steps == 361
+        assert re.search(
+            r"FR_hip_joint at 0\.036\d \(target 0\.0800, error 0\.04\d\d, speed 0\.0500\)",
+            failed.action.message,
+        )
     finally:
         session.close()
 
@@ -232,3 +331,41 @@ def test_library_joint_action_moves_real_go2_and_preserves_limits():
         assert measured.position == pytest.approx(actual.position, abs=0.01)
     finally:
         session.close()
+
+
+@pytest.mark.failure("F20")
+def test_every_finished_movement_is_logged_in_the_project(tmp_path):
+    import json
+
+    from workshop.projects import create_project
+
+    project = create_project(tmp_path, "logged", "go2_check")
+    session = SimulationSession(
+        engine_factory=TestEngine, scene=project.document.scene, assets=project.assets()
+    )
+    log = project.file.parent / ".workshop" / "actions.jsonl"
+    try:
+        control(session, "prepare")
+        control(session, request(session.snapshot(), position=0.05))
+        for _ in range(1200):
+            if not session.snapshot().action.active:
+                break
+            control(session, "step")
+        assert session.snapshot().action.status == "succeeded"
+        (entry,) = [json.loads(line) for line in log.read_text().splitlines()]
+        assert entry["accepted_at"] <= entry["finished_at"]
+        assert entry["action"]["status"] == "succeeded"
+        assert entry["action"]["request"]["targets"] == [{"name": "FR_hip_joint", "position": 0.05}]
+        assert entry["action"]["message"].startswith("Settled within 0.03")
+    finally:
+        session.close()
+
+
+def test_a_session_without_a_project_logs_nothing(robot_session, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    control(robot_session, request(robot_session.snapshot()))
+    for _ in range(1200):
+        if not robot_session.snapshot().action.active:
+            break
+        control(robot_session, "step")
+    assert robot_session._action_log is None and not list(tmp_path.rglob("actions.jsonl"))

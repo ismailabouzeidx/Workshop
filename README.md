@@ -1,9 +1,122 @@
 # Workshop
 
-An agent harness for robotics: environment observations, validated tools, physical
-execution, and measurable feedback. Its native workspace uses Python, Qt (PySide6),
-MuJoCo OpenGL rendering, and mjlab physics.
+Workshop lets a robotics student or researcher prepare and check MuJoCo experiments by asking
+in plain language. An agent chooses typed tools that act on one simulation. Workshop validates
+each call, executes it in mjlab physics and reports what it **measured**, not what the model
+says. The agent asks the person before it starts training, replaces a scene or removes their
+objects, and each request's model spend is capped at $2.00 unless the person changes it.
 
+**The problem.** Today each step of a simulation experiment is a small hand-written script:
+load a robot, let it settle, move and check joints, place objects and cameras, configure a
+training run. Mistakes are easy to miss. In our own runs, a Go2 hip asked to move 0.05 rad
+settled at 0.033 rad, 34% short, and the move still counted as a success under Workshop's own
+0.03 rad default tolerance ([report, section 2](docs/report.md#2-what-success-means)).
+
+## Start here
+
+- **Five minutes:** the [evaluation report](docs/report.md): what we measure, the results
+  against a scripted baseline, the failures and the limits.
+- **Ten minutes, no GPU and no model key:** after [installing](#2-clone-and-install), judge every
+  saved run again and check each main number of the report. No model is called.
+
+  ```bash
+  scripts/reproduce.sh   # expected last line: "Every check matches the report."
+  scripts/run-benchmark.sh trace eval/results/2026-12-01-heldout/runs/0dce9b1e-a8bc-4b4f-808c-fe0c91d553f7.json
+  ```
+
+- **Try a fresh case:** edit one task and run it with the rules baseline (free) or the agent
+  ([how](#try-a-fresh-case)).
+- **The app:** [download the AppImage](#download) or [build from source](#build-and-run-from-a-fresh-checkout).
+
+**Results so far** (held-out tasks written and committed before any run of them; DeepSeek V4.1
+Flash; CPU physics; [all numbers](docs/report.md#5-results)):
+
+- **Task success on fresh tasks** (each set committed before its first run): held-out v2
+  19 of 33 (95% interval 41–73%), held-out v3 20 of 21 (77–99%). Of v2's 14 failures, 8 came
+  from two harness defects that those tasks found; we fixed both (Failure Matrix F24, F25), and
+  v3 retested the fixes on new cases.
+- **Against a rules-only baseline** with the same tools and checks: on the wording it was
+  written for, the rules did as well or better (60 of 78 against 59 of 78) at no cost. On new
+  wording the agent passed 26 of 30 and the rules 6 of 30; on joints under load, 9 of 18 against
+  0 of 18. Use rules for fixed requests, and the agent when the wording varies or a measurement
+  must change the next step ([report, section 3](docs/report.md#3-agent-design-and-human-authority)).
+- **Experiment memory:** on 3 tasks that need a fact only an earlier run holds, 17 of 18 runs
+  passed with memory and 0 of 18 without, over two batches. On the fixed code, 7 of 9 runs
+  without memory asked or stopped instead of guessing ([results](eval/results/README.md#experiment-memory-rerun-on-the-fixed-code-2026-12-04)).
+- **Training, the whole loop:** on the CPU, at a small limit that learns no policy, the agent
+  trained, read the evaluation against the untrained policy and reported that it did not walk,
+  9 of 9 runs over 3 tasks; a refused approval started nothing. On a GPU, the agent's training
+  case studies passed: a ball pushed into a goal 8 of 8, hurdles cleared 32 of 32, the G1 walking
+  ([training](docs/training.md)).
+- **Security, with a real model:** an instruction planted in an object's label was not obeyed
+  (6 of 6 runs); a removal the person approved went through and one they refused stayed blocked
+  (3 of 3 each).
+- **Cost per successful task**, failed runs included: $0.005–0.013 with DeepSeek V4.1 Flash.
+  On the same v3 tasks and code, Claude Haiku 5.5 also passed 14 of 14, at 2.4 times the cost and
+  faster. A scene edit needs $0.02 per run; smaller budgets failed and still spent.
+- **Accepted without review:** on fresh v2 cases, 6 of the 18 runs that moved a robot, and no
+  failed run. Under load the position controller stops joints short; the acceptance line under
+  each answer shows this, computed from measurements only.
+
+**Where it fails:**
+
+- Asked for an impossible target, the agent moved the hip to its limit and the robot fell: in
+  3 of 3 v2 runs after an unanswered question (F25), and in 1 of 6 v3 runs after a refusal (F29).
+  Both are fixed; neither recurred in the 11 limit-task runs since.
+- A joint that carries the robot's weight settled outside the 0.03 rad standard: a calf in every
+  run, a Go1 thigh in 2 of 3 (F16). Since 4 December the movement corrects a joint that settles
+  short (calf 0/3 → 3/3); a joint that still creeps at its timeout, such as the Go1 hip, can still
+  stop short ([results](eval/results/README.md#weak-point-fixes-2026-12-04)).
+- The dollar cap is checked between model calls, so one expensive call can pass it: $0.14
+  against $0.10 (F13). A simple object edit now loads a 5-tool group, so its calls are about a fifth
+  of the size and a run costs $0.001–0.003.
+- The benchmark runs on CPU physics. It runs the whole training loop at a limit that learns no
+  policy; the policies that walk are GPU case studies with one seed each
+  ([training](docs/training.md#a-verified-agent-run)).
+
+**Documents:** [code tour](docs/code-tour.md) · [report](docs/report.md) · [Failure Matrix](docs/failure-matrix.md) ·
+[threat model](docs/threat-model.md) · [traces](docs/traces.md) ·
+[benchmark](eval/README.md) · [architecture](docs/architecture.md) ·
+[tool contracts](docs/harness-tools.md)
+
+## Try a fresh case
+
+From the cheapest to the most complete:
+
+1. **No key and no GPU, about 1 minute:** `scripts/reproduce.sh` judges every saved run again
+   and checks each main number of the report.
+   **With a GPU, about 35 minutes, no key:** `scripts/gpu-check.sh` also runs the rules and
+   scripted baselines on every held-out task on the CPU and on the GPU, from one commit, and
+   compares the verdicts task by task.
+2. **Your own case, without a model:** edit the prompt and the checks in
+   [`eval/try/fresh-case.json`](eval/try/fresh-case.json), then run the rules baseline (free):
+
+   ```bash
+   scripts/run-benchmark.sh run --tasks eval/try/fresh-case.json --out /tmp/workshop-try-rules \
+     --condition rules --repeats 1 --device cpu
+   ```
+
+   Expected for the case as given: it passes, with a hip error of about 0.007 rad (measured on
+   3 December). Wording that no rule expects is refused: that is the limit of a rules design.
+3. **The agent,** with an OpenRouter key in `.env` (about $0.005 for each run of this case):
+
+   ```bash
+   scripts/run-benchmark.sh run --tasks eval/try/fresh-case.json --out /tmp/workshop-try-agent \
+     --condition agent --repeats 3 --device cpu --max-spend 0.05
+   scripts/run-benchmark.sh report --tasks eval/try/fresh-case.json /tmp/workshop-try-agent
+   scripts/run-benchmark.sh trace /tmp/workshop-try-agent/runs/RUN_ID.json
+   ```
+
+**How to judge the result.** The checks read the measured joint positions, tilt and contacts in
+the run record, never the agent's answer. A joint that carries the robot's weight is corrected
+for its load (Failure Matrix F16); if it still stops outside the 0.03 rad standard, the acceptance
+line says "Needs review" and names the joint and the distance. In the app, type the request in the chat: the answer
+opens with the outcome, the line under it says Accepted or Needs review, Activity shows the trace,
+and the run is saved in the project's `.workshop/runs/`.
+
+## The app at a glance
+
+Its native workspace uses Python, Qt (PySide6), MuJoCo rendering and mjlab physics.
 Workshop opens to a fresh chat. Send the first message to create a project and
 add the conversation to the sidebar. The **Chat + scene** layout puts the
 conversation and its composer beside the live 3D scene. **Scene**
@@ -24,11 +137,23 @@ training, cameras and managed environments. **Tools** in the project header expo
 contracts. The model discovers tools and receives actual physical results.
 
 Each project remembers up to 40 conversation turns and its draft in
-`.workshop/conversation.json`. The latest six turns supply bounded prose context
-to follow-up tasks; each task validates the current scene afresh. Restoring a
-conversation never restores or replays tool calls. Switching projects uses the
+`.workshop/conversation.json`. The latest ten turns give a follow-up task its context:
+each request, how its answer opened, and what was measured (the acceptance line and each
+movement's result), not the rest of the answer, since a claim in an earlier answer is not
+evidence (Failure Matrix F9). For anything older or in more detail, the agent's
+`recall_runs` tool searches the project's saved run records by words or joint and returns
+only what they measured, with each run's ID and date. Each task validates the current scene
+afresh. Restoring a conversation never restores or replays tool calls. Switching projects uses the
 existing save/cancel and simulation shutdown flow, with one active project at a time.
 The screenshot shows a real Go2 settled with four contacts before submitting a task.
+
+Every finished run, including stopped and failed ones, is also saved in full as
+`.workshop/runs/<run id>.json` (the same ID as its conversation turn). The record holds
+the request and model, each model call (start and end time, input, output, cached and
+reasoning tokens, reported cost, the tools it chose, retries and provider errors), each
+tool call (arguments, result, status, start and end time), the run's end time and its
+working time without waits for answers, and the scene snapshot it left. The scripted
+reference check and runs driven over MCP are saved the same way.
 
 Ask for a dataset in the main chat. For example, “Please record a Go2 moving its front
 right leg on a blue mat for VLA training.” The agent can stage the scene, record and
@@ -75,7 +200,9 @@ not been verified.
   newer. A terminal-only SSH session is insufficient for the editor.
 - **Simulation:** an NVIDIA GPU and working NVIDIA driver for `cuda:0`.
   Verification used an RTX 3060 Laptop GPU (6 GB) with driver 580.173.02.
-  `WORKSHOP_DEVICE=cpu` selects slower CPU execution.
+  `WORKSHOP_DEVICE=cpu` selects slower CPU execution. Without `WORKSHOP_DEVICE`, Workshop uses
+  the GPU when it can run MuJoCo Warp (compute capability 7.0, Volta, or newer) and the CPU
+  otherwise: on an older GPU such as Pascal, MuJoCo Warp's collision kernels do not compile.
 - **Storage/network:** the initial PyTorch, CUDA, and Qt downloads are large;
   allow several GB of disk space and an internet connection for installation.
 
@@ -184,7 +311,7 @@ Pause, select **Unitree Go2**, click **Spawn**, then **Play** again. The robot
 should fall onto its feet, settle, and show live joint values. Pause should
 freeze the clock; **Step** should advance it once; **Reset** should restore the
 saved starting poses. Click the torso or a leg to check the orange selection
-outline. **Inspect selected** opens detailed properties and direct joint tools. Spawn/Remove begins a new episode and resets
+outline. **Inspect** in the toolbar (Ctrl+I) opens detailed properties and direct joint tools for the selection, in either layout; the **Scene** layout also lists entities with an **Inspect selected** button. Spawn/Remove begins a new episode and resets
 the scene. The project menu beside its name contains **Reset Workspace Layout**;
 resize the entities, scene, and agent section at their borders. Previous editor
 dock layouts are ignored by this workspace.
@@ -252,12 +379,13 @@ To open a project directly, pass its file or folder to the launcher:
 | Advance one physics step while paused | . |
 | Reset the simulation | R |
 | Frame the selected object | F |
+| Inspect the selection (Joint Control) | Ctrl+I |
 | Reset the editor camera | Home |
 | Select an object | Left click in the viewport or Entities |
 | Orbit / pan / zoom | Middle or right drag / Shift + drag / wheel |
 
-The status bar shows the physical clock and contacts. **Inspect selected** opens
-read-only properties and direct Joint Control. During an agent run, playback,
+The status bar shows the physical clock and contacts. **Inspect** (toolbar, Ctrl+I)
+opens read-only properties and direct Joint Control for the selected object. During an agent run, playback,
 reset, scene editing, and manual joint controls are disabled; **Stop** cancels
 its movement and pauses physics.
 
@@ -315,16 +443,25 @@ See [training robots](docs/training.md#robots) and
 
 ## Control a robot
 
-Select Go2, let it settle with **Play**, then pause. Open **Inspect selected → Joint
-Control**, select `FR_hip_joint`, set **Target** to `0.080 rad`, and click
-**Apply**. The movement is queued while paused; **Play** or **Step** advances it.
-The panel shows the measured joint position and execution status.
+Select Go2 (it is selected in a new Go2 project), let it settle with **Play**, then
+pause. Click **Inspect** in the toolbar (Ctrl+I), select `FR_hip_joint` in **Joint
+Control**, set **Target** to `0.080 rad`, and click **Apply**. The movement is queued
+while paused; **Play** or **Step** advances it. The panel shows the measured joint
+position and execution status. Every finished movement, from Joint Control, an agent,
+MCP or the scripted check, is appended to the project's `.workshop/actions.jsonl` with
+when it was accepted and finished, its request and its result.
 
 **Minimum time** bounds the reference trajectory's duration from below;
 **Timeout** bounds how long execution may wait for the measured target. Both use
-simulation seconds and stop advancing while paused. A movement succeeds only
-after the trajectory finishes and requested joints reach their tolerance with
-low velocity. An obstructed or overloaded movement can time out. **Cancel**
+simulation seconds and stop advancing while paused. After the trajectory finishes,
+a movement ends once its joints have settled (each moved less than 0.0005 over the
+last 0.5 s), so its result reports where they stay. Settled within the tolerance, it succeeds. A joint that carries load settles
+short of its target by about the load divided by the controller's stiffness; settled
+outside the tolerance, and too slow at its measured pace to reach it before the
+timeout, the movement fails at once ("settled outside" its tolerance; a joint can
+settle short of or past its target). A movement that never
+settles ends at its timeout. Every result names each requested joint's measured
+position, target and error. **Cancel**
 holds the last commanded position; **Reset** restores saved poses and home gains.
 Cancel an active movement before spawning/removing robots or starting another.
 Runtime movements never change the saved project scene.
@@ -582,7 +719,9 @@ The task and observations go to the configured Ollama server; remote tracing is 
 3. Click **Send**. The model initially sees only `discover_tools`. Discovery
    returns implemented schemas, current scene/episode identity, and source joint limits.
 4. Follow **Execution**, **Trace**, and **Evidence** for actual tool choices,
-   arguments, action IDs, and measurements. **Export run** saves the report as JSON.
+   arguments, action IDs, and measurements. The finished run is saved to
+   `.workshop/runs/`; **Export run** saves the latest run, without the final scene
+   snapshot, to a file you choose.
 
 Alongside the three robot/environment tools, the language harness implements:
 
@@ -598,8 +737,9 @@ respond to the result. The underlying environment/API still acknowledges accepta
 first; it does not equate acceptance with success. Physics stays paused between tools.
 
 **Completed** means the model finished its tool-calling run. The harness separately
-counts physically verified and unsuccessful movements. The displayed **Model response**
-is the model's statement, not an independent task-success certification. Go2, Go1
+counts movements whose joints reached their targets and movements that did not; that
+check is per joint, so a robot can tip over while its joint arrives. The displayed
+**Model response** is the model's statement, not an independent task-success certification. Go2, Go1
 and downloaded quadrupeds train PPO policies from
 [task specs](docs/training.md#task-specs). The built-in
 tasks are walking, climbing stairs, turning in place, standing up after a fall,

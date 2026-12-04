@@ -104,7 +104,9 @@ def test_connected_agent_drives_the_open_scene_while_the_prompt_waits(
         assert record.message == (
             "Claude Code disconnected after 2 tool calls: observe, spawn_robot."
         )
-        assert panel.summary.text().startswith("Completed · Claude Code disconnected")
+        # It moved nothing, so nothing measured its result; "Completed" alone would read as done.
+        assert record.outcome == "unchecked"
+        assert panel.summary.text().startswith("Completed · not checked · Claude Code disconnected")
         dialog.share.setChecked(False)
         assert not panel.hosting.enabled and not panel.preferences.mcp_hosting()
         assert not dialog.command.isVisible() and dialog.share_status.text().startswith("Off")

@@ -4,15 +4,19 @@ import asyncio
 import re
 import time
 from contextlib import suppress
+from datetime import UTC, datetime
 from pathlib import Path
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
     AgentMiddleware,
+    ContextEditingMiddleware,
     ModelCallLimitMiddleware,
     ModelResponse,
+    ModelRetryMiddleware,
     ToolCallLimitMiddleware,
 )
+from langchain.agents.middleware.context_editing import ClearToolUsesEdit
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict
@@ -22,6 +26,9 @@ from ..contracts import Command
 from ..training import bodies
 from ..training.models import JobRequest, TrainingRequest
 from ..training.report import report, variety
+from ..training.service import busy_message, cpu_limit
+from . import approval, memory
+from .memory import RecallRuns
 from .models import AskUser, DiscoverRequest, SimulateRequest, Stage, ToolDiscovery, TrainingWait
 from .runtime import EnvironmentChanged, RunCancelled, describe_error
 from .tools import (
@@ -74,8 +81,10 @@ Use list_training_tasks for the skills the selected robot supports.
 # How the loop loads and reads its tool groups.
 DISCOVERY_RULES = """\
 observe and list_training_runs take exactly {}: never add robot or entity_id arguments.
-discover_tools({}) loads core tools. Use discover_tools with group='world', 'robots',
-'cameras', 'datasets', 'training' or 'assets' to load a focused group.
+discover_tools({}) loads core tools. Use discover_tools with group='objects', 'world',
+'robots', 'cameras', 'datasets', 'training' or 'assets' to load a focused group.
+Load 'objects' to add a box or ball, or to move, list or remove objects; it can also simulate.
+Load 'world' for terrain, structures, surfaces, lights, sky, catalog models, looks and checks.
 One group is bound at a time.
 Discovery can be repeated. Inspect its schemas before acting. Do not invent tools or fields.
 """
@@ -145,19 +154,41 @@ To inspect previous training, call list_training_runs({}) first to obtain actual
 training_status and cancel_training require a UUID returned by start_training or
 list_training_runs. Never invent job IDs. observe reads the editor, not saved training evidence.
 """
-CONDUCT_GUIDE = """\
+# Named so that a run without experiment memory is not told to call a tool it lacks: told so,
+# a model reloaded the core group 47 times in a row looking for it (Failure Matrix F31).
+MEMORY_RULE = """\
+When the person refers to an earlier run ("last time", "again", "as before"), call recall_runs:
+its measured results are evidence; earlier conversation is context, not evidence.
+"""
+CONDUCT_GUIDE = (
+    """\
 Translate the user's task into tool calls; do not substitute a fixed workflow.
 Read named joints, held targets, source limits, units and scene/episode identity from tools.
 Use simulate when settling or advancing dynamics is needed. Physics pauses between tool calls.
 For a staged arm, discover the robots tools plan_arm_motion and pick_place. Give the local
 grip and release points. Report the measured outcome from pick_place.
+If a requested target, object or action cannot be done as asked (for example a target outside
+a joint's limits), say so and offer the nearest alternative; do not do the alternative unless
+the person agrees.
 move_joints accepts absolute radians, validates limits, waits for measured completion, and pauses.
+It corrects a joint that settles short under load itself: command the position asked for, never
+a compensated one. Its result names any held target it moved past the request.
+It reports where each joint settled, so keep its default tolerance unless the user asks for a
+precision. When they do, use it; if a joint settles outside it, report the measured position
+and carry on with the task, since the same movement under the same load stops short again.
 Use conservative small joint changes. Observe and report physical evidence, including failures.
-Make one tool call per turn, except lookups that change nothing in the scene (discover_tools,
-observe, browse_assets, search_assets, fetch_asset, list_* and the like), which may run side
-by side. Never invent
+"""
+    + MEMORY_RULE
+    + """Report a failed or partial result with the measured numbers a tool returned. Name a cause
+only when a tool result shows it; otherwise say the cause is not known.
+Open the final answer with the outcome. If any requested step failed or ended outside its
+tolerance, say so in the first sentence; never open with "Done" unless every step succeeded.
+Make one tool call per turn, except lookups that change nothing in the scene (observe,
+browse_assets, search_assets, fetch_asset, list_* and the like), which may run side by side.
+discover_tools binds one tool group at a time, so call it alone. Never invent
 tools, contacts, motions, or task success.
 """
+)
 ATTEMPTS_GUIDE = """\
 If discovered, start_training trains the selected robot with mjlab/RSL-RL PPO.
 It copies the scene's terrain, sky, lights and everything static, which its test frames and
@@ -446,17 +477,61 @@ MAX_REJECTIONS = 5
 NO_PROGRESS = ("discover_tools", "observe")
 # Reads whose answer cannot change until something else happens: asking again at once
 # is refused, since a model once listed its training runs fourteen times in a row.
+# Old tool results are cleared from what the model reads once the conversation passes this
+# many tokens (approximate); the newest results stay, and the run record keeps them all.
+# Measured on 3 Dec at 8,000: late calls were 21-35% smaller, but cost per success stayed the
+# same or rose 33%, because a trimmed context misses the provider's prompt cache. So it acts
+# only above where a normal run ends (median last call 19,000-25,000 tokens), as a cap for
+# long runs (up to 116,000 tokens seen).
+CONTEXT_TRIGGER = 40_000
+CONTEXT_KEEP = 3
+CLEARED = "[Cleared to keep the context short. Call the tool again if you need this result.]"
+# A reply that asks for more calls than this at once is not used (F28): none of them runs.
+CALLS_PER_REPLY = 12
 REREADS = (
+    # Loading the group that is already loaded, with nothing in between, changes nothing (F31).
+    "discover_tools",
     "observe",
     "list_training_runs",
     "list_training_tasks",
     "describe_training_task",
     "list_training_terms",
+    "recall_runs",
+    # The same setup validates the same way: a model once validated one setup 22 times (F27).
+    "validate_training",
+    "preflight_training",
 )
 # Per run. Setting up a world and then a custom training task takes about 30 calls,
 # and each training attempt allows more, to read its report and prepare the next;
 # each environment generation allows reading its report and the next draft.
 MODEL_CALLS = 48
+# A failed model request is sent again when the failure is the provider's or the network's:
+# rate limits, overloaded or unavailable servers, time-outs, dropped connections. Repeating a
+# model request executes nothing (tools run only from a reply that arrived), so it is safe
+# where replaying a tool would not be. A rejected key, an unknown model or Workshop's own
+# limits fail at once. Waits: 2, 4 and 8 seconds, with jitter.
+RETRIES = 3
+RETRY_DELAY = 2.0
+RETRY_STATUS = frozenset({408, 409, 425, 429, 500, 502, 503, 504, 529})
+
+
+def transient(error: Exception) -> bool:
+    """Whether a failed model request may succeed if sent again."""
+    import httpx
+    from openrouter.errors import NoResponseError
+
+    if isinstance(error, httpx.HTTPStatusError):
+        return error.response.status_code in RETRY_STATUS
+    status = getattr(error, "status_code", None)
+    if isinstance(status, int):
+        return status in RETRY_STATUS
+    return isinstance(
+        error,
+        (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError, NoResponseError,
+         ConnectionError, TimeoutError),
+    )  # fmt: skip
+
+
 TOOL_CALLS = 64
 CALLS_PER_ATTEMPT = 24
 CALLS_PER_GENERATION = 6
@@ -488,6 +563,7 @@ READ_ONLY = frozenset(
         "critique",
         "check_world",
         "list_objects",
+        "recall_runs",
     }
 )
 # Training tools that only read earlier jobs.
@@ -510,9 +586,11 @@ TOOL_NAMES = "|".join(t.name for t in ALL_TOOL_CONTRACTS)
 TEXT_TOOL_CALL = re.compile(rf'"name"\s*:\s*"(?:{TOOL_NAMES})"')
 # A reply whose last line says what it will do next, with no tool call behind it.
 ANNOUNCEMENT = re.compile(
-    r"^\s*(?:Now|Next|First|Then|Let me|Let's|I'll|I will|I am going to|I'm going to)\b",
+    r"^\s*(?:Now|Next|First|Then|Let me|Let's|Let it|I'll|I will|I am going to|I'm going to)\b",
     re.IGNORECASE,
 )
+# Sentence and clause boundaries within a reply's last line.
+CLAUSES = re.compile(r"[.!?:;]\s*")
 
 
 def trace_reply(response):
@@ -589,6 +667,7 @@ class LanguageTools:
             "discover_tools",
             "simulate",
             "ask_user",
+            *(("recall_runs",) if self.runtime.memory else ()),
             *caps.tools,
             *(t.name for t in self.training_contracts()),
         }
@@ -599,7 +678,12 @@ class LanguageTools:
                 f"Training job {job} is running. Until it finishes, only wait_for_training, "
                 "training_report, training_status and cancel_training are available."
             )
-        groups = [g for g, tools in TOOL_GROUPS.items() if name in {t.name for t in tools}]
+        # A tool can be in more than one group (add_object is in objects and world): name
+        # each, the smallest first, since every tool of the loaded group goes with each call.
+        groups = sorted(
+            (g for g, tools in TOOL_GROUPS.items() if name in {t.name for t in tools}),
+            key=lambda g: len(TOOL_GROUPS[g]),
+        )
         if name in {t.name for t in (*TOOL_CONTRACTS, *LANGUAGE_CONTRACTS, *TRAINING_CONTRACTS)}:
             groups.insert(0, "core")
         if not groups:
@@ -607,7 +691,9 @@ class LanguageTools:
         if self.discovered and self.group in groups:
             return f"{name} is unsupported for the selected entity, device or setup."
         load = (
-            "discover_tools({})" if groups[0] == "core" else f"discover_tools(group='{groups[0]}')"
+            "discover_tools({})"
+            if groups[0] == "core"
+            else " or ".join(f"discover_tools(group='{g}')" for g in groups)
         )
         return f"{name} is not loaded. Call {load} first."
 
@@ -630,6 +716,9 @@ class LanguageTools:
             if "move_joints" in caps.tools:
                 names.add("move_joints")
             return (*contracts, *(tool for tool in ALL_TOOL_CONTRACTS if tool.name in names))
+        if self.group == "objects":
+            # An object edit usually ends by letting the robot settle; that needs no second load.
+            return (*contracts, *(tool for tool in LANGUAGE_CONTRACTS if tool.name == "simulate"))
         if self.group == "assets":
             if self.runtime.environments is None:
                 return ()
@@ -658,12 +747,8 @@ class LanguageTools:
         )
         if self.runtime.training is None:
             return ()
-        if (
-            entity
-            and bodies.trainable(entity.asset_id)
-            and snapshot.backend == "mjlab"
-            and snapshot.device.startswith("cuda:")
-        ):
+        # On the CPU too: there the service limits a job to a small check of the loop.
+        if entity and bodies.trainable(entity.asset_id) and snapshot.backend == "mjlab":
             return TRAINING_CONTRACTS
         # Earlier jobs can be read whatever is selected, before any robot is spawned.
         return tuple(c for c in TRAINING_CONTRACTS if c.name in TRAINING_READS)
@@ -676,6 +761,7 @@ class LanguageTools:
                 title=name,
                 status="running",
                 arguments=arguments,
+                started_at=datetime.now(UTC),
             )
             self.runtime._run = record.model_copy(update={"stages": (*record.stages, stage)})
         return stage.key
@@ -834,6 +920,10 @@ class LanguageTools:
                 )
             )
             self.discovered = True
+            # List only the tools the model can call: without memory, a listed recall_runs
+            # sent a run looking for it until the call limit (Failure Matrix F31).
+            callable_now = self.available_names()
+            contracts = tuple(t for t in contracts if t.name in callable_now)
             self.runtime._stage(
                 key, message=f"{len(contracts)} tools · {len(caps.joints)} joint limits"
             )
@@ -845,13 +935,9 @@ class LanguageTools:
                     "episode": snapshot.episode,
                     "groups": (
                         "core",
-                        "world",
-                        "robots",
-                        "cameras",
-                        "datasets",
-                        "training",
-                    )
-                    + (("assets",) if self.runtime.environments is not None else ()),
+                        *(g for g in TOOL_GROUPS if g != "assets"),
+                        *(("assets",) if self.runtime.environments is not None else ()),
+                    ),
                     "units": "meters; Z-up; quaternion wxyz; joints rad and rad/s",
                     "capabilities": caps.model_dump(mode="json"),
                     "tools": [
@@ -866,6 +952,8 @@ class LanguageTools:
                     "Returns a snapshot; the trace retains completion measurements.",
                 }
             ).model_dump(mode="json")
+        if name == "recall_runs":
+            return memory.recall(self.runtime.records, RecallRuns.model_validate(arguments))
         if name == "ask_user":
             request = AskUser.model_validate(arguments)
             answer = self.runtime.ask(request)
@@ -873,8 +961,12 @@ class LanguageTools:
             return {
                 "answer": answer
                 if answer
-                else "No answer came. Continue with sensible choices and list them as "
-                "assumptions, or stop if the task cannot be done without the answer."
+                # No answer is not consent (Failure Matrix F25): fill in only what the request left
+                # open; never put something else in place of what the person asked for.
+                else "No answer came. Choose sensible values only for details the request left "
+                "open, and list them as assumptions. Do not do something other than what was "
+                "asked, such as another target or an action the person did not request: offer it "
+                "in your answer instead. Stop if the task cannot be done without the answer."
             }
         if name in {t.name for t in ASSET_CONTRACTS}:
             from .asset_tools import invoke_assets
@@ -898,7 +990,16 @@ class LanguageTools:
             record = self.runtime.snapshot()
             if name == "start_training":
                 request = TrainingRequest.model_validate(arguments)
+                # Before the approval question: the person never approves a job the CPU refuses.
+                if problem := cpu_limit(request, snapshot.device):
+                    raise ValueError(problem)
                 self.affordable(request)
+                # Asked again after a dropped connection, a request must not ask the person
+                # to approve a start the slot would refuse; the job already running is named.
+                running = self.runtime.training.running()
+                if running is not None and running.agent_run_id != record.id:
+                    raise ValueError(busy_message(running))
+                approval.training(self.runtime, request)
                 job = self.runtime.training.start(
                     request, snapshot, self.runtime.selected_id, record.id
                 )
@@ -1141,11 +1242,15 @@ class CapabilityGate(AgentMiddleware):
     def __init__(self, toolkit):
         self.toolkit = toolkit
         self.parallel = False
+        # Groups a turn asked discover_tools for, when it asked for more than one.
+        self.loads = ()
         self.model_calls = 0
         self.tool_calls = 0
         self.last = None
         self.continued = False
         self.closing = False
+        # The last request failed in a way the retry middleware sends again.
+        self.recovering = False
 
     def allowance(self, base):
         runtime = self.toolkit.runtime
@@ -1184,17 +1289,22 @@ class CapabilityGate(AgentMiddleware):
         runtime = self.toolkit.runtime
         left = RUN_SECONDS - runtime.working_seconds()
         calls_left = self.allowance(MODEL_CALLS) - self.model_calls
-        if runtime.exhausted or left <= 0 or calls_left == 0:
+        if runtime.exhausted or runtime.leaves_no_room() or left <= 0 or calls_left == 0:
             # The budget or the time is spent: no more tools, just the account of what
             # was done.
             allowed = set()
             if not self.closing:
                 self.closing = True
+                budget = runtime.budget()
                 if runtime.exhausted:
-                    budget = runtime.budget()
                     spent = (
                         f"The spend budget is used up (${budget['spent_usd']:.2f} of "
                         f"${budget['limit_usd']:.2f})."
+                    )
+                elif runtime.leaves_no_room():
+                    spent = (
+                        f"The spend budget has room for this answer only "
+                        f"(${budget['spent_usd']:.2f} of ${budget['limit_usd']:.2f} spent)."
                     )
                 elif not calls_left:
                     spent = "This is the final model call."
@@ -1228,14 +1338,35 @@ class CapabilityGate(AgentMiddleware):
             tools=[tool for tool in request.tools if tool.name in allowed], messages=messages
         )
         response = await self._call(handler, request)
+        if (flood := len(self._message(response).tool_calls)) > CALLS_PER_REPLY:
+            response = await self._call(
+                handler,
+                retry=True,
+                request=request.override(
+                    messages=[
+                        *request.messages,
+                        AIMessage(content=""),
+                        HumanMessage(
+                            f"Your reply asked for {flood} tool calls at once, so none ran. "
+                            "Make one tool call per turn, except lookups that change nothing."
+                        ),
+                    ]
+                ),
+            )
+            if (again := len(self._message(response).tool_calls)) > CALLS_PER_REPLY:
+                raise RuntimeError(
+                    f"The model asked for {flood}, then {again} tool calls in one reply; none "
+                    "ran, and nothing in the scene changed. Try again, or choose another model."
+                )
         if not self._unusable(response):
-            if self._announces_action(response) and not self.continued:
+            if self._announces_action(response, allowed) and not self.continued:
                 # A reply that only says what it will do next ends the run with nothing
                 # done; ask once for the call itself.
                 self.continued = True
                 response = await self._call(
                     handler,
-                    request.override(
+                    retry=True,
+                    request=request.override(
                         messages=[
                             *request.messages,
                             self._message(response),
@@ -1262,7 +1393,7 @@ class CapabilityGate(AgentMiddleware):
             retry = retry.override(
                 model_settings={**retry.model_settings, "reasoning": {"max_tokens": RETHINK}}
             )
-        response = await self._call(handler, retry)
+        response = await self._call(handler, retry, retry=True)
         if self._unusable(response):
             text = self._text(response)
             if thought_out:
@@ -1281,10 +1412,22 @@ class CapabilityGate(AgentMiddleware):
             )
         return response
 
-    async def _call(self, handler, request):
-        response = await handler(request)
+    async def _call(self, handler, request, *, retry=False):
+        runtime = self.toolkit.runtime
+        started = datetime.now(UTC)
+        retry, self.recovering = retry or self.recovering, False
+        try:
+            response = await handler(request)
+        except Exception as error:
+            # A provider or network failure is part of the trace too, and the request sent
+            # again after it is marked as a retry.
+            runtime.charge(None, started=started, retry=retry, error=describe_error(error))
+            self.recovering = transient(error)
+            # Sent again, the request must carry the closing instruction again.
+            self.closing = False
+            raise
         trace_reply(response)
-        self.toolkit.runtime.charge(self._message(response))
+        runtime.charge(self._message(response), started=started, retry=retry)
         return response
 
     @staticmethod
@@ -1297,12 +1440,22 @@ class CapabilityGate(AgentMiddleware):
         return message.text.strip() if isinstance(message, AIMessage) else ""
 
     @classmethod
-    def _announces_action(cls, response):
+    def _announces_action(cls, response, tools=()):
+        """Whether a text-only reply ends by announcing a step instead of taking it: its last
+        line, or one of that line's last two clauses, opens with an announcement, or a clause
+        opens with the name of a tool the model could have called ("simulate a few seconds")."""
         message = cls._message(response)
         if not isinstance(message, AIMessage) or message.tool_calls:
             return False
         lines = [line for line in cls._text(response).splitlines() if line.strip()]
-        return bool(lines) and bool(ANNOUNCEMENT.match(lines[-1]))
+        if not lines:
+            return False
+        clauses = [clause.strip() for clause in CLAUSES.split(lines[-1]) if clause.strip()][-2:]
+        names = {name.lower() for name in tools}
+        return any(
+            ANNOUNCEMENT.match(text) or text.split()[0].strip(",").lower() in names
+            for text in (lines[-1], *clauses)
+        )
 
     @classmethod
     def _ran_out(cls, response):
@@ -1326,12 +1479,28 @@ class CapabilityGate(AgentMiddleware):
     async def aafter_model(self, state, runtime):
         self.toolkit.runtime._observe()
         calls = getattr(state["messages"][-1], "tool_calls", ())
-        self.parallel = len(calls) > 1 and any(call["name"] not in READ_ONLY for call in calls)
+        # discover_tools changes nothing in the world, but it changes which tools the model has,
+        # and one group is bound at a time: two loads in one turn would leave only the last one
+        # bound, without saying so (Failure Matrix F24).
+        loads = [
+            call["args"].get("group", "core") for call in calls if call["name"] == "discover_tools"
+        ]
+        self.loads = tuple(loads) if len(loads) > 1 else ()
+        self.parallel = len(calls) > 1 and (
+            bool(self.loads) or any(call["name"] not in READ_ONLY for call in calls)
+        )
 
     async def awrap_tool_call(self, request, handler):
         call = request.tool_call
         self.tool_calls += 1
-        if self.parallel:
+        if self.parallel and self.loads:
+            reason = (
+                "One tool group is bound at a time, so loading "
+                f"{', '.join(self.loads)} in one turn would leave only the last. None of this "
+                "turn's calls ran. Call discover_tools once, for the group whose tools you need "
+                "next."
+            )
+        elif self.parallel:
             reason = (
                 "Model returned parallel tools; none of them ran. Make one tool call per turn, "
                 "except lookups that change nothing."
@@ -1369,7 +1538,7 @@ async def execute_language(runtime):
         else not runtime._model_factory and runtime._connection.vision()
     )
     toolkit = LanguageTools(runtime)
-    prompt = SYSTEM_PROMPT
+    prompt = SYSTEM_PROMPT if runtime.memory else SYSTEM_PROMPT.replace(MEMORY_RULE, "")
     if _RECORDING_WORDS.search(runtime.snapshot().request.prompt):
         toolkit.group, toolkit.discovered = "datasets", True
         prompt += (
@@ -1381,11 +1550,31 @@ async def execute_language(runtime):
         tools=toolkit.bindings(),
         system_prompt=prompt + budget_guidance(runtime),
         middleware=[
+            # Outermost, so each attempt passes the gate and is recorded in the trace.
+            ModelRetryMiddleware(
+                max_retries=RETRIES,
+                retry_on=transient,
+                on_failure="error",
+                initial_delay=RETRY_DELAY,
+                backoff_factor=2.0,
+                max_delay=30.0,
+            ),
             CapabilityGate(toolkit),
+            ContextEditingMiddleware(
+                edits=[
+                    ClearToolUsesEdit(
+                        trigger=CONTEXT_TRIGGER,
+                        keep=CONTEXT_KEEP,
+                        exclude_tools=("ask_user",),
+                        placeholder=CLEARED,
+                    )
+                ]
+            ),
             ModelCallLimitMiddleware(run_limit=CALL_CEILING, exit_behavior="error"),
             ToolCallLimitMiddleware(run_limit=CALL_CEILING, exit_behavior="error"),
         ],
-        # No checkpoints or retries: accepted physical operations must not replay.
+        # No checkpoints: accepted physical operations must not replay. Only model
+        # requests are retried, above.
     )
     request = runtime.snapshot().request
     content = f"Selected entity instance: {request.entity_id}\nTask: {request.prompt}"
@@ -1463,7 +1652,10 @@ async def execute_language(runtime):
             return f"{summary} · {attempts}: {verdict}. Follow the Training tab."
         if not movements:
             return summary + "."
-        return f"{summary} · {count} physical movement{'s' if count != 1 else ''} verified." + (
+        # A movement succeeds when its joints reach their targets; that says nothing about
+        # the task as a whole (a robot can tip over while a joint arrives).
+        reached = "reached its joint target" if count == 1 else "reached their joint targets"
+        return f"{summary} · {count} movement{'s' if count != 1 else ''} {reached}." + (
             f" {failures} movement{'s' if failures != 1 else ''} did not succeed."
             if failures
             else ""
@@ -1476,6 +1668,13 @@ async def execute_language(runtime):
         if isinstance(error, ResponseValidationError):
             raise RuntimeError(
                 "OpenRouter returned an invalid response. Try another model."
+            ) from None
+        if transient(error):
+            # The retries are spent: the provider is down or limiting, not misconfigured.
+            raise RuntimeError(
+                f"{runtime._connection.label} did not answer after {RETRIES + 1} attempts "
+                f"({describe_error(error)[:200]}). Nothing in the scene was changed by the "
+                "failed requests; send the request again in a minute, or choose another model."
             ) from None
         if isinstance(error, OpenRouterError):
             raise RuntimeError(

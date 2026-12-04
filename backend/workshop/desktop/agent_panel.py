@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..agents.acceptance import status_text
 from ..agents.environment import SessionEnvironment
 from ..agents.models import LanguageRequest, RunRequest
 from ..agents.provider import ModelConnection
@@ -39,7 +40,8 @@ from ..external.service import EnvironmentService
 from ..locations import data_root
 from ..training.service import TrainingService
 from .camera_panel import CameraPanel
-from .conversation import Conversation, ConversationView
+from .conversation import Conversation
+from .conversation_view import ConversationView
 from .environment_panel import EnvironmentPanel
 from .icons import icon
 from .mcp_hosting import McpHosting
@@ -120,6 +122,8 @@ class AgentPanel(QFrame):
         self.conversation = Conversation(
             root.parent / "conversation.json" if training_root is not None else None
         )
+        # Every finished run is kept with the project, beside its conversation.
+        self.runtime.records = root.parent / "runs" if training_root is not None else None
         self._saved_turns = {t.id for t in self.conversation.data.turns}
         self._snapshot = session.snapshot()
         self._blocked = False
@@ -646,7 +650,8 @@ class AgentPanel(QFrame):
             != self._snapshot.episode
         ):
             self.summary.setText(
-                f"Previous episode · {self._record.status}. Run again to check the current scene."
+                f"Previous episode · {status_text(self._record.status, self._record.outcome)}. "
+                "Run again to check the current scene."
             )
             self.summary.setStyleSheet("")
 
@@ -776,6 +781,9 @@ class AgentPanel(QFrame):
             ):
                 self.conversation.complete(record)
                 self._saved_turns.add(record.id)
+            if not record.active and self.runtime.record_error:
+                # Shown where a failed conversation save is shown.
+                self.conversation.error = self.runtime.record_error
             if record.current_identity:
                 index = self.robot.findData(record.current_identity.entity_id)
                 if index >= 0:
@@ -823,19 +831,27 @@ class AgentPanel(QFrame):
                     if record.active and record.profile == "language"
                     else f"{completed} / 5 · {stage}"
                     if record.active
-                    else f"{record.status.capitalize()} · {record.message}"
+                    else f"{status_text(record.status, record.outcome).capitalize()} · "
+                    f"{record.message}"
                 )
                 + spend
             )
+            # Colored by what was measured, never by the status alone: a run "completes"
+            # whatever became of its task (F3).
             self.summary.setStyleSheet(
                 "color: #edab9f"
-                if record.status == "failed" or any(s.status == "failed" for s in record.stages)
+                if record.status == "failed"
+                or record.outcome == "movements_failed"
+                or any(s.status == "failed" for s in record.stages)
+                else "color: #e5b567"
+                if record.outcome == "needs_review"
                 else "color: #a8d5bc"
-                if not record.active
+                if record.outcome == "accepted"
                 else ""
             )
             self._show_reply(record)
-            self.run_id.setText(f"RUN  {str(record.id)[:8]}  ·  {record.status.upper()}")
+            status = status_text(record.status, record.outcome)
+            self.run_id.setText(f"RUN  {str(record.id)[:8]}  ·  {status.upper()}")
             self.trace.clear()
             self.execution.clear()
             for number, s in enumerate(record.stages, 1):

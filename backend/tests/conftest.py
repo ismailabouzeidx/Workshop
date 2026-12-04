@@ -12,6 +12,7 @@ def isolated_installed_packages(monkeypatch, tmp_path):
 
 @pytest.fixture(scope="session")
 def qt_app():
+    pytest.importorskip("PySide6", reason="desktop tests need Qt")
     from workshop.desktop.application import create_application
 
     return create_application([])
@@ -26,7 +27,10 @@ def text_only_models(monkeypatch):
 @pytest.fixture(autouse=True)
 def isolated_model_preferences(monkeypatch, tmp_path):
     """Tests must never overwrite the user's model choice or OS API key."""
-    from PySide6.QtCore import QSettings
+    try:
+        from PySide6.QtCore import QSettings
+    except ImportError:
+        return  # Without Qt the preferences cannot load, so there is nothing to isolate.
     from workshop.desktop import model_preferences
 
     settings = QSettings(str(tmp_path / "models.ini"), QSettings.Format.IniFormat)

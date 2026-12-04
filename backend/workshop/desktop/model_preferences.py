@@ -9,6 +9,9 @@ from ..agents.provider import ModelConnection
 SERVICE = "Workshop"
 ACCOUNT = "openrouter-api-key"
 TRAINING_HOURS = 3.0
+# Model spend one request may use until the person sets their own; 0 means no limit, and only
+# the person can choose it. The saved benchmark's joint tasks cost at most $0.14 a run.
+BUDGET_USD = 2.0
 
 
 class ModelPreferences:
@@ -63,12 +66,13 @@ class ModelPreferences:
         self.settings.setValue("agent/training_hours", float(hours))
 
     def budget_usd(self):
-        """Model spend one request may use, in dollars; 0 is no limit."""
+        """Model spend one request may use, in dollars; 0 is no limit. A missing or broken
+        setting falls back to the default cap, never to no limit."""
         try:
-            value = float(self.settings.value("agent/budget_usd", 0.0))
+            value = float(self.settings.value("agent/budget_usd", BUDGET_USD))
         except (TypeError, ValueError):
-            return 0.0
-        return value if 0 <= value <= 1000 else 0.0
+            return BUDGET_USD
+        return value if 0 <= value <= 1000 else BUDGET_USD
 
     def save_budget_usd(self, value):
         self.settings.setValue("agent/budget_usd", float(value))

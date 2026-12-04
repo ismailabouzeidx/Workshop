@@ -238,6 +238,25 @@ def test_unsafe_wheel_paths_are_refused(tmp_path):
     assert not (tmp_path / "escape.py").exists()
 
 
+def test_default_device_uses_a_gpu_only_if_it_can_run_mujoco_warp(runtimes, monkeypatch):
+    """GPU first; a GPU older than Volta, whose kernels fail to compile, falls back to the
+    CPU; WORKSHOP_DEVICE always wins."""
+    monkeypatch.setattr(runtime_install, "active", lambda: None)
+    monkeypatch.setattr(runtime_install, "nvidia_gpu", lambda: ("NVIDIA RTX", 13020))
+    monkeypatch.setattr(runtime_install, "gpu_compute_capability", lambda: (8, 6))
+    assert runtime_install.default_device() == "cuda:0"
+    monkeypatch.setattr(runtime_install, "gpu_compute_capability", lambda: None)
+    assert runtime_install.default_device() == "cuda:0"  # Unknown: try the GPU.
+    monkeypatch.setattr(runtime_install, "nvidia_gpu", lambda: ("NVIDIA TITAN Xp", 12020))
+    monkeypatch.setattr(runtime_install, "gpu_compute_capability", lambda: (6, 1))
+    assert runtime_install.default_device() == "cpu"
+    monkeypatch.setenv("WORKSHOP_DEVICE", "cuda:0")
+    assert runtime_install.default_device() == "cuda:0"
+    monkeypatch.delenv("WORKSHOP_DEVICE")
+    monkeypatch.setattr(runtime_install, "nvidia_gpu", lambda: None)
+    assert runtime_install.default_device() == "cpu"
+
+
 GL = os.getenv("WORKSHOP_TEST_DESKTOP") == "1"
 
 

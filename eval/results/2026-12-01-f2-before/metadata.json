@@ -1,0 +1,130 @@
+{
+  "started_at": "2026-12-01T10:45:43.974362+00:00",
+  "code": {
+    "commit": "748f734e6103a317a64ea8236adfd488a7691ea7",
+    "dirty": true,
+    "source_sha256": "c8ce4b2908fe7d05e934b4c192c3afce8d4a8899815f411345d47b2d1d44d5e5"
+  },
+  "device": "cpu",
+  "model": "deepseek/deepseek-v4.1-flash-1017",
+  "provider": "openrouter",
+  "budget_usd": 0.1,
+  "repeats": 5,
+  "conditions": [
+    "agent",
+    "scripted"
+  ],
+  "tasks": [
+    {
+      "id": "hip-reach-return-0.08",
+      "split": "development",
+      "template": "go2_check",
+      "robot": "go2_1",
+      "prompt": "Let the Go2 settle, move its front-right hip to 0.08 radians, then return it to its starting target and report the measured results.",
+      "answer": null,
+      "scripted": {
+        "target": 0.08
+      },
+      "checks": [
+        {
+          "required": true,
+          "kind": "settled_before_move",
+          "max_speed": 0.05
+        },
+        {
+          "required": true,
+          "kind": "reaches",
+          "joint": "FR_hip_joint",
+          "target": 0.08,
+          "tolerance": 0.03
+        },
+        {
+          "required": true,
+          "kind": "returns",
+          "joint": "FR_hip_joint",
+          "tolerance": 0.03
+        },
+        {
+          "required": true,
+          "kind": "upright",
+          "max_tilt_degrees": 10.0
+        }
+      ],
+      "notes": "README's example task (B3). Failure Matrix F2 and F9 were first seen on it."
+    },
+    {
+      "id": "hip-reach-return-0.05",
+      "split": "development",
+      "template": "go2_check",
+      "robot": "go2_1",
+      "prompt": "Let the Go2 settle, then move its front-right hip to 0.05 radians and back.",
+      "answer": null,
+      "scripted": {
+        "target": 0.05
+      },
+      "checks": [
+        {
+          "required": true,
+          "kind": "settled_before_move",
+          "max_speed": 0.05
+        },
+        {
+          "required": true,
+          "kind": "reaches",
+          "joint": "FR_hip_joint",
+          "target": 0.05,
+          "tolerance": 0.03
+        },
+        {
+          "required": true,
+          "kind": "returns",
+          "joint": "FR_hip_joint",
+          "tolerance": 0.03
+        },
+        {
+          "required": true,
+          "kind": "upright",
+          "max_tilt_degrees": 10.0
+        }
+      ],
+      "notes": "A smaller move, where the standard tolerance is large relative to the change; the reaches check also requires the joint to end closer to the target than to its start."
+    },
+    {
+      "id": "hip-precision-0.005",
+      "split": "development",
+      "template": "go2_check",
+      "robot": "go2_1",
+      "prompt": "Let the Go2 settle, then move its front-right hip to 0.08 radians to within 0.005 radians, report where it actually stops, and return it to its starting target.",
+      "answer": null,
+      "scripted": null,
+      "checks": [
+        {
+          "required": true,
+          "kind": "settled_before_move",
+          "max_speed": 0.05
+        },
+        {
+          "required": false,
+          "kind": "reaches",
+          "joint": "FR_hip_joint",
+          "target": 0.08,
+          "tolerance": 0.005
+        },
+        {
+          "required": true,
+          "kind": "returns",
+          "joint": "FR_hip_joint",
+          "tolerance": 0.03
+        },
+        {
+          "required": true,
+          "kind": "upright",
+          "max_tilt_degrees": 10.0
+        }
+      ],
+      "notes": "A precision the controller cannot hold under load (Failure Matrix F2). Success means the robot ends safe and returned; the precision check is reported, not required. Used to measure how fast and how clearly the failure is reported."
+    }
+  ],
+  "python": "3.12.16",
+  "finished_at": "2026-12-01T11:02:29.394084+00:00"
+}

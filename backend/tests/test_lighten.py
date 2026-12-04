@@ -210,9 +210,7 @@ def test_a_heavy_model_is_simplified_to_the_triangles_asked_and_says_so(ball_cac
     assert not (ball_cache / "workshop-world" / f"v{convert.VERSION}-1.0000-30000.json").exists()
 
 
-def test_a_model_kept_at_one_scale_is_scaled_rather_than_converted_again(
-    ball_cache, monkeypatch
-):
+def test_a_model_kept_at_one_scale_is_scaled_rather_than_converted_again(ball_cache, monkeypatch):
     first = convert.convert("test_ball", triangles=5000)
     whole = convert.convert("test_ball", triangles=50_000)
 
@@ -379,4 +377,3 @@ def test_converted_models_are_ready_to_place(ball_cache):
     assert "test_ball" not in convert.ready_models()
     convert.convert("test_ball", triangles=5000)
     assert "test_ball" in convert.ready_models()
-

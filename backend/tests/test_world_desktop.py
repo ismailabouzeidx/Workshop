@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 from langchain_core.messages import AIMessage
 from PIL import Image
-from test_desktop import wait_for
+from test_desktop import approve_in_panel, wait_for
 from test_language_agent import ToolModel, call
 
 pytestmark = pytest.mark.skipif(
@@ -96,6 +96,7 @@ def test_native_world_robot_camera_and_training_configuration(qt_app, tmp_path, 
             "Build Go1 stairs, add a camera, capture RGB-D and validate mini-batches of 192."
         )
         QTest.mouseClick(panel.run_button, Qt.MouseButton.LeftButton)
+        approve_in_panel(panel)  # go2_1 was in the scene before the request.
         wait_for(
             lambda: not panel.runtime.working and panel.runtime.snapshot() is not None, timeout=240
         )

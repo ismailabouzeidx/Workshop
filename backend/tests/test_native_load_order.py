@@ -29,7 +29,10 @@ def run(code: str, **env) -> subprocess.CompletedProcess:
     ],
 )
 def test_torch_runs_after_the_modules_that_load_coacd(first):
-    result = run(f"import {first}; import torch; print(float(torch.ones(2).sum()))")
+    result = run(
+        f"import {first}; from workshop.external.colliders import load_coacd; "
+        "load_coacd(); import torch; print(float(torch.ones(2).sum()))"
+    )
     assert result.returncode == 0 and result.stdout.strip() == "2.0", (
         f"exit {result.returncode}\n{result.stderr[-1500:]}"
     )

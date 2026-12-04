@@ -9,6 +9,7 @@ import importlib
 import sys
 
 from . import runtime_install
+from .external.colliders import load_coacd
 from .external.materials import library_status
 from .locations import ROOT
 
@@ -20,7 +21,6 @@ MODULES = (
     "numpy",
     "scipy.spatial",
     "trimesh",
-    "coacd",
     "rtree",
     "langchain",
     "langgraph",
@@ -56,6 +56,7 @@ def main():
     args = parser.parse_args()
     for name in MODULES:
         importlib.import_module(name)
+    load_coacd()
     for name in FILES:
         if not (ROOT / name).is_file():
             sys.exit(f"Missing {name}.")
@@ -69,7 +70,8 @@ def main():
             sizes.append(f"{flavor} runtime {runtime.download_bytes / 1e9:.1f} GB")
     version = (ROOT / "VERSION").read_text().strip() if (ROOT / "VERSION").is_file() else "source"
     print(
-        f"Workshop {version}: {len(MODULES)} modules, textures and robots OK; " + ", ".join(sizes)
+        f"Workshop {version}: {len(MODULES) + 1} modules, textures and robots OK; "
+        f"{', '.join(sizes)}"
     )
     if args.desktop or args.screenshot:
         check_desktop(args.screenshot)

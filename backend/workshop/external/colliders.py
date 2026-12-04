@@ -12,15 +12,9 @@ CoACD only decomposes one closed mesh; merging separate objects is done here.
 import heapq
 import itertools
 import time
+from importlib import import_module
+from importlib.util import find_spec
 
-# Before coacd, always: coacd's wheel links its own C++ standard library and exports it, so
-# torch's C++ code, loaded after it, binds to that copy and crashes the process (a
-# segmentation fault on the first torch operation, even `torch.ones(2)`). The split keeps
-# import sorting from moving coacd above it.
-import torch  # noqa: F401
-
-# isort: split
-import coacd
 import numpy as np
 import trimesh
 from scipy.spatial import ConvexHull, QhullError
@@ -114,7 +108,16 @@ def planar_convex(points, normal, area):
     return area >= 0.98 * outline
 
 
+def load_coacd():
+    # CoACD exports its own C++ standard library. If torch is installed, load it
+    # first so its C++ code does not bind to CoACD's copy.
+    if find_spec("torch") is not None:
+        import_module("torch")
+    return import_module("coacd")
+
+
 def decompose(piece, threshold, seed, preprocess):
+    coacd = load_coacd()
     parts = coacd.run_coacd(
         coacd.Mesh(piece.vertices, piece.faces),
         threshold=threshold,

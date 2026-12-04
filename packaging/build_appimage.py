@@ -124,8 +124,11 @@ def download(name, url, expected, cache):
 
 
 def version():
+    command = ["git", "describe", "--tags", "--always", "--dirty"]
+    if os.environ.get("GITHUB_REF_TYPE") == "tag":
+        command.extend(("--match", os.environ["GITHUB_REF_NAME"]))
     described = subprocess.run(
-        ["git", "describe", "--tags", "--always", "--dirty"],
+        command,
         cwd=ROOT,
         capture_output=True,
         text=True,

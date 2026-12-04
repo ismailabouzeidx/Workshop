@@ -112,12 +112,17 @@ def main(out: Path, batches: list[Path]) -> None:
         retries = sum(r.get("retries", 0) for r in rows)
         cost = sum(r.get("cost_usd") or 0 for r in rows)
         per = f"${cost / passed:.4f}" if passed else "—"
+        if any(r.get("condition") in ("codex", "claude-code") for r in rows):
+            # A client on the user's own plan reports no dollar cost; it uses the plan's limits.
+            cost_cell, per = "plan", "plan"
+        else:
+            cost_cell = f"${cost:.4f}"
         lines.append(
             f"| {name} | {passed}/{len(rows)} ({low:.0%}–{high:.0%}) | "
             + " | ".join(cells)
             + " | "
             + " | ".join(score_cells)
-            + f" | {median:.0f} s | {retries} | ${cost:.4f} | {per} |"
+            + f" | {median:.0f} s | {retries} | {cost_cell} | {per} |"
         )
     lines += ["", "## Failure log", ""]
     if not failures:

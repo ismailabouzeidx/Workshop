@@ -65,9 +65,10 @@ def main():
     with tarfile.open(archive) as package:
         package.extractall(resources, filter="data")
 
+    # The pinned mjlab revision is a Git source dependency. uv builds its wheel.
     run(
         "uv", "pip", "install", "--python", python, "--break-system-packages",
-        "--only-binary", ":all:", "-r", ROOT / "requirements.txt",
+        "-r", ROOT / "requirements.txt",
         env=dict(os.environ, UV_HTTP_TIMEOUT="600", MACOSX_DEPLOYMENT_TARGET=MINIMUM_MACOS),
     )  # fmt: skip
     run("uv", "pip", "check", "--python", python)

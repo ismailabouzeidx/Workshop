@@ -11,7 +11,9 @@
   </p>
 </div>
 
-![Workshop showing an agent conversation and a live Panda workbench scene side by side](docs/images/workshop-chat-scene.png)
+<p align="center">
+  <img src="docs/images/workshop-chat-scene.png" alt="Workshop showing an agent conversation and a live Panda workbench scene side by side">
+</p>
 
 Use OpenRouter or Ollama in the desktop app, or connect an MCP client such as
 Codex or Claude Code. Workshop validates tool calls against a single simulation,
@@ -23,13 +25,17 @@ and saves measured outcomes and traces for follow-up experiments. [Connect an ag
 <table>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/tasks.md#scene-gallery"><img src="docs/images/workshop-scene-composition.jpg" alt="Workshop scene gallery featuring a library, radio workbench, and outdoor café" width="480"></a>
+      <p align="center">
+        <a href="docs/tasks.md#scene-gallery"><img src="docs/images/workshop-scene-composition.jpg" alt="Workshop scene gallery featuring a library, radio workbench, and outdoor café" width="480"></a>
+      </p>
       <h3>Build simulation environments</h3>
       <p>Turn a prompt or reference image into a furnished scene, import a Blender environment, or add terrain and obstacles directly.</p>
       <a href="docs/blender-environments.md">Environment guide →</a>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/tasks.md#reference-based-scene-generation"><img src="docs/images/workshop-sorting-bench.jpg" alt="A Panda arm sorting a biscuit from a conveyor belt into a tray" width="480"></a>
+      <p align="center">
+        <a href="docs/tasks.md#reference-based-scene-generation"><img src="docs/images/workshop-sorting-bench.jpg" alt="A Panda arm sorting a biscuit from a conveyor belt into a tray" width="480"></a>
+      </p>
       <h3>Plan and execute robot motion</h3>
       <p>Spawn Menagerie robots, command named joints, or plan collision-checked Panda reaches and pick-and-place transfers.</p>
       <a href="docs/arm-planning.md">Motion planning guide →</a>
@@ -37,13 +43,17 @@ and saves measured outcomes and traces for follow-up experiments. [Connect an ag
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/training.md#watch-training"><img src="docs/images/workshop-walking.png" alt="Go2 replaying a recorded walking evaluation in the 3D viewer" width="480"></a>
+      <p align="center">
+        <a href="docs/training.md#watch-training"><img src="docs/images/workshop-walking.png" alt="Go2 replaying a recorded walking evaluation in the 3D viewer" width="480"></a>
+      </p>
       <h3>Train and evaluate policies</h3>
       <p>Train PPO policies on CUDA, watch live rollouts, and replay held-out evaluations. Run small jobs on CPU to check the full training and evaluation loop.</p>
       <a href="docs/training.md">Training guide</a> · <a href="docs/training-verification.json">Measured run</a>
     </td>
     <td width="50%" valign="top">
-      <a href="docs/data-collection.md"><img src="docs/images/workshop-data-collection.png" alt="Data collection panel recording a Go2 episode with a live RGB preview" height="270"></a>
+      <p align="center">
+        <a href="docs/data-collection.md"><img src="docs/images/workshop-data-collection.png" alt="Data collection panel recording a Go2 episode with a live RGB preview" height="270"></a>
+      </p>
       <h3>Record demonstrations</h3>
       <p>Synchronize robot state, applied actions, and camera frames on the simulation clock. Export LeRobotDataset v3.0 demonstrations or COCO vision annotations.</p>
       <a href="docs/data-collection.md">Recording and export guide →</a>

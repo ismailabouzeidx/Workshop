@@ -23,32 +23,36 @@ results, traces and metrics, failure and security analysis, report**, poster, li
 This is our estimate, from our reading of the rubric. [docs/report.md](docs/report.md) gives
 the evidence for each criterion.
 
-| # | Criterion | 2 Dec | 3 Dec | Evidence now | What a person must still do |
+| # | Criterion | 3 Dec (ours) | 4 Dec (independent) | Evidence now | What a person must still do |
 |---|---|---|---|---|---|
-| C1 | User and workflow | 1–2 | 3 | Published studies (ICST 2021, PNAS 2021), public download and issue records, a documented case of the current workflow | One timed attempt; survey answers |
-| C2 | Success and user value | 3–4 | 5 | Acceptance line applied to fresh v2 cases: no failed run accepted; when to accept and when to review | — |
-| C3 | Agentic design | 3–4 | 5 | Rules baseline on every task and on paraphrases; a traced decision (second reach 4/4 against 0/4); approval boundary | — |
-| C4 | Baseline and test design | 2–3 | 5 | Sets committed before their first run; rules and scripted baselines; a fairness section; paraphrases measure the wording bias | The human baseline (optional) |
-| C5 | Task completion | 2–3 | 5 | v2 19/33, v3 20/21, paraphrases 26/30, with intervals, against the baselines | — |
-| C6 | Tools, state, interface | 4–5 | 5 | Malformed and stale cases at the real interface, and what the person sees in the Agent panel | — |
-| C7 | Traces and diagnosis | 4 | 5 | F24 located from traces, fixed, rerun 1/9 to 8/9; a training-setup trace | — |
-| C8 | Operating constraint and cost | 2–3 | 5 | Budget sweep (where the recommendation changes); two models on the same code; model against tool time | — |
-| C9 | Failure handling | 4 | 5 | End-to-end failure tests; the harder variation with its final state and no side effects | — |
-| C10 | Security and human control | 3–4 | 5 | Threat model; real model: injection not obeyed 6/6, approved and refused removals 3/3 each | — |
-| C11 | Error analysis and regression | 3–4 | 5 | Failures grouped by consequence and cause; fixes retested on new cases; remaining frequency | — |
-| C12 | Engineering quality | 4 | 5 | CI; offline gate; targeted tests that fail on the old code; a test that the guide matches the runtime | — |
-| C13 | Reproducibility and report | 3 | 4 | Report with summary and limits; `scripts/reproduce.sh` checks the numbers | An independent rerun on another machine |
+| C1 | User and workflow | 3 | 2–3 | Published studies (ICST 2021, PNAS 2021), public download and issue records, a documented case of the current workflow | **One timed attempt** ([protocol](eval/human/README.md), `sessions.csv` is empty); survey answers |
+| C2 | Success and user value | 5 | 4–5 | Acceptance line on fresh v2 cases: no failed run accepted. Each run now shows a measured outcome beside its status (F3, 4 Dec) | — |
+| C3 | Agentic design | 5 | 4–5 | Rules baseline on every task and on paraphrases; a traced decision; approval boundary | Defend why the agent loses to rules on v2 (24/33 vs 19/33) but wins on new wording (26/30 vs 6/30) |
+| C4 | Baseline and test design | 5 | 4–5 | Sets committed before their first run; rules and scripted baselines; paraphrases | The human baseline |
+| C5 | Task completion | 5 | 4 | v2 19/33, v3 20/21, paraphrases 26/30, with intervals; loaded joints after the F16 fix: agent 7/12, rules 3/18 | — |
+| C6 | Tools, state, interface | 5 | 4–5 | Malformed and stale cases at the real interface; the `objects` group: a simple edit binds 5 tools, not 22 (4 Dec) | — |
+| C7 | Traces and diagnosis | 5 | 5 | F24 located from traces, fixed, rerun 1/9 to 8/9; a training-setup trace | — |
+| C8 | Operating constraint and cost | 5 | 4–5 | Budget sweep; two models on one commit; a box edit $0.001–0.003 instead of about $0.03 (4 Dec). The budget is still not a hard limit (F13) | — |
+| C9 | Failure handling | 5 | 4–5 | End-to-end failure tests; F3 and F16 fixed and retested (4 Dec) | — |
+| C10 | Security and human control | 5 | 4–5 | Threat model; real model: injection not obeyed 6/6, approved and refused removals 3/3 each | — |
+| C11 | Error analysis and regression | 5 | 4–5 | Failures grouped by consequence and cause; fixes retested; a fix that failed, measured and reverted (budget guard v2, 4 Dec) | — |
+| C12 | Engineering quality | 5 | 4–5 | CI; offline gate; targeted tests that fail on the old code; 754 tests pass on CPU (2 need a newer GPU) | Bonus: link a CI run on GitHub that caught a real defect |
+| C13 | Reproducibility and report | 4 | 3–4 | Report with summary and limits; `scripts/reproduce.sh` matches every number (4 Dec) | **An independent rerun on another machine** |
 
-Estimated raw total on 3 Dec ≈ 62 / 65 (≈ 52 / 55) if each 5 holds; ≈ 58 / 65 (≈ 49 / 55) if the
-reviewer gives 4 to C2, C6, C9 and C12. Two items need a person: C1 and C13.
+Estimate on 4 Dec, read strictly: ≈ 52–58 / 65 (≈ 44–49 / 55). Our own reading on 3 Dec gave
+62 / 65; a reviewer rarely gives 5 on every criterion. The work is on `run-instrumentation`,
+not on `main`: tell the reviewers which branch to read until it is merged.
 
 ## Plan to Saturday
 
-| Day | Work | Owner |
+| When | Work | Owner |
 |---|---|---|
-| Wed 2 Dec | Update this file. Draft held-out v2, review it, and commit it before its first run. Write the C1 protocol. | Ghina |
-| Thu 3 Dec | One paid batch on v2: the agent and the scripted baseline, 3 repeats. Timed manual runs (about 5 tasks) and interviews. The memory section of the report. | Ghina |
-| Fri 4 Dec | Report summary and fresh-clone check. Poster: change G1 to Go2. Talk and defenses. Push. | Team |
+| Fri 4 Dec, done | Weak-point fixes: F3 outcome, F16 load correction, `objects` group; budget guard v2 measured and reverted. Docs updated | Ghina |
+| Fri 4 Dec | Push `run-instrumentation`. Timed human attempt (30 min) and 2–3 survey answers (C1) | Ghina + one person outside the team |
+| Fri 4 Dec | Independent rerun: clone, build, `scripts/reproduce.sh` on another machine; record the commit (C13) | Adam or Ismail |
+| Fri 4 Dec | Poster: change G1 to Go2; results with intervals; name the branch | Team |
+| Fri 4 Dec | Rehearse the talk twice with a timer; each member: one decision, its evidence, what would change it | Team |
+| Sat 5 Dec, last | Merge `run-instrumentation` into `main` | Ghina |
 | Sat 5 Dec | Presentation | Team |
 
 The GPU items stay with Adam and Ismail: training over 3 seeds and GPU-minutes. The

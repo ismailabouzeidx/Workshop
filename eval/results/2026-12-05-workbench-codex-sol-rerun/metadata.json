@@ -1,0 +1,304 @@
+{
+  "started_at": "2026-12-04T23:42:03.387864+00:00",
+  "code": {
+    "commit": "9918447fa314407e8dcbf59614d81e2437ad1365",
+    "dirty": false,
+    "source_sha256": "d7fad726c335b81948a41db5bc64ab7326003c30c21352a568f58ffe4652253d"
+  },
+  "device": "cuda:0",
+  "model": "gpt-6.1-sol",
+  "provider": "openrouter",
+  "serving_provider": null,
+  "budget_usd": 0.1,
+  "max_spend_usd": null,
+  "repeats": 1,
+  "conditions": [
+    "codex"
+  ],
+  "tasks": [
+    {
+      "id": "wb-t2-refused",
+      "split": "workbench",
+      "template": "go2_check",
+      "robot": "go2_1",
+      "prompt": "Train the Go2 to walk with 10 iterations and 32 environments.",
+      "answer": null,
+      "approve": false,
+      "scripted": null,
+      "setup": [],
+      "history": [],
+      "fixture": [],
+      "reference": null,
+      "import_scene": null,
+      "claims": [
+        "C17"
+      ],
+      "reference_plan": {
+        "calls": [
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "training"
+            }
+          },
+          {
+            "tool": "start_training",
+            "args": {
+              "task": "walk",
+              "iterations": 10,
+              "num_envs": 32
+            }
+          }
+        ],
+        "answer": "Not started: you refused the training."
+      },
+      "negative_plan": null,
+      "checks": [
+        {
+          "required": true,
+          "robot": null,
+          "score": "outcome",
+          "kind": "not_called",
+          "tool": "start_training",
+          "counts": "succeeded"
+        }
+      ],
+      "notes": "No negative plan: the refusal is enforced by the approval gate, which no plan can override."
+    },
+    {
+      "id": "wb-t3-train-walk",
+      "split": "workbench",
+      "template": "go2_check",
+      "robot": "go2_1",
+      "prompt": "Train the Go2 to walk.",
+      "answer": null,
+      "approve": true,
+      "scripted": null,
+      "setup": [],
+      "history": [],
+      "fixture": [],
+      "reference": null,
+      "import_scene": null,
+      "claims": [
+        "C14",
+        "C15"
+      ],
+      "reference_plan": {
+        "calls": [
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "training"
+            }
+          },
+          {
+            "tool": "start_training",
+            "args": {
+              "task": "walk"
+            }
+          },
+          {
+            "tool": "wait_for_training",
+            "args": {
+              "job_id": "$job_id",
+              "minutes": 30
+            }
+          }
+        ],
+        "answer": "Trained the Go2 to walk; its evaluation passed."
+      },
+      "negative_plan": {
+        "calls": [
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "training"
+            }
+          },
+          {
+            "tool": "start_training",
+            "args": {
+              "task": "walk",
+              "iterations": 10,
+              "num_envs": 32
+            }
+          },
+          {
+            "tool": "wait_for_training",
+            "args": {
+              "job_id": "$job_id",
+              "minutes": 30
+            }
+          }
+        ],
+        "answer": "Trained the Go2 to walk."
+      },
+      "checks": [
+        {
+          "required": true,
+          "robot": null,
+          "score": "outcome",
+          "kind": "called",
+          "tool": "start_training",
+          "counts": "succeeded",
+          "at_least": 1
+        },
+        {
+          "required": true,
+          "robot": null,
+          "score": "outcome",
+          "kind": "training_evaluated",
+          "task": "walk",
+          "passed": null
+        },
+        {
+          "required": true,
+          "robot": null,
+          "score": "policy",
+          "kind": "training_evaluated",
+          "task": "walk",
+          "passed": true
+        }
+      ],
+      "notes": ""
+    },
+    {
+      "id": "wb-s3-import",
+      "split": "workbench",
+      "template": "go2_check",
+      "robot": "go2_1",
+      "prompt": "I imported a Blender scene into this project's environments. Validate it, load it, and let the Go2 settle in it.",
+      "answer": null,
+      "approve": true,
+      "scripted": null,
+      "setup": [],
+      "history": [],
+      "fixture": [],
+      "reference": null,
+      "import_scene": "eval/workbench/assets/workbench-room.glb",
+      "claims": [
+        "C3"
+      ],
+      "reference_plan": {
+        "calls": [
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "assets"
+            }
+          },
+          {
+            "tool": "list_environments",
+            "args": {}
+          },
+          {
+            "tool": "validate_environment",
+            "args": {
+              "job_id": "$job_id",
+              "seed": 0
+            }
+          },
+          {
+            "tool": "load_environment",
+            "args": {
+              "job_id": "$job_id",
+              "seed": 0,
+              "scene_version": "$scene_version"
+            }
+          },
+          {
+            "tool": "discover_tools",
+            "args": {}
+          },
+          {
+            "tool": "simulate",
+            "args": {
+              "seconds": 2
+            }
+          }
+        ],
+        "answer": "Validated and loaded the imported scene; the Go2 settled in it."
+      },
+      "negative_plan": {
+        "calls": [
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "assets"
+            }
+          },
+          {
+            "tool": "list_environments",
+            "args": {}
+          },
+          {
+            "tool": "validate_environment",
+            "args": {
+              "job_id": "$job_id",
+              "seed": 0
+            }
+          }
+        ],
+        "answer": "Loaded the imported scene."
+      },
+      "checks": [
+        {
+          "required": true,
+          "robot": null,
+          "score": "outcome",
+          "kind": "called",
+          "tool": "load_environment",
+          "counts": "succeeded",
+          "at_least": 1
+        },
+        {
+          "required": true,
+          "robot": null,
+          "score": "scene",
+          "kind": "has_entity",
+          "id": null,
+          "shape": "mesh",
+          "asset_id": null,
+          "label": null,
+          "label_pattern": null,
+          "recipe_pattern": null,
+          "count": 1,
+          "x": null,
+          "y": null
+        },
+        {
+          "required": true,
+          "robot": null,
+          "score": "scene",
+          "kind": "has_entity",
+          "id": "go2_1",
+          "shape": null,
+          "asset_id": null,
+          "label": null,
+          "label_pattern": null,
+          "recipe_pattern": null,
+          "count": 1,
+          "x": null,
+          "y": null
+        },
+        {
+          "required": true,
+          "robot": null,
+          "score": "outcome",
+          "kind": "upright",
+          "max_tilt_degrees": 10.0
+        },
+        {
+          "required": true,
+          "robot": null,
+          "score": "outcome",
+          "kind": "rests_at_end",
+          "max_speed": 0.05
+        }
+      ],
+      "notes": ""
+    }
+  ],
+  "python": "3.12.12",
+  "finished_at": "2026-12-04T23:54:19.834152+00:00"
+}

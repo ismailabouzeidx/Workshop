@@ -58,10 +58,13 @@ Flash; CPU physics; [all numbers](docs/report.md#5-results)):
 - Asked for an impossible target, the agent moved the hip to its limit and the robot fell: in
   3 of 3 v2 runs after an unanswered question (F25), and in 1 of 6 v3 runs after a refusal (F29).
   Both are fixed; neither recurred in the 11 limit-task runs since.
-- A joint that carries the robot's weight can settle outside the 0.03 rad standard: a calf in
-  every run, a Go1 thigh in 2 of 3 (F16).
+- A joint that carries the robot's weight settled outside the 0.03 rad standard: a calf in every
+  run, a Go1 thigh in 2 of 3 (F16). Since 4 December the movement corrects a joint that settles
+  short (calf 0/3 → 3/3); a joint that still creeps at its timeout, such as the Go1 hip, can still
+  stop short ([results](eval/results/README.md#weak-point-fixes-2026-12-04)).
 - The dollar cap is checked between model calls, so one expensive call can pass it: $0.14
-  against $0.10 (F13).
+  against $0.10 (F13). A simple object edit now loads a 5-tool group, so its calls are about a fifth
+  of the size and a run costs $0.001–0.003.
 - The benchmark runs on CPU physics. Training runs are documented as case studies
   ([training](docs/training.md#a-verified-agent-run)), not benchmarked.
 
@@ -96,9 +99,9 @@ From the cheapest to the most complete:
    ```
 
 **How to judge the result.** The checks read the measured joint positions, tilt and contacts in
-the run record, never the agent's answer. A joint that carries the robot's weight, such as a calf,
-can stop outside the 0.03 rad standard (Failure Matrix F16); the acceptance line then says "Needs
-review" and names the joint and the distance. In the app, type the request in the chat: the answer
+the run record, never the agent's answer. A joint that carries the robot's weight is corrected
+for its load (Failure Matrix F16); if it still stops outside the 0.03 rad standard, the acceptance
+line says "Needs review" and names the joint and the distance. In the app, type the request in the chat: the answer
 opens with the outcome, the line under it says Accepted or Needs review, Activity shows the trace,
 and the run is saved in the project's `.workshop/runs/`.
 

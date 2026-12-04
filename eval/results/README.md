@@ -438,7 +438,7 @@ budget. Rerun of the $0.005 point of the budget sweep: the same two tasks, 3 rep
    this. The 19 tools of the world group have about 19,000 tokens of definitions (estimated at
    4 characters for each token); `stage_interior` alone has about 4,500, and a request to place
    one box carries them all.
-3. **The next improvement, not done:** a small group for simple objects (add, move, remove,
+3. **The next improvement, done on 4 December** ([below](#weak-point-fixes-2026-12-04)): a small group for simple objects (add, move, remove,
    list), apart from interiors, structures and furniture. It would reduce the cost of a simple
    scene edit and make the guard's estimate hold. It changes the instructions, the MCP server and
    the tests, so it waits until after the presentation.
@@ -507,3 +507,65 @@ Records: [`2026-12-04-memory-rerun/`](2026-12-04-memory-rerun/);
    words come first, and an empty result says how many runs exist. Tested, not rerun.
 5. **The cost per success rose** from $0.0042 to $0.0078: the failed run ($0.012) and one run that
    loaded the robot group and then the core group again to settle the new robot ($0.022).
+
+# Weak-point fixes (2026-12-04)
+
+Three fixes, each on its own clean commit, each retested with the model and settings of the
+earlier batches (DeepSeek V4.1 Flash, CPU physics). One more was measured and reverted. These
+reruns use tasks that the fixes were aimed at, so they are regression checks, not held-out results.
+
+## The objects tool group (F13, cost)
+
+A simple object edit loaded the world group: 22 bound tools, about 17,700 tokens of definitions.
+The new `objects` group binds 5 (`add_object`, `update_object`, `remove_object`, `list_objects`,
+`simulate`), about 1,500 tokens. The world group keeps all its tools. Commit `ddfd95f`, batch
+[`2026-12-04-objects-group`](2026-12-04-objects-group-report.md), 3 repeats, $0.0138 in all.
+
+| Task | Before | Now | Cost per run, before → now | First call after the load |
+|---|---|---|---|---|
+| held-box-in-front | 3/3 (v1) | 3/3 | $0.0286–0.0348 → $0.0012–0.0021 | 53,215–83,177 → about 10,250 |
+| v2-ball-and-box | 3/3 (v2) | 3/3 | $0.0113–0.0255 → $0.0028–0.0030 | 80,262–80,647 → about 10,250 |
+
+No run loaded the world group. The earlier batches also ran older code, so the fall in cost is not
+due to this change alone; the size of the first call after the load is.
+
+## A measured outcome beside the status (F3)
+
+No model runs. Every finished run now has an outcome from measurements, shown next to its
+status. Re-judged over the 479 saved records: of 431 runs with the status `completed`, 22 are
+accepted, 79 need review, 87 had a failed movement, and 243 made no movement.
+
+## Load correction (F16)
+
+Commits `6e26d28` and `2e12a70`. A joint that settles outside its tolerance is corrected, at most
+3 times, within 0.1 of its target and its limits; a joint that still creeps is not corrected.
+
+| Batch | Condition | Tasks | Before | Now |
+|---|---|---|---|---|
+| [`2026-12-04-load-correction-rules`](2026-12-04-load-correction-rules-report.md) | rules | 6 loaded-joint tasks × 3 | 0/18 | 3/18 (held-calf-negative 3/3) |
+| [`2026-12-04-load-correction-scripted`](2026-12-04-load-correction-scripted-report.md) | scripted | 4 hip tasks × 3 | all passed | 12/12, no correction needed |
+| [`2026-12-04-load-correction-agent`](2026-12-04-load-correction-agent-report.md) | agent, $0.06 | 4 loaded-joint tasks × 3 | 3/12 | 7/12 |
+
+- The calf now reaches -1.9526 for -1.95 after one correction, in every condition.
+- `v2-calf-then-hip` still fails 0/3: the calf passes, but the hip was asked to move 0.0014 rad, so
+  its check allows 0.0007.
+- The Go1 hip and the Go2 thigh still creep at their timeout, and are not corrected by design.
+  `held-go1-hip` 1/3 with the agent: the two failures moved nothing (an announcement instead of a
+  call, F11, and an empty reply).
+
+## A predictive budget guard, measured and reverted (F13)
+
+The guard counted each call before sending it (messages and bound tool schemas) and priced it.
+Two tasks, 3 repeats, $0.005 a run:
+
+| Guard | Joint move | Scene edit | Runs over budget | Worst overshoot |
+|---|---|---|---|---|
+| Old: the next call costs what the last did (3 Dec) | 3/3 | 0/3 | 3/6 | 2.3× |
+| Priced at the dearest listed endpoint ([batch](2026-12-04-budget-guard-predicted-0.005-report.md)) | 0/3 | 0/3 | 0/6 | none |
+| Priced at the endpoint that served the last call ([batch](2026-12-04-budget-guard-provider-0.005-report.md)) | 3/3 | 0/3 | 2/6 | 2.8× |
+
+At the dearest of the 55 listed endpoints ($0.02–0.60 per million input tokens) the first call alone
+did not fit, so each run closed before any tool. The installed OpenRouter SDK does not return
+which endpoint served a call, so the second version always fell back to the old rule. Both code
+commits are reverted (`df6540b`, `4253c03`); the old guard runs.
+

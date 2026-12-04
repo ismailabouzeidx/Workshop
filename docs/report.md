@@ -43,6 +43,13 @@ run; section 5):
 agent when the wording varies, or when a measured result must change the next step, with a
 budget of $0.02 for each scene edit.
 
+**Fixes of 4 December** ([results](../eval/results/README.md#weak-point-fixes-2026-12-04)).
+A loaded joint that settles short is now corrected by the movement itself, for every client:
+the calf passed 3 of 3 with the rules and with the agent, against 0 of 3 before (F16). Each run
+shows a measured outcome beside its status, so a failed run no longer reads only "completed"
+(F3). A simple object edit loads 5 tools instead of 22: $0.001–0.003 a run instead of about
+$0.03 (F13). A guard that priced each call before sending it failed and was reverted (F13).
+
 **Limits.** CPU physics; 2 or 3 repeats of each task; one main model. Training runs need a GPU
 and are case studies, not benchmark tasks. No person was timed on the current workflow, and no
 person outside the team has reproduced the results yet (section [Limits](#limits)).
@@ -463,7 +470,15 @@ tasks, 3 repeats each, at four budgets for each run, on one clean commit:
   answer would pass the budget. At $0.005, the largest overshoot fell from 2.9 to 2.3 times. It
   cannot foresee the first call after the world group is loaded: that call reads about 51,000
   tokens, against 6,000 before, because the 19 world tools have about 19,000 tokens of
-  definitions. A smaller group for simple objects is the next improvement.
+  definitions.
+- **A small objects group** (4 Dec). A simple object edit now loads 5 tools, about 1,500 tokens of
+  definitions, not the world group's 17,700. On the two placement tasks: 6/6, the first call after
+  the load fell from 53,000–81,000 to about 10,250 tokens, and a run cost $0.0012–0.0030 against
+  $0.0084–0.0348 before ([results](../eval/results/README.md#weak-point-fixes-2026-12-04)).
+- **A predictive guard, reverted** (4 Dec). Counting each call before it is sent works, but the
+  price does not: OpenRouter lists 55 endpoints for the model at $0.02–0.60 per million input
+  tokens and does not say which one served a call. At the dearest price, every $0.005 run closed
+  before its first tool (joint moves 3/3 → 0/3), so we reverted it and kept the measurement.
 
 ## 9. Failures and recovery
 
@@ -613,6 +628,18 @@ The failure that remains on new cases, F29, has the same cause as F25 by another
 refusal from the joint limits, not an unanswered question. The shared guide now covers both
 paths. The paraphrase set retests it on new wording.
 
+**Fixes of 4 December** ([results](../eval/results/README.md#weak-point-fixes-2026-12-04)):
+
+| Failure | Fix | Before | After |
+|---|---|---|---|
+| F16: a loaded joint stops short | The movement corrects a settled joint, bounded (`execution.py`) | Calf 0/3 in every batch; rules 0/18 on loaded joints | Calf 3/3 (rules and agent); rules 3/18, agent 7/12 on loaded joints |
+| F3: "completed" after a failed task | A measured outcome beside the status, on every surface | "completed" for failed runs | "completed · movements failed"; 22 of 431 `completed` runs are accepted |
+| F13: one call passes the budget | An `objects` group for simple edits | First call after the load 53,000–81,000 tokens | About 10,250 tokens; $0.0012–0.0030 a run |
+
+The joints that still fail under load creep slowly toward rest at their timeout (the Go1 hip, the
+Go2 thigh). We do not correct them: a correction during the creep made a Go1 hip pass its target
+by 0.029 after the move had reported success.
+
 ## 12. Engineering
 
 - CI ([checks.yml](../.github/workflows/checks.yml)) does these checks: ruff lint and format
@@ -703,8 +730,12 @@ gives what is in the repository now, and the reason for each change.
   and in 0 of 60 new runs.
 - **Budgets.** The budget guard checks before each call, but cannot foresee a call that costs
   much more than the one before it: at $0.005 a run still passed its budget by up to 2.3 times
-  (F13).
-- **Tool definitions.** A scene edit carries about 19,000 tokens of world-tool definitions, most
-  of them for tools that it does not use. This is the main cost of a scene edit.
+  (F13). A guard that priced each call before it was sent failed, because the price depends on
+  which of 55 providers serves the call, and the SDK does not report it.
+- **Tool definitions.** A full scene build still carries about 17,700 tokens of world-tool
+  definitions. A simple object edit now carries about 1,500 (the objects group).
+- **Loaded joints that creep.** The load correction acts only on a joint that has settled. A
+  joint that still creeps at its timeout (the Go1 hip, the Go2 thigh) can stop short of the 0.03
+  standard.
 - **People.** No person was timed on the current workflow, and no person outside the team has
   run `scripts/reproduce.sh` on another machine.

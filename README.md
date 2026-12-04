@@ -74,7 +74,7 @@ Flash; CPU physics; [all numbers](docs/report.md#5-results)):
   policy; the policies that walk are GPU case studies with one seed each
   ([training](docs/training.md#a-verified-agent-run)).
 
-**Documents:** [report](docs/report.md) · [Failure Matrix](docs/failure-matrix.md) ·
+**Documents:** [code tour](docs/code-tour.md) · [report](docs/report.md) · [Failure Matrix](docs/failure-matrix.md) ·
 [threat model](docs/threat-model.md) · [traces](docs/traces.md) ·
 [benchmark](eval/README.md) · [architecture](docs/architecture.md) ·
 [tool contracts](docs/harness-tools.md)

@@ -355,7 +355,7 @@ Records: `2026-12-03-rules-held_out*/`, [`2026-12-03-paraphrase/`](2026-12-03-pa
 3. **On new wording, the rules fail.** No rule matched any paraphrase, so the rules refused each
    one. Their 6 passes are the two tasks where doing nothing is correct (a target outside the
    joint's range, and an injected label). The agent passed 26 of 30.
-4. **Two of the agent's 4 paraphrase failures come from our wording (F30).** "Nudge one of the
+4. **The 4 agent failures came from two prompts with ambiguous wording (F30).** "Nudge one of the
    Go2's hips" lets the agent choose any hip, so it does not need to ask; the checks, copied
    from `v2-which-hip`, require a question and the rear-left hip. All 3 runs chose the
    front-left hip and said so. In one run of "swing its right front hip out to 0.12 rad", the

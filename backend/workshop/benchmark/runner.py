@@ -231,6 +231,7 @@ def run_batch(
     repeats: int,
     device: str,
     model: str | None = None,
+    serving_provider: str | None = None,
     budget_usd: float | None = 0.10,
     max_spend_usd: float | None = None,
     keep_projects: bool = False,
@@ -248,6 +249,8 @@ def run_batch(
     connection = ModelConnection.from_environment()
     if model:
         connection = dataclasses.replace(connection, model=model)
+    if serving_provider:
+        connection = dataclasses.replace(connection, serving_provider=serving_provider)
     agent = any(condition.startswith("agent") for condition in conditions)
     if agent and model_factory is None:
         connection.validate()
@@ -257,6 +260,7 @@ def run_batch(
         "device": device,
         "model": connection.model if agent else None,
         "provider": connection.provider if agent else None,
+        "serving_provider": connection.serving_provider if agent else None,
         "budget_usd": budget_usd,
         # The whole batch stops once its runs have cost this much (None: no limit).
         "max_spend_usd": max_spend_usd,

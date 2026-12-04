@@ -37,6 +37,10 @@ def main(argv=None) -> int:
         help="condition to run (default: agent and scripted)",
     )
     run.add_argument("--model", help="model ID (default: WORKSHOP_AGENT_MODEL)")
+    run.add_argument(
+        "--serving-provider",
+        help="pin OpenRouter to one serving provider, such as anthropic or deepseek, no fallback",
+    )
     run.add_argument("--repeats", type=int, default=3)
     run.add_argument("--device", default=os.environ.get("WORKSHOP_DEVICE", "cuda:0"))
     run.add_argument("--budget", type=float, default=0.10, help="dollar limit per agent run")
@@ -75,6 +79,7 @@ def main(argv=None) -> int:
             repeats=args.repeats,
             device=args.device,
             model=args.model,
+            serving_provider=args.serving_provider,
             budget_usd=args.budget,
             max_spend_usd=args.max_spend,
             keep_projects=args.keep_projects,

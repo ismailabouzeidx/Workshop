@@ -13,6 +13,13 @@ import heapq
 import itertools
 import time
 
+# Before coacd, always: coacd's wheel links its own C++ standard library and exports it, so
+# torch's C++ code, loaded after it, binds to that copy and crashes the process (a
+# segmentation fault on the first torch operation, even `torch.ones(2)`). The split keeps
+# import sorting from moving coacd above it.
+import torch  # noqa: F401
+
+# isort: split
 import coacd
 import numpy as np
 import trimesh

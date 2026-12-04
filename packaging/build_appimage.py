@@ -105,7 +105,11 @@ def sha256(path):
 
 def fetch(name):
     url, expected = DOWNLOADS[name]
-    path = BUILD / "downloads" / name
+    return download(name, url, expected, BUILD / "downloads")
+
+
+def download(name, url, expected, cache):
+    path = cache / name
     if path.is_file() and sha256(path) == expected:
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -130,7 +134,7 @@ def version():
     return described.removeprefix("v")
 
 
-def copy_workshop():
+def copy_workshop(destination=APP):
     """Workshop's files that git tracks or would track, without its tests."""
     listed = subprocess.run(
         [
@@ -152,7 +156,7 @@ def copy_workshop():
     for name in filter(None, listed):
         source = ROOT / name.decode()
         if source.is_file():
-            target = APP / name.decode()
+            target = destination / name.decode()
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
 

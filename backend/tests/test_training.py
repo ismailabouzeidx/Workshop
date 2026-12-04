@@ -6,6 +6,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import numpy as np
@@ -186,6 +187,36 @@ def test_the_cpu_trains_only_a_small_check_of_the_loop_and_asks_only_for_that(tm
         assert len(asked) == 1 and len(service.jobs()) == 1
     finally:
         runtime.close()
+        service.close()
+        session.close()
+
+
+def test_mac_uses_metal_for_the_policy_and_records_cpu_physics(tmp_path, monkeypatch):
+    from torch.backends import mps
+    from workshop.training import service as training_service
+
+    with monkeypatch.context() as detection:
+        detection.setattr(training_service, "sys", SimpleNamespace(platform="darwin"))
+        detection.setattr(mps, "is_available", lambda: False)
+        assert training_service.policy_device_for("cpu") == "cpu"
+        detection.setattr(mps, "is_available", lambda: True)
+        assert training_service.policy_device_for("cuda:0") == "cuda:0"
+        device = training_service.policy_device_for("cpu")
+        assert device == "mps"
+    monkeypatch.setattr(training_service, "policy_device_for", lambda _: device)
+
+    session = SimulationSession(engine_factory=TestEngine, device="cpu")
+    service = TrainingService(tmp_path / "runs", python="/bin/false")
+    try:
+        control(session, SpawnRobot(asset_id="unitree_go2", scene_version=0))
+        request = TrainingRequest(iterations=21, num_envs=32)
+        job = service.start(request, session.snapshot(), "go2_1", uuid4())
+        assert job.device == "cpu" and job.policy_device == "mps" and job.learning_device == "mps"
+        manifest = json.loads((Path(job.directory) / "job.json").read_text())
+        assert manifest["device"] == "cpu" and manifest["policy_device"] == "mps"
+        manifest.pop("policy_device")
+        assert type(job).model_validate(manifest).learning_device == "cpu"
+    finally:
         service.close()
         session.close()
 

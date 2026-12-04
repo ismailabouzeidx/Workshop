@@ -293,6 +293,7 @@ class TrainingJob(BaseModel):
     variant_scenes: tuple[SceneDefinition, ...] = ()
     excluded_entities: tuple[str, ...] = ()
     device: str
+    policy_device: Literal["mps"] | None = None
     status: Literal["starting", "training", "evaluating", "succeeded", "failed", "cancelled"] = (
         "starting"
     )
@@ -314,7 +315,13 @@ class TrainingJob(BaseModel):
     def recorded_spec(self):
         if self.spec is not None and self.spec_sha256 != self.spec.sha256:
             raise ValueError("The job's task spec does not match its recorded digest.")
+        if self.policy_device == "mps" and self.device != "cpu":
+            raise ValueError("Metal policy training requires CPU physics.")
         return self
+
+    @property
+    def learning_device(self) -> str:
+        return self.policy_device or self.device
 
     @property
     def active(self):

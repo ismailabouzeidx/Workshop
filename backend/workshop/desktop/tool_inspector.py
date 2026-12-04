@@ -26,6 +26,7 @@ from ..agents.tools import (
     TRAINING_CONTRACTS,
 )
 from ..contracts import Command
+from ..training.service import policy_device_for
 
 
 class ToolInspector(QDialog):
@@ -173,9 +174,8 @@ class ToolInspector(QDialog):
                 not entity
                 or entity.asset_id not in ("unitree_go2", "unitree_go1")
                 or self._snapshot.backend != "mjlab"
-                or not self._snapshot.device.startswith("cuda:")
             ):
-                return "Unsupported", "Go2/Go1 learning requires mjlab and a CUDA device."
+                return "Unsupported", "Go2/Go1 learning requires mjlab and a selected robot."
             if name == "start_training" and (
                 not self._snapshot.ready
                 or self._snapshot.status != "paused"
@@ -184,6 +184,12 @@ class ToolInspector(QDialog):
                 return "Pause scene", "Prepare and pause the scene before starting a learning job."
             if name == "start_training" and any(j.active for j in self.training.jobs()):
                 return "Busy", "A learning job already owns this project's training slot."
+            if name == "start_training":
+                device = policy_device_for(self._snapshot.device)
+                if device == "mps":
+                    return "Available", "PPO on the Apple GPU with CPU physics."
+                if device == "cpu":
+                    return "Available", "Short CPU training checks."
             return (
                 "Available",
                 "Headless training job action; independent of the viewport's physics clock.",

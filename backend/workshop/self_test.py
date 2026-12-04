@@ -67,6 +67,7 @@ def main():
 
 def check_desktop():
     """Open the bundled editor, step a Go2 on the CPU, and draw the physical state."""
+    import faulthandler
     import tempfile
     import time
     from pathlib import Path
@@ -80,11 +81,14 @@ def check_desktop():
     from .projects import create_project
 
     app = create_application(["Workshop self-test"])
+    failures = []
 
     def wait_for(predicate):
         end = time.monotonic() + 120
         while time.monotonic() < end:
             app.processEvents()
+            if failures:
+                raise RuntimeError(failures[0])
             if predicate():
                 return
             time.sleep(0.02)
@@ -95,12 +99,14 @@ def check_desktop():
         recent = RecentProjects(QSettings(str(root / "recent.ini"), QSettings.Format.IniFormat))
         workspace = DesktopWorkspace(app, recent=recent, remember_layout=False)
         project = create_project(root, "Go2 smoke test", "go2_check")
+        faulthandler.dump_traceback_later(90)
         try:
             workspace.show()
             workspace.open_project(str(project.file))
             editor = workspace.editor
             if editor is None:
                 raise RuntimeError("The Workshop desktop could not open the Go2 project.")
+            editor.view.render_failed.connect(failures.append)
             wait_for(
                 lambda: editor.snapshot.ready and not editor.bridge.busy and editor.view.isValid()
             )
@@ -118,6 +124,7 @@ def check_desktop():
         finally:
             workspace.close()
             workspace.welcome.close()
+            faulthandler.cancel_dump_traceback_later()
 
 
 if __name__ == "__main__":

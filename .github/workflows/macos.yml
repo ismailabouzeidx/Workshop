@@ -31,16 +31,6 @@ jobs:
           version: "0.11.21"
       - name: Build the Apple Silicon app
         run: python3 packaging/build_macos.py
-      - name: Open the relocated app and step a Go2
-        env:
-          WORKSHOP_DEVICE: cpu
-        run: |
-          destination="$RUNNER_TEMP/Workshop smoke test"
-          WORKSHOP_DATA="$RUNNER_TEMP/Workshop data"
-          export WORKSHOP_DATA
-          mkdir -p "$destination"
-          ditto -x -k dist/Workshop-*-macOS-arm64.zip "$destination"
-          "$destination/Workshop.app/Contents/MacOS/Workshop" --self-test --desktop
       - uses: actions/upload-artifact@v4
         with:
           name: workshop-macos-arm64
@@ -48,3 +38,16 @@ jobs:
             dist/Workshop-*-macOS-arm64.zip
             dist/Workshop-*-macOS-arm64.zip.sha256
           if-no-files-found: error
+          compression-level: 0
+      - name: Open the relocated app and step a Go2
+        timeout-minutes: 4
+        env:
+          WORKSHOP_DEVICE: cpu
+          PYTHONUNBUFFERED: "1"
+        run: |
+          destination="$RUNNER_TEMP/Workshop smoke test"
+          WORKSHOP_DATA="$RUNNER_TEMP/Workshop data"
+          export WORKSHOP_DATA
+          mkdir -p "$destination"
+          ditto -x -k dist/Workshop-*-macOS-arm64.zip "$destination"
+          "$destination/Workshop.app/Contents/MacOS/Workshop" --self-test --desktop

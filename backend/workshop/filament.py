@@ -1,12 +1,14 @@
 """MuJoCo frame rendering and scene decorations.
 
 The editor's view, live training, replays, the agent's looks and videos all come from here, so
-they look alike. Frames are drawn through MuJoCo Studio's own scene object, which reads the
+they look alike. Filament frames use MuJoCo Studio's own scene object, which reads the
 model's lights, materials and `filament.*` settings and draws MuJoCo's decorations, so a frame
-looks as MuJoCo Studio would draw it. macOS uses MuJoCo's classic renderer. Renderer
-objects belong to the thread that made them and must be closed there.
+looks as MuJoCo Studio would draw it. macOS uses MuJoCo's classic renderer, which Windows
+also offers as an option. Renderer objects belong to the thread that made them and must
+be closed there.
 """
 
+import os
 import sys
 
 import mujoco
@@ -127,7 +129,12 @@ class FilamentFrames:
         self._pixels = None
 
 
-Frames = ClassicFrames if sys.platform == "darwin" else FilamentFrames
+if sys.platform == "darwin" or (
+    sys.platform == "win32" and os.environ.get("WORKSHOP_WINDOWS_RENDERER") == "classic"
+):
+    Frames = ClassicFrames
+else:
+    Frames = FilamentFrames
 
 
 def line(start, end, color, width=1.5) -> mujoco.MjvGeom:

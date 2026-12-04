@@ -1,4 +1,4 @@
-"""Verify a bundled Workshop build with `--self-test`.
+"""Verify a Workshop build and optionally exercise its simulator or PPO worker.
 
 Imports the bundled packages, verifies the texture library and the runtime manifests,
 without a display, network or GPU. Use --desktop to also draw a stepped CPU scene.
@@ -39,6 +39,7 @@ FILES = (
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--self-test", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--desktop", action="store_true", help="open a Qt project and step CPU physics"
     )
@@ -51,6 +52,7 @@ def main():
         choices=("auto", "metal"),
         help="run a short Go2 PPO job and verify its checkpoint; 'metal' requires an Apple GPU",
     )
+    parser.add_argument("--device", default="cpu", help="training physics device, such as cuda:0")
     args = parser.parse_args()
     for name in MODULES:
         importlib.import_module(name)
@@ -74,7 +76,7 @@ def main():
     if args.physics:
         check_physics()
     if args.training:
-        check_training(require_metal=args.training == "metal")
+        check_training(args.device, require_metal=args.training == "metal")
     return 0
 
 
@@ -179,7 +181,7 @@ def check_desktop(screenshot=None):
             faulthandler.cancel_dump_traceback_later()
 
 
-def check_training(*, require_metal=False):
+def check_training(device="cpu", *, require_metal=False):
     """Run the normal learning service and verify the checkpoint's device and weight update."""
     import tempfile
     import time
@@ -194,14 +196,18 @@ def check_training(*, require_metal=False):
     from .training.models import TrainingRequest
     from .training.service import TrainingService, policy_device_for
 
-    device = policy_device_for("cpu")
-    if require_metal and device != "mps":
+    policy_device = policy_device_for(device)
+    if require_metal and policy_device != "mps":
         raise RuntimeError("Metal training self-test requires a visible Apple GPU (PyTorch MPS).")
+    if torch.device(policy_device).type == "cuda" and not torch.cuda.is_available():
+        raise RuntimeError(
+            "CUDA training self-test requires a visible NVIDIA GPU and CUDA PyTorch."
+        )
 
     with tempfile.TemporaryDirectory(prefix="workshop-training-test-") as folder:
         root = Path(folder)
         project = create_project(root, "Go2 training test", "go2_check")
-        session = SimulationSession("cpu", scene=project.document.scene, assets=project.assets())
+        session = SimulationSession(device, scene=project.document.scene, assets=project.assets())
         service = TrainingService(root / "runs")
         try:
             snapshot = session.submit(Command.PREPARE).result(timeout=180)
@@ -233,7 +239,7 @@ def check_training(*, require_metal=False):
             locations = set()
 
             def record_location(storage, location):
-                locations.add(location.split(":", 1)[0])
+                locations.add(location.split(":", 1)[0] if policy_device == "mps" else location)
                 return storage  # Read the tensors on CPU for comparison.
 
             before = torch.load(directory / "initial.pt", map_location="cpu", weights_only=True)
@@ -243,9 +249,17 @@ def check_training(*, require_metal=False):
                 and not torch.equal(weight, before["actor_state_dict"][name])
                 for name, weight in after["actor_state_dict"].items()
             )
-            if job.learning_device != device or device not in locations or not weights_changed:
-                raise RuntimeError(f"The Go2 policy did not update its weights on {device}.")
-            print(f"Go2 PPO self-test passed on {device}, including held-out CPU evaluation.")
+            if (
+                job.device != device
+                or job.learning_device != policy_device
+                or policy_device not in locations
+                or not weights_changed
+            ):
+                raise RuntimeError(f"The Go2 policy did not update its weights on {policy_device}.")
+            print(
+                f"Go2 PPO self-test passed on {policy_device}, including held-out evaluation "
+                f"on {device}."
+            )
         finally:
             service.close()
             session.close()

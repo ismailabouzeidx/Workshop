@@ -79,6 +79,9 @@ From the cheapest to the most complete:
 
 1. **No key and no GPU, about 1 minute:** `scripts/reproduce.sh` judges every saved run again
    and checks each main number of the report.
+   **With a GPU, about 35 minutes, no key:** `scripts/gpu-check.sh` also runs the rules and
+   scripted baselines on every held-out task on the CPU and on the GPU, from one commit, and
+   compares the verdicts task by task.
 2. **Your own case, without a model:** edit the prompt and the checks in
    [`eval/try/fresh-case.json`](eval/try/fresh-case.json), then run the rules baseline (free):
 

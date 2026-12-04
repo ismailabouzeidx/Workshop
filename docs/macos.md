@@ -47,7 +47,7 @@ PPO job updates its policy weights on MPS and evaluates the saved checkpoint.
 
 ```sh
 uv venv --python 3.13
-uv pip install -r requirements.txt
+uv pip install -r requirements.txt --overrides packaging/macos-overrides.txt
 WORKSHOP_DEVICE=cpu ./workshop
 ```
 

@@ -69,6 +69,7 @@ def main():
     run(
         "uv", "pip", "install", "--python", python, "--break-system-packages",
         "-r", ROOT / "requirements.txt",
+        "--overrides", ROOT / "packaging" / "macos-overrides.txt",
         env=dict(os.environ, UV_HTTP_TIMEOUT="600", MACOSX_DEPLOYMENT_TARGET=MINIMUM_MACOS),
     )  # fmt: skip
     run("uv", "pip", "check", "--python", python)

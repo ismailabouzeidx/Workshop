@@ -126,18 +126,17 @@ The default is to refuse.
 
 ## Held-out tasks
 
-Tasks with `"split": "held_out"` were written and committed before any run of them, on the code
-the development batches ended with, and are never used to change prompts, tools or checks. They
+Tasks with `"split": "held_out"` were written and committed before their first run, on the code
+the development batches ended with. The first run supplied failures for later fixes. The tasks
 cover other joints and directions, two joints at once, another robot, and requests a scripted
 pipeline cannot serve: a vague one (the agent should ask), an impossible one (nothing should
 move or change) and a scene edit.
 
 ## Held-out v2
 
-We wrote the tasks with `"split": "held_out_v2"` on 2026-12-02. We committed them before any
-run of them. We made fixes from the results of the first held-out set (F14-F22). Thus, that set
-is not unseen now. The v2 tasks are new, and we will not use them to change prompts, tools or
-checks.
+We wrote and committed the tasks with `"split": "held_out_v2"` on 2026-12-02, before their first
+run. That run followed fixes from the v1 results (F14–F22), then exposed F24 and F25. The v2
+rerun measures those repairs. Held-out v3 measures them on fresh cases.
 
 A run of a v2 task with a scripted model does not count as a run of the task. It examines the
 runner and the checks, and no agent sees the task. Before the commit, each new type of task had

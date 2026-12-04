@@ -1,8 +1,8 @@
 # Workshop: evaluation report
 
-> `scripts/reproduce.sh` gives the main numbers of this report again from the saved run records,
-> with no GPU and no model calls ([Reproduce](#reproduce)). Two items wait for a person: a timed
-> case of the current workflow (section 1) and a reproduction on another machine.
+> `scripts/reproduce.sh --records-only` rejudges the saved runs and checks a failure trace
+> without a GPU or model calls. The [evidence index](#evidence-index) links the application
+> criteria to the report, tests, and run records.
 
 ## Summary
 
@@ -69,10 +69,11 @@ shows a measured outcome beside its status, so a failed run no longer reads only
 (F3). A simple object edit loads 5 tools instead of 22: $0.001–0.003 a run instead of about
 $0.03 (F13). A guard that priced each call before sending it failed and was reverted (F13).
 
-**Limits.** CPU physics; 2 or 3 repeats of each task; one main model. The benchmark runs the
-training loop on the CPU at a limit that learns no policy; policies that walk need a GPU and are
-case studies with one seed each. No person was timed on the current workflow, and no
-person outside the team has reproduced the results yet (section [Limits](#limits)).
+**Limits.** CPU physics, two or three repeats per task, and one main model. The benchmark
+exercises the CPU training loop at a limit that learns no policy. The walking policies
+are GPU case studies with one seed each. The standalone Codex timing covers one Go2
+case. The human-authored attempt and independent reproduction are pending.
+[Limits](#limits)
 
 ## 1. Users and workflow
 
@@ -82,11 +83,13 @@ training run. Today each step is a small script that the person writes and runs 
 
 **Published evidence of the problem.**
 
-- A survey of 82 robotics developers found that 85% use simulation for testing. The developers
-  gave 10 challenges, among them a lack of reproducibility, the gap between simulation and
-  reality, and the cost in resources (Afzal, Katz, Le Goues and Timperley, "Simulation for
-  Robotics Test Automation: Developer Perspectives", IEEE ICST 2021;
-  [arXiv:2004.07368](https://arxiv.org/abs/2004.07368)).
+- A survey of 82 robotics developers found that about 85% used simulation for testing. Of the
+  82 respondents, 65 had worked in academia and 54 had worked in industry, with overlap.
+  Respondents described writing scenarios and adding new robot dynamics as difficult. One
+  reported setting up simulations less often because of the effort required. The survey gives
+  context for who faces this problem and how setup effort can affect use. The frequency of new
+  Go2 experiment setup in Workshop's target group remains unmeasured.
+  [Afzal et al., §§II and III-B](https://arxiv.org/html/2004.07368)
 - A perspective by 17 robotics researchers, written after a one-day workshop, gives the hurdles
   that prevent a wide use of simulation in robot design (Choi et al., "On the use of simulation in robotics: Opportunities,
   challenges, and suggestions for moving forward", PNAS 118(1), 2021,
@@ -134,8 +137,14 @@ run records show the cost and the risk of this workflow:
   tolerance is 0.03 rad. The script ran without an error each time. Only a person who
   examined the measurements could find these problems.
 
-We did not time a person who writes such a script; the protocol for that measurement is in
-[eval/human](../eval/human/README.md).
+**Timed scripting outside Workshop.** A team member started the timer and reported
+**2 minutes** for Codex to write and run a standalone MuJoCo script for `v2-hip-0.12`.
+Codex handled the implementation and both launches. The first launch missed the target
+by 0.04635 rad. After Codex adjusted the controller, the second launch passed all four
+handout checks, with 0.01274 rad target error, 0.00559 rad return error, 0.000269 m/s
+base speed before motion, and 0.516° final tilt. This case illustrates a workflow with
+an outside coding agent using its own controller. The timed human-authored attempt is
+pending. [Script and both run records](../eval/evidence/2026-12-04-codex-standalone/README.md) · [Human protocol](../eval/human/README.md)
 
 ## 2. What success means
 
@@ -302,30 +311,55 @@ checks on the CPU physics. No agent saw the tasks before the commit.
 - [The memory tasks](../eval/README.md#memory-tasks): 3 tasks that need a fact that only an
   earlier run in the project holds.
 
-**Human baseline.** One person does `v2-hip-0.12` with a Python script, the current practice,
-in 30 minutes or less ([protocol](../eval/human/README.md)). The agent and the scripted
-baseline do the same task, with the same pass conditions.
+### Baseline and test design (C4)
 
-**Is the comparison fair?** These conditions are the same for each design: the runtime, the
-physics, the movement executor and its 0.03 rad tolerance, the start state (a new project from
-the same template) and the checks. The conditions alternate in each repeat, so a change in
-provider speed has an effect on each condition. These differences remain:
+**Matched baseline.** The main comparison uses the rules baseline from section 3. The saved
+paraphrase batch contains all 30 pairs (10 cases × 3 repeats) on commit `973cd50`. Within each
+pair the agent and rules got the same prompt, robot and setup in a fresh project, the same
+scripted answers and approval decision, and the same CPU physics, tools, executor and checks.
+The recorded order alternated agent and rules within each repeat. Both passed through the
+same runtime with a $0.10 model budget per run and a $0.40 cap for the batch. The agent spent
+$0.1905 and the rules spent $0 with local patterns. All pairs finished within the batch cap.
+[Runner](../backend/workshop/benchmark/runner.py) · [Batch metadata](../eval/results/2026-12-03-paraphrase/metadata.json)
 
-- The scripted baseline gets the joint and the target as parameters. The agent must find them
-  in the text. This difference helps the baseline.
-- The scripted baseline has no model and no cost limit. Each agent run has a limit of $0.10.
-- DeepSeek and Haiku got the same tasks, code and limit. On held-out v1, Haiku did 1 repeat and
-  DeepSeek 3; on held-out v3, each did 2.
-- The human uses their usual tools, also an AI assistant. The protocol records each tool.
-- We wrote the rules baseline after the tasks, with their wording in view. This helps the
-  rules. The paraphrase set, written after the rules, measures how much: 6 of 30 against 60 of
-  78 on the original wording.
-- Our team wrote the tasks, and our team knows the system. Thus, we committed each held-out set
-  before its first run. Held-out v2 also has a case where we know that the controller fails (a
-  calf under load, F16), so that the set does not contain only tasks that we expect to pass.
+**Cases and protection from tuning.** The team chose 10 of the 26 cases (one from v1, eight
+from v2 and one from v3) and rewrote their prompts. Each task's notes name its original.
+We checked that the start state, scripted answers, approval decision and checks match the
+original for each paraphrase.
+The rules had been written with the original wording in view. Their implementation was
+committed in `b4240e0`, the new wording and checks were committed in `cca6c2d`, and the clean
+`973cd50` run began at 08:41 UTC on December 3. The archived source matches the batch's
+recorded SHA-256. The results below come from that first run of the fixed paraphrases.
+The team used earlier v1 and v2 failures to make fixes, so those results show prior performance.
+[Task definitions](../eval/tasks.json) · [Saved batch](../eval/results/2026-12-03-paraphrase/)
 
-*Pending: the timed attempt by a person, with this protocol. Until then, the comparison with
-the current workflow rests on the documented case in section 1.*
+**Selection check.** We compared performance on the originals selected for rewriting with the
+ones left out. Each original had three runs per condition. The original results match on task
+inputs and checks and come from their historical code snapshots. The new wording is the
+same-code comparison.
+
+| Cases | Agent passes | Rules passes |
+|---|---:|---:|
+| Original wording, 10 cases selected for rewriting | 24/30 | 24/30 |
+| Original wording, 16 other cases | 35/48 | 36/48 |
+| New wording, all 10 selected cases | 26/30 | 6/30 |
+
+The selected originals had equal pass counts. The team chose the cases by hand, and all 10 start
+from the Go2 template. They cover movement, clarification, refusal, scene editing, camera
+placement, training validation and approval. The rules' six passes came from two cases in
+which keeping the scene unchanged satisfies the required checks. We kept all 10 cases in
+the primary result, including the ambiguous hip request (F30). As a sensitivity check,
+omitting it leaves 26/27 passes for the agent and 6/27 for the rules. The three repeats per
+case measure repeatability on these prompts.
+[Original batches](../eval/results/README.md#the-rules-baseline-and-the-paraphrases-2026-12-03) · [Per-case results](../eval/results/2026-12-03-paraphrase-report.md)
+
+**Other comparisons.** The scripted movement gets the joint and target as parameters and has
+no model cost. DeepSeek and Haiku ran on the same code with a $0.10 per-run budget in each
+model comparison. In the v1 regression, Haiku did one repeat per case with a $0.30 batch cap.
+DeepSeek did three with a $0.40 cap. On v3, each did two. Section 1 reports a timed
+standalone Codex attempt on `v2-hip-0.12` using the same task text and a separate MuJoCo
+controller. The human-authored attempt is pending.
+[Human protocol](../eval/human/README.md) · [Session log](../eval/human/sessions.csv)
 
 ## 5. Results
 
@@ -688,15 +722,16 @@ Clone the repository and follow the
 [source setup guide](getting-started.md#build-and-run-from-a-fresh-checkout). Run these commands:
 
 ```bash
-scripts/reproduce.sh          # approximately 1 minute; no GPU and no model calls
-scripts/reproduce.sh --full   # also the whole CPU test suite, approximately 5 minutes
+scripts/reproduce.sh --records-only  # judge saved runs and check the failure trace
+scripts/reproduce.sh                 # also lint and run marked regression tests
+scripts/reproduce.sh --full          # also run the whole CPU test suite
 ```
 
 The script judges the saved run records again with the current checks and compares each value
 with this report. It prints PASS or FAIL for each check, and "Every check matches the report."
 at the end:
 
-- Lint, and the gate: every saved run is judged as on record.
+- The gate: every saved run is judged as on record.
 - Held-out v1, agent: **20/24 (64%-93%)**, accepted **2/15**, task passed but needs review **9**.
   Scripted: **3/3**.
 - Held-out v2, agent: **19/33 (41%-73%)**, accepted **6/18**, task passed but needs review **4**.
@@ -709,16 +744,72 @@ at the end:
 - Held-out v3 on one commit: DeepSeek **14/14** at **$0.0046** for each success, Haiku **14/14**
   at **$0.0112**.
 - Memory, as run: **9/9** with, **0/9** without. On the fixed code: **8/9** with, **0/9** without.
-- A failure case, printed as a trace: the loaded calf (F16), "settled outside 0.03".
-- The regression test of each fixed failure in the Failure Matrix.
+- A failure case, read from the saved trace: the loaded calf (F16) settled at −2.0001 rad
+  for a target of −1.9500 rad. The 0.0501 rad error is outside the 0.03 rad tolerance.
+- In the default and full modes, lint and the regression tests of the fixed failures.
 
 **Tolerance.** The script reads saved measurements, so each value must be the same each time:
 the tolerance is zero. A new run with a model gives different values; the intervals in this
 report show how much they can vary.
 
-The script passes on the development machine (4 December: every check, and 743 tests with
-`--full`). A fresh clone of the pushed branch (commit `c552420`) on the same machine also passed
-every check that its version of the script had. A check on another machine is not done yet.
+The project recorded a development-machine run on 4 December with every check and 743 tests
+passing in `--full` mode. A fresh clone of commit `c552420` on that machine also passed every
+check in its version of the script.
+
+### Independent replay
+
+An outside reviewer can use a clean checkout of the submission revision with the source
+dependencies installed. The replay runs headless on the CPU and needs no model credentials.
+Save the full output with the commit, Python version, and OS.
+
+```bash
+(
+  set -o pipefail
+  {
+    git rev-parse HEAD
+    "${WORKSHOP_PYTHON:-.venv/bin/python}" --version
+    uname -sm
+    scripts/reproduce.sh --records-only
+  } 2>&1 | tee workshop-replay.txt
+)
+```
+
+The replay checks for exact agreement with the saved measurements and report. The matched
+paraphrase test should report 26/30 agent passes and 6/30 rules passes. To inspect the failed
+move, open the trace below or regenerate it with the same checkout:
+
+```bash
+scripts/run-benchmark.sh trace \
+  eval/results/2026-12-01-heldout/runs/0dce9b1e-a8bc-4b4f-808c-fe0c91d553f7.json
+```
+
+Check that the trace shows the 0.0501 rad target error, both movement calls failed, and the
+agent's answer opened with “Done.” Return the log and any differences, along with whether the
+machine was separate from the project team's. The independent replay is pending.
+[Saved failure trace](traces.md#2-failure-move-a-calf-that-carries-load)
+
+## Evidence index
+
+| Application criterion | Where to check the evidence |
+|---|---|
+| 1. User and workflow | [Users, published observations, and the documented scripting case](#1-users-and-workflow) |
+| 2. Success and user value | [Physical acceptance thresholds and review conditions](#2-what-success-means) |
+| 3. Agentic design | [Tool boundaries and authority](#3-agent-design-and-human-authority) and [a retry that changed the result](traces.md#3-a-decision-that-changed-the-outcome-try-the-move-again) |
+| 4. Baseline and test design | [Matched rules, frozen prompts, and the selection check](#baseline-and-test-design-c4) |
+| 5. Task completion | [Fresh-set counts and intervals](#5-results) and [checks of independent run measurements](../eval/README.md#tasks-and-checks) |
+| 6. Tools, state, and interface | [Contracts, stale state, and user-visible recovery](#6-tools-state-and-interface) |
+| 7. Traces and diagnosis | [Success and failure traces, F12 diagnosis, and retest](traces.md) |
+| 8. Operating constraint and cost | [Budget sweep, cost per success, and latency](#8-cost-and-constraints) |
+| 9. Failure handling | [Provider loss, safe recovery, and duplicate-training test](#9-failures-and-recovery) |
+| 10. Security and human control | [Refused and approved actions and residual risk](#10-security-and-human-control) |
+| 11. Error analysis and regression | [Failure groups, fixes, and retest results](#11-error-analysis-and-regression) |
+| 12. Engineering quality | [Tested contracts and regressions](#12-engineering) and [architecture](architecture.md) |
+| 13. Reproducibility and report | [Versioned replay and loaded-calf failure case](#independent-replay) |
+
+For the live review, the [fresh task example](../eval/try/fresh-case.json) can be run
+or changed using the [README command](../README.md#reproduce-the-results). The
+[code tour](code-tour.md#8-decisions-and-why) gives the evidence and limits for the
+technical decisions the team may defend.
 
 ## Scope compared with the proposal
 
@@ -729,7 +820,7 @@ gives what is in the repository now, and the reason for each change.
 |---|---|---|
 | Six metrics | `report` calculates five for each batch: tool-call success, invalid calls, completion time, success after a failed call, and cost per successful task in USD (failed runs included). | Section 5 |
 | Policy performance on held-out environments | Each trained policy is judged on 8 test environments with their own seed, against the untrained policy ([training-verification.json](training-verification.json), [task-verification.json](task-verification.json)). `walk` from scratch: Go2 0.488 m/s in 14.3 min, ANYmal C 0.484 m/s in 18.3 min, Spot 0.518 m/s in 27.5 min, 8/8 survived each. Agent-driven case studies: ball to goal 8/8, hurdles 7/8 then 32/32, G1 walk 8/8 ([training.md](training.md)). | One seed per task, and training minutes come from the case-study logs, not from the run records. Training needs a GPU, and the evaluation machine's GPU cannot run MuJoCo Warp. |
-| Compare with the manual workflow | A protocol, committed before the attempt ([eval/human](../eval/human/README.md)). | Pending: one timed attempt by a person. Section 1 gives a documented case. |
+| Compare with the manual workflow | A human-run protocol and a timed Codex-only scripting case outside Workshop ([section 1](#1-users-and-workflow)). | The human-authored attempt is pending. |
 | Compare with a fixed pipeline | The scripted baseline, through the same runtime and checks. | Sections 3 and 4 |
 | Retrieval and experiment memory (documents, past runs, configurations, failures) | Built on 3 December for past runs: the `recall_runs` tool searches the saved run records and returns only what they measured, with each run's ID and date; the conversation gives the latest 10 turns as request, opening sentence and measured outcome. No search of documents or configurations. | The memory on/off test is in section 5: 9 of 9 with memory, then 8 of 9 on the fixed code; 0 of 9 without in each batch. Earlier answers are left out because a claim in one spread into new runs (F9). |
 | Pilot: G1 navigation in random environments | The benchmark uses Go2 and Go1 tasks: joints, scene edits, a camera and training setups and the whole training loop at a limit that learns no policy, on CPU physics. Trained policies are case studies in [training.md](training.md). | Navigation needs a trained policy, and training needs a GPU. |
@@ -772,5 +863,5 @@ gives what is in the repository now, and the reason for each change.
 - **Loaded joints that creep.** The load correction acts only on a joint that has settled. A
   joint that still creeps at its timeout (the Go1 hip, the Go2 thigh) can stop short of the 0.03
   standard.
-- **People.** No person was timed on the current workflow, and no person outside the team has
-  run `scripts/reproduce.sh` on another machine.
+- **People.** The [timed human-authored attempt](../eval/human/README.md) and
+  [independent replay](#independent-replay) are pending.

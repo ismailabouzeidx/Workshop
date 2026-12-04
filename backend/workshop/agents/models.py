@@ -10,6 +10,9 @@ from ..actions import ActionExecution
 from ..scene import EntityState, SceneReference, Snapshot
 
 RunStatus = Literal["running", "succeeded", "completed", "failed", "cancelled"]
+# What a finished run's measurements say (acceptance.outcome). The status only says how the run
+# ended: "completed" when the model stopped, whatever became of the task (Failure Matrix F3).
+Outcome = Literal["accepted", "needs_review", "movements_failed", "unchecked"]
 StageStatus = Literal["pending", "running", "succeeded", "failed", "rejected", "cancelled"]
 FINISHED_STAGES = frozenset({"succeeded", "failed", "rejected", "cancelled"})
 STAGES = (
@@ -241,6 +244,9 @@ class AgentRun(BaseModel):
     working_seconds: float | None = None
     # Set when the run moved a robot: accepted, or what to check (acceptance.py).
     acceptance: Acceptance | None = None
+    # Set when the run finishes, from measurements only (acceptance.outcome). Records saved
+    # before it existed have none; acceptance.recorded_outcome derives theirs.
+    outcome: Outcome | None = None
 
     @property
     def active(self) -> bool:

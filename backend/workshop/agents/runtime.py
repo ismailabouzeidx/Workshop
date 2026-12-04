@@ -198,7 +198,8 @@ class AgentRuntime:
             )
             # Judged from measurements alone, so the summary under the answer says whether
             # its movements can be taken as they are, whatever the model wrote.
-            verdict = acceptance.judge(self._run.model_copy(update={"stages": stages}), final_state)
+            ended = self._run.model_copy(update={"stages": stages})
+            verdict = acceptance.judge(ended, final_state)
             self._run = self._run.model_copy(
                 update={
                     "status": status,
@@ -207,6 +208,8 @@ class AgentRuntime:
                     "finished_at": now,
                     "working_seconds": round(working, 3),
                     "acceptance": verdict,
+                    # Shown beside the status, which says only how the run ended (F3).
+                    "outcome": acceptance.outcome(ended, verdict),
                 }
             )
             record = self._run
@@ -812,7 +815,8 @@ class AgentRuntime:
                     from .language import execute_language
 
                     message = asyncio.run(execute_language(self))
-                    # A model's final statement is not proof of task success.
+                    # A model's final statement is not proof of task success: "completed"
+                    # says only that the loop ended. _finish adds the measured outcome.
                     status = "completed"
                 else:
                     for _ in self._graph().stream({}, stream_mode="updates"):

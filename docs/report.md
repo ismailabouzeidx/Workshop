@@ -69,11 +69,10 @@ shows a measured outcome beside its status, so a failed run no longer reads only
 (F3). A simple object edit loads 5 tools instead of 22: $0.001–0.003 a run instead of about
 $0.03 (F13). A guard that priced each call before sending it failed and was reverted (F13).
 
-**Limits.** CPU physics, two or three repeats per task, and one main model. The benchmark
-exercises the CPU training loop at a limit that learns no policy. The walking policies
-are GPU case studies with one seed each. The standalone Codex timing covers one Go2
-case. The human-authored attempt and independent reproduction are pending.
-[Limits](#limits)
+**Limits.** CPU physics; 2 or 3 repeats of each task; one main model. The benchmark runs the
+training loop on the CPU at a limit that learns no policy; policies that walk need a GPU and are
+case studies with one seed each. No person was timed on the current workflow, and no
+person outside the team has reproduced the results yet (section [Limits](#limits)).
 
 ## 1. Users and workflow
 
@@ -137,14 +136,8 @@ run records show the cost and the risk of this workflow:
   tolerance is 0.03 rad. The script ran without an error each time. Only a person who
   examined the measurements could find these problems.
 
-**Timed scripting outside Workshop.** A team member started the timer and reported
-**2 minutes** for Codex to write and run a standalone MuJoCo script for `v2-hip-0.12`.
-Codex handled the implementation and both launches. The first launch missed the target
-by 0.04635 rad. After Codex adjusted the controller, the second launch passed all four
-handout checks, with 0.01274 rad target error, 0.00559 rad return error, 0.000269 m/s
-base speed before motion, and 0.516° final tilt. This case illustrates a workflow with
-an outside coding agent using its own controller. The timed human-authored attempt is
-pending. [Script and both run records](../eval/evidence/2026-12-04-codex-standalone/README.md) · [Human protocol](../eval/human/README.md)
+The timed human attempt is pending. The [protocol](../eval/human/README.md) and
+[participant handout](../eval/human/participant.md) fix the task and measurements in advance.
 
 ## 2. What success means
 
@@ -356,9 +349,9 @@ case measure repeatability on these prompts.
 **Other comparisons.** The scripted movement gets the joint and target as parameters and has
 no model cost. DeepSeek and Haiku ran on the same code with a $0.10 per-run budget in each
 model comparison. In the v1 regression, Haiku did one repeat per case with a $0.30 batch cap.
-DeepSeek did three with a $0.40 cap. On v3, each did two. Section 1 reports a timed
-standalone Codex attempt on `v2-hip-0.12` using the same task text and a separate MuJoCo
-controller. The human-authored attempt is pending.
+DeepSeek did three with a $0.40 cap. On v3, each did two. The separate 30-minute human attempt
+on `v2-hip-0.12` is pending. Its protocol records the participant's usual tools, and section 1
+documents the current workflow.
 [Human protocol](../eval/human/README.md) · [Session log](../eval/human/sessions.csv)
 
 ## 5. Results
@@ -820,7 +813,7 @@ gives what is in the repository now, and the reason for each change.
 |---|---|---|
 | Six metrics | `report` calculates five for each batch: tool-call success, invalid calls, completion time, success after a failed call, and cost per successful task in USD (failed runs included). | Section 5 |
 | Policy performance on held-out environments | Each trained policy is judged on 8 test environments with their own seed, against the untrained policy ([training-verification.json](training-verification.json), [task-verification.json](task-verification.json)). `walk` from scratch: Go2 0.488 m/s in 14.3 min, ANYmal C 0.484 m/s in 18.3 min, Spot 0.518 m/s in 27.5 min, 8/8 survived each. Agent-driven case studies: ball to goal 8/8, hurdles 7/8 then 32/32, G1 walk 8/8 ([training.md](training.md)). | One seed per task, and training minutes come from the case-study logs, not from the run records. Training needs a GPU, and the evaluation machine's GPU cannot run MuJoCo Warp. |
-| Compare with the manual workflow | A human-run protocol and a timed Codex-only scripting case outside Workshop ([section 1](#1-users-and-workflow)). | The human-authored attempt is pending. |
+| Compare with the manual workflow | A protocol, committed before the attempt ([eval/human](../eval/human/README.md)). | Pending: one timed attempt by a person. Section 1 gives a documented case. |
 | Compare with a fixed pipeline | The scripted baseline, through the same runtime and checks. | Sections 3 and 4 |
 | Retrieval and experiment memory (documents, past runs, configurations, failures) | Built on 3 December for past runs: the `recall_runs` tool searches the saved run records and returns only what they measured, with each run's ID and date; the conversation gives the latest 10 turns as request, opening sentence and measured outcome. No search of documents or configurations. | The memory on/off test is in section 5: 9 of 9 with memory, then 8 of 9 on the fixed code; 0 of 9 without in each batch. Earlier answers are left out because a claim in one spread into new runs (F9). |
 | Pilot: G1 navigation in random environments | The benchmark uses Go2 and Go1 tasks: joints, scene edits, a camera and training setups and the whole training loop at a limit that learns no policy, on CPU physics. Trained policies are case studies in [training.md](training.md). | Navigation needs a trained policy, and training needs a GPU. |
@@ -863,5 +856,5 @@ gives what is in the repository now, and the reason for each change.
 - **Loaded joints that creep.** The load correction acts only on a joint that has settled. A
   joint that still creeps at its timeout (the Go1 hip, the Go2 thigh) can stop short of the 0.03
   standard.
-- **People.** The [timed human-authored attempt](../eval/human/README.md) and
+- **People.** The [timed human attempt](../eval/human/README.md) and
   [independent replay](#independent-replay) are pending.

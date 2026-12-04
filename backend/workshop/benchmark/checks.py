@@ -348,6 +348,15 @@ def _matching(check: HasEntity | NoEntity, record: RunRecord) -> list[str]:
                     re.search(check.label_pattern, text or "", re.IGNORECASE)
                     for text in (entity.label, entity.name, entity.id)
                 )
+                or (
+                    getattr(check, "recipe_pattern", None) is not None
+                    and re.search(
+                        check.recipe_pattern,
+                        entity.recipe
+                        if isinstance(entity.recipe, str)
+                        else json.dumps(entity.recipe or ""),
+                    )
+                )
             )
             and _within(position[0], getattr(check, "x", None))
             and _within(position[1], getattr(check, "y", None))

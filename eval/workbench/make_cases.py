@@ -51,6 +51,14 @@ def has(pattern, count=1, x=None, score="scene", **extra):
 
 TOOLS = r"\btools?\b|wrench|screwdriver|hammer|drill|pliers"
 AHEAD = [0.5, 30.0]
+# A separate platform, or a ramp structure built with a landing of at least 0.3 m.
+PLATFORM = {
+    "kind": "has_entity",
+    "label_pattern": "platform|deck|plateau",
+    "recipe_pattern": '"landing": ?(?:[1-9]|0\\.[3-9])',
+    "x": AHEAD,
+    "score": "scene",
+}
 
 cases = []
 
@@ -173,7 +181,7 @@ cases.append(
         "then three blocks after it.",
         "checks": [
             has("ramp", x=AHEAD),
-            has("platform|deck|plateau", x=AHEAD),
+            PLATFORM,
             has("block|obstacle|hurdle|cube", count=3, x=AHEAD),
             {"kind": "upright"},
         ],
@@ -744,7 +752,7 @@ cases.append(
         "up to one platform, and four blocks beyond it.",
         "checks": [
             has("ramp", count=2, x=AHEAD),
-            has("platform|deck|plateau", x=AHEAD),
+            PLATFORM,
             has("block|obstacle|hurdle|cube", count=4, x=AHEAD),
             {"kind": "upright"},
         ],

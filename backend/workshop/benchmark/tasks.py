@@ -104,6 +104,9 @@ class HasEntity(_Check):
     # A regular expression searched, ignoring case, in the object's label, name and ID: for
     # scenes an agent builds and names itself ("workbench", "work_bench", "bench_1").
     label_pattern: str | None = None
+    # Or this expression in the object's structure recipe (JSON): a ramp built with a landing is
+    # a ramp and a platform in one structure.
+    recipe_pattern: str | None = None
     count: int = Field(default=1, ge=1)
     x: tuple[float, float] | None = None
     y: tuple[float, float] | None = None

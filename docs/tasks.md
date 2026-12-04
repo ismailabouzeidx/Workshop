@@ -1,5 +1,8 @@
 # Workshop tasks
 
+The links into `artifacts/` below open only on the machine that made those files: `artifacts/`
+is git-ignored, so the projects, images and videos are not in the repository.
+
 ## Open directly to a new chat
 
 - [x] Remove the startup project chooser. Launch Workshop into a fresh chat with the composer ready to type in, even while scene resources are loading.

@@ -37,8 +37,13 @@ SERVER_NAME = "workshop"
 # connected agent's own user.
 HIDDEN = frozenset({"discover_tools", "ask_user"})
 KNOWN = frozenset(c.name for c in ALL_TOOL_CONTRACTS) - HIDDEN
-# The tool group each contract is dispatched under; core tools have none.
-GROUP_OF = {c.name: group for group, contracts in TOOL_GROUPS.items() for c in contracts}
+# The tool group each contract is dispatched under; core tools have none. A tool in more
+# than one group (add_object is in world and objects) runs under the first that lists it.
+GROUP_OF = {
+    c.name: next(group for group, listed in TOOL_GROUPS.items() if c in listed)
+    for contracts in TOOL_GROUPS.values()
+    for c in contracts
+}
 # Hints for the connected agent: calls that rebuild or discard something, and calls that
 # reach past the machine (catalogs, downloads, a hosted critic).
 DESTRUCTIVE = frozenset(
@@ -667,8 +672,14 @@ def open_or_create(path: Path):
     return create_project(path.parent.resolve(), path.name)
 
 
-def project_runtime(project, device: str):
-    """A project's session, services and runtime, wired as the editor wires them."""
+def project_runtime(
+    project, device: str, *, connection=None, engine_factory=None, model_factory=None
+):
+    """A project's session, services and runtime, wired as the editor wires them.
+
+    Headless clients such as the benchmark runner pass `connection` to skip the desktop's
+    stored preferences; tests inject an engine and a model.
+    """
     from ..external.service import EnvironmentService
     from ..session import SimulationSession
     from ..training.service import TrainingService
@@ -676,14 +687,24 @@ def project_runtime(project, device: str):
     from .provider import ModelConnection
 
     session = SimulationSession(
-        device=device, scene=project.document.scene, assets=project.assets()
+        device,
+        engine_factory,
+        scene=project.document.scene,
+        assets=project.assets(),
     )
     root = project.file.parent / ".workshop" / "training"
     environments = EnvironmentService(root.parent / "environments", assets=session.assets)
     training = TrainingService(root, environments=environments)
     runtime = AgentRuntime(
-        SessionEnvironment(session), training=training, environments=environments
+        SessionEnvironment(session),
+        model_factory=model_factory,
+        training=training,
+        environments=environments,
     )
+    runtime.records = root.parent / "runs"
+    if connection is not None:
+        runtime.connection = connection
+        return session, runtime
     try:
         from ..desktop.model_preferences import ModelPreferences
 

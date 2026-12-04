@@ -1,0 +1,5703 @@
+{
+  "version": 1,
+  "run": {
+    "id": "646f86d9-ac48-485e-9ccf-f920aa6c009b",
+    "created_at": "2026-12-01T11:10:18.871002Z",
+    "profile": "language",
+    "request": {
+      "scene_id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+      "scene_version": 0,
+      "episode": 0,
+      "entity_id": "go2_1",
+      "prompt": "Let the Go2 settle, move its front-right hip to 0.08 radians, then return it to its starting target and report the measured results.",
+      "training_hours": 3.0,
+      "budget_usd": 0.1
+    },
+    "current_identity": {
+      "scene_id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+      "scene_version": 0,
+      "episode": 0,
+      "entity_id": "go2_1"
+    },
+    "model": "deepseek/deepseek-v4.1-flash-1017",
+    "model_response": "Done. Here are the measured results from the run.\n\n**1. Settle**\nThe Go2 started at base z = 0.55 m (in the air). After 2.0 s of simulation it dropped and settled: base at z = 0.2471 m, 4 foot contacts, base velocity ≈ 0.0003 m/s. FR_hip_joint measured **−0.0063 rad** against its home target of 0.0.\n\n**2. Front-right hip → 0.08 rad**\n- First attempt (tolerance 0.01): **failed** — \"Stopped short: settled outside 0.01, too slow to reach it before the timeout. FR_hip_joint at 0.0565 (target 0.0800, error 0.0235, speed 0.0015).\"\n- Retry at the default tolerance 0.03: **succeeded** — FR_hip_joint at **0.0580 rad** (target 0.0800, error 0.0220, speed 0.0007).\n\nSo the hip did move in the commanded direction, but it settled about 0.022 rad short of 0.08 — the loaded leg holds it back, and the tool reported it as settling short rather than reaching the target. The other 11 joints stayed on their home targets throughout (e.g. FR_thigh 0.853, FR_calf −1.952).\n\n**3. Return to starting target (0.0 rad)**\n**Succeeded** — FR_hip_joint at **0.0024 rad** (target 0.0000, error 0.0026, speed 0.0099). The robot remained standing on all four feet (4 contacts) with base z = 0.2462 m, essentially back to its settled pose.\n\nAssumptions:\n- \"Front-right hip\" = `FR_hip_joint` (the only front-right hip joint in the model).\n- \"Starting target\" = the home target 0.0 rad that the robot was holding before the move.\n- Only FR_hip_joint was commanded; the other joints were left to the `home_hold` controller at their home targets.\n- Settle time of 2 s, and the default 0.03 rad tolerance for the final two moves (the 0.01 tolerance I first tried was tighter than the tool's default and rejected the loaded joint's steady-state offset).",
+    "question": null,
+    "backend": "mjlab",
+    "device": "cpu",
+    "timestep": 0.004166666666666667,
+    "capabilities": {
+      "entity_id": "go2_1",
+      "tools": [
+        "observe",
+        "move_joints",
+        "cancel_action"
+      ],
+      "joints": [
+        {
+          "name": "FL_hip_joint",
+          "lower": -1.0472,
+          "upper": 1.0472
+        },
+        {
+          "name": "FL_thigh_joint",
+          "lower": -1.5708,
+          "upper": 3.4907
+        },
+        {
+          "name": "FL_calf_joint",
+          "lower": -2.7227,
+          "upper": -0.83776
+        },
+        {
+          "name": "FR_hip_joint",
+          "lower": -1.0472,
+          "upper": 1.0472
+        },
+        {
+          "name": "FR_thigh_joint",
+          "lower": -1.5708,
+          "upper": 3.4907
+        },
+        {
+          "name": "FR_calf_joint",
+          "lower": -2.7227,
+          "upper": -0.83776
+        },
+        {
+          "name": "RL_hip_joint",
+          "lower": -1.0472,
+          "upper": 1.0472
+        },
+        {
+          "name": "RL_thigh_joint",
+          "lower": -0.5236,
+          "upper": 4.5379
+        },
+        {
+          "name": "RL_calf_joint",
+          "lower": -2.7227,
+          "upper": -0.83776
+        },
+        {
+          "name": "RR_hip_joint",
+          "lower": -1.0472,
+          "upper": 1.0472
+        },
+        {
+          "name": "RR_thigh_joint",
+          "lower": -0.5236,
+          "upper": 4.5379
+        },
+        {
+          "name": "RR_calf_joint",
+          "lower": -2.7227,
+          "upper": -0.83776
+        }
+      ]
+    },
+    "status": "completed",
+    "stages": [
+      {
+        "key": "tool-1",
+        "title": "discover_tools",
+        "status": "succeeded",
+        "message": "9 tools · 12 joint limits",
+        "observation": null,
+        "action": null,
+        "arguments": {
+          "group": "core"
+        },
+        "result": {
+          "entity_id": "go2_1",
+          "scene_id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+          "scene_version": 0,
+          "episode": 0,
+          "units": "meters; Z-up; quaternion wxyz; joints rad and rad/s",
+          "capabilities": {
+            "entity_id": "go2_1",
+            "tools": [
+              "observe",
+              "move_joints",
+              "cancel_action"
+            ],
+            "joints": [
+              {
+                "name": "FL_hip_joint",
+                "lower": -1.0472,
+                "upper": 1.0472
+              },
+              {
+                "name": "FL_thigh_joint",
+                "lower": -1.5708,
+                "upper": 3.4907
+              },
+              {
+                "name": "FL_calf_joint",
+                "lower": -2.7227,
+                "upper": -0.83776
+              },
+              {
+                "name": "FR_hip_joint",
+                "lower": -1.0472,
+                "upper": 1.0472
+              },
+              {
+                "name": "FR_thigh_joint",
+                "lower": -1.5708,
+                "upper": 3.4907
+              },
+              {
+                "name": "FR_calf_joint",
+                "lower": -2.7227,
+                "upper": -0.83776
+              },
+              {
+                "name": "RL_hip_joint",
+                "lower": -1.0472,
+                "upper": 1.0472
+              },
+              {
+                "name": "RL_thigh_joint",
+                "lower": -0.5236,
+                "upper": 4.5379
+              },
+              {
+                "name": "RL_calf_joint",
+                "lower": -2.7227,
+                "upper": -0.83776
+              },
+              {
+                "name": "RR_hip_joint",
+                "lower": -1.0472,
+                "upper": 1.0472
+              },
+              {
+                "name": "RR_thigh_joint",
+                "lower": -0.5236,
+                "upper": 4.5379
+              },
+              {
+                "name": "RR_calf_joint",
+                "lower": -2.7227,
+                "upper": -0.83776
+              }
+            ]
+          },
+          "tools": [
+            {
+              "name": "observe",
+              "description": "Read the latest immutable snapshot. Takes no arguments: call with {}.",
+              "input_schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            {
+              "name": "move_joints",
+              "description": "Submit absolute joint targets through the shared executor and backend controller. Motor limits remain enforced during physical execution.",
+              "input_schema": {
+                "$defs": {
+                  "JointTarget": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "title": "Name",
+                        "type": "string"
+                      },
+                      "position": {
+                        "title": "Position",
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "position"
+                    ],
+                    "title": "JointTarget",
+                    "type": "object"
+                  }
+                },
+                "additionalProperties": false,
+                "properties": {
+                  "entity_id": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "title": "Entity Id",
+                    "type": "string"
+                  },
+                  "scene_id": {
+                    "format": "uuid",
+                    "title": "Scene Id",
+                    "type": "string"
+                  },
+                  "scene_version": {
+                    "minimum": 0,
+                    "title": "Scene Version",
+                    "type": "integer"
+                  },
+                  "episode": {
+                    "minimum": 0,
+                    "title": "Episode",
+                    "type": "integer"
+                  },
+                  "expected_step": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "Expected Step"
+                  },
+                  "targets": {
+                    "items": {
+                      "$ref": "#/$defs/JointTarget"
+                    },
+                    "maxItems": 32,
+                    "minItems": 1,
+                    "title": "Targets",
+                    "type": "array"
+                  },
+                  "straight_path": {
+                    "default": false,
+                    "description": "Synchronize all axes to one joint-space line.",
+                    "title": "Straight Path",
+                    "type": "boolean"
+                  },
+                  "minimum_duration": {
+                    "default": 1,
+                    "maximum": 10,
+                    "minimum": 0.1,
+                    "title": "Minimum Duration",
+                    "type": "number"
+                  },
+                  "timeout": {
+                    "default": 5,
+                    "maximum": 30,
+                    "minimum": 0.5,
+                    "title": "Timeout",
+                    "type": "number"
+                  },
+                  "tolerance": {
+                    "default": 0.03,
+                    "description": "Accepted position error per joint, in joint units. Keep the default unless the user asks for a precision: a joint carrying load settles slightly short of its target. The result reports every joint's measured position either way.",
+                    "maximum": 0.1,
+                    "minimum": 0.005,
+                    "title": "Tolerance",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "entity_id",
+                  "scene_id",
+                  "scene_version",
+                  "episode",
+                  "targets"
+                ],
+                "title": "MoveJoints",
+                "type": "object"
+              }
+            },
+            {
+              "name": "cancel_action",
+              "description": "Cancel a movement by action ID and hold its last reference target.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "action_id": {
+                    "format": "uuid",
+                    "title": "Action Id",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "action_id"
+                ],
+                "title": "CancelAction",
+                "type": "object"
+              }
+            },
+            {
+              "name": "discover_tools",
+              "description": "Discover implemented tools and world identity. {} loads core tools. Use group='world', 'robots', 'cameras', 'datasets', 'training' or 'assets'. core: observe, simulate, move_joints and cancel_action for the selected robot, and training jobs. world: terrain, objects, catalog models, structures, surfaces, lights, sky, looks and checks. robots: list, spawn and select robots. cameras: RGB-D cameras. datasets: record and export LeRobot or COCO. training: tasks and configuration checks. assets: the asset catalog, and environments authored in Blender.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "group": {
+                    "default": "core",
+                    "enum": [
+                      "core",
+                      "world",
+                      "robots",
+                      "cameras",
+                      "datasets",
+                      "training",
+                      "assets"
+                    ],
+                    "title": "Group",
+                    "type": "string"
+                  }
+                },
+                "title": "DiscoverRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "ask_user",
+              "description": "Ask the person one short question when the task leaves out something only they can decide (where, which, how many, how big) and the scene does not answer it, e.g. 'add a camera' without saying where. Offer up to four concrete options. Waits for the answer, which the person may also type themselves.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "question": {
+                    "description": "One short question the person can answer.",
+                    "maxLength": 400,
+                    "minLength": 1,
+                    "title": "Question",
+                    "type": "string"
+                  },
+                  "options": {
+                    "default": [],
+                    "description": "Up to four concrete answers offered as buttons; the person may type another.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 4,
+                    "title": "Options",
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "question"
+                ],
+                "title": "AskUser",
+                "type": "object"
+              }
+            },
+            {
+              "name": "simulate",
+              "description": "Run the existing simulation for 0.1–5 seconds, pause, and return real state.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "seconds": {
+                    "maximum": 5,
+                    "minimum": 0.1,
+                    "title": "Seconds",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "seconds"
+                ],
+                "title": "SimulateRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "training_report",
+              "description": "A job's report now, as wait_for_training returns it: progress and learning curves while it trains, and its evaluation once finished. Use it for earlier attempts.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "job_id": {
+                    "format": "uuid",
+                    "title": "Job Id",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "title": "JobRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "training_status",
+              "description": "Read a job by job_id: actual iteration, TensorBoard metrics, checkpoint and measured evaluation. Use a real UUID from start_training or list_training_runs; never guess one. Never infer task success from training status alone.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "job_id": {
+                    "format": "uuid",
+                    "title": "Job Id",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "title": "JobRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "list_training_runs",
+              "description": "List this robot's saved training jobs: actual UUIDs, status and evaluation. Call this first to inspect an existing run. Takes exactly {}. observe cannot find job IDs.",
+              "input_schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          ],
+          "movement_adapter": "Waits for measured completion, then pauses physics. Returns a snapshot; the trace retains completion measurements.",
+          "groups": [
+            "core",
+            "world",
+            "robots",
+            "cameras",
+            "datasets",
+            "training",
+            "assets"
+          ],
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.0008,
+            "left_usd": 0.0992
+          }
+        },
+        "started_at": "2026-12-01T11:10:20.904530Z",
+        "finished_at": "2026-12-01T11:10:20.910430Z"
+      },
+      {
+        "key": "tool-2",
+        "title": "observe",
+        "status": "succeeded",
+        "message": "Step 0 · 0.000 s",
+        "observation": {
+          "step": 0,
+          "time": 0.0,
+          "contacts": 0,
+          "robot": {
+            "id": "go2_1",
+            "position": [
+              0.0,
+              0.0,
+              0.550000011920929
+            ],
+            "quaternion": [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "velocity": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "joints": [
+              {
+                "name": "FL_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "FL_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "FL_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              }
+            ],
+            "targets": [
+              {
+                "name": "FL_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "FL_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "FL_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              }
+            ],
+            "bodies": [
+              {
+                "name": "base",
+                "position": [
+                  0.0,
+                  0.0,
+                  0.550000011920929
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "FL_hip",
+                "position": [
+                  0.19339999556541443,
+                  0.04650000110268593,
+                  0.550000011920929
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "FL_thigh",
+                "position": [
+                  0.19339999556541443,
+                  0.1420000046491623,
+                  0.550000011920929
+                ],
+                "quaternion": [
+                  0.9004471302032471,
+                  0.0,
+                  0.4349655210971832,
+                  0.0
+                ]
+              },
+              {
+                "name": "FL_calf",
+                "position": [
+                  0.026551365852355957,
+                  0.1420000046491623,
+                  0.41759705543518066
+                ],
+                "quaternion": [
+                  0.9004471302032471,
+                  0.0,
+                  -0.434965580701828,
+                  0.0
+                ]
+              },
+              {
+                "name": "FR_hip",
+                "position": [
+                  0.19339999556541443,
+                  -0.04650000110268593,
+                  0.550000011920929
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "FR_thigh",
+                "position": [
+                  0.19339999556541443,
+                  -0.1420000046491623,
+                  0.550000011920929
+                ],
+                "quaternion": [
+                  0.9004471302032471,
+                  0.0,
+                  0.4349655210971832,
+                  0.0
+                ]
+              },
+              {
+                "name": "FR_calf",
+                "position": [
+                  0.026551365852355957,
+                  -0.1420000046491623,
+                  0.41759705543518066
+                ],
+                "quaternion": [
+                  0.9004471302032471,
+                  0.0,
+                  -0.434965580701828,
+                  0.0
+                ]
+              },
+              {
+                "name": "RL_hip",
+                "position": [
+                  -0.19339999556541443,
+                  0.04650000110268593,
+                  0.550000011920929
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "RL_thigh",
+                "position": [
+                  -0.19339999556541443,
+                  0.1420000046491623,
+                  0.550000011920929
+                ],
+                "quaternion": [
+                  0.9004471302032471,
+                  0.0,
+                  0.4349655210971832,
+                  0.0
+                ]
+              },
+              {
+                "name": "RL_calf",
+                "position": [
+                  -0.3602486252784729,
+                  0.1420000046491623,
+                  0.41759705543518066
+                ],
+                "quaternion": [
+                  0.9004471302032471,
+                  0.0,
+                  -0.434965580701828,
+                  0.0
+                ]
+              },
+              {
+                "name": "RR_hip",
+                "position": [
+                  -0.19339999556541443,
+                  -0.04650000110268593,
+                  0.550000011920929
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "RR_thigh",
+                "position": [
+                  -0.19339999556541443,
+                  -0.1420000046491623,
+                  0.550000011920929
+                ],
+                "quaternion": [
+                  0.9004471302032471,
+                  0.0,
+                  0.4349655210971832,
+                  0.0
+                ]
+              },
+              {
+                "name": "RR_calf",
+                "position": [
+                  -0.3602486252784729,
+                  -0.1420000046491623,
+                  0.41759705543518066
+                ],
+                "quaternion": [
+                  0.9004471302032471,
+                  0.0,
+                  -0.434965580701828,
+                  0.0
+                ]
+              }
+            ]
+          }
+        },
+        "action": null,
+        "arguments": {},
+        "result": {
+          "scene_version": 0,
+          "revision": 3,
+          "status": "paused",
+          "ready": true,
+          "preparation": null,
+          "time": 0.0,
+          "steps": 0,
+          "episode": 0,
+          "timestep": 0.004166666666666667,
+          "backend": "mjlab",
+          "device": "cpu",
+          "error": null,
+          "contacts": 0,
+          "recording_dataset": null,
+          "action": null,
+          "scene": {
+            "id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+            "version": 0,
+            "next_robot": 2,
+            "entities": [
+              {
+                "id": "ground",
+                "name": "Ground",
+                "label": "ground",
+                "shape": "plane",
+                "size": [
+                  20.0,
+                  20.0,
+                  0.0
+                ],
+                "position": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#444444",
+                "mass": 0.0,
+                "asset_id": null,
+                "initial_joints": [],
+                "controller": "passive",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              },
+              {
+                "id": "go2_1",
+                "name": "Unitree Go2 · 1",
+                "label": "robot",
+                "shape": "robot",
+                "size": [
+                  0.7535877565349274,
+                  0.3837414514098779,
+                  0.39028287473170553
+                ],
+                "position": [
+                  0.0,
+                  0.0,
+                  0.55
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#e0e1e4",
+                "mass": 15.206408000000003,
+                "asset_id": "unitree_go2",
+                "initial_joints": [
+                  {
+                    "name": "FL_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FL_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FL_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FR_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FR_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FR_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RL_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RL_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RL_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RR_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RR_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RR_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  }
+                ],
+                "controller": "home_hold",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              }
+            ],
+            "terrain": {
+              "kind": "flat",
+              "seed": 42,
+              "size": 8.0,
+              "step_height": 0.08,
+              "step_width": 0.35,
+              "roughness": 0.03,
+              "hurdle_height": 0.12,
+              "levels": 1,
+              "patches": 1,
+              "step_height_range": null,
+              "step_width_range": null,
+              "roughness_range": null,
+              "hurdle_height_range": null
+            },
+            "cameras": [],
+            "source_environment": null,
+            "look": null
+          },
+          "entities": [
+            {
+              "id": "ground",
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "velocity": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "joints": [],
+              "targets": [],
+              "bodies": []
+            },
+            {
+              "id": "go2_1",
+              "position": [
+                0.0,
+                0.0,
+                0.550000011920929
+              ],
+              "quaternion": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "velocity": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "joints": [
+                {
+                  "name": "FL_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FL_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FL_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                }
+              ],
+              "targets": [
+                {
+                  "name": "FL_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FL_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FL_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                }
+              ],
+              "bodies": [
+                {
+                  "name": "base",
+                  "position": [
+                    0.0,
+                    0.0,
+                    0.550000011920929
+                  ],
+                  "quaternion": [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "FL_hip",
+                  "position": [
+                    0.19339999556541443,
+                    0.04650000110268593,
+                    0.550000011920929
+                  ],
+                  "quaternion": [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "FL_thigh",
+                  "position": [
+                    0.19339999556541443,
+                    0.1420000046491623,
+                    0.550000011920929
+                  ],
+                  "quaternion": [
+                    0.9004471302032471,
+                    0.0,
+                    0.4349655210971832,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "FL_calf",
+                  "position": [
+                    0.026551365852355957,
+                    0.1420000046491623,
+                    0.41759705543518066
+                  ],
+                  "quaternion": [
+                    0.9004471302032471,
+                    0.0,
+                    -0.434965580701828,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "FR_hip",
+                  "position": [
+                    0.19339999556541443,
+                    -0.04650000110268593,
+                    0.550000011920929
+                  ],
+                  "quaternion": [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "FR_thigh",
+                  "position": [
+                    0.19339999556541443,
+                    -0.1420000046491623,
+                    0.550000011920929
+                  ],
+                  "quaternion": [
+                    0.9004471302032471,
+                    0.0,
+                    0.4349655210971832,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "FR_calf",
+                  "position": [
+                    0.026551365852355957,
+                    -0.1420000046491623,
+                    0.41759705543518066
+                  ],
+                  "quaternion": [
+                    0.9004471302032471,
+                    0.0,
+                    -0.434965580701828,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "RL_hip",
+                  "position": [
+                    -0.19339999556541443,
+                    0.04650000110268593,
+                    0.550000011920929
+                  ],
+                  "quaternion": [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "RL_thigh",
+                  "position": [
+                    -0.19339999556541443,
+                    0.1420000046491623,
+                    0.550000011920929
+                  ],
+                  "quaternion": [
+                    0.9004471302032471,
+                    0.0,
+                    0.4349655210971832,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "RL_calf",
+                  "position": [
+                    -0.3602486252784729,
+                    0.1420000046491623,
+                    0.41759705543518066
+                  ],
+                  "quaternion": [
+                    0.9004471302032471,
+                    0.0,
+                    -0.434965580701828,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "RR_hip",
+                  "position": [
+                    -0.19339999556541443,
+                    -0.04650000110268593,
+                    0.550000011920929
+                  ],
+                  "quaternion": [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "RR_thigh",
+                  "position": [
+                    -0.19339999556541443,
+                    -0.1420000046491623,
+                    0.550000011920929
+                  ],
+                  "quaternion": [
+                    0.9004471302032471,
+                    0.0,
+                    0.4349655210971832,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "RR_calf",
+                  "position": [
+                    -0.3602486252784729,
+                    -0.1420000046491623,
+                    0.41759705543518066
+                  ],
+                  "quaternion": [
+                    0.9004471302032471,
+                    0.0,
+                    -0.434965580701828,
+                    0.0
+                  ]
+                }
+              ]
+            }
+          ],
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.0016,
+            "left_usd": 0.0984
+          }
+        },
+        "started_at": "2026-12-01T11:10:21.791610Z",
+        "finished_at": "2026-12-01T11:10:21.793187Z"
+      },
+      {
+        "key": "tool-3",
+        "title": "simulate",
+        "status": "succeeded",
+        "message": "Step 484 · 2.017 s",
+        "observation": {
+          "step": 484,
+          "time": 2.0166666666666666,
+          "contacts": 4,
+          "robot": {
+            "id": "go2_1",
+            "position": [
+              -0.03443901613354683,
+              6.457873524823299e-8,
+              0.24710138142108917
+            ],
+            "quaternion": [
+              0.999944269657135,
+              5.072883482171164e-7,
+              -0.010564821772277355,
+              2.934564236056758e-7
+            ],
+            "velocity": [
+              0.0003470066003501415,
+              -1.9522509830949275e-7,
+              0.000018111202734871767
+            ],
+            "joints": [
+              {
+                "name": "FL_hip_joint",
+                "position": 0.006337111350148916,
+                "velocity": 0.0018177267629653215
+              },
+              {
+                "name": "FL_thigh_joint",
+                "position": 0.856808602809906,
+                "velocity": 0.0014532417990267277
+              },
+              {
+                "name": "FL_calf_joint",
+                "position": -1.9304683208465576,
+                "velocity": 0.0004580847453325987
+              },
+              {
+                "name": "FR_hip_joint",
+                "position": -0.0063392398878932,
+                "velocity": -0.0018160613253712654
+              },
+              {
+                "name": "FR_thigh_joint",
+                "position": 0.8568063378334045,
+                "velocity": 0.0014533941866829991
+              },
+              {
+                "name": "FR_calf_joint",
+                "position": -1.9304685592651367,
+                "velocity": 0.00045725691597908735
+              },
+              {
+                "name": "RL_hip_joint",
+                "position": 0.008023376576602459,
+                "velocity": 0.0025907545350492
+              },
+              {
+                "name": "RL_thigh_joint",
+                "position": 0.874647319316864,
+                "velocity": -0.00022119484492577612
+              },
+              {
+                "name": "RL_calf_joint",
+                "position": -1.9721473455429077,
+                "velocity": 0.001702112378552556
+              },
+              {
+                "name": "RR_hip_joint",
+                "position": -0.008023212663829327,
+                "velocity": -0.0025900977198034525
+              },
+              {
+                "name": "RR_thigh_joint",
+                "position": 0.8746466040611267,
+                "velocity": -0.000221362934098579
+              },
+              {
+                "name": "RR_calf_joint",
+                "position": -1.9721486568450928,
+                "velocity": 0.001701923320069909
+              }
+            ],
+            "targets": [
+              {
+                "name": "FL_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "FL_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "FL_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              }
+            ],
+            "bodies": [
+              {
+                "name": "base",
+                "position": [
+                  -0.03443901613354683,
+                  6.457873524823299e-8,
+                  0.24710138142108917
+                ],
+                "quaternion": [
+                  0.999944269657135,
+                  5.072883482171164e-7,
+                  -0.010564821772277355,
+                  2.934564236056758e-7
+                ]
+              },
+              {
+                "name": "FL_hip",
+                "position": [
+                  0.15891779959201813,
+                  0.046500179916620255,
+                  0.25118768215179443
+                ],
+                "quaternion": [
+                  0.9999392628669739,
+                  0.0031688811723142862,
+                  -0.010564767755568027,
+                  0.000033768625144148245
+                ]
+              },
+              {
+                "name": "FL_thigh",
+                "position": [
+                  0.15890495479106903,
+                  0.1419982761144638,
+                  0.251792848110199
+                ],
+                "quaternion": [
+                  0.913963258266449,
+                  0.0028684805147349834,
+                  0.4057845175266266,
+                  0.001347132958471775
+                ]
+              },
+              {
+                "name": "FL_calf",
+                "position": [
+                  0.0009117871522903442,
+                  0.14288224279880524,
+                  0.10894198715686798
+                ],
+                "quaternion": [
+                  0.8538790941238403,
+                  0.0027403978165239096,
+                  -0.5204619765281677,
+                  -0.0015915930271148682
+                ]
+              },
+              {
+                "name": "FR_hip",
+                "position": [
+                  0.1589178591966629,
+                  -0.0464998334646225,
+                  0.25118759274482727
+                ],
+                "quaternion": [
+                  0.9999392628669739,
+                  -0.003168930532410741,
+                  -0.010564769618213177,
+                  -0.00003319295865367167
+                ]
+              },
+              {
+                "name": "FR_thigh",
+                "position": [
+                  0.15890511870384216,
+                  -0.14199793338775635,
+                  0.2517927587032318
+                ],
+                "quaternion": [
+                  0.913963794708252,
+                  -0.0028687661979347467,
+                  0.4057835340499878,
+                  -0.0013466266682371497
+                ]
+              },
+              {
+                "name": "FR_calf",
+                "position": [
+                  0.0009122490882873535,
+                  -0.1428820937871933,
+                  0.10894149541854858
+                ],
+                "quaternion": [
+                  0.853878378868103,
+                  -0.002740144031122327,
+                  -0.5204630494117737,
+                  0.0015921160811558366
+                ]
+              },
+              {
+                "name": "RL_hip",
+                "position": [
+                  -0.22779588401317596,
+                  0.046499960124492645,
+                  0.24301518499851227
+                ],
+                "quaternion": [
+                  0.9999362230300903,
+                  0.004011961165815592,
+                  -0.01056473609060049,
+                  0.0000426761107519269
+                ]
+              },
+              {
+                "name": "RL_thigh",
+                "position": [
+                  -0.22781212627887726,
+                  0.14199689030647278,
+                  0.24378132820129395
+                ],
+                "quaternion": [
+                  0.9103049635887146,
+                  0.0036163150798529387,
+                  0.41391903162002563,
+                  0.0017377915792167187
+                ]
+              },
+              {
+                "name": "RL_calf",
+                "position": [
+                  -0.3883284330368042,
+                  0.14309284090995789,
+                  0.10377299785614014
+                ],
+                "quaternion": [
+                  0.8476120233535767,
+                  0.003445174777880311,
+                  -0.5306015014648438,
+                  -0.002056313678622246
+                ]
+              },
+              {
+                "name": "RR_hip",
+                "position": [
+                  -0.2277958244085312,
+                  -0.04650005325675011,
+                  0.2430150955915451
+                ],
+                "quaternion": [
+                  0.9999362230300903,
+                  -0.004010864999145269,
+                  -0.01056473795324564,
+                  -0.00004208833706798032
+                ]
+              },
+              {
+                "name": "RR_thigh",
+                "position": [
+                  -0.22781196236610413,
+                  -0.14199699461460114,
+                  0.24378103017807007
+                ],
+                "quaternion": [
+                  0.9103050231933594,
+                  -0.0036155711859464645,
+                  0.4139186441898346,
+                  -0.0017367933178320527
+                ]
+              },
+              {
+                "name": "RR_calf",
+                "position": [
+                  -0.3883281350135803,
+                  -0.1430928260087967,
+                  0.1037726104259491
+                ],
+                "quaternion": [
+                  0.8476114869117737,
+                  -0.0034439307637512684,
+                  -0.5306023955345154,
+                  0.0020562470890581608
+                ]
+              }
+            ]
+          }
+        },
+        "action": null,
+        "arguments": {
+          "seconds": 2
+        },
+        "result": {
+          "scene_version": 0,
+          "revision": 61,
+          "status": "paused",
+          "ready": true,
+          "preparation": null,
+          "time": 2.0166666666666666,
+          "steps": 484,
+          "episode": 0,
+          "timestep": 0.004166666666666667,
+          "backend": "mjlab",
+          "device": "cpu",
+          "error": null,
+          "contacts": 4,
+          "recording_dataset": null,
+          "action": null,
+          "scene": {
+            "id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+            "version": 0,
+            "next_robot": 2,
+            "entities": [
+              {
+                "id": "ground",
+                "name": "Ground",
+                "label": "ground",
+                "shape": "plane",
+                "size": [
+                  20.0,
+                  20.0,
+                  0.0
+                ],
+                "position": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#444444",
+                "mass": 0.0,
+                "asset_id": null,
+                "initial_joints": [],
+                "controller": "passive",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              },
+              {
+                "id": "go2_1",
+                "name": "Unitree Go2 · 1",
+                "label": "robot",
+                "shape": "robot",
+                "size": [
+                  0.7535877565349274,
+                  0.3837414514098779,
+                  0.39028287473170553
+                ],
+                "position": [
+                  0.0,
+                  0.0,
+                  0.55
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#e0e1e4",
+                "mass": 15.206408000000003,
+                "asset_id": "unitree_go2",
+                "initial_joints": [
+                  {
+                    "name": "FL_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FL_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FL_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FR_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FR_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FR_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RL_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RL_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RL_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RR_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RR_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RR_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  }
+                ],
+                "controller": "home_hold",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              }
+            ],
+            "terrain": {
+              "kind": "flat",
+              "seed": 42,
+              "size": 8.0,
+              "step_height": 0.08,
+              "step_width": 0.35,
+              "roughness": 0.03,
+              "hurdle_height": 0.12,
+              "levels": 1,
+              "patches": 1,
+              "step_height_range": null,
+              "step_width_range": null,
+              "roughness_range": null,
+              "hurdle_height_range": null
+            },
+            "cameras": [],
+            "source_environment": null,
+            "look": null
+          },
+          "entities": [
+            {
+              "id": "ground",
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "velocity": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "joints": [],
+              "targets": [],
+              "bodies": []
+            },
+            {
+              "id": "go2_1",
+              "position": [
+                -0.03443901613354683,
+                6.457873524823299e-8,
+                0.24710138142108917
+              ],
+              "quaternion": [
+                0.999944269657135,
+                5.072883482171164e-7,
+                -0.010564821772277355,
+                2.934564236056758e-7
+              ],
+              "velocity": [
+                0.0003470066003501415,
+                -1.9522509830949275e-7,
+                0.000018111202734871767
+              ],
+              "joints": [
+                {
+                  "name": "FL_hip_joint",
+                  "position": 0.006337111350148916,
+                  "velocity": 0.0018177267629653215
+                },
+                {
+                  "name": "FL_thigh_joint",
+                  "position": 0.856808602809906,
+                  "velocity": 0.0014532417990267277
+                },
+                {
+                  "name": "FL_calf_joint",
+                  "position": -1.9304683208465576,
+                  "velocity": 0.0004580847453325987
+                },
+                {
+                  "name": "FR_hip_joint",
+                  "position": -0.0063392398878932,
+                  "velocity": -0.0018160613253712654
+                },
+                {
+                  "name": "FR_thigh_joint",
+                  "position": 0.8568063378334045,
+                  "velocity": 0.0014533941866829991
+                },
+                {
+                  "name": "FR_calf_joint",
+                  "position": -1.9304685592651367,
+                  "velocity": 0.00045725691597908735
+                },
+                {
+                  "name": "RL_hip_joint",
+                  "position": 0.008023376576602459,
+                  "velocity": 0.0025907545350492
+                },
+                {
+                  "name": "RL_thigh_joint",
+                  "position": 0.874647319316864,
+                  "velocity": -0.00022119484492577612
+                },
+                {
+                  "name": "RL_calf_joint",
+                  "position": -1.9721473455429077,
+                  "velocity": 0.001702112378552556
+                },
+                {
+                  "name": "RR_hip_joint",
+                  "position": -0.008023212663829327,
+                  "velocity": -0.0025900977198034525
+                },
+                {
+                  "name": "RR_thigh_joint",
+                  "position": 0.8746466040611267,
+                  "velocity": -0.000221362934098579
+                },
+                {
+                  "name": "RR_calf_joint",
+                  "position": -1.9721486568450928,
+                  "velocity": 0.001701923320069909
+                }
+              ],
+              "targets": [
+                {
+                  "name": "FL_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FL_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FL_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                }
+              ],
+              "bodies": [
+                {
+                  "name": "base",
+                  "position": [
+                    -0.03443901613354683,
+                    6.457873524823299e-8,
+                    0.24710138142108917
+                  ],
+                  "quaternion": [
+                    0.999944269657135,
+                    5.072883482171164e-7,
+                    -0.010564821772277355,
+                    2.934564236056758e-7
+                  ]
+                },
+                {
+                  "name": "FL_hip",
+                  "position": [
+                    0.15891779959201813,
+                    0.046500179916620255,
+                    0.25118768215179443
+                  ],
+                  "quaternion": [
+                    0.9999392628669739,
+                    0.0031688811723142862,
+                    -0.010564767755568027,
+                    0.000033768625144148245
+                  ]
+                },
+                {
+                  "name": "FL_thigh",
+                  "position": [
+                    0.15890495479106903,
+                    0.1419982761144638,
+                    0.251792848110199
+                  ],
+                  "quaternion": [
+                    0.913963258266449,
+                    0.0028684805147349834,
+                    0.4057845175266266,
+                    0.001347132958471775
+                  ]
+                },
+                {
+                  "name": "FL_calf",
+                  "position": [
+                    0.0009117871522903442,
+                    0.14288224279880524,
+                    0.10894198715686798
+                  ],
+                  "quaternion": [
+                    0.8538790941238403,
+                    0.0027403978165239096,
+                    -0.5204619765281677,
+                    -0.0015915930271148682
+                  ]
+                },
+                {
+                  "name": "FR_hip",
+                  "position": [
+                    0.1589178591966629,
+                    -0.0464998334646225,
+                    0.25118759274482727
+                  ],
+                  "quaternion": [
+                    0.9999392628669739,
+                    -0.003168930532410741,
+                    -0.010564769618213177,
+                    -0.00003319295865367167
+                  ]
+                },
+                {
+                  "name": "FR_thigh",
+                  "position": [
+                    0.15890511870384216,
+                    -0.14199793338775635,
+                    0.2517927587032318
+                  ],
+                  "quaternion": [
+                    0.913963794708252,
+                    -0.0028687661979347467,
+                    0.4057835340499878,
+                    -0.0013466266682371497
+                  ]
+                },
+                {
+                  "name": "FR_calf",
+                  "position": [
+                    0.0009122490882873535,
+                    -0.1428820937871933,
+                    0.10894149541854858
+                  ],
+                  "quaternion": [
+                    0.853878378868103,
+                    -0.002740144031122327,
+                    -0.5204630494117737,
+                    0.0015921160811558366
+                  ]
+                },
+                {
+                  "name": "RL_hip",
+                  "position": [
+                    -0.22779588401317596,
+                    0.046499960124492645,
+                    0.24301518499851227
+                  ],
+                  "quaternion": [
+                    0.9999362230300903,
+                    0.004011961165815592,
+                    -0.01056473609060049,
+                    0.0000426761107519269
+                  ]
+                },
+                {
+                  "name": "RL_thigh",
+                  "position": [
+                    -0.22781212627887726,
+                    0.14199689030647278,
+                    0.24378132820129395
+                  ],
+                  "quaternion": [
+                    0.9103049635887146,
+                    0.0036163150798529387,
+                    0.41391903162002563,
+                    0.0017377915792167187
+                  ]
+                },
+                {
+                  "name": "RL_calf",
+                  "position": [
+                    -0.3883284330368042,
+                    0.14309284090995789,
+                    0.10377299785614014
+                  ],
+                  "quaternion": [
+                    0.8476120233535767,
+                    0.003445174777880311,
+                    -0.5306015014648438,
+                    -0.002056313678622246
+                  ]
+                },
+                {
+                  "name": "RR_hip",
+                  "position": [
+                    -0.2277958244085312,
+                    -0.04650005325675011,
+                    0.2430150955915451
+                  ],
+                  "quaternion": [
+                    0.9999362230300903,
+                    -0.004010864999145269,
+                    -0.01056473795324564,
+                    -0.00004208833706798032
+                  ]
+                },
+                {
+                  "name": "RR_thigh",
+                  "position": [
+                    -0.22781196236610413,
+                    -0.14199699461460114,
+                    0.24378103017807007
+                  ],
+                  "quaternion": [
+                    0.9103050231933594,
+                    -0.0036155711859464645,
+                    0.4139186441898346,
+                    -0.0017367933178320527
+                  ]
+                },
+                {
+                  "name": "RR_calf",
+                  "position": [
+                    -0.3883281350135803,
+                    -0.1430928260087967,
+                    0.1037726104259491
+                  ],
+                  "quaternion": [
+                    0.8476114869117737,
+                    -0.0034439307637512684,
+                    -0.5306023955345154,
+                    0.0020562470890581608
+                  ]
+                }
+              ]
+            }
+          ],
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.0021,
+            "left_usd": 0.0979
+          }
+        },
+        "started_at": "2026-12-01T11:10:23.651735Z",
+        "finished_at": "2026-12-01T11:10:25.674587Z"
+      },
+      {
+        "key": "tool-4",
+        "title": "move_joints",
+        "status": "failed",
+        "message": "Stopped short: settled outside 0.01, too slow to reach it before the timeout. FR_hip_joint at 0.0565 (target 0.0800, error 0.0235, speed 0.0015).",
+        "observation": {
+          "step": 1197,
+          "time": 4.9875,
+          "contacts": 4,
+          "robot": {
+            "id": "go2_1",
+            "position": [
+              -0.035145655274391174,
+              -0.006668464280664921,
+              0.24673834443092346
+            ],
+            "quaternion": [
+              0.9998120069503784,
+              -0.0034840863663703203,
+              -0.011821494437754154,
+              -0.01496781874448061
+            ],
+            "velocity": [
+              -0.000463747710455209,
+              -0.00010650842159520835,
+              -0.00014830489817541093
+            ],
+            "joints": [
+              {
+                "name": "FL_hip_joint",
+                "position": 0.06209274381399155,
+                "velocity": -0.0013583848485723138
+              },
+              {
+                "name": "FL_thigh_joint",
+                "position": 0.8646090030670166,
+                "velocity": 0.00026420564972795546
+              },
+              {
+                "name": "FL_calf_joint",
+                "position": -1.9068410396575928,
+                "velocity": 0.001174011267721653
+              },
+              {
+                "name": "FR_hip_joint",
+                "position": 0.056483253836631775,
+                "velocity": 0.001475105993449688
+              },
+              {
+                "name": "FR_thigh_joint",
+                "position": 0.8530332446098328,
+                "velocity": -8.71638985699974e-6
+              },
+              {
+                "name": "FR_calf_joint",
+                "position": -1.952257513999939,
+                "velocity": -0.0006251822924241424
+              },
+              {
+                "name": "RL_hip_joint",
+                "position": 0.0279254000633955,
+                "velocity": 0.0005793395102955401
+              },
+              {
+                "name": "RL_thigh_joint",
+                "position": 0.8892832398414612,
+                "velocity": -0.0006372373318299651
+              },
+              {
+                "name": "RL_calf_joint",
+                "position": -1.9727778434753418,
+                "velocity": -0.0005725957453250885
+              },
+              {
+                "name": "RR_hip_joint",
+                "position": -0.002728022402152419,
+                "velocity": -0.00417661527171731
+              },
+              {
+                "name": "RR_thigh_joint",
+                "position": 0.857624351978302,
+                "velocity": -0.0005010939203202724
+              },
+              {
+                "name": "RR_calf_joint",
+                "position": -1.9715218544006348,
+                "velocity": -0.0007455825689248741
+              }
+            ],
+            "targets": [
+              {
+                "name": "FL_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "FL_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "FL_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_hip_joint",
+                "position": 0.07999999821186066,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              }
+            ],
+            "bodies": [
+              {
+                "name": "base",
+                "position": [
+                  -0.035145655274391174,
+                  -0.006668464280664921,
+                  0.24673834443092346
+                ],
+                "quaternion": [
+                  0.9998120069503784,
+                  -0.0034840863663703203,
+                  -0.011821494437754154,
+                  -0.01496781874448061
+                ]
+              },
+              {
+                "name": "FL_hip",
+                "position": [
+                  0.15950919687747955,
+                  0.034037038683891296,
+                  0.25102269649505615
+                ],
+                "quaternion": [
+                  0.999438464641571,
+                  0.027553144842386246,
+                  -0.012280421331524849,
+                  -0.01459365151822567
+                ]
+              },
+              {
+                "name": "FL_thigh",
+                "position": [
+                  0.16223038733005524,
+                  0.12935137748718262,
+                  0.2563166320323944
+                ],
+                "quaternion": [
+                  0.9126377701759338,
+                  0.031132545322179794,
+                  0.4075784385204315,
+                  -0.001707287272438407
+                ]
+              },
+              {
+                "name": "FL_calf",
+                "position": [
+                  0.003793179988861084,
+                  0.14175163209438324,
+                  0.11449672281742096
+                ],
+                "quaternion": [
+                  0.8606632947921753,
+                  0.016630427911877632,
+                  -0.5082191228866577,
+                  -0.026373833417892456
+                ]
+              },
+              {
+                "name": "FR_hip",
+                "position": [
+                  0.15671806037425995,
+                  -0.0589190311729908,
+                  0.251637727022171
+                ],
+                "quaternion": [
+                  0.99951171875,
+                  0.024749867618083954,
+                  -0.012239440344274044,
+                  -0.014628035947680473
+                ]
+              },
+              {
+                "name": "FR_thigh",
+                "position": [
+                  0.15398332476615906,
+                  -0.15426115691661835,
+                  0.24687860906124115
+                ],
+                "quaternion": [
+                  0.9150313138961792,
+                  0.028584234416484833,
+                  0.4023570716381073,
+                  -0.0030784746631979942
+                ]
+              },
+              {
+                "name": "FR_calf",
+                "position": [
+                  -0.0028193145990371704,
+                  -0.14259126782417297,
+                  0.10319232940673828
+                ],
+                "quaternion": [
+                  0.8459174633026123,
+                  0.013463836163282394,
+                  -0.5325384140014648,
+                  -0.025401979684829712
+                ]
+              },
+              {
+                "name": "RL_hip",
+                "position": [
+                  -0.2270093709230423,
+                  0.04558210447430611,
+                  0.2418389767408371
+                ],
+                "quaternion": [
+                  0.9997631907463074,
+                  0.01047587487846613,
+                  -0.012029326520860195,
+                  -0.01480130571871996
+                ]
+              },
+              {
+                "name": "RL_thigh",
+                "position": [
+                  -0.2242070585489273,
+                  0.1410192996263504,
+                  0.24387340247631073
+                ],
+                "quaternion": [
+                  0.9077253937721252,
+                  0.01582380384206772,
+                  0.4191729426383972,
+                  -0.008856065571308136
+                ]
+              },
+              {
+                "name": "RL_calf",
+                "position": [
+                  -0.3862378001213074,
+                  0.14871962368488312,
+                  0.10583077371120453
+                ],
+                "quaternion": [
+                  0.8504034876823425,
+                  0.0013437699526548386,
+                  -0.5258185863494873,
+                  -0.018083609640598297
+                ]
+              },
+              {
+                "name": "RR_hip",
+                "position": [
+                  -0.2298005074262619,
+                  -0.04737396538257599,
+                  0.24245397746562958
+                ],
+                "quaternion": [
+                  0.9998064041137695,
+                  -0.004847838077694178,
+                  -0.011801068671047688,
+                  -0.014983931556344032
+                ]
+              },
+              {
+                "name": "RR_thigh",
+                "position": [
+                  -0.2326728105545044,
+                  -0.1428266018629074,
+                  0.2433459609746933
+                ],
+                "quaternion": [
+                  0.9141908884048462,
+                  0.0018212643917649984,
+                  0.4049776792526245,
+                  -0.015642976388335228
+                ]
+              },
+              {
+                "name": "RR_calf",
+                "position": [
+                  -0.39037734270095825,
+                  -0.1394185870885849,
+                  0.10021434724330902
+                ],
+                "quaternion": [
+                  0.8424695730209351,
+                  -0.012035680003464222,
+                  -0.5385138392448425,
+                  -0.010156878270208836
+                ]
+              }
+            ]
+          }
+        },
+        "action": {
+          "id": "38e97e34-3af4-4b0a-9dfc-9fa2a5b168f5",
+          "request": {
+            "entity_id": "go2_1",
+            "scene_id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+            "scene_version": 0,
+            "episode": 0,
+            "expected_step": null,
+            "targets": [
+              {
+                "name": "FR_hip_joint",
+                "position": 0.08
+              }
+            ],
+            "straight_path": false,
+            "minimum_duration": 1.5,
+            "timeout": 10.0,
+            "tolerance": 0.01
+          },
+          "status": "failed",
+          "started_step": 484,
+          "finished_step": 1196,
+          "trajectory_duration": 1.5,
+          "message": "Stopped short: settled outside 0.01, too slow to reach it before the timeout. FR_hip_joint at 0.0565 (target 0.0800, error 0.0235, speed 0.0015)."
+        },
+        "arguments": {
+          "entity_id": "go2_1",
+          "scene_id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+          "scene_version": 0,
+          "episode": 0,
+          "targets": [
+            {
+              "name": "FR_hip_joint",
+              "position": 0.08
+            }
+          ],
+          "minimum_duration": 1.5,
+          "tolerance": 0.01,
+          "timeout": 10
+        },
+        "result": {
+          "scene_version": 0,
+          "revision": 147,
+          "status": "paused",
+          "ready": true,
+          "preparation": null,
+          "time": 4.995833333333334,
+          "steps": 1199,
+          "episode": 0,
+          "timestep": 0.004166666666666667,
+          "backend": "mjlab",
+          "device": "cpu",
+          "error": null,
+          "contacts": 4,
+          "recording_dataset": null,
+          "action": {
+            "id": "38e97e34-3af4-4b0a-9dfc-9fa2a5b168f5",
+            "request": {
+              "entity_id": "go2_1",
+              "scene_id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+              "scene_version": 0,
+              "episode": 0,
+              "expected_step": null,
+              "targets": [
+                {
+                  "name": "FR_hip_joint",
+                  "position": 0.08
+                }
+              ],
+              "straight_path": false,
+              "minimum_duration": 1.5,
+              "timeout": 10.0,
+              "tolerance": 0.01
+            },
+            "status": "failed",
+            "started_step": 484,
+            "finished_step": 1196,
+            "trajectory_duration": 1.5,
+            "message": "Stopped short: settled outside 0.01, too slow to reach it before the timeout. FR_hip_joint at 0.0565 (target 0.0800, error 0.0235, speed 0.0015)."
+          },
+          "scene": {
+            "id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+            "version": 0,
+            "next_robot": 2,
+            "entities": [
+              {
+                "id": "ground",
+                "name": "Ground",
+                "label": "ground",
+                "shape": "plane",
+                "size": [
+                  20.0,
+                  20.0,
+                  0.0
+                ],
+                "position": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#444444",
+                "mass": 0.0,
+                "asset_id": null,
+                "initial_joints": [],
+                "controller": "passive",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              },
+              {
+                "id": "go2_1",
+                "name": "Unitree Go2 · 1",
+                "label": "robot",
+                "shape": "robot",
+                "size": [
+                  0.7535877565349274,
+                  0.3837414514098779,
+                  0.39028287473170553
+                ],
+                "position": [
+                  0.0,
+                  0.0,
+                  0.55
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#e0e1e4",
+                "mass": 15.206408000000003,
+                "asset_id": "unitree_go2",
+                "initial_joints": [
+                  {
+                    "name": "FL_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FL_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FL_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FR_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FR_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FR_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RL_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RL_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RL_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RR_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RR_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RR_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  }
+                ],
+                "controller": "home_hold",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              }
+            ],
+            "terrain": {
+              "kind": "flat",
+              "seed": 42,
+              "size": 8.0,
+              "step_height": 0.08,
+              "step_width": 0.35,
+              "roughness": 0.03,
+              "hurdle_height": 0.12,
+              "levels": 1,
+              "patches": 1,
+              "step_height_range": null,
+              "step_width_range": null,
+              "roughness_range": null,
+              "hurdle_height_range": null
+            },
+            "cameras": [],
+            "source_environment": null,
+            "look": null
+          },
+          "entities": [
+            {
+              "id": "ground",
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "velocity": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "joints": [],
+              "targets": [],
+              "bodies": []
+            },
+            {
+              "id": "go2_1",
+              "position": [
+                -0.03514952212572098,
+                -0.006669334601610899,
+                0.24673710763454437
+              ],
+              "quaternion": [
+                0.9998118877410889,
+                -0.0034785945899784565,
+                -0.011827582493424416,
+                -0.014971648342907429
+              ],
+              "velocity": [
+                -0.0004641737323254347,
+                -0.00010375971760367975,
+                -0.00014832892338745296
+              ],
+              "joints": [
+                {
+                  "name": "FL_hip_joint",
+                  "position": 0.06208137422800064,
+                  "velocity": -0.0013659350806847215
+                },
+                {
+                  "name": "FL_thigh_joint",
+                  "position": 0.8646111488342285,
+                  "velocity": 0.0002621723397169262
+                },
+                {
+                  "name": "FL_calf_joint",
+                  "position": -1.9068312644958496,
+                  "velocity": 0.0011593798408284783
+                },
+                {
+                  "name": "FR_hip_joint",
+                  "position": 0.05649548023939133,
+                  "velocity": 0.0014640575973317027
+                },
+                {
+                  "name": "FR_thigh_joint",
+                  "position": 0.8530331254005432,
+                  "velocity": -0.00001011851509247208
+                },
+                {
+                  "name": "FR_calf_joint",
+                  "position": -1.9522626399993896,
+                  "velocity": -0.0006108570378273726
+                },
+                {
+                  "name": "RL_hip_joint",
+                  "position": 0.02793028950691223,
+                  "velocity": 0.0005894101341255009
+                },
+                {
+                  "name": "RL_thigh_joint",
+                  "position": 0.8892778754234314,
+                  "velocity": -0.0006422493024729192
+                },
+                {
+                  "name": "RL_calf_joint",
+                  "position": -1.9727826118469238,
+                  "velocity": -0.0005806057597510517
+                },
+                {
+                  "name": "RR_hip_joint",
+                  "position": -0.0027627611998468637,
+                  "velocity": -0.004166007973253727
+                },
+                {
+                  "name": "RR_thigh_joint",
+                  "position": 0.8576201796531677,
+                  "velocity": -0.0004976735799573362
+                },
+                {
+                  "name": "RR_calf_joint",
+                  "position": -1.9715280532836914,
+                  "velocity": -0.000740565184969455
+                }
+              ],
+              "targets": [
+                {
+                  "name": "FL_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FL_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FL_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_hip_joint",
+                  "position": 0.07999999821186066,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                }
+              ],
+              "bodies": [
+                {
+                  "name": "base",
+                  "position": [
+                    -0.03514952212572098,
+                    -0.006669334601610899,
+                    0.24673710763454437
+                  ],
+                  "quaternion": [
+                    0.9998118877410889,
+                    -0.0034785945899784565,
+                    -0.011827582493424416,
+                    -0.014971648342907429
+                  ]
+                },
+                {
+                  "name": "FL_hip",
+                  "position": [
+                    0.15950557589530945,
+                    0.03403466194868088,
+                    0.2510243058204651
+                  ],
+                  "quaternion": [
+                    0.9994382262229919,
+                    0.027552945539355278,
+                    -0.012286540120840073,
+                    -0.014597359113395214
+                  ]
+                },
+                {
+                  "name": "FL_thigh",
+                  "position": [
+                    0.16222745180130005,
+                    0.1293489634990692,
+                    0.25631821155548096
+                  ],
+                  "quaternion": [
+                    0.9126397371292114,
+                    0.031133923679590225,
+                    0.4075738191604614,
+                    -0.0017107035964727402
+                  ]
+                },
+                {
+                  "name": "FL_calf",
+                  "position": [
+                    0.0037917494773864746,
+                    0.14175038039684296,
+                    0.11449673771858215
+                  ],
+                  "quaternion": [
+                    0.8606631755828857,
+                    0.0166285689920187,
+                    -0.5082192420959473,
+                    -0.026376858353614807
+                  ]
+                },
+                {
+                  "name": "FR_hip",
+                  "position": [
+                    0.15671372413635254,
+                    -0.058921389281749725,
+                    0.2516382932662964
+                  ],
+                  "quaternion": [
+                    0.9995113611221313,
+                    0.024761468172073364,
+                    -0.01224572490900755,
+                    -0.014631619676947594
+                  ]
+                },
+                {
+                  "name": "FR_thigh",
+                  "position": [
+                    0.1539783626794815,
+                    -0.15426340699195862,
+                    0.24687694013118744
+                  ],
+                  "quaternion": [
+                    0.9150335788726807,
+                    0.02859627641737461,
+                    0.40235114097595215,
+                    -0.003076939843595028
+                  ]
+                },
+                {
+                  "name": "FR_calf",
+                  "position": [
+                    -0.002822369337081909,
+                    -0.14258906245231628,
+                    0.1031888872385025
+                  ],
+                  "quaternion": [
+                    0.8459124565124512,
+                    0.013471787795424461,
+                    -0.532545804977417,
+                    -0.025411130860447884
+                  ]
+                },
+                {
+                  "name": "RL_hip",
+                  "position": [
+                    -0.2270127832889557,
+                    0.04558271914720535,
+                    0.24183593690395355
+                  ],
+                  "quaternion": [
+                    0.9997630715370178,
+                    0.010483809746801853,
+                    -0.012035505846142769,
+                    -0.014805021695792675
+                  ]
+                },
+                {
+                  "name": "RL_thigh",
+                  "position": [
+                    -0.22420980036258698,
+                    0.14101988077163696,
+                    0.24387189745903015
+                  ],
+                  "quaternion": [
+                    0.907728910446167,
+                    0.015832537785172462,
+                    0.4191647171974182,
+                    -0.008856047876179218
+                  ]
+                },
+                {
+                  "name": "RL_calf",
+                  "position": [
+                    -0.3862379193305969,
+                    0.1487235724925995,
+                    0.1058264970779419
+                  ],
+                  "quaternion": [
+                    0.8503973484039307,
+                    0.0013485602103173733,
+                    -0.5258281230926514,
+                    -0.018090886995196342
+                  ]
+                },
+                {
+                  "name": "RR_hip",
+                  "position": [
+                    -0.2298046350479126,
+                    -0.04737333208322525,
+                    0.24244989454746246
+                  ],
+                  "quaternion": [
+                    0.9998062252998352,
+                    -0.004859711974859238,
+                    -0.011806891299784184,
+                    -0.014987974427640438
+                  ]
+                },
+                {
+                  "name": "RR_thigh",
+                  "position": [
+                    -0.23267774283885956,
+                    -0.1428259313106537,
+                    0.24334411323070526
+                  ],
+                  "quaternion": [
+                    0.9141940474510193,
+                    0.001812114380300045,
+                    0.4049704670906067,
+                    -0.01565159484744072
+                  ]
+                },
+                {
+                  "name": "RR_calf",
+                  "position": [
+                    -0.39038005471229553,
+                    -0.1394200325012207,
+                    0.10020996630191803
+                  ],
+                  "quaternion": [
+                    0.842463493347168,
+                    -0.012047946453094482,
+                    -0.5385229587554932,
+                    -0.01015397161245346
+                  ]
+                }
+              ]
+            }
+          ],
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.0028,
+            "left_usd": 0.0972
+          }
+        },
+        "started_at": "2026-12-01T11:10:29.917391Z",
+        "finished_at": "2026-12-01T11:10:32.907684Z"
+      },
+      {
+        "key": "tool-5",
+        "title": "move_joints",
+        "status": "succeeded",
+        "message": "Settled within 0.03: FR_hip_joint at 0.0580 (target 0.0800, error 0.0220, speed 0.0007).",
+        "observation": {
+          "step": 1563,
+          "time": 6.5125,
+          "contacts": 4,
+          "robot": {
+            "id": "go2_1",
+            "position": [
+              -0.035890039056539536,
+              -0.0066188061609864235,
+              0.2465086728334427
+            ],
+            "quaternion": [
+              0.9997963905334473,
+              -0.003042979398742318,
+              -0.012957862578332424,
+              -0.015165524557232857
+            ],
+            "velocity": [
+              -0.0005003309343010187,
+              0.00009670355211710557,
+              -0.00015236738545354456
+            ],
+            "joints": [
+              {
+                "name": "FL_hip_joint",
+                "position": 0.05962240695953369,
+                "velocity": -0.0016807998763397336
+              },
+              {
+                "name": "FL_thigh_joint",
+                "position": 0.8648027777671814,
+                "velocity": 0.000026809191695065238
+              },
+              {
+                "name": "FL_calf_joint",
+                "position": -1.906139612197876,
+                "velocity": 0.00009894123650155962
+              },
+              {
+                "name": "FR_hip_joint",
+                "position": 0.05798140540719032,
+                "velocity": 0.0007442367495968938
+              },
+              {
+                "name": "FR_thigh_joint",
+                "position": 0.8529186844825745,
+                "velocity": -0.00009998530003940687
+              },
+              {
+                "name": "FR_calf_joint",
+                "position": -1.9520658254623413,
+                "velocity": 0.0005150935030542314
+              },
+              {
+                "name": "RL_hip_joint",
+                "position": 0.02976291812956333,
+                "velocity": 0.0016044467920437455
+              },
+              {
+                "name": "RL_thigh_joint",
+                "position": 0.8877891898155212,
+                "velocity": -0.001185804489068687
+              },
+              {
+                "name": "RL_calf_joint",
+                "position": -1.9740266799926758,
+                "velocity": -0.0009211431024596095
+              },
+              {
+                "name": "RR_hip_joint",
+                "position": -0.008025112561881542,
+                "velocity": -0.002987789688631892
+              },
+              {
+                "name": "RR_thigh_joint",
+                "position": 0.8572190999984741,
+                "velocity": -0.00012887606862932444
+              },
+              {
+                "name": "RR_calf_joint",
+                "position": -1.972449541091919,
+                "velocity": -0.0005578144919127226
+              }
+            ],
+            "targets": [
+              {
+                "name": "FL_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "FL_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "FL_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_hip_joint",
+                "position": 0.07999999821186066,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              }
+            ],
+            "bodies": [
+              {
+                "name": "base",
+                "position": [
+                  -0.035890039056539536,
+                  -0.0066188061609864235,
+                  0.2465086728334427
+                ],
+                "quaternion": [
+                  0.9997963905334473,
+                  -0.003042979398742318,
+                  -0.012957862578332424,
+                  -0.015165524557232857
+                ]
+              },
+              {
+                "name": "FL_hip",
+                "position": [
+                  0.15876981616020203,
+                  0.03400936722755432,
+                  0.25127294659614563
+                ],
+                "quaternion": [
+                  0.9994429349899292,
+                  0.02675909362733364,
+                  -0.013404141180217266,
+                  -0.01477255392819643
+                ]
+              },
+              {
+                "name": "FL_thigh",
+                "position": [
+                  0.1615213006734848,
+                  0.12933093309402466,
+                  0.256418913602829
+                ],
+                "quaternion": [
+                  0.9130733013153076,
+                  0.03048671782016754,
+                  0.4066484868526459,
+                  -0.0021994570270180702
+                ]
+              },
+              {
+                "name": "FL_calf",
+                "position": [
+                  0.003376111388206482,
+                  0.1415703445672989,
+                  0.11425946652889252
+                ],
+                "quaternion": [
+                  0.8603355884552002,
+                  0.015864407643675804,
+                  -0.5088108777999878,
+                  -0.02612658031284809
+                ]
+              },
+              {
+                "name": "FR_hip",
+                "position": [
+                  0.15594226121902466,
+                  -0.05894613265991211,
+                  0.2518022656440735
+                ],
+                "quaternion": [
+                  0.9994645714759827,
+                  0.02593904174864292,
+                  -0.013392016291618347,
+                  -0.014783548191189766
+                ]
+              },
+              {
+                "name": "FR_thigh",
+                "position": [
+                  0.15318647027015686,
+                  -0.15427589416503906,
+                  0.24681274592876434
+                ],
+                "quaternion": [
+                  0.915488064289093,
+                  0.02973104827105999,
+                  0.4012357294559479,
+                  -0.0027297937776893377
+                ]
+              },
+              {
+                "name": "FR_calf",
+                "position": [
+                  -0.0032600611448287964,
+                  -0.14221425354480743,
+                  0.10277111828327179
+                ],
+                "quaternion": [
+                  0.845295786857605,
+                  0.014397652819752693,
+                  -0.5334640145301819,
+                  -0.02615520730614662
+                ]
+              },
+              {
+                "name": "RL_hip",
+                "position": [
+                  -0.22772234678268433,
+                  0.04570852220058441,
+                  0.2412150800228119
+                ],
+                "quaternion": [
+                  0.9997310638427734,
+                  0.011835239827632904,
+                  -0.013182106427848339,
+                  -0.014971022494137287
+                ]
+              },
+              {
+                "name": "RL_thigh",
+                "position": [
+                  -0.2248934507369995,
+                  0.1411389708518982,
+                  0.24351269006729126
+                ],
+                "quaternion": [
+                  0.9085042476654053,
+                  0.017117692157626152,
+                  0.4174398183822632,
+                  -0.00843735970556736
+                ]
+              },
+              {
+                "name": "RL_calf",
+                "position": [
+                  -0.3863906264305115,
+                  0.14926432073116302,
+                  0.10487054288387299
+                ],
+                "quaternion": [
+                  0.8490581512451172,
+                  0.0023950107861310244,
+                  -0.527954638004303,
+                  -0.018933257088065147
+                ]
+              },
+              {
+                "name": "RR_hip",
+                "position": [
+                  -0.2305499017238617,
+                  -0.04724697768688202,
+                  0.24174439907073975
+                ],
+                "quaternion": [
+                  0.9997761249542236,
+                  -0.00705468375235796,
+                  -0.012896905653178692,
+                  -0.015217396430671215
+                ]
+              },
+              {
+                "name": "RR_thigh",
+                "position": [
+                  -0.23347315192222595,
+                  -0.14269323647022247,
+                  0.24305406212806702
+                ],
+                "quaternion": [
+                  0.914700984954834,
+                  -0.0000920998863875866,
+                  0.4037831723690033,
+                  -0.01677287183701992
+                ]
+              },
+              {
+                "name": "RR_calf",
+                "position": [
+                  -0.3908129930496216,
+                  -0.13984400033950806,
+                  0.09950944781303406
+                ],
+                "quaternion": [
+                  0.8415049910545349,
+                  -0.014038538560271263,
+                  -0.5399890542030334,
+                  -0.009179171174764633
+                ]
+              }
+            ]
+          }
+        },
+        "action": {
+          "id": "59a656bc-e9c2-4b3a-aafe-5128162c30c4",
+          "request": {
+            "entity_id": "go2_1",
+            "scene_id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+            "scene_version": 0,
+            "episode": 0,
+            "expected_step": null,
+            "targets": [
+              {
+                "name": "FR_hip_joint",
+                "position": 0.08
+              }
+            ],
+            "straight_path": false,
+            "minimum_duration": 1.5,
+            "timeout": 10.0,
+            "tolerance": 0.03
+          },
+          "status": "succeeded",
+          "started_step": 1199,
+          "finished_step": 1559,
+          "trajectory_duration": 1.5,
+          "message": "Settled within 0.03: FR_hip_joint at 0.0580 (target 0.0800, error 0.0220, speed 0.0007)."
+        },
+        "arguments": {
+          "entity_id": "go2_1",
+          "episode": 0,
+          "minimum_duration": 1.5,
+          "scene_id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+          "scene_version": 0,
+          "targets": [
+            {
+              "name": "FR_hip_joint",
+              "position": 0.08
+            }
+          ],
+          "timeout": 10
+        },
+        "result": {
+          "scene_version": 0,
+          "revision": 192,
+          "status": "paused",
+          "ready": true,
+          "preparation": null,
+          "time": 6.5125,
+          "steps": 1563,
+          "episode": 0,
+          "timestep": 0.004166666666666667,
+          "backend": "mjlab",
+          "device": "cpu",
+          "error": null,
+          "contacts": 4,
+          "recording_dataset": null,
+          "action": {
+            "id": "59a656bc-e9c2-4b3a-aafe-5128162c30c4",
+            "request": {
+              "entity_id": "go2_1",
+              "scene_id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+              "scene_version": 0,
+              "episode": 0,
+              "expected_step": null,
+              "targets": [
+                {
+                  "name": "FR_hip_joint",
+                  "position": 0.08
+                }
+              ],
+              "straight_path": false,
+              "minimum_duration": 1.5,
+              "timeout": 10.0,
+              "tolerance": 0.03
+            },
+            "status": "succeeded",
+            "started_step": 1199,
+            "finished_step": 1559,
+            "trajectory_duration": 1.5,
+            "message": "Settled within 0.03: FR_hip_joint at 0.0580 (target 0.0800, error 0.0220, speed 0.0007)."
+          },
+          "scene": {
+            "id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+            "version": 0,
+            "next_robot": 2,
+            "entities": [
+              {
+                "id": "ground",
+                "name": "Ground",
+                "label": "ground",
+                "shape": "plane",
+                "size": [
+                  20.0,
+                  20.0,
+                  0.0
+                ],
+                "position": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#444444",
+                "mass": 0.0,
+                "asset_id": null,
+                "initial_joints": [],
+                "controller": "passive",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              },
+              {
+                "id": "go2_1",
+                "name": "Unitree Go2 · 1",
+                "label": "robot",
+                "shape": "robot",
+                "size": [
+                  0.7535877565349274,
+                  0.3837414514098779,
+                  0.39028287473170553
+                ],
+                "position": [
+                  0.0,
+                  0.0,
+                  0.55
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#e0e1e4",
+                "mass": 15.206408000000003,
+                "asset_id": "unitree_go2",
+                "initial_joints": [
+                  {
+                    "name": "FL_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FL_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FL_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FR_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FR_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FR_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RL_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RL_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RL_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RR_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RR_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RR_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  }
+                ],
+                "controller": "home_hold",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              }
+            ],
+            "terrain": {
+              "kind": "flat",
+              "seed": 42,
+              "size": 8.0,
+              "step_height": 0.08,
+              "step_width": 0.35,
+              "roughness": 0.03,
+              "hurdle_height": 0.12,
+              "levels": 1,
+              "patches": 1,
+              "step_height_range": null,
+              "step_width_range": null,
+              "roughness_range": null,
+              "hurdle_height_range": null
+            },
+            "cameras": [],
+            "source_environment": null,
+            "look": null
+          },
+          "entities": [
+            {
+              "id": "ground",
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "velocity": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "joints": [],
+              "targets": [],
+              "bodies": []
+            },
+            {
+              "id": "go2_1",
+              "position": [
+                -0.035890039056539536,
+                -0.0066188061609864235,
+                0.2465086728334427
+              ],
+              "quaternion": [
+                0.9997963905334473,
+                -0.003042979398742318,
+                -0.012957862578332424,
+                -0.015165524557232857
+              ],
+              "velocity": [
+                -0.0005003309343010187,
+                0.00009670355211710557,
+                -0.00015236738545354456
+              ],
+              "joints": [
+                {
+                  "name": "FL_hip_joint",
+                  "position": 0.05962240695953369,
+                  "velocity": -0.0016807998763397336
+                },
+                {
+                  "name": "FL_thigh_joint",
+                  "position": 0.8648027777671814,
+                  "velocity": 0.000026809191695065238
+                },
+                {
+                  "name": "FL_calf_joint",
+                  "position": -1.906139612197876,
+                  "velocity": 0.00009894123650155962
+                },
+                {
+                  "name": "FR_hip_joint",
+                  "position": 0.05798140540719032,
+                  "velocity": 0.0007442367495968938
+                },
+                {
+                  "name": "FR_thigh_joint",
+                  "position": 0.8529186844825745,
+                  "velocity": -0.00009998530003940687
+                },
+                {
+                  "name": "FR_calf_joint",
+                  "position": -1.9520658254623413,
+                  "velocity": 0.0005150935030542314
+                },
+                {
+                  "name": "RL_hip_joint",
+                  "position": 0.02976291812956333,
+                  "velocity": 0.0016044467920437455
+                },
+                {
+                  "name": "RL_thigh_joint",
+                  "position": 0.8877891898155212,
+                  "velocity": -0.001185804489068687
+                },
+                {
+                  "name": "RL_calf_joint",
+                  "position": -1.9740266799926758,
+                  "velocity": -0.0009211431024596095
+                },
+                {
+                  "name": "RR_hip_joint",
+                  "position": -0.008025112561881542,
+                  "velocity": -0.002987789688631892
+                },
+                {
+                  "name": "RR_thigh_joint",
+                  "position": 0.8572190999984741,
+                  "velocity": -0.00012887606862932444
+                },
+                {
+                  "name": "RR_calf_joint",
+                  "position": -1.972449541091919,
+                  "velocity": -0.0005578144919127226
+                }
+              ],
+              "targets": [
+                {
+                  "name": "FL_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FL_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FL_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_hip_joint",
+                  "position": 0.07999999821186066,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                }
+              ],
+              "bodies": [
+                {
+                  "name": "base",
+                  "position": [
+                    -0.035890039056539536,
+                    -0.0066188061609864235,
+                    0.2465086728334427
+                  ],
+                  "quaternion": [
+                    0.9997963905334473,
+                    -0.003042979398742318,
+                    -0.012957862578332424,
+                    -0.015165524557232857
+                  ]
+                },
+                {
+                  "name": "FL_hip",
+                  "position": [
+                    0.15876981616020203,
+                    0.03400936722755432,
+                    0.25127294659614563
+                  ],
+                  "quaternion": [
+                    0.9994429349899292,
+                    0.02675909362733364,
+                    -0.013404141180217266,
+                    -0.01477255392819643
+                  ]
+                },
+                {
+                  "name": "FL_thigh",
+                  "position": [
+                    0.1615213006734848,
+                    0.12933093309402466,
+                    0.256418913602829
+                  ],
+                  "quaternion": [
+                    0.9130733013153076,
+                    0.03048671782016754,
+                    0.4066484868526459,
+                    -0.0021994570270180702
+                  ]
+                },
+                {
+                  "name": "FL_calf",
+                  "position": [
+                    0.003376111388206482,
+                    0.1415703445672989,
+                    0.11425946652889252
+                  ],
+                  "quaternion": [
+                    0.8603355884552002,
+                    0.015864407643675804,
+                    -0.5088108777999878,
+                    -0.02612658031284809
+                  ]
+                },
+                {
+                  "name": "FR_hip",
+                  "position": [
+                    0.15594226121902466,
+                    -0.05894613265991211,
+                    0.2518022656440735
+                  ],
+                  "quaternion": [
+                    0.9994645714759827,
+                    0.02593904174864292,
+                    -0.013392016291618347,
+                    -0.014783548191189766
+                  ]
+                },
+                {
+                  "name": "FR_thigh",
+                  "position": [
+                    0.15318647027015686,
+                    -0.15427589416503906,
+                    0.24681274592876434
+                  ],
+                  "quaternion": [
+                    0.915488064289093,
+                    0.02973104827105999,
+                    0.4012357294559479,
+                    -0.0027297937776893377
+                  ]
+                },
+                {
+                  "name": "FR_calf",
+                  "position": [
+                    -0.0032600611448287964,
+                    -0.14221425354480743,
+                    0.10277111828327179
+                  ],
+                  "quaternion": [
+                    0.845295786857605,
+                    0.014397652819752693,
+                    -0.5334640145301819,
+                    -0.02615520730614662
+                  ]
+                },
+                {
+                  "name": "RL_hip",
+                  "position": [
+                    -0.22772234678268433,
+                    0.04570852220058441,
+                    0.2412150800228119
+                  ],
+                  "quaternion": [
+                    0.9997310638427734,
+                    0.011835239827632904,
+                    -0.013182106427848339,
+                    -0.014971022494137287
+                  ]
+                },
+                {
+                  "name": "RL_thigh",
+                  "position": [
+                    -0.2248934507369995,
+                    0.1411389708518982,
+                    0.24351269006729126
+                  ],
+                  "quaternion": [
+                    0.9085042476654053,
+                    0.017117692157626152,
+                    0.4174398183822632,
+                    -0.00843735970556736
+                  ]
+                },
+                {
+                  "name": "RL_calf",
+                  "position": [
+                    -0.3863906264305115,
+                    0.14926432073116302,
+                    0.10487054288387299
+                  ],
+                  "quaternion": [
+                    0.8490581512451172,
+                    0.0023950107861310244,
+                    -0.527954638004303,
+                    -0.018933257088065147
+                  ]
+                },
+                {
+                  "name": "RR_hip",
+                  "position": [
+                    -0.2305499017238617,
+                    -0.04724697768688202,
+                    0.24174439907073975
+                  ],
+                  "quaternion": [
+                    0.9997761249542236,
+                    -0.00705468375235796,
+                    -0.012896905653178692,
+                    -0.015217396430671215
+                  ]
+                },
+                {
+                  "name": "RR_thigh",
+                  "position": [
+                    -0.23347315192222595,
+                    -0.14269323647022247,
+                    0.24305406212806702
+                  ],
+                  "quaternion": [
+                    0.914700984954834,
+                    -0.0000920998863875866,
+                    0.4037831723690033,
+                    -0.01677287183701992
+                  ]
+                },
+                {
+                  "name": "RR_calf",
+                  "position": [
+                    -0.3908129930496216,
+                    -0.13984400033950806,
+                    0.09950944781303406
+                  ],
+                  "quaternion": [
+                    0.8415049910545349,
+                    -0.014038538560271263,
+                    -0.5399890542030334,
+                    -0.009179171174764633
+                  ]
+                }
+              ]
+            }
+          ],
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.0036,
+            "left_usd": 0.0964
+          }
+        },
+        "started_at": "2026-12-01T11:10:38.610581Z",
+        "finished_at": "2026-12-01T11:10:40.142191Z"
+      },
+      {
+        "key": "tool-6",
+        "title": "move_joints",
+        "status": "succeeded",
+        "message": "Settled within 0.03: FR_hip_joint at 0.0026 (target 0.0000, error 0.0026, speed 0.0099).",
+        "observation": {
+          "step": 1965,
+          "time": 8.1875,
+          "contacts": 4,
+          "robot": {
+            "id": "go2_1",
+            "position": [
+              -0.036588154733181,
+              -0.0007956982008181512,
+              0.24620838463306427
+            ],
+            "quaternion": [
+              0.9998952746391296,
+              0.0015112170949578285,
+              -0.014156305231153965,
+              -0.0026079504750669003
+            ],
+            "velocity": [
+              -0.00022117028129287064,
+              0.001639626920223236,
+              -0.00026611934299580753
+            ],
+            "joints": [
+              {
+                "name": "FL_hip_joint",
+                "position": 0.008592876605689526,
+                "velocity": -0.005287073086947203
+              },
+              {
+                "name": "FL_thigh_joint",
+                "position": 0.8593056201934814,
+                "velocity": 0.000010217914677923545
+              },
+              {
+                "name": "FL_calf_joint",
+                "position": -1.9238137006759644,
+                "velocity": -0.006817481480538845
+              },
+              {
+                "name": "FR_hip_joint",
+                "position": 0.0024771448224782944,
+                "velocity": -0.009652970358729362
+              },
+              {
+                "name": "FR_thigh_joint",
+                "position": 0.8574711680412292,
+                "velocity": 0.00037609663559123874
+              },
+              {
+                "name": "FR_calf_joint",
+                "position": -1.9335126876831055,
+                "velocity": 0.007509138435125351
+              },
+              {
+                "name": "RL_hip_joint",
+                "position": 0.018076060339808464,
+                "velocity": 0.004349792376160622
+              },
+              {
+                "name": "RL_thigh_joint",
+                "position": 0.8715416789054871,
+                "velocity": -0.003220374695956707
+              },
+              {
+                "name": "RL_calf_joint",
+                "position": -1.974740743637085,
+                "velocity": -0.0025198599323630333
+              },
+              {
+                "name": "RR_hip_joint",
+                "position": -0.02770623005926609,
+                "velocity": 0.00001071301448973827
+              },
+              {
+                "name": "RR_thigh_joint",
+                "position": 0.8710451722145081,
+                "velocity": 0.0024797285441309214
+              },
+              {
+                "name": "RR_calf_joint",
+                "position": -1.9743576049804688,
+                "velocity": 0.0009823591681197286
+              }
+            ],
+            "targets": [
+              {
+                "name": "FL_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "FL_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "FL_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_hip_joint",
+                "position": -1.0083080204115191e-17,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              }
+            ],
+            "bodies": [
+              {
+                "name": "base",
+                "position": [
+                  -0.036588154733181,
+                  -0.0007956982008181512,
+                  0.24620838463306427
+                ],
+                "quaternion": [
+                  0.9998952746391296,
+                  0.0015112170949578285,
+                  -0.014156305231153965,
+                  -0.0026079504750669003
+                ]
+              },
+              {
+                "name": "FL_hip",
+                "position": [
+                  0.1569722294807434,
+                  0.04468653351068497,
+                  0.25182589888572693
+                ],
+                "quaternion": [
+                  0.9998795390129089,
+                  0.005807178560644388,
+                  -0.014167379587888718,
+                  -0.002547105075791478
+                ]
+              },
+              {
+                "name": "FL_thigh",
+                "position": [
+                  0.15744295716285706,
+                  0.1401788592338562,
+                  0.2529418170452118
+                ],
+                "quaternion": [
+                  0.9149024486541748,
+                  0.006340376101434231,
+                  0.4036253094673157,
+                  0.00010341079905629158
+                ]
+              },
+              {
+                "name": "FL_calf",
+                "position": [
+                  0.00013034045696258545,
+                  0.14263223111629486,
+                  0.10936003923416138
+                ],
+                "quaternion": [
+                  0.8543720245361328,
+                  0.0037112480495125055,
+                  -0.5196232795715332,
+                  -0.005141760688275099
+                ]
+              },
+              {
+                "name": "FR_hip",
+                "position": [
+                  0.15649116039276123,
+                  -0.04831177741289139,
+                  0.2515379786491394
+                ],
+                "quaternion": [
+                  0.9998926520347595,
+                  0.002749658189713955,
+                  -0.014159523881971836,
+                  -0.002590414835140109
+                ]
+              },
+              {
+                "name": "FR_thigh",
+                "position": [
+                  0.15600387752056122,
+                  -0.14380905032157898,
+                  0.2510058581829071
+                ],
+                "quaternion": [
+                  0.9152809381484985,
+                  0.0035776826553046703,
+                  0.4027985632419586,
+                  -0.0012128708185628057
+                ]
+              },
+              {
+                "name": "FR_calf",
+                "position": [
+                  -0.001049339771270752,
+                  -0.14220595359802246,
+                  0.10712836682796478
+                ],
+                "quaternion": [
+                  0.851376473903656,
+                  0.0010337736457586288,
+                  -0.5245414972305298,
+                  -0.0036334802862256765
+                ]
+              },
+              {
+                "name": "RL_hip",
+                "position": [
+                  -0.22966748476028442,
+                  0.04672037810087204,
+                  0.24087879061698914
+                ],
+                "quaternion": [
+                  0.9998407959938049,
+                  0.010548116639256477,
+                  -0.014179297722876072,
+                  -0.0024799006059765816
+                ]
+              },
+              {
+                "name": "RL_thigh",
+                "position": [
+                  -0.22922246158123016,
+                  0.14219796657562256,
+                  0.24289987981319427
+                ],
+                "quaternion": [
+                  0.9123858213424683,
+                  0.010609130375087261,
+                  0.4091879725456238,
+                  0.0022043173667043447
+                ]
+              },
+              {
+                "name": "RL_calf",
+                "position": [
+                  -0.3882741332054138,
+                  0.1459372341632843,
+                  0.10127504169940948
+                ],
+                "quaternion": [
+                  0.8441210985183716,
+                  0.007684105075895786,
+                  -0.536043107509613,
+                  -0.0076398421078920364
+                ]
+              },
+              {
+                "name": "RR_hip",
+                "position": [
+                  -0.2301485240459442,
+                  -0.046277932822704315,
+                  0.24059085547924042
+                ],
+                "quaternion": [
+                  0.9998202323913574,
+                  -0.012340148910880089,
+                  -0.014118819497525692,
+                  -0.0028038027230650187
+                ]
+              },
+              {
+                "name": "RR_thigh",
+                "position": [
+                  -0.2307172268629074,
+                  -0.1417473554611206,
+                  0.24293984472751617
+                ],
+                "quaternion": [
+                  0.9124432802200317,
+                  -0.010005312040448189,
+                  0.40900760889053345,
+                  -0.007748181466013193
+                ]
+              },
+              {
+                "name": "RR_calf",
+                "position": [
+                  -0.38973182439804077,
+                  -0.1442864090204239,
+                  0.10124683380126953
+                ],
+                "quaternion": [
+                  0.8441049456596375,
+                  -0.011979050934314728,
+                  -0.5360287427902222,
+                  0.004079572856426239
+                ]
+              }
+            ]
+          }
+        },
+        "action": {
+          "id": "e9c59143-b7cb-429a-9996-8418b2ce3085",
+          "request": {
+            "entity_id": "go2_1",
+            "scene_id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+            "scene_version": 0,
+            "episode": 0,
+            "expected_step": null,
+            "targets": [
+              {
+                "name": "FR_hip_joint",
+                "position": 0.0
+              }
+            ],
+            "straight_path": false,
+            "minimum_duration": 1.5,
+            "timeout": 10.0,
+            "tolerance": 0.03
+          },
+          "status": "succeeded",
+          "started_step": 1563,
+          "finished_step": 1963,
+          "trajectory_duration": 1.5,
+          "message": "Settled within 0.03: FR_hip_joint at 0.0026 (target 0.0000, error 0.0026, speed 0.0099)."
+        },
+        "arguments": {
+          "entity_id": "go2_1",
+          "episode": 0,
+          "minimum_duration": 1.5,
+          "scene_id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+          "scene_version": 0,
+          "targets": [
+            {
+              "name": "FR_hip_joint",
+              "position": 0
+            }
+          ],
+          "timeout": 10
+        },
+        "result": {
+          "scene_version": 0,
+          "revision": 242,
+          "status": "paused",
+          "ready": true,
+          "preparation": null,
+          "time": 8.195833333333333,
+          "steps": 1967,
+          "episode": 0,
+          "timestep": 0.004166666666666667,
+          "backend": "mjlab",
+          "device": "cpu",
+          "error": null,
+          "contacts": 4,
+          "recording_dataset": null,
+          "action": {
+            "id": "e9c59143-b7cb-429a-9996-8418b2ce3085",
+            "request": {
+              "entity_id": "go2_1",
+              "scene_id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+              "scene_version": 0,
+              "episode": 0,
+              "expected_step": null,
+              "targets": [
+                {
+                  "name": "FR_hip_joint",
+                  "position": 0.0
+                }
+              ],
+              "straight_path": false,
+              "minimum_duration": 1.5,
+              "timeout": 10.0,
+              "tolerance": 0.03
+            },
+            "status": "succeeded",
+            "started_step": 1563,
+            "finished_step": 1963,
+            "trajectory_duration": 1.5,
+            "message": "Settled within 0.03: FR_hip_joint at 0.0026 (target 0.0000, error 0.0026, speed 0.0099)."
+          },
+          "scene": {
+            "id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+            "version": 0,
+            "next_robot": 2,
+            "entities": [
+              {
+                "id": "ground",
+                "name": "Ground",
+                "label": "ground",
+                "shape": "plane",
+                "size": [
+                  20.0,
+                  20.0,
+                  0.0
+                ],
+                "position": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#444444",
+                "mass": 0.0,
+                "asset_id": null,
+                "initial_joints": [],
+                "controller": "passive",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              },
+              {
+                "id": "go2_1",
+                "name": "Unitree Go2 · 1",
+                "label": "robot",
+                "shape": "robot",
+                "size": [
+                  0.7535877565349274,
+                  0.3837414514098779,
+                  0.39028287473170553
+                ],
+                "position": [
+                  0.0,
+                  0.0,
+                  0.55
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#e0e1e4",
+                "mass": 15.206408000000003,
+                "asset_id": "unitree_go2",
+                "initial_joints": [
+                  {
+                    "name": "FL_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FL_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FL_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FR_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FR_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FR_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RL_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RL_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RL_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RR_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RR_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RR_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  }
+                ],
+                "controller": "home_hold",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              }
+            ],
+            "terrain": {
+              "kind": "flat",
+              "seed": 42,
+              "size": 8.0,
+              "step_height": 0.08,
+              "step_width": 0.35,
+              "roughness": 0.03,
+              "hurdle_height": 0.12,
+              "levels": 1,
+              "patches": 1,
+              "step_height_range": null,
+              "step_width_range": null,
+              "roughness_range": null,
+              "hurdle_height_range": null
+            },
+            "cameras": [],
+            "source_environment": null,
+            "look": null
+          },
+          "entities": [
+            {
+              "id": "ground",
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "velocity": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "joints": [],
+              "targets": [],
+              "bodies": []
+            },
+            {
+              "id": "go2_1",
+              "position": [
+                -0.03658999502658844,
+                -0.000782247050665319,
+                0.2462061494588852
+              ],
+              "quaternion": [
+                0.9998953938484192,
+                0.001492730574682355,
+                -0.014159159734845161,
+                -0.002582178683951497
+              ],
+              "velocity": [
+                -0.00022057205205783248,
+                0.001605978817678988,
+                -0.00026657263515517116
+              ],
+              "joints": [
+                {
+                  "name": "FL_hip_joint",
+                  "position": 0.008550073020160198,
+                  "velocity": -0.0050866068340837955
+                },
+                {
+                  "name": "FL_thigh_joint",
+                  "position": 0.859305739402771,
+                  "velocity": 7.913475201348774e-6
+                },
+                {
+                  "name": "FL_calf_joint",
+                  "position": -1.9238696098327637,
+                  "velocity": -0.0066762217320501804
+                },
+                {
+                  "name": "FR_hip_joint",
+                  "position": 0.002398094395175576,
+                  "velocity": -0.009430828504264355
+                },
+                {
+                  "name": "FR_thigh_joint",
+                  "position": 0.8574743866920471,
+                  "velocity": 0.0003821869904641062
+                },
+                {
+                  "name": "FR_calf_joint",
+                  "position": -1.9334510564804077,
+                  "velocity": 0.007365361787378788
+                },
+                {
+                  "name": "RL_hip_joint",
+                  "position": 0.01811257191002369,
+                  "velocity": 0.004391454625874758
+                },
+                {
+                  "name": "RL_thigh_joint",
+                  "position": 0.8715152144432068,
+                  "velocity": -0.0031681261025369167
+                },
+                {
+                  "name": "RL_calf_joint",
+                  "position": -1.9747616052627563,
+                  "velocity": -0.002493133768439293
+                },
+                {
+                  "name": "RR_hip_joint",
+                  "position": -0.02770586684346199,
+                  "velocity": 0.000054265910875983536
+                },
+                {
+                  "name": "RR_thigh_joint",
+                  "position": 0.8710654377937317,
+                  "velocity": 0.0024221136700361967
+                },
+                {
+                  "name": "RR_calf_joint",
+                  "position": -1.9743494987487793,
+                  "velocity": 0.0009715760825201869
+                }
+              ],
+              "targets": [
+                {
+                  "name": "FL_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FL_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FL_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_hip_joint",
+                  "position": -1.0083080204115191e-17,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                }
+              ],
+              "bodies": [
+                {
+                  "name": "base",
+                  "position": [
+                    -0.03658999502658844,
+                    -0.000782247050665319,
+                    0.2462061494588852
+                  ],
+                  "quaternion": [
+                    0.9998953938484192,
+                    0.001492730574682355,
+                    -0.014159159734845161,
+                    -0.002582178683951497
+                  ]
+                },
+                {
+                  "name": "FL_hip",
+                  "position": [
+                    0.15696805715560913,
+                    0.04471007362008095,
+                    0.2518230676651001
+                  ],
+                  "quaternion": [
+                    0.999879777431488,
+                    0.005767292808741331,
+                    -0.014170067384839058,
+                    -0.0025216240901499987
+                  ]
+                },
+                {
+                  "name": "FL_thigh",
+                  "position": [
+                    0.15743401646614075,
+                    0.14020250737667084,
+                    0.2529313266277313
+                  ],
+                  "quaternion": [
+                    0.9149037003517151,
+                    0.006293501704931259,
+                    0.4036230444908142,
+                    0.0001099614892154932
+                  ]
+                },
+                {
+                  "name": "FL_calf",
+                  "position": [
+                    0.00012205541133880615,
+                    0.1426364928483963,
+                    0.10934853553771973
+                  ],
+                  "quaternion": [
+                    0.8543564081192017,
+                    0.0036896690726280212,
+                    -0.5196495652198792,
+                    -0.005099667236208916
+                  ]
+                },
+                {
+                  "name": "FR_hip",
+                  "position": [
+                    0.15649175643920898,
+                    -0.04828828573226929,
+                    0.25153863430023193
+                  ],
+                  "quaternion": [
+                    0.9998927712440491,
+                    0.0026916509959846735,
+                    -0.014162243343889713,
+                    -0.0025651990436017513
+                  ]
+                },
+                {
+                  "name": "FR_thigh",
+                  "position": [
+                    0.15600913763046265,
+                    -0.14378564059734344,
+                    0.25101765990257263
+                  ],
+                  "quaternion": [
+                    0.9152815341949463,
+                    0.0035144449211657047,
+                    0.4027975797653198,
+                    -0.0012140464968979359
+                  ]
+                },
+                {
+                  "name": "FR_calf",
+                  "position": [
+                    -0.0010438263416290283,
+                    -0.14220699667930603,
+                    0.10713966190814972
+                  ],
+                  "quaternion": [
+                    0.8513922691345215,
+                    0.0009969990933313966,
+                    -0.5245163440704346,
+                    -0.00358206988312304
+                  ]
+                },
+                {
+                  "name": "RL_hip",
+                  "position": [
+                    -0.22967174649238586,
+                    0.04672379046678543,
+                    0.24087366461753845
+                  ],
+                  "quaternion": [
+                    0.9998408555984497,
+                    0.010547883808612823,
+                    -0.014181964099407196,
+                    -0.0024538449943065643
+                  ]
+                },
+                {
+                  "name": "RL_thigh",
+                  "position": [
+                    -0.22923171520233154,
+                    0.14220139384269714,
+                    0.24289463460445404
+                  ],
+                  "quaternion": [
+                    0.9123923182487488,
+                    0.010597949847579002,
+                    0.4091734290122986,
+                    0.0022276989184319973
+                  ]
+                },
+                {
+                  "name": "RL_calf",
+                  "position": [
+                    -0.3882789611816406,
+                    0.14593228697776794,
+                    0.10126464068889618
+                  ],
+                  "quaternion": [
+                    0.8441069722175598,
+                    0.007697380147874355,
+                    -0.5360653400421143,
+                    -0.007617710158228874
+                  ]
+                },
+                {
+                  "name": "RR_hip",
+                  "position": [
+                    -0.230148047208786,
+                    -0.046274568885564804,
+                    0.24058924615383148
+                  ],
+                  "quaternion": [
+                    0.9998201131820679,
+                    -0.012358453124761581,
+                    -0.01412203162908554,
+                    -0.0027780705131590366
+                  ]
+                },
+                {
+                  "name": "RR_thigh",
+                  "position": [
+                    -0.2307118922472,
+                    -0.14174394309520721,
+                    0.24294179677963257
+                  ],
+                  "quaternion": [
+                    0.9124402403831482,
+                    -0.010032683610916138,
+                    0.4090138077735901,
+                    -0.007732674479484558
+                  ]
+                },
+                {
+                  "name": "RR_calf",
+                  "position": [
+                    -0.3897284269332886,
+                    -0.1442963033914566,
+                    0.10125121474266052
+                  ],
+                  "quaternion": [
+                    0.8441107273101807,
+                    -0.01198121253401041,
+                    -0.5360193848609924,
+                    0.0041109113954007626
+                  ]
+                }
+              ]
+            }
+          ],
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.0042,
+            "left_usd": 0.0958
+          }
+        },
+        "started_at": "2026-12-01T11:10:41.732490Z",
+        "finished_at": "2026-12-01T11:10:43.425476Z"
+      }
+    ],
+    "message": "6 tool calls · 2 movements reached their joint targets. 1 movement did not succeed.",
+    "spent_usd": 0.004989,
+    "model_calls": [
+      {
+        "role": "agent",
+        "started_at": "2026-12-01T11:10:19.545546Z",
+        "finished_at": "2026-12-01T11:10:20.899263Z",
+        "input_tokens": 6339,
+        "output_tokens": 54,
+        "cached_tokens": 0,
+        "reasoning_tokens": 0,
+        "cost_usd": 0.0007866,
+        "tool_calls": [
+          "discover_tools"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-01T11:10:20.913403Z",
+        "finished_at": "2026-12-01T11:10:21.786165Z",
+        "input_tokens": 9325,
+        "output_tokens": 28,
+        "cached_tokens": 2048,
+        "reasoning_tokens": 5,
+        "cost_usd": 0.000853175,
+        "tool_calls": [
+          "observe"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-01T11:10:21.796123Z",
+        "finished_at": "2026-12-01T11:10:23.647123Z",
+        "input_tokens": 12146,
+        "output_tokens": 144,
+        "cached_tokens": 9216,
+        "reasoning_tokens": 80,
+        "cost_usd": 0.00041759,
+        "tool_calls": [
+          "simulate"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-01T11:10:25.680462Z",
+        "finished_at": "2026-12-01T11:10:29.911427Z",
+        "input_tokens": 15460,
+        "output_tokens": 681,
+        "cached_tokens": 12032,
+        "reasoning_tokens": 417,
+        "cost_usd": 0.0006967,
+        "tool_calls": [
+          "move_joints"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-01T11:10:32.912795Z",
+        "finished_at": "2026-12-01T11:10:38.604295Z",
+        "input_tokens": 19533,
+        "output_tokens": 731,
+        "cached_tokens": 15360,
+        "reasoning_tokens": 491,
+        "cost_usd": 0.000810695,
+        "tool_calls": [
+          "move_joints"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-01T11:10:40.148438Z",
+        "finished_at": "2026-12-01T11:10:41.727707Z",
+        "input_tokens": 23640,
+        "output_tokens": 225,
+        "cached_tokens": 19456,
+        "reasoning_tokens": 14,
+        "cost_usd": 0.0006198,
+        "tool_calls": [
+          "move_joints"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-01T11:10:43.431154Z",
+        "finished_at": "2026-12-01T11:10:48.662809Z",
+        "input_tokens": 27248,
+        "output_tokens": 801,
+        "cached_tokens": 23552,
+        "reasoning_tokens": 273,
+        "cost_usd": 0.00080432,
+        "tool_calls": [],
+        "finish_reason": "stop",
+        "retry": false,
+        "error": null
+      }
+    ],
+    "context": [],
+    "finished_at": "2026-12-01T11:10:48.668659Z",
+    "working_seconds": 29.127
+  },
+  "final_state": {
+    "revision": 242,
+    "status": "paused",
+    "ready": true,
+    "preparation": null,
+    "time": 8.195833333333333,
+    "steps": 1967,
+    "episode": 0,
+    "timestep": 0.004166666666666667,
+    "backend": "mjlab",
+    "device": "cpu",
+    "error": null,
+    "contacts": 4,
+    "recording_dataset": null,
+    "action": {
+      "id": "e9c59143-b7cb-429a-9996-8418b2ce3085",
+      "request": {
+        "entity_id": "go2_1",
+        "scene_id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+        "scene_version": 0,
+        "episode": 0,
+        "expected_step": null,
+        "targets": [
+          {
+            "name": "FR_hip_joint",
+            "position": 0.0
+          }
+        ],
+        "straight_path": false,
+        "minimum_duration": 1.5,
+        "timeout": 10.0,
+        "tolerance": 0.03
+      },
+      "status": "succeeded",
+      "started_step": 1563,
+      "finished_step": 1963,
+      "trajectory_duration": 1.5,
+      "message": "Settled within 0.03: FR_hip_joint at 0.0026 (target 0.0000, error 0.0026, speed 0.0099)."
+    },
+    "scene": {
+      "id": "faaa43b0-bfbe-44fb-af93-8ee615be314e",
+      "version": 0,
+      "next_robot": 2,
+      "entities": [
+        {
+          "id": "ground",
+          "name": "Ground",
+          "label": "ground",
+          "shape": "plane",
+          "size": [
+            20.0,
+            20.0,
+            0.0
+          ],
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "quaternion": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "tilt": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "color": "#444444",
+          "mass": 0.0,
+          "asset_id": null,
+          "initial_joints": [],
+          "controller": "passive",
+          "mesh": null,
+          "friction": null,
+          "source": null,
+          "credit": null,
+          "recipe": null
+        },
+        {
+          "id": "go2_1",
+          "name": "Unitree Go2 · 1",
+          "label": "robot",
+          "shape": "robot",
+          "size": [
+            0.7535877565349274,
+            0.3837414514098779,
+            0.39028287473170553
+          ],
+          "position": [
+            0.0,
+            0.0,
+            0.55
+          ],
+          "quaternion": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "tilt": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "color": "#e0e1e4",
+          "mass": 15.206408000000003,
+          "asset_id": "unitree_go2",
+          "initial_joints": [
+            {
+              "name": "FL_hip_joint",
+              "position": 0.0,
+              "velocity": 0.0
+            },
+            {
+              "name": "FL_thigh_joint",
+              "position": 0.9,
+              "velocity": 0.0
+            },
+            {
+              "name": "FL_calf_joint",
+              "position": -1.8,
+              "velocity": 0.0
+            },
+            {
+              "name": "FR_hip_joint",
+              "position": 0.0,
+              "velocity": 0.0
+            },
+            {
+              "name": "FR_thigh_joint",
+              "position": 0.9,
+              "velocity": 0.0
+            },
+            {
+              "name": "FR_calf_joint",
+              "position": -1.8,
+              "velocity": 0.0
+            },
+            {
+              "name": "RL_hip_joint",
+              "position": 0.0,
+              "velocity": 0.0
+            },
+            {
+              "name": "RL_thigh_joint",
+              "position": 0.9,
+              "velocity": 0.0
+            },
+            {
+              "name": "RL_calf_joint",
+              "position": -1.8,
+              "velocity": 0.0
+            },
+            {
+              "name": "RR_hip_joint",
+              "position": 0.0,
+              "velocity": 0.0
+            },
+            {
+              "name": "RR_thigh_joint",
+              "position": 0.9,
+              "velocity": 0.0
+            },
+            {
+              "name": "RR_calf_joint",
+              "position": -1.8,
+              "velocity": 0.0
+            }
+          ],
+          "controller": "home_hold",
+          "mesh": null,
+          "friction": null,
+          "source": null,
+          "credit": null,
+          "recipe": null
+        }
+      ],
+      "terrain": {
+        "kind": "flat",
+        "seed": 42,
+        "size": 8.0,
+        "step_height": 0.08,
+        "step_width": 0.35,
+        "roughness": 0.03,
+        "hurdle_height": 0.12,
+        "levels": 1,
+        "patches": 1,
+        "step_height_range": null,
+        "step_width_range": null,
+        "roughness_range": null,
+        "hurdle_height_range": null
+      },
+      "cameras": [],
+      "source_environment": null,
+      "look": null
+    },
+    "entities": [
+      {
+        "id": "ground",
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "quaternion": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "joints": [],
+        "targets": [],
+        "bodies": []
+      },
+      {
+        "id": "go2_1",
+        "position": [
+          -0.03658999502658844,
+          -0.000782247050665319,
+          0.2462061494588852
+        ],
+        "quaternion": [
+          0.9998953938484192,
+          0.001492730574682355,
+          -0.014159159734845161,
+          -0.002582178683951497
+        ],
+        "velocity": [
+          -0.00022057205205783248,
+          0.001605978817678988,
+          -0.00026657263515517116
+        ],
+        "joints": [
+          {
+            "name": "FL_hip_joint",
+            "position": 0.008550073020160198,
+            "velocity": -0.0050866068340837955
+          },
+          {
+            "name": "FL_thigh_joint",
+            "position": 0.859305739402771,
+            "velocity": 7.913475201348774e-6
+          },
+          {
+            "name": "FL_calf_joint",
+            "position": -1.9238696098327637,
+            "velocity": -0.0066762217320501804
+          },
+          {
+            "name": "FR_hip_joint",
+            "position": 0.002398094395175576,
+            "velocity": -0.009430828504264355
+          },
+          {
+            "name": "FR_thigh_joint",
+            "position": 0.8574743866920471,
+            "velocity": 0.0003821869904641062
+          },
+          {
+            "name": "FR_calf_joint",
+            "position": -1.9334510564804077,
+            "velocity": 0.007365361787378788
+          },
+          {
+            "name": "RL_hip_joint",
+            "position": 0.01811257191002369,
+            "velocity": 0.004391454625874758
+          },
+          {
+            "name": "RL_thigh_joint",
+            "position": 0.8715152144432068,
+            "velocity": -0.0031681261025369167
+          },
+          {
+            "name": "RL_calf_joint",
+            "position": -1.9747616052627563,
+            "velocity": -0.002493133768439293
+          },
+          {
+            "name": "RR_hip_joint",
+            "position": -0.02770586684346199,
+            "velocity": 0.000054265910875983536
+          },
+          {
+            "name": "RR_thigh_joint",
+            "position": 0.8710654377937317,
+            "velocity": 0.0024221136700361967
+          },
+          {
+            "name": "RR_calf_joint",
+            "position": -1.9743494987487793,
+            "velocity": 0.0009715760825201869
+          }
+        ],
+        "targets": [
+          {
+            "name": "FL_hip_joint",
+            "position": 0.0,
+            "velocity": 0.0
+          },
+          {
+            "name": "FL_thigh_joint",
+            "position": 0.8999999761581421,
+            "velocity": 0.0
+          },
+          {
+            "name": "FL_calf_joint",
+            "position": -1.7999999523162842,
+            "velocity": 0.0
+          },
+          {
+            "name": "FR_hip_joint",
+            "position": -1.0083080204115191e-17,
+            "velocity": 0.0
+          },
+          {
+            "name": "FR_thigh_joint",
+            "position": 0.8999999761581421,
+            "velocity": 0.0
+          },
+          {
+            "name": "FR_calf_joint",
+            "position": -1.7999999523162842,
+            "velocity": 0.0
+          },
+          {
+            "name": "RL_hip_joint",
+            "position": 0.0,
+            "velocity": 0.0
+          },
+          {
+            "name": "RL_thigh_joint",
+            "position": 0.8999999761581421,
+            "velocity": 0.0
+          },
+          {
+            "name": "RL_calf_joint",
+            "position": -1.7999999523162842,
+            "velocity": 0.0
+          },
+          {
+            "name": "RR_hip_joint",
+            "position": 0.0,
+            "velocity": 0.0
+          },
+          {
+            "name": "RR_thigh_joint",
+            "position": 0.8999999761581421,
+            "velocity": 0.0
+          },
+          {
+            "name": "RR_calf_joint",
+            "position": -1.7999999523162842,
+            "velocity": 0.0
+          }
+        ],
+        "bodies": [
+          {
+            "name": "base",
+            "position": [
+              -0.03658999502658844,
+              -0.000782247050665319,
+              0.2462061494588852
+            ],
+            "quaternion": [
+              0.9998953938484192,
+              0.001492730574682355,
+              -0.014159159734845161,
+              -0.002582178683951497
+            ]
+          },
+          {
+            "name": "FL_hip",
+            "position": [
+              0.15696805715560913,
+              0.04471007362008095,
+              0.2518230676651001
+            ],
+            "quaternion": [
+              0.999879777431488,
+              0.005767292808741331,
+              -0.014170067384839058,
+              -0.0025216240901499987
+            ]
+          },
+          {
+            "name": "FL_thigh",
+            "position": [
+              0.15743401646614075,
+              0.14020250737667084,
+              0.2529313266277313
+            ],
+            "quaternion": [
+              0.9149037003517151,
+              0.006293501704931259,
+              0.4036230444908142,
+              0.0001099614892154932
+            ]
+          },
+          {
+            "name": "FL_calf",
+            "position": [
+              0.00012205541133880615,
+              0.1426364928483963,
+              0.10934853553771973
+            ],
+            "quaternion": [
+              0.8543564081192017,
+              0.0036896690726280212,
+              -0.5196495652198792,
+              -0.005099667236208916
+            ]
+          },
+          {
+            "name": "FR_hip",
+            "position": [
+              0.15649175643920898,
+              -0.04828828573226929,
+              0.25153863430023193
+            ],
+            "quaternion": [
+              0.9998927712440491,
+              0.0026916509959846735,
+              -0.014162243343889713,
+              -0.0025651990436017513
+            ]
+          },
+          {
+            "name": "FR_thigh",
+            "position": [
+              0.15600913763046265,
+              -0.14378564059734344,
+              0.25101765990257263
+            ],
+            "quaternion": [
+              0.9152815341949463,
+              0.0035144449211657047,
+              0.4027975797653198,
+              -0.0012140464968979359
+            ]
+          },
+          {
+            "name": "FR_calf",
+            "position": [
+              -0.0010438263416290283,
+              -0.14220699667930603,
+              0.10713966190814972
+            ],
+            "quaternion": [
+              0.8513922691345215,
+              0.0009969990933313966,
+              -0.5245163440704346,
+              -0.00358206988312304
+            ]
+          },
+          {
+            "name": "RL_hip",
+            "position": [
+              -0.22967174649238586,
+              0.04672379046678543,
+              0.24087366461753845
+            ],
+            "quaternion": [
+              0.9998408555984497,
+              0.010547883808612823,
+              -0.014181964099407196,
+              -0.0024538449943065643
+            ]
+          },
+          {
+            "name": "RL_thigh",
+            "position": [
+              -0.22923171520233154,
+              0.14220139384269714,
+              0.24289463460445404
+            ],
+            "quaternion": [
+              0.9123923182487488,
+              0.010597949847579002,
+              0.4091734290122986,
+              0.0022276989184319973
+            ]
+          },
+          {
+            "name": "RL_calf",
+            "position": [
+              -0.3882789611816406,
+              0.14593228697776794,
+              0.10126464068889618
+            ],
+            "quaternion": [
+              0.8441069722175598,
+              0.007697380147874355,
+              -0.5360653400421143,
+              -0.007617710158228874
+            ]
+          },
+          {
+            "name": "RR_hip",
+            "position": [
+              -0.230148047208786,
+              -0.046274568885564804,
+              0.24058924615383148
+            ],
+            "quaternion": [
+              0.9998201131820679,
+              -0.012358453124761581,
+              -0.01412203162908554,
+              -0.0027780705131590366
+            ]
+          },
+          {
+            "name": "RR_thigh",
+            "position": [
+              -0.2307118922472,
+              -0.14174394309520721,
+              0.24294179677963257
+            ],
+            "quaternion": [
+              0.9124402403831482,
+              -0.010032683610916138,
+              0.4090138077735901,
+              -0.007732674479484558
+            ]
+          },
+          {
+            "name": "RR_calf",
+            "position": [
+              -0.3897284269332886,
+              -0.1442963033914566,
+              0.10125121474266052
+            ],
+            "quaternion": [
+              0.8441107273101807,
+              -0.01198121253401041,
+              -0.5360193848609924,
+              0.0041109113954007626
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

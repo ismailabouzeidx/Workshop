@@ -14,6 +14,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from test_agent import wait_for
 from test_language_agent import ToolModel, call, language_request
 from test_session import TestEngine, control
+from workshop.agents.approval import APPROVE, REFUSE
 from workshop.agents.environment import SessionEnvironment
 from workshop.agents.runtime import AgentRuntime, describe_error
 from workshop.contracts import SpawnRobot
@@ -24,6 +25,10 @@ from workshop.training.compile import compile_task
 from workshop.training.models import TrainingRequest
 from workshop.training.service import TrainingService, learning_progress
 from workshop.training.task import go2_spec
+
+
+def approve(question):
+    return APPROVE
 
 
 def world():
@@ -108,6 +113,83 @@ def test_training_budget_and_extra_arguments_rejected(arguments):
         TrainingRequest.model_validate(arguments)
 
 
+@pytest.mark.parametrize("answer", [REFUSE, None])
+def test_training_starts_only_once_the_person_approves_its_gpu_time(tmp_path, answer):
+    """A refusal, or no answer, starts nothing; the model is told why and not to retry."""
+    session = world()
+    service = TrainingService(tmp_path / "runs", python="/bin/false")
+    model = ToolModel(
+        responses=[
+            call("discover_tools"),
+            call("start_training", {"iterations": 10, "num_envs": 32}),
+            AIMessage(content="Training was not approved, so nothing trained."),
+        ]
+    )
+    runtime = AgentRuntime(
+        SessionEnvironment(session), model_factory=lambda: model, training=service
+    )
+    asked = []
+    runtime.relay_question = lambda question: asked.append(question) or answer
+    try:
+        runtime.start(language_request(session, "teach the go2 to walk"))
+        wait_for(lambda: not runtime.working, timeout=20)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        assert service.jobs() == ()
+        (question,) = asked
+        assert question.options == (APPROVE, REFUSE)
+        assert "go2_1" in question.question and "h of GPU time" in question.question
+        stage = next(s for s in record.stages if s.title == "start_training")
+        reason = "refused" if answer else "gave no answer"
+        assert stage.status == "rejected" and f"The person {reason}" in stage.message
+        assert "Do not ask again" in stage.message
+    finally:
+        runtime.close()
+        service.close()
+        session.close()
+
+
+def test_the_cpu_trains_only_a_small_check_of_the_loop_and_asks_only_for_that(tmp_path):
+    """On the CPU the training tools are offered, a full-size job is refused before the person
+    is asked to approve it, and a job within the CPU limit is approved and started."""
+    from workshop.training.service import cpu_limit
+
+    assert cpu_limit(TrainingRequest(), "cuda:0") is None
+    assert cpu_limit(TrainingRequest(iterations=10, num_envs=32), "cpu") is None
+    assert "20 iterations and 64 environments" in cpu_limit(TrainingRequest(), "cpu")
+    assert cpu_limit(TrainingRequest(iterations=10, num_envs=128), "cpu")
+    session = SimulationSession(engine_factory=TestEngine, device="cpu")
+    control(session, SpawnRobot(asset_id="unitree_go2", scene_version=0))
+    service = TrainingService(tmp_path / "runs", python="/bin/false")
+    with pytest.raises(ValueError, match="limited to 20 iterations"):
+        service.start(TrainingRequest(), session.snapshot(), "go2_1", uuid4())
+    model = ToolModel(
+        responses=[
+            call("discover_tools", {"group": "training"}),
+            call("start_training", {}),
+            call("start_training", {"iterations": 10, "num_envs": 32}),
+            AIMessage(content="Started a 10-iteration check of the training loop."),
+        ]
+    )
+    runtime = AgentRuntime(
+        SessionEnvironment(session), model_factory=lambda: model, training=service
+    )
+    asked = []
+    runtime.relay_question = lambda question: asked.append(question) or APPROVE
+    try:
+        runtime.start(language_request(session, "check that training the go2 works"))
+        wait_for(lambda: not runtime.working, timeout=20)
+        record = runtime.snapshot()
+        full, small = [s for s in record.stages if s.title == "start_training"]
+        assert full.status == "rejected" and "limited to 20 iterations" in full.message
+        assert small.status == "succeeded", small.message
+        assert len(asked) == 1 and len(service.jobs()) == 1
+    finally:
+        runtime.close()
+        service.close()
+        session.close()
+
+
 def test_language_training_discovery_start_and_cancel_own_process(tmp_path):
     session = world()
     # /bin/false deliberately exercises a real failing subprocess without GPU training.
@@ -123,6 +205,7 @@ def test_language_training_discovery_start_and_cancel_own_process(tmp_path):
     runtime = AgentRuntime(
         SessionEnvironment(session), model_factory=lambda: model, training=service
     )
+    runtime.relay_question = approve  # The person approves the GPU time.
     before = session.snapshot()
     try:
         runtime.start(language_request(session, "train a policy to teach the go2 to walk"))
@@ -131,7 +214,7 @@ def test_language_training_discovery_start_and_cancel_own_process(tmp_path):
         assert record.status == "completed", record.message
         assert model.bindings[0] == ("discover_tools", "ask_user")
         assert "start_training" in model.bindings[1]
-        assert len(record.stages[0].result["tools"]) == 12
+        assert len(record.stages[0].result["tools"]) == 13  # recall_runs joined the core tools.
         # The model reads which spec trained, not the whole spec.
         reply = next(s.result for s in record.stages if s.result and "spec_sha256" in s.result)
         assert "spec" not in reply and reply["spec_id"] == "walk"
@@ -198,6 +281,35 @@ def test_training_runs_are_listed_briefly_and_not_reread_at_once(tmp_path):
         session.close()
 
 
+@pytest.mark.failure("F27")
+def test_the_same_setup_is_not_validated_twice_in_a_row(tmp_path):
+    """A model once validated one setup 22 times; asking again at once is refused."""
+    session = world()
+    service = TrainingService(tmp_path / "runs", python="/bin/false")
+    setup = {"task": "walk", "num_envs": 64, "iterations": 100}
+    model = ToolModel(
+        responses=[
+            call("discover_tools", {"group": "training"}),
+            call("validate_training", setup),
+            call("validate_training", setup),
+            AIMessage(content="The setup is valid."),
+        ]
+    )
+    runtime = AgentRuntime(
+        SessionEnvironment(session), model_factory=lambda: model, training=service
+    )
+    try:
+        runtime.start(language_request(session, "Check this training setup."))
+        wait_for(lambda: not runtime.working, timeout=20)
+        stages = runtime.snapshot().stages
+        assert stages[1].title == "validate_training" and stages[1].status == "succeeded"
+        assert stages[2].status == "rejected" and "just gave this answer" in stages[2].message
+    finally:
+        runtime.close()
+        service.close()
+        session.close()
+
+
 class JobModel(ToolModel):
     """Scripted calls whose job_id "JOB" becomes the job the run started last."""
 
@@ -249,12 +361,16 @@ def test_the_agent_waits_for_training_reads_the_report_and_tries_again(tmp_path)
     runtime = AgentRuntime(
         SessionEnvironment(session), model_factory=lambda: model, training=service
     )
+    asked = []
+    # The person approves the request's GPU time once; the second attempt is covered.
+    runtime.relay_question = lambda question: asked.append(question) or APPROVE
     try:
         runtime.start(language_request(session, "teach the go2 to walk"))
         wait_for(lambda: not runtime.working, timeout=60)
         record = runtime.snapshot()
         assert record.status == "completed", record.message
         assert "2 training attempts: none passed its evaluation" in record.message
+        assert len(asked) == 1
         # While a job trains, the model can only wait on it, read it or stop it.
         assert set(model.bindings[2]) == {
             "wait_for_training",
@@ -295,6 +411,7 @@ def test_training_stops_when_the_requests_budget_runs_out(tmp_path):
     runtime = AgentRuntime(
         SessionEnvironment(session), model_factory=lambda: model, training=service
     )
+    runtime.relay_question = approve  # The person approves the GPU time.
     try:
         # 1.8 seconds of training for the whole request.
         request = language_request(session, "teach the go2 to walk")
@@ -701,6 +818,7 @@ def test_language_custom_task_is_looked_up_validated_and_started(tmp_path):
     runtime = AgentRuntime(
         SessionEnvironment(session), model_factory=lambda: model, training=service
     )
+    runtime.relay_question = approve  # The person approves the GPU time.
     try:
         runtime.start(language_request(session, "teach the go2 to walk tall"))
         wait_for(lambda: not runtime.working, timeout=30)

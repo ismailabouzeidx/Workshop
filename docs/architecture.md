@@ -228,9 +228,15 @@ and environments in a separate native window. Tools opens the typed contract ins
 The most recent six turns provide bounded user/assistant text for follow-up tasks.
 Past outcomes are labeled; historical tool calls, callbacks and scene transactions
 are never submitted or restored. Each run discovers capabilities and validates
-current scene/episode identities. The transcript is distinct from full run evidence;
-Export run still exports the latest actual execution record. Project switching
-never continues or replays a completed physical action.
+current scene/episode identities. The transcript is distinct from full run evidence.
+When a run finishes, `AgentRuntime` writes a `RunRecord` (`agents/models.py`) to the
+project's `.workshop/runs/<run id>.json` with an atomic replace: the `AgentRun` with
+timed stages and one `ModelCall` per model reply (LangChain `usage_metadata` tokens,
+the provider's reported cost, chosen tools, retries and request errors), plus the final
+environment snapshot. Saving never changes a run's status; a failure is shown in the
+Agent panel. The record is local and is not sent to LangSmith or any tracing service.
+Export run writes the latest `AgentRun`, without the snapshot, to a chosen file.
+Project switching never continues or replays a completed physical action.
 
 `Environment` is a Python protocol with `observe`, `capabilities`, and `submit`.
 It uses immutable domain snapshots, advertised named-joint limits, and the same
@@ -343,7 +349,7 @@ agent with the message instead of starting a run of its own.
 
 The model initially receives only `discover_tools`. It returns a typed catalog,
 source joint limits, units, world identity and the available discovery groups.
-Core discovery exposes robot actions and learning lifecycle. Focused world,
+Core discovery exposes robot actions and learning lifecycle. Focused objects, world,
 robots, cameras and training groups bind their own contracts with observe/discovery.
 A middleware adapter then filters
 bindings to the selected backend's actual advertised tools, plus the harness's
@@ -382,8 +388,14 @@ A changed world, cancellation and execution failures still end it immediately.
 
 The language movement adapter captures acceptance and its action ID, coordinates
 Play, waits for the executor's terminal state, records completion measurements,
-and pauses. The model receives actual physical success or failure, including timeout
-reasons. This waiting adapter does not alter the environment's acceptance contract.
+and pauses. The model receives actual physical success or failure: every terminal
+action message names each requested joint's measured position, target and error, so
+the model reports what happened instead of guessing why. A movement ends once its
+joints have settled, so the reported position is where they stay: settled within
+tolerance it succeeds; settled outside it, and unable to reach it before the timeout
+at the measured pace, it fails early as "settled outside" (`execution.py`, `SETTLE_*`).
+A movement that never settles ends at its timeout.
+This waiting adapter does not alter the environment's acceptance contract.
 `simulate` coordinates the same owner for a bounded 0.1–5 second interval. Physics
 pauses between calls while inference runs off the GUI and physics threads.
 Physical movements use the existing engine, clock and controller. Explicit scene

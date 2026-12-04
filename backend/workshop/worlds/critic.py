@@ -8,6 +8,7 @@ critic to ask; it is told to judge the frames it was shown by the same criteria.
 
 import json
 import re
+from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -107,8 +108,9 @@ def critique(runtime, request_text, frames, layout_lines=(), catalog_choices=())
     messages = [SystemMessage(PROMPT), HumanMessage(content=blocks)]
     # A reasoning model sometimes answers with nothing or with prose; it gets asked again.
     for attempt in range(3):
+        started = datetime.now(UTC)
         reply = model.invoke(messages)
-        runtime.charge(reply)
+        runtime.charge(reply, started=started, role="critic", retry=attempt > 0)
         content = reply.text if isinstance(reply.text, str) else str(reply.content)
         found = re.search(r"\{.*\}", content, re.DOTALL)
         try:

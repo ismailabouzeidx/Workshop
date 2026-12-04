@@ -30,6 +30,23 @@ def wait_for(predicate, timeout=30):
         time.sleep(0.005)
 
 
+def approve_in_panel(panel, timeout=60):
+    """Click Approve on the Agent panel's approval question, as the person would."""
+    from workshop.agents.approval import APPROVE
+
+    wait_for(
+        lambda: (record := panel.runtime.snapshot()) is not None and record.question is not None,
+        timeout=timeout,
+    )
+    panel.refresh()
+    buttons = [
+        panel.question_options.itemAt(i).widget()
+        for i in range(panel.question_options.count())
+        if panel.question_options.itemAt(i).widget()
+    ]
+    next(button for button in buttons if button.text() == APPROVE).click()
+
+
 def test_editor_stays_responsive_during_engine_initialization(qt_app):
     from PySide6.QtTest import QTest
     from test_session import TestEngine
@@ -1296,3 +1313,28 @@ def test_can_select_two_copies_independently_after_reopen(qt_app, tmp_path):
         assert editor.properties.name.text() == "Table" and editor.view.selected_id == "table"
     finally:
         editor.close()
+
+
+@pytest.mark.failure("F19")
+def test_inspect_opens_joint_control_from_the_chat_layout(qt_app, tmp_path):
+    from test_session import TestEngine
+    from workshop.desktop.window import WorkshopWindow
+    from workshop.projects import create_project
+    from workshop.session import SimulationSession
+
+    scene = create_project(tmp_path, "inspect", "go2_check").document.scene
+    window = WorkshopWindow(
+        SimulationSession(engine_factory=TestEngine, scene=scene), remember_layout=False
+    )
+    try:
+        window.show()
+        # The chat layout hides the Entities rail and its Inspect selected button.
+        assert window.workspace_mode == "agent" and not window.entity_rail.isVisible()
+        inspect = window.actions["inspect"]
+        assert inspect.shortcut().toString() == "Ctrl+I"
+        inspect.trigger()
+        wait_for(lambda: window.inspector.isVisible())
+        panel = window.properties.control
+        assert window.selected_id == "go2_1" and panel.isVisible() and panel.joint.count() == 12
+    finally:
+        window.close()

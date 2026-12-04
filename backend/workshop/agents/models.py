@@ -7,9 +7,14 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..actions import ActionExecution
-from ..scene import EntityState, SceneReference
+from ..scene import EntityState, SceneReference, Snapshot
 
 RunStatus = Literal["running", "succeeded", "completed", "failed", "cancelled"]
+# What a finished run's measurements say (acceptance.outcome). The status only says how the run
+# ended: "completed" when the model stopped, whatever became of the task (Failure Matrix F3).
+Outcome = Literal["accepted", "needs_review", "movements_failed", "unchecked"]
+StageStatus = Literal["pending", "running", "succeeded", "failed", "rejected", "cancelled"]
+FINISHED_STAGES = frozenset({"succeeded", "failed", "rejected", "cancelled"})
 STAGES = (
     ("observe", "Inspect environment"),
     ("settle", "Let the robot settle"),
@@ -82,7 +87,9 @@ class SimulateRequest(BaseModel):
 
 class DiscoverRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
-    group: Literal["core", "world", "robots", "cameras", "datasets", "training", "assets"] = "core"
+    group: Literal[
+        "core", "objects", "world", "robots", "cameras", "datasets", "training", "assets"
+    ] = "core"
 
 
 class SelectRobotRequest(BaseModel):
@@ -162,14 +169,51 @@ class Stage(BaseModel):
     key: str
     title: str
     # Rejected calls changed nothing; their reason is returned to the model.
-    status: Literal["pending", "running", "succeeded", "failed", "rejected", "cancelled"] = (
-        "pending"
-    )
+    status: StageStatus = "pending"
     message: str = ""
     observation: Observation | None = None
     action: ActionExecution | None = None
     arguments: dict | None = None
     result: dict | None = None
+    # Wall-clock time the stage started running and reached a final status.
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+class ModelCall(BaseModel):
+    """One model reply in a run's trace: its latency, usage, cost and the tools it chose.
+
+    Usage comes from LangChain's provider-neutral `usage_metadata`; cost is the provider's
+    own report (OpenRouter's usage.cost), absent for local models.
+    """
+
+    model_config = ConfigDict(frozen=True)
+    # "agent" chooses tools; "critic" judges Blender scene photos.
+    role: Literal["agent", "critic"] = "agent"
+    started_at: datetime
+    finished_at: datetime
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_tokens: int = 0
+    reasoning_tokens: int = 0
+    cost_usd: float = 0.0
+    # Tools the reply asked for, in order; empty for a text reply.
+    tool_calls: tuple[str, ...] = ()
+    finish_reason: str | None = None
+    # Asked again after an empty, unusable or announce-only reply.
+    retry: bool = False
+    # The request failed (provider or network error); no reply came back.
+    error: str | None = None
+
+
+class Acceptance(BaseModel):
+    """Whether a person can take a run's movements as they are; judged in acceptance.py."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    status: Literal["accepted", "needs_review"]
+    movements: int = Field(ge=1)
+    reasons: tuple[str, ...] = ()
+    line: str
 
 
 class AgentRun(BaseModel):
@@ -193,7 +237,33 @@ class AgentRun(BaseModel):
     message: str = ""
     # Model spend so far, in US dollars, from the provider's reported cost per call.
     spent_usd: float = 0.0
+    model_calls: tuple[ModelCall, ...] = ()
+    # Earlier conversation sent to the model with this request (role and content per
+    # message), so a record shows everything the model was given.
+    context: tuple[dict[str, str], ...] = ()
+    finished_at: datetime | None = None
+    # The run's own time, without waits for answers, training or Blender jobs.
+    working_seconds: float | None = None
+    # Set when the run moved a robot: accepted, or what to check (acceptance.py).
+    acceptance: Acceptance | None = None
+    # Set when the run finishes, from measurements only (acceptance.outcome). Records saved
+    # before it existed have none; acceptance.recorded_outcome derives theirs.
+    outcome: Outcome | None = None
 
     @property
     def active(self) -> bool:
         return self.status == "running"
+
+
+class RunRecord(BaseModel):
+    """A finished run as saved in the project's `.workshop/runs/<run id>.json`.
+
+    It links the request, each model decision and tool call, and the world it left, so
+    metrics and checkers read the same file a person can inspect.
+    """
+
+    model_config = ConfigDict(frozen=True)
+    version: Literal[1] = 1
+    run: AgentRun
+    # The environment's snapshot after the run's cleanup; None if it could not be read.
+    final_state: Snapshot | None = None

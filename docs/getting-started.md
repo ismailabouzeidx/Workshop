@@ -14,9 +14,11 @@ not been verified.
   also been run on Python 3.13.
 - **Graphics:** a working desktop session with compatibility OpenGL 2.1 or
   newer. A terminal-only SSH session is insufficient for the editor.
-- **Simulation:** an NVIDIA GPU and working NVIDIA driver for `cuda:0`.
-  Verification used an RTX 3060 Laptop GPU (6 GB) with driver 580.173.02.
-  `WORKSHOP_DEVICE=cpu` selects slower CPU execution.
+- **Simulation** runs on CPU or a compatible NVIDIA GPU. CUDA physics requires
+  compute capability 7.0 (Volta) or newer and a working driver. Verification used
+  an RTX 3060 Laptop GPU (6 GB) with driver 580.173.02. Set `WORKSHOP_DEVICE=cpu`
+  for CPU execution. When the source launcher picks a device automatically, it
+  uses a compatible GPU when available and falls back to CPU.
 - **Storage/network:** the initial PyTorch, CUDA, and Qt downloads are large;
   allow several GB of disk space and an internet connection for installation.
 
@@ -71,7 +73,7 @@ cp .env.example .env
 ```
 
 The default `.env` uses `.venv/bin/python` and `WORKSHOP_DEVICE=cuda:0`.
-For a machine without an NVIDIA GPU, edit `.env` to set
+For a machine without a compatible NVIDIA GPU, edit `.env` to set
 `WORKSHOP_DEVICE=cpu`. For an existing Python environment, set
 `WORKSHOP_PYTHON` to its executable; install this repo's requirements into it.
 The launcher sources `.env`, so its values override previously exported values.
@@ -125,8 +127,9 @@ Pause, select **Unitree Go2**, click **Spawn**, then **Play** again. The robot
 should fall onto its feet, settle, and show live joint values. Pause should
 freeze the clock; **Step** should advance it once; **Reset** should restore the
 saved starting poses. Click the torso or a leg to check the orange selection
-outline. **Inspect selected** opens detailed properties and direct joint tools. Spawn/Remove begins a new episode and resets
-the scene. The project menu beside its name contains **Reset Workspace Layout**;
+outline. Press **Ctrl+I** or click **Inspect** in either layout to open the
+selection's properties and **Joint Control**. Spawn and Remove start a new
+episode and reset the scene. The project menu beside its name contains **Reset Workspace Layout**;
 resize the entities, scene, and agent section at their borders. Previous editor
 dock layouts are ignored by this workspace.
 
@@ -193,12 +196,13 @@ To open a project directly, pass its file or folder to the launcher:
 | Advance one physics step while paused | . |
 | Reset the simulation | R |
 | Frame the selected object | F |
+| Inspect the selection and open Joint Control | Ctrl+I |
 | Reset the editor camera | Home |
 | Select an object | Left click in the viewport or Entities |
 | Orbit / pan / zoom | Middle or right drag / Shift + drag / wheel |
 
-The status bar shows the physical clock and contacts. **Inspect selected** opens
-read-only properties and direct Joint Control. During an agent run, playback,
+The status bar shows the physical clock and contacts. **Inspect** opens
+read-only properties and direct Joint Control for the selected object. During an agent run, playback,
 reset, scene editing, and manual joint controls are disabled; **Stop** cancels
 its movement and pauses physics.
 

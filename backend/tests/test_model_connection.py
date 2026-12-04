@@ -70,6 +70,7 @@ def test_claude_requests_cache_the_transcript(monkeypatch):
 
 
 def test_remembers_provider_and_secret_separately_across_launches(tmp_path):
+    pytest.importorskip("PySide6", reason="preferences are Qt settings")
     from PySide6.QtCore import QSettings
     from workshop.desktop.model_preferences import ModelPreferences
 
@@ -85,7 +86,9 @@ def test_remembers_provider_and_secret_separately_across_launches(tmp_path):
 
 
 def test_remembers_the_training_budget_for_each_request(tmp_path):
+    pytest.importorskip("PySide6", reason="preferences are Qt settings")
     from PySide6.QtCore import QSettings
+    from workshop.desktop import model_preferences
     from workshop.desktop.model_preferences import ModelPreferences
 
     settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
@@ -93,11 +96,15 @@ def test_remembers_the_training_budget_for_each_request(tmp_path):
     assert preferences.training_hours() == 3
     preferences.save_training_hours(5.5)
     assert ModelPreferences(settings).training_hours() == 5.5
-    assert preferences.budget_usd() == 0.0
+    # A new install caps model spend; only the person can choose no limit.
+    assert preferences.budget_usd() == model_preferences.BUDGET_USD == 2.0
     preferences.save_budget_usd(2.5)
     assert ModelPreferences(settings).budget_usd() == 2.5
-    settings.setValue("agent/budget_usd", -3)
-    assert preferences.budget_usd() == 0.0
+    preferences.save_budget_usd(0)
+    assert ModelPreferences(settings).budget_usd() == 0
+    for broken in (-3, "lots", 5000):
+        settings.setValue("agent/budget_usd", broken)
+        assert preferences.budget_usd() == 2.0
     # A value the request would refuse falls back to the default.
     for broken in ("lots", 0, 100):
         settings.setValue("agent/training_hours", broken)
@@ -105,6 +112,7 @@ def test_remembers_the_training_budget_for_each_request(tmp_path):
 
 
 def test_locked_credential_store_keeps_connection_session_only(monkeypatch, tmp_path):
+    pytest.importorskip("PySide6", reason="preferences are Qt settings")
     from keyring.errors import KeyringError
     from PySide6.QtCore import QSettings
     from workshop.desktop import model_preferences

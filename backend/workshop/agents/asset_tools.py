@@ -11,6 +11,7 @@ from ..external.models import (
     SearchAssets,
     VariantRequest,
 )
+from . import approval
 from .runtime import RunCancelled
 
 # A failed job's error goes back to the model, which may correct its code.
@@ -267,6 +268,7 @@ def invoke_assets(runtime, name, arguments):
     if name == "load_environment":
         request = LoadEnvironmentRequest.model_validate(arguments)
         command = service.load_command(request.job_id, request.seed, request.scene_version)
+        approval.replacement(runtime, request.job_id, request.seed)
         return compact_snapshot(runtime._edit(command))
     raise ValueError("Unknown external asset tool.")
 

@@ -2,20 +2,21 @@
   <img src="resources/workshop.svg" width="56" height="56" alt="">
   <h1>Workshop</h1>
   <p><strong>A robotics simulator and agent harness.</strong></p>
-  <p>Build a scene, give a robot a task, and measure what happens in physics.</p>
+  <p>Build, run, and verify MuJoCo experiments in plain language.</p>
   <p>
     <a href="https://github.com/ismailabouzeidx/Workshop/releases/latest">Download for Linux</a> ·
     <a href="#what-you-can-do">Capabilities</a> ·
     <a href="#get-started">Get started</a> ·
-    <a href="docs/architecture.md">Architecture</a>
+    <a href="#benchmark-results">Benchmark results</a>
   </p>
 </div>
 
 ![Workshop showing an agent conversation and a live Panda workbench scene side by side](docs/images/workshop-chat-scene.png)
 
-Use OpenRouter or a local Ollama model in the desktop workspace, or connect Codex,
-Claude Code, or another MCP client. Inspect tool calls, camera captures, and measured
-results alongside the scene. [Connect an agent](docs/agents.md)
+Use OpenRouter or Ollama in the desktop app, or connect an MCP client such as
+Codex or Claude Code. Workshop validates tool calls against a single simulation,
+asks for approval before training, replacing a scene, or removing user objects,
+and saves measured outcomes and traces for follow-up experiments. [Connect an agent](docs/agents.md)
 
 ## What you can do
 
@@ -38,7 +39,7 @@ results alongside the scene. [Connect an agent](docs/agents.md)
     <td width="50%" valign="top">
       <a href="docs/training.md#watch-training"><img src="docs/images/workshop-walking.png" alt="Go2 replaying a recorded walking evaluation in the 3D viewer" width="480"></a>
       <h3>Train and evaluate policies</h3>
-      <p>Run PPO training on an NVIDIA GPU, watch a robot in the live batch, and replay held-out evaluations. A verified Go2 walking policy averaged 0.479 m/s across eight episodes.</p>
+      <p>Train PPO policies on CUDA, watch live rollouts, and replay held-out evaluations. Run small jobs on CPU to check the full training and evaluation loop.</p>
       <a href="docs/training.md">Training guide</a> · <a href="docs/training-verification.json">Measured run</a>
     </td>
     <td width="50%" valign="top">
@@ -49,6 +50,26 @@ results alongside the scene. [Connect an agent](docs/agents.md)
     </td>
   </tr>
 </table>
+
+## Benchmark results
+
+The benchmark checks measured simulation state against predefined criteria.
+The agent results below use DeepSeek V4.1 Flash on CPU physics. The rules baseline
+uses the same tools and checks.
+
+| Test | Result |
+| --- | --- |
+| Held-out tasks | **19/33** passed on v2 and **20/21** on v3 |
+| New wording | **26/30** agent passes and **6/30** rules passes |
+| Original wording | **59/78** agent passes and **60/78** rules passes |
+| Tasks requiring prior results | **17/18** passed with run memory and **0/18** with memory disabled |
+| CPU training workflow | **9/9** benchmark runs passed. These checked training, evaluation, and approval handling. |
+
+CPU training is limited to 20 iterations and 64 environments for workflow checks.
+Learned-policy results come from GPU case studies with one seed each. The report
+also documents failed movements, approval behavior, and model costs.
+[Evaluation report](docs/report.md) · [Recorded runs](eval/results/README.md) ·
+[Failure matrix](docs/failure-matrix.md)
 
 ## Get started
 
@@ -67,12 +88,31 @@ To start with a robot in the scene, create a **Go2 agent workflow** project.
 [Release and runtime setup](docs/release.md) ·
 [Connect an MCP client](docs/agents.md#drive-workshop-from-another-agent-mcp)
 
+## Reproduce the results
+
+After [setting up the source checkout](docs/getting-started.md), recheck the
+published results from saved runs without a GPU or a model key.
+
+```bash
+scripts/reproduce.sh
+```
+
+To run a new experiment, edit the [example task](eval/try/fresh-case.json) and
+run it with the rules baseline.
+
+```bash
+scripts/run-benchmark.sh run --tasks eval/try/fresh-case.json \
+  --out /tmp/workshop-try-rules --condition rules --repeats 1 --device cpu
+```
+
+[Benchmark guide](eval/README.md#run-it) · [Reproduction details](docs/report.md#reproduce)
+
 ## Under the hood
 
 The Qt desktop, agents, and planners share one authoritative MuJoCo/mjlab simulation
 through validated commands. Execution returns measured state and outcomes.
 
-[Architecture](docs/architecture.md) ·
-[Tool reference](docs/harness-tools.md) ·
-[Roadmap](docs/roadmap.md) ·
+[Code tour](docs/code-tour.md) · [Architecture](docs/architecture.md) ·
+[Tool reference](docs/harness-tools.md) · [Threat model](docs/threat-model.md) ·
+[Example traces](docs/traces.md) · [Roadmap](docs/roadmap.md) ·
 [Robot asset provenance](assets/menagerie/PROVENANCE.md)

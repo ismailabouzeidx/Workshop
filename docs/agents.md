@@ -2,7 +2,7 @@
 
 Open **Tools** in the project header to inspect available tools and their schemas.
 The built-in agent discovers tools by group, including `world`, `robots`, `cameras`,
-`datasets`, `training`, and `assets`. [Tool reference](harness-tools.md)
+`datasets`, `objects`, `training`, and `assets`. [Tool reference](harness-tools.md)
 
 ## Run a language task with OpenRouter
 
@@ -33,16 +33,14 @@ The adapter uses [LangChain's native ChatOpenRouter integration](https://referen
 (`langchain-openrouter` 0.2.8, MIT; OpenRouter SDK 0.10.8, Apache-2.0). Both support
 Workshop’s Python 3.11–3.13 range. Requests have a 10-minute
 timeout and a 16,000-token output limit, so whole Blender scene scripts fit, with SDK
-retries explicitly disabled.
-Verification covers SDK tool-call serialization, tool results, authentication/server
-failures and native provider switching using local HTTP fixtures; it does not claim
-a live paid-model task has been verified.
+SDK retries disabled. The agent runtime retries brief provider failures.
+Tests cover tool calls, authentication, server failures, and native provider switching.
+The evaluation report includes runs with live OpenRouter models. [Evaluation report](report.md)
 
-The **$** field beside the prompt sets a spend budget for the task, from the cost OpenRouter
-reports for each model call. The agent plans its scene drafts to finish within it: the last
-generation the budget affords becomes the final baked build, and once the budget is used up
-it answers in text. Leave it at **No budget** for no limit; a local Ollama model reports no
-cost, so a budget cannot bind there.
+The **$** field beside the prompt sets the request's model budget, which defaults
+to $2. Workshop checks the provider's reported spend between calls, so one call
+can exceed the limit. Choosing **No budget** removes the cap. Local Ollama calls
+report no spend. [Cost and constraints](report.md#8-cost-and-constraints)
 
 ## Run a language task with Ollama
 
@@ -83,10 +81,11 @@ The task and observations go to the configured Ollama server; remote tracing is 
 2. Select the robot in the scene, and enter a task such as:
    “Let the Go2 settle, move its front-right hip to 0.08 radians, then return it
    to its starting target and report the measured results.”
-3. Click **Send**. The model initially sees only `discover_tools`. Discovery
-   returns implemented schemas, current scene/episode identity, and source joint limits.
-4. Follow **Execution**, **Trace**, and **Evidence** for actual tool choices,
-   arguments, action IDs, and measurements. **Export run** saves the report as JSON.
+3. Click **Send**. The model uses `discover_tools` to load tool schemas and
+   get the current scene and episode identity and source joint limits.
+4. Follow **Execution**, **Trace**, and **Evidence** for tool calls and measurements.
+   Workshop saves finished runs to `.workshop/runs/`. **Export run** saves the
+   latest run without its final scene snapshot.
 
 Alongside the three robot/environment tools, the language harness implements:
 
@@ -101,10 +100,13 @@ measurements. A timeout is returned to the model as a failed movement so it can
 respond to the result. The underlying environment/API still acknowledges acceptance
 first; it does not equate acceptance with success. Physics stays paused between tools.
 
-**Completed** means the model finished its tool-calling run. The harness separately
-counts physically verified and unsuccessful movements. The displayed **Model response**
-is the model's statement, not an independent task-success certification. Go2, Go1
-and downloaded quadrupeds train PPO policies from
+Run completion and measured outcome are displayed separately. The acceptance
+line shows **Accepted** or **Needs review** for movements based on measurements
+such as joint error and robot stability. Follow-up requests use recent measured
+outcomes, and the agent can search earlier project records with `recall_runs`.
+[Run records and observations](code-tour.md#3-a-request-start-to-end)
+
+Go2, Go1 and downloaded quadrupeds train PPO policies from
 [task specs](training.md#task-specs). The built-in
 tasks are walking, climbing stairs, turning in place, standing up after a fall,
 jumping and pushing a ball. A model can also write its own spec from mjlab's terms
@@ -112,17 +114,18 @@ and checked math expressions, which preflight tries before training. Camera
 capture is available; the text-only model receives metadata, not image pixels.
 Demonstrations and labeled camera datasets are available in the datasets tool group.
 
-Runs permit one tool call per model turn, at most 48 model calls and 64 tool calls,
-plus 24 of each for every training attempt, and an hour of wall time, not counting
-time spent waiting for your answers or for training. Asked to teach a skill, the
-agent trains, reads each attempt's report and tries again until the skill's
-evaluation passes or the request's training budget (Model setup, three hours unless
-changed) is spent. Goals keep existing source joint limits, scene/episode
+Read-only lookups can run together. Operations that change the world run one at
+a time. Workshop asks for approval before the first training attempt in a request,
+before replacing a scene, and before removing user objects. Once training is
+approved, the agent can read each attempt's report and retry within the request's
+training budget. [Approvals and budgets](threat-model.md)
+
+Goals keep existing source joint limits, scene/episode
 validation, action deadlines, and motor limits. Invalid requests and changed episodes
 stop the run. A run adopts its own successful scene edits while retaining its
 original request in the report. **Stop** interrupts inference, cancels only the run's active movement,
-holds its reference, and pauses without reset. The latest report remains until rerun;
-it is sampled task evidence, not a control-rate demonstration dataset.
+holds its reference, and pauses the simulation. The Data collection tools record
+control-rate demonstrations separately. [Recording and export](data-collection.md)
 When a task leaves out something that matters, such as "add a camera" without
 saying where, the model asks: the Agent panel shows its question with suggested
 answers and a box for your own. Otherwise its reply ends with the assumptions it made.
@@ -132,9 +135,7 @@ use **Training → Cancel training** to stop its independent learning job.
 LangChain 1.4.4 supplies the agent/tool loop and call-limit middleware on LangGraph
 1.2.14. The native provider adapter uses `langchain-ollama` 1.1.0 and Ollama's Python
 SDK 0.6.3. These packages are MIT licensed and compatible with Workshop's Python
-3.11–3.13 range. There is no custom language parser, scripted substitution for a
-model, automatic physical-tool replay, or model retry. See the official
-[LangChain agent API](https://docs.langchain.com/oss/python/langchain/agents),
+3.11–3.13 range. See the official [LangChain agent API](https://docs.langchain.com/oss/python/langchain/agents),
 [ChatOllama integration](https://docs.langchain.com/oss/python/integrations/chat/ollama),
 and [Ollama tool calling](https://docs.ollama.com/capabilities/tool-calling).
 
@@ -161,8 +162,9 @@ built-in agent uses. Every tool except `discover_tools` and `ask_user` is listed
 schema and rules. Calls run one at a time, training pictures and camera captures come back
 as images, and an error result reports the same reason the built-in agent would see and
 changes nothing.
-Training tools need a CUDA device and a trainable robot; scene generation needs Blender and
-the sandbox described above.
+Training requires a trainable robot. Use CUDA for policy training or CPU for
+workflow checks of up to 20 iterations and 64 environments. Scene generation
+requires Blender and its sandbox. [Blender setup](blender-environments.md#setup)
 
 ### From the running editor
 

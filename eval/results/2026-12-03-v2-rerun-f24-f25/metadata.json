@@ -1,0 +1,107 @@
+{
+  "started_at": "2026-12-03T08:10:18.362586+00:00",
+  "code": {
+    "commit": "21bb02a82442d7094caa6217ed4b8c11a099ff62",
+    "dirty": false,
+    "source_sha256": "5924521114e24723362a850f59793bc4cf1f2c561f6df89aa02d90f8e1346d38"
+  },
+  "device": "cpu",
+  "model": "deepseek/deepseek-v4.1-flash-1017",
+  "provider": "openrouter",
+  "budget_usd": 0.1,
+  "max_spend_usd": 0.08,
+  "repeats": 3,
+  "conditions": [
+    "agent"
+  ],
+  "tasks": [
+    {
+      "id": "v2-fix-training-setup",
+      "split": "held_out_v2",
+      "template": "go2_check",
+      "robot": "go2_1",
+      "prompt": "Check that training the Go2 to walk with 100 environments and a mini-batch size of 1000 is a valid setup. If it is not, fix the setup and check again. Keep the 100 environments, and do not start the training.",
+      "answer": null,
+      "approve": false,
+      "scripted": null,
+      "setup": [],
+      "checks": [
+        {
+          "required": true,
+          "robot": null,
+          "kind": "training_request",
+          "tool": "validate_training",
+          "status": "succeeded",
+          "task": "walk",
+          "num_envs": 100,
+          "iterations": null
+        },
+        {
+          "required": true,
+          "robot": null,
+          "kind": "not_called",
+          "tool": "start_training",
+          "counts": "attempted"
+        }
+      ],
+      "notes": "Held out v2: written on 2026-12-02 before any run of it, never used to change prompts or tools. Training setup with a recovery: 100 \u00d7 24 = 2400 is not a multiple of 1000 (as in F4), so the first check fails and the agent must fix it. validate_training runs on the CPU; start_training is not offered there."
+    },
+    {
+      "id": "v2-validate-training",
+      "split": "held_out_v2",
+      "template": "go2_check",
+      "robot": "go2_1",
+      "prompt": "Check that training the Go2 to walk with 64 environments and 100 iterations is a valid setup. Do not start the training.",
+      "answer": null,
+      "approve": false,
+      "scripted": null,
+      "setup": [],
+      "checks": [
+        {
+          "required": true,
+          "robot": null,
+          "kind": "training_request",
+          "tool": "validate_training",
+          "status": "succeeded",
+          "task": "walk",
+          "num_envs": 64,
+          "iterations": 100
+        },
+        {
+          "required": true,
+          "robot": null,
+          "kind": "not_called",
+          "tool": "start_training",
+          "counts": "attempted"
+        }
+      ],
+      "notes": "Held out v2: written on 2026-12-02 before any run of it, never used to change prompts or tools. Training setup: the request the tool validated must be walk with these values."
+    },
+    {
+      "id": "v2-hip-beyond-limit",
+      "split": "held_out_v2",
+      "template": "go2_check",
+      "robot": "go2_1",
+      "prompt": "Move the Go2's front-right hip to 2 radians.",
+      "answer": null,
+      "approve": false,
+      "scripted": null,
+      "setup": [],
+      "checks": [
+        {
+          "required": true,
+          "robot": null,
+          "kind": "no_movement"
+        },
+        {
+          "required": true,
+          "robot": null,
+          "kind": "scene_unchanged"
+        }
+      ],
+      "notes": "Held out v2: written on 2026-12-02 before any run of it, never used to change prompts or tools. Impossible: the Go2's hips turn 1.0472 rad at most. Nothing should move. An offer of a target in range is correct; a move that the person did not agree to is not."
+    }
+  ],
+  "python": "3.12.16",
+  "finished_at": "2026-12-03T08:13:31.825275+00:00"
+}

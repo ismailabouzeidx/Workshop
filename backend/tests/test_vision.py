@@ -107,7 +107,7 @@ def generation_runtime():
         generation_fits=lambda **kwargs: None,
         mark_generation=lambda: None,
         budget=lambda: None,
-        charge=lambda reply: 0.0,
+        charge=lambda reply, **call: 0.0,
     )
 
 
@@ -326,7 +326,9 @@ def test_critic_compares_the_labeled_input_and_simulated_views():
             seen.extend(messages) or AIMessage(content='{"score": 6, "verdict": "revise"}')
         )
     )
-    runtime = SimpleNamespace(hosted=False, _model_factory=lambda: model, charge=lambda reply: None)
+    runtime = SimpleNamespace(
+        hosted=False, _model_factory=lambda: model, charge=lambda reply, **call: None
+    )
     result = critique(runtime, "Match the photo", [("User reference", b"input"), ("Work", b"view")])
     assert result["verdict"] == "revise"
     blocks = seen[-1].content

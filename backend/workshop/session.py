@@ -64,6 +64,8 @@ class SimulationSession:
         self.assets = assets
         storage = assets.root.parent / ".workshop" if assets is not None else data_root()
         self._recorder = Recorder(dataset_root or storage / "datasets")
+        # A project's movements are logged beside its run records.
+        self._action_log = storage / "actions.jsonl" if assets is not None else None
         self._factory = engine_factory or partial(MjlabEngine, assets=assets)
         scene = scene if scene is not None else drop_scene()
         self._snapshot = Snapshot(device=device, scene=scene, entities=scene.initial_states())
@@ -287,7 +289,7 @@ class SimulationSession:
         engine: PhysicsEngine | None = None
         running = False
         faulted = False
-        actions = ActionRunner()
+        actions = ActionRunner(log=self._action_log)
         steps = 0
         dt = self._snapshot.timestep
         deadline = time.monotonic()

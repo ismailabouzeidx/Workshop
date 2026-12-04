@@ -23,6 +23,7 @@ from ..training.expressions import guide
 from ..training.models import TaskQuery, TermQuery, TrainingRequest
 from ..training.service import TrainingService
 from ..training.spec import NativeSensorType
+from . import approval
 from .asset_tools import compact_snapshot
 from .models import AskUser, CaptureRequest, SelectRobotRequest
 
@@ -281,6 +282,8 @@ def invoke_extension(runtime, name, arguments):
         request = EDIT_TYPES[name].model_validate(arguments)
         if name == "remove_object" and request.entity_id == runtime.selected_id:
             raise ValueError("Select another robot or world before removing the selected robot.")
+        if name == "remove_object":
+            approval.removal(runtime, request.entity_id)
         return edit_receipt(snapshot, runtime._edit(request), request)
     if name == "select_robot":
         request = SelectRobotRequest.model_validate(arguments)

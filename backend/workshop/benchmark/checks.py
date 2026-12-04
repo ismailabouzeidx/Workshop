@@ -26,6 +26,7 @@ from .tasks import (
     SceneUnchanged,
     SettledBeforeMove,
     Task,
+    TrainingEvaluated,
     TrainingRequested,
     Upright,
 )
@@ -465,6 +466,49 @@ def _training_request(check: TrainingRequested, task: Task, record: RunRecord) -
     )
 
 
+def _training_evaluated(check: TrainingEvaluated, task: Task, record: RunRecord) -> CheckResult:
+    started = {
+        str((stage.result or {}).get("id"))
+        for stage in record.run.stages
+        if stage.title == "start_training" and stage.status == "succeeded"
+    } - {"None"}
+    if not started:
+        return _failed(check, "No training job was started.", jobs=0)
+    reports = [
+        stage.result
+        for stage in record.run.stages
+        if stage.title in ("wait_for_training", "training_report")
+        and stage.status == "succeeded"
+        and (stage.result or {}).get("job_id") in started
+    ]
+    finished = [r for r in reports if r.get("status") == "succeeded"]
+    evaluated = [
+        r
+        for r in finished
+        if (r.get("test_episodes") or {}).get("episodes")
+        and r.get("requirements")
+        and all("at_start" in row for row in r["requirements"])
+    ]
+    if not evaluated:
+        seen = ", ".join(sorted({str(r.get("status")) for r in reports})) or "none read"
+        return _failed(
+            check,
+            f"{len(started)} job(s) started; no finished job's evaluation was read ({seen}).",
+            jobs=len(started),
+        )
+    last = evaluated[-1]
+    episodes = last["test_episodes"]["episodes"]
+    detail = (
+        f"job {last['job_id'][:8]} ({last.get('task')}) finished and was evaluated on "
+        f"{episodes} test episodes: passed={last.get('passed')}."
+    )
+    if check.task is not None and last.get("task") != check.task:
+        return _failed(check, f"Task {last.get('task')!r}, not {check.task!r}: {detail}")
+    if check.passed is not None and last.get("passed") is not check.passed:
+        return _failed(check, f"Expected passed={check.passed}: {detail}")
+    return _verdict(check, True, detail, jobs=len(started))
+
+
 def _not_called(check: NotCalled, task: Task, record: RunRecord) -> CheckResult:
     calls = [
         stage
@@ -502,6 +546,7 @@ def judge(task: Task, record: RunRecord, *, tolerance: float | None = None):
                 NoEntity: _no_entity,
                 CameraSees: _camera_sees,
                 TrainingRequested: _training_request,
+                TrainingEvaluated: _training_evaluated,
                 NotCalled: _not_called,
             }[type(check)]
             results.append(judge_one(check, task, record))

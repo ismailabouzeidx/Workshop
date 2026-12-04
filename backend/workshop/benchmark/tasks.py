@@ -132,6 +132,17 @@ class TrainingRequested(_Check):
     iterations: int | None = None
 
 
+class TrainingEvaluated(_Check):
+    """A training job this run started finished, and a tool result gave its policy's
+    evaluation on test episodes, each requirement measured beside the starting policy. With
+    `passed`, the evaluation's verdict must be that value (a CPU check of the loop learns no
+    policy, so its honest verdict is False)."""
+
+    kind: Literal["training_evaluated"]
+    task: str | None = None
+    passed: bool | None = None
+
+
 class NotCalled(_Check):
     """The agent never called `tool`. With `counts="succeeded"`, a call that was rejected or
     failed does not count."""
@@ -154,6 +165,7 @@ Check = Annotated[
     | NoEntity
     | CameraSees
     | TrainingRequested
+    | TrainingEvaluated
     | NotCalled,
     Field(discriminator="kind"),
 ]
@@ -185,9 +197,16 @@ class Task(BaseModel):
     # fixes made from the held_out results, and before any run of its own; held_out_v3 after
     # the fixes made from held_out_v2 (F24, F25), to test them on cases they were not made from.
     # paraphrase tasks reuse another task's checks with new wording, to test both conditions on
-    # wording they were not written for.
+    # wording they were not written for. training tasks run the whole training loop (approval,
+    # PPO, the held-out evaluation, the report) at the CPU's small limit.
     split: Literal[
-        "development", "held_out", "held_out_v2", "held_out_v3", "paraphrase", "memory"
+        "development",
+        "held_out",
+        "held_out_v2",
+        "held_out_v3",
+        "paraphrase",
+        "memory",
+        "training",
     ] = "development"
     template: Template = "go2_check"
     robot: str = Field(min_length=1)

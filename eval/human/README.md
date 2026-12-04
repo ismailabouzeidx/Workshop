@@ -13,6 +13,11 @@ change is necessary, write the change and its date at the end of this file.
 
 ## Part A: one timed task
 
+Give the participant the complete `assets/menagerie/unitree_go2` directory, including the
+meshes beside the XML, before the session. They can check model loading before timing.
+Share the [participant handout](participant.md) when you start the timer. Keep Workshop's
+implementation and benchmark answers out of their materials until the attempt ends.
+
 ### The task
 
 Give the person this text exactly. The agent and the scripted baseline get the same task,

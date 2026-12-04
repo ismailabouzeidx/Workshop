@@ -4,24 +4,34 @@
 # Saved records are judged again by the current checks, so the values must match exactly.
 # Exit status 0 when every check matches.
 #
-# Usage: scripts/reproduce.sh            (about 1 minute)
-#        scripts/reproduce.sh --full     (also the whole CPU test suite, about 5 minutes)
+# Usage: scripts/reproduce.sh                 (saved results, lint, and regression tests)
+#        scripts/reproduce.sh --records-only  (saved results and failure trace)
+#        scripts/reproduce.sh --full          (also the whole CPU test suite)
 set -uo pipefail
 cd "$(dirname "$0")/.."
 PY="${WORKSHOP_PYTHON:-.venv/bin/python}"
 export PYTHONPATH=backend QT_QPA_PLATFORM=offscreen WORKSHOP_DEVICE=cpu
 failures=0
+mode="${1:-}"
+
+case "$#:$mode" in
+    0:|1:--records-only|1:--full) ;;
+    *)
+        echo "Usage: scripts/reproduce.sh [--records-only|--full]" >&2
+        exit 2
+        ;;
+esac
 
 check() {
     # check NAME EXPECTED COMMAND...: PASS when the command's output contains EXPECTED.
     local name="$1" expected="$2"
     shift 2
     local output
-    output="$("$@" 2>&1)"
-    if grep -qF -- "$expected" <<<"$output"; then
+    if output="$("$@" 2>&1)" && grep -qF -- "$expected" <<<"$output"; then
         echo "PASS  $name"
     else
         echo "FAIL  $name: expected \"$expected\" in the output of: $*"
+        printf '%s\n' "$output"
         failures=$((failures + 1))
     fi
 }
@@ -31,8 +41,7 @@ no_failures() {
     local name="$1"
     shift
     local output
-    output="$("$@" 2>&1 | tail -n 1)"
-    if grep -q " passed" <<<"$output" && ! grep -q "failed" <<<"$output"; then
+    if output="$("$@" 2>&1 | tail -n 1)" && grep -q " passed" <<<"$output"; then
         echo "PASS  $name: $output"
     else
         echo "FAIL  $name: $output"
@@ -51,7 +60,9 @@ rerun=2026-12-04-memory-rerun
 training=2026-12-04-training
 
 echo "Commit $(git rev-parse --short HEAD)$(git diff --quiet HEAD -- backend eval || echo ', with uncommitted changes')"
-check "lint" "All checks passed!" "$PY" -m ruff check backend scripts
+if [[ "$mode" != "--records-only" ]]; then
+    check "lint" "All checks passed!" "$PY" -m ruff check backend scripts
+fi
 check "every saved run judged as on record" "Gate passed" "$PY" -m workshop.benchmark gate
 check "held-out v1, agent: 20/24" "| $v1 | all tasks | agent | 24 | 20/24 (64%–93%)" report $v1
 check "held-out v1, agent: accepted 2/15, 9 need review" "| 2/15 | 9 |" report $v1
@@ -78,10 +89,13 @@ check "memory, without: 0/9" "| $mem | all tasks | agent-no-memory | 9 | 0/9 (0%
 check "memory on the fixed code, with: 8/9" "| $rerun | all tasks | agent | 9 | 8/9 (57%–98%)" report $rerun
 check "memory on the fixed code, without: 0/9" "| $rerun | all tasks | agent-no-memory | 9 | 0/9 (0%–30%)" report $rerun
 check "training on the CPU, whole loop, agent: 9/9" "| $training | all tasks | agent | 9 | 9/9 (70%–100%)" report $training
-check "a failure case as a trace: the loaded calf (F16)" "settled outside 0.03" \
+check "a failure case as a trace: the loaded calf (F16)" \
+    "RR_calf_joint at -2.0001 (target -1.9500, error 0.0501, speed 0.0008)" \
     "$PY" -m workshop.benchmark trace "eval/results/$v1/runs/0dce9b1e-a8bc-4b4f-808c-fe0c91d553f7.json"
-no_failures "regression tests of the fixed failures" "$PY" -m pytest -q -p no:cacheprovider -m failure backend/tests
-if [[ "${1:-}" == "--full" ]]; then
+if [[ "$mode" != "--records-only" ]]; then
+    no_failures "regression tests of the fixed failures" "$PY" -m pytest -q -p no:cacheprovider -m failure backend/tests
+fi
+if [[ "$mode" == "--full" ]]; then
     no_failures "CPU test suite" "$PY" -m pytest -q -p no:cacheprovider backend/tests
 fi
 

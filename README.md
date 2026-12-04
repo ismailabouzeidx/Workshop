@@ -109,11 +109,14 @@ For Windows 11 x64, see the [Windows preview and CUDA setup](docs/windows.md).
 ## Reproduce the results
 
 After [setting up the source checkout](docs/getting-started.md), recheck the
-published results from saved runs without a GPU or a model key.
+published results and the loaded-calf failure trace without a GPU or a model key.
 
 ```bash
-scripts/reproduce.sh
+scripts/reproduce.sh --records-only
 ```
+
+For the reviewer instructions and expected results, see the
+[evaluation report](docs/report.md#independent-replay).
 
 To run a new experiment, edit the [example task](eval/try/fresh-case.json) and
 run it with the rules baseline.

@@ -13,7 +13,8 @@ includes Python and the CPU physics runtime.
    Workshop stores its app data under `~/Library/Application Support/Workshop`.
    Save projects wherever you want to keep them.
 
-Robot simulation and the viewport run locally. CPU policy-training checks use at
+Robot simulation and the viewport run locally. On Mac, the viewport uses MuJoCo's
+classic renderer and draws basic materials, lights, and scene geometry. CPU policy-training checks use at
 most 20 iterations and 64 environments. Longer training jobs and the
 CUDA-dependent robot camera tools run on the Linux CUDA setup. Blender scene
 authoring and import require the Linux sandbox. Existing Workshop projects and

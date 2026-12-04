@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 if TYPE_CHECKING:
     from ..projects import Project
+from .enter_sends import EnterSends
 from .icons import icon
 from .project_sidebar import ProjectSidebar
 from .prompt_examples import RECORDING_EXAMPLE
@@ -180,8 +181,9 @@ class WelcomeWindow(QWidget):
         self.send.setObjectName("sendButton")
         self.send.setFixedSize(32, 32)
         self.send.setAccessibleName("Send message")
-        self.send.setToolTip("Send message (Ctrl+Enter)")
+        self.send.setToolTip("Send message (Enter; Shift+Enter for a new line)")
         self.send.clicked.connect(lambda: self.submitted.emit(self.prompt.toPlainText().strip()))
+        EnterSends(self.prompt, self.send)
         options = QHBoxLayout()
         model = QPushButton("Model settings…")
         model.setObjectName("composerModel")

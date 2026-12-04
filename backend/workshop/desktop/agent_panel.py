@@ -42,6 +42,7 @@ from ..training.service import TrainingService
 from .camera_panel import CameraPanel
 from .conversation import Conversation
 from .conversation_view import ConversationView
+from .enter_sends import EnterSends
 from .environment_panel import EnvironmentPanel
 from .icons import icon
 from .mcp_hosting import McpHosting
@@ -255,9 +256,10 @@ class AgentPanel(QFrame):
         self.run_button.setObjectName("sendButton")
         self.run_button.setShortcut("Ctrl+Return")
         self.run_button.setFixedSize(30, 30)
-        self.run_button.setToolTip("Send message")
+        self.run_button.setToolTip("Send message (Enter; Shift+Enter for a new line)")
         self.run_button.setAccessibleName("Run agent task")
         self.run_button.clicked.connect(self._start)
+        EnterSends(self.prompt, self.run_button)
         self.stop_button = QPushButton(icon("stop", "#e4e4e7"), "")
         self.stop_button.setFixedSize(30, 30)
         self.stop_button.setToolTip("Stop task")

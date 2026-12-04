@@ -26,7 +26,7 @@ from ..contracts import Command
 from ..training import bodies
 from ..training.models import JobRequest, TrainingRequest
 from ..training.report import report, variety
-from ..training.service import busy_message
+from ..training.service import busy_message, cpu_limit
 from . import approval, memory
 from .memory import RecallRuns
 from .models import AskUser, DiscoverRequest, SimulateRequest, Stage, ToolDiscovery, TrainingWait
@@ -747,12 +747,8 @@ class LanguageTools:
         )
         if self.runtime.training is None:
             return ()
-        if (
-            entity
-            and bodies.trainable(entity.asset_id)
-            and snapshot.backend == "mjlab"
-            and snapshot.device.startswith("cuda:")
-        ):
+        # On the CPU too: there the service limits a job to a small check of the loop.
+        if entity and bodies.trainable(entity.asset_id) and snapshot.backend == "mjlab":
             return TRAINING_CONTRACTS
         # Earlier jobs can be read whatever is selected, before any robot is spawned.
         return tuple(c for c in TRAINING_CONTRACTS if c.name in TRAINING_READS)
@@ -994,6 +990,9 @@ class LanguageTools:
             record = self.runtime.snapshot()
             if name == "start_training":
                 request = TrainingRequest.model_validate(arguments)
+                # Before the approval question: the person never approves a job the CPU refuses.
+                if problem := cpu_limit(request, snapshot.device):
+                    raise ValueError(problem)
                 self.affordable(request)
                 # Asked again after a dropped connection, a request must not ask the person
                 # to approve a start the slot would refuse; the job already running is named.

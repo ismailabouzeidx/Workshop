@@ -33,6 +33,26 @@ from .floors import SLAB, floor_under, thin_slabs
 from .models import Preflight, PreflightRequest, TrainingJob, TrainingPreview, TrainingRequest
 from .video import NAME, PROGRESS, PROGRESS_CLOSE_UP, RECENT
 
+# Training runs on a CUDA GPU. On the CPU it is limited to a small job that checks the whole
+# loop (setup, PPO updates, the held-out evaluation against the untrained policy, the report):
+# 10 iterations of 32 environments take about 2 minutes, and teach no policy.
+CPU_ITERATIONS = 20
+CPU_ENVIRONMENTS = 64
+
+
+def cpu_limit(request: TrainingRequest, device: str) -> str | None:
+    """Why `request` cannot train on `device`, or None."""
+    if device.startswith("cuda:"):
+        return None
+    if request.iterations <= CPU_ITERATIONS and request.num_envs <= CPU_ENVIRONMENTS:
+        return None
+    return (
+        f"This machine trains on the CPU, which is limited to {CPU_ITERATIONS} iterations and "
+        f"{CPU_ENVIRONMENTS} environments: enough to check the setup, the training and its "
+        "evaluation, not to learn a policy. Retry with iterations and num_envs within these, "
+        "or train a real policy on a CUDA GPU."
+    )
+
 
 def patch_start(terrain):
     """Where a robot starts on one patch, from its center: before the stairs' edge, just
@@ -319,8 +339,8 @@ class TrainingService:
             or (snapshot.action and snapshot.action.active)
         ):
             raise ValueError("Pause a prepared scene and finish its movement before training.")
-        if not snapshot.device.startswith("cuda:"):
-            raise ValueError("PPO training requires a CUDA device.")
+        if problem := cpu_limit(request, snapshot.device):
+            raise ValueError(problem)
         with self._lock:
             if self._closed:
                 raise ValueError("Training service is closed.")
@@ -439,8 +459,6 @@ class TrainingService:
         the robot's default pose briefly. Nothing is trained or saved."""
         scene, _ = self.validate(request, snapshot, entity_id)
         variants = self.variant_scenes(request, scene, self.environments)
-        if not snapshot.device.startswith("cuda:"):
-            raise ValueError("Preflight builds the task on a CUDA device.")
         spec = spec or templates.for_request(request, scene)
         asset_id = next(e for e in scene.entities if e.id == entity_id).asset_id
         with tempfile.TemporaryDirectory(prefix="workshop-preflight-") as directory:

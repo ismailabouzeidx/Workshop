@@ -149,6 +149,47 @@ def test_training_starts_only_once_the_person_approves_its_gpu_time(tmp_path, an
         session.close()
 
 
+def test_the_cpu_trains_only_a_small_check_of_the_loop_and_asks_only_for_that(tmp_path):
+    """On the CPU the training tools are offered, a full-size job is refused before the person
+    is asked to approve it, and a job within the CPU limit is approved and started."""
+    from workshop.training.service import cpu_limit
+
+    assert cpu_limit(TrainingRequest(), "cuda:0") is None
+    assert cpu_limit(TrainingRequest(iterations=10, num_envs=32), "cpu") is None
+    assert "20 iterations and 64 environments" in cpu_limit(TrainingRequest(), "cpu")
+    assert cpu_limit(TrainingRequest(iterations=10, num_envs=128), "cpu")
+    session = SimulationSession(engine_factory=TestEngine, device="cpu")
+    control(session, SpawnRobot(asset_id="unitree_go2", scene_version=0))
+    service = TrainingService(tmp_path / "runs", python="/bin/false")
+    with pytest.raises(ValueError, match="limited to 20 iterations"):
+        service.start(TrainingRequest(), session.snapshot(), "go2_1", uuid4())
+    model = ToolModel(
+        responses=[
+            call("discover_tools", {"group": "training"}),
+            call("start_training", {}),
+            call("start_training", {"iterations": 10, "num_envs": 32}),
+            AIMessage(content="Started a 10-iteration check of the training loop."),
+        ]
+    )
+    runtime = AgentRuntime(
+        SessionEnvironment(session), model_factory=lambda: model, training=service
+    )
+    asked = []
+    runtime.relay_question = lambda question: asked.append(question) or APPROVE
+    try:
+        runtime.start(language_request(session, "check that training the go2 works"))
+        wait_for(lambda: not runtime.working, timeout=20)
+        record = runtime.snapshot()
+        full, small = [s for s in record.stages if s.title == "start_training"]
+        assert full.status == "rejected" and "limited to 20 iterations" in full.message
+        assert small.status == "succeeded", small.message
+        assert len(asked) == 1 and len(service.jobs()) == 1
+    finally:
+        runtime.close()
+        service.close()
+        session.close()
+
+
 def test_language_training_discovery_start_and_cancel_own_process(tmp_path):
     session = world()
     # /bin/false deliberately exercises a real failing subprocess without GPU training.

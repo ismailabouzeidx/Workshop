@@ -214,7 +214,9 @@ TRAINING_CONTRACTS = (
         description="Start mjlab / RSL-RL PPO for the selected robot on a built-in task or a "
         "custom task spec. Defaults to the selected robot's baseline, 1500 iterations, "
         "256 environments and seed 42. Returns a "
-        "job ID immediately; saves checkpoints and evaluates the task's own measures from rest.",
+        "job ID immediately; saves checkpoints and evaluates the task's own measures from rest. "
+        "On the CPU a job is limited to 20 iterations and 64 environments: a check of the "
+        "loop that learns no policy.",
         rules=(
             "A headless process owns vectorized training; the editor stays paused.",
             "Uses preserved Menagerie actuators and the task's mjlab terms and expressions.",

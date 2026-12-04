@@ -7,6 +7,7 @@ looks as MuJoCo Studio would draw it. macOS uses MuJoCo's classic renderer. Rend
 objects belong to the thread that made them and must be closed there.
 """
 
+import os
 import sys
 
 import mujoco
@@ -16,6 +17,8 @@ from mujoco.rendering.filament.renderer import Renderer, View
 from mujoco.studio import native_viewer_cc
 
 from .classic_rendering import ClassicFrames
+
+MACOS_RENDERER = os.environ.get("WORKSHOP_MACOS_RENDERER", "classic")
 
 # The model's sizes, so a free camera frames it as MuJoCo's own viewers do.
 DEFAULT_FOVY = 45.0
@@ -127,7 +130,9 @@ class FilamentFrames:
         self._pixels = None
 
 
-Frames = ClassicFrames if sys.platform == "darwin" else FilamentFrames
+Frames = (
+    ClassicFrames if sys.platform == "darwin" and MACOS_RENDERER == "classic" else FilamentFrames
+)
 
 
 def line(start, end, color, width=1.5) -> mujoco.MjvGeom:

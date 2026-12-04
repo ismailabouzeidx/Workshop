@@ -39,7 +39,7 @@ jobs:
             dist/Workshop-*-macOS-arm64.zip.sha256
           if-no-files-found: error
           compression-level: 0
-      - name: Step and render a Go2 in the relocated app
+      - name: Relocate the app and step a Go2
         timeout-minutes: 7
         env:
           WORKSHOP_DEVICE: cpu
@@ -51,4 +51,30 @@ jobs:
           mkdir -p "$destination"
           ditto -x -k dist/Workshop-*-macOS-arm64.zip "$destination"
           "$destination/Workshop.app/Contents/MacOS/Workshop" --self-test --physics
-          "$destination/Workshop.app/Contents/MacOS/Workshop" --self-test --desktop
+      - name: Capture the classic OpenGL reference viewport
+        timeout-minutes: 5
+        env:
+          WORKSHOP_DEVICE: cpu
+          WORKSHOP_MACOS_RENDERER: classic
+          PYTHONUNBUFFERED: "1"
+        run: |
+          export WORKSHOP_DATA="$RUNNER_TEMP/Workshop classic data"
+          "$RUNNER_TEMP/Workshop smoke test/Workshop.app/Contents/MacOS/Workshop" \
+            --self-test --screenshot "$GITHUB_WORKSPACE/screenshots/classic-opengl.png"
+      - name: Capture the same viewport with Filament over OpenGL
+        timeout-minutes: 5
+        continue-on-error: true
+        env:
+          WORKSHOP_DEVICE: cpu
+          WORKSHOP_MACOS_RENDERER: filament
+          PYTHONUNBUFFERED: "1"
+        run: |
+          export WORKSHOP_DATA="$RUNNER_TEMP/Workshop Filament data"
+          "$RUNNER_TEMP/Workshop smoke test/Workshop.app/Contents/MacOS/Workshop" \
+            --self-test --screenshot "$GITHUB_WORKSPACE/screenshots/filament-opengl.png"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workshop-macos-viewports
+          path: screenshots/*.png
+          if-no-files-found: warn

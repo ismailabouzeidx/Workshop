@@ -4,7 +4,6 @@ import threading
 import time
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict
@@ -29,25 +28,11 @@ from .models import (
     RunStatus,
     TaskIdentity,
 )
-from .provider import ModelConnection, PriceList
+from .provider import ModelConnection
 
 JOINT = "FR_hip_joint"
 # How long a question waits for the person before the agent continues with assumptions.
 ANSWER_SECONDS = 1800
-# Output tokens the budget keeps for a final answer: DeepSeek V4.1 Flash's final answers in
-# the saved runs had 476 at the median and 920 at the 95th percentile (299 runs).
-FINAL_ANSWER_TOKENS = 1000
-
-
-@dataclass(frozen=True)
-class Outgoing:
-    """What one model call sends, counted with LangChain's count_tokens_approximately."""
-
-    # The system prompt, the messages and the bound tools' schemas.
-    tokens: int
-    # The system prompt and the messages only: what a final answer sends again.
-    context: int
-    tools: frozenset[str]
 
 
 class RunCancelled(Exception):
@@ -132,11 +117,6 @@ class AgentRuntime:
         # None probes the connected model; tests and setup may force it.
         self.vision: bool | None = None
         self._vision = False
-        # None reads the model's listed prices (provider.PriceList); tests may set them.
-        self.prices: PriceList | None = None
-        self._prices: PriceList | None = None
-        # The last agent call: what it sent, and what the provider reported for it.
-        self._sent: tuple[Outgoing, ModelCall] | None = None
         self._model_factory = model_factory
         self._connection = None
         self.connection: ModelConnection | None = None
@@ -299,7 +279,6 @@ class AgentRuntime:
         self._training_budget = request.training_hours * 3600 if language else 0.0
         self._budget = request.budget_usd if language else None
         self._spent = 0.0
-        self._sent = None
         self._cycle_marks = []
         # Each run's working time starts when it opens; the language loop restarts it
         # once its graph is built.
@@ -465,21 +444,10 @@ class AgentRuntime:
             worker.join(timeout=2)
         self.close_session()
 
-    def charge(
-        self,
-        message,
-        *,
-        started=None,
-        role="agent",
-        retry=False,
-        error=None,
-        sent: Outgoing | None = None,
-        predicted: float | None = None,
-    ) -> float:
+    def charge(self, message, *, started=None, role="agent", retry=False, error=None) -> float:
         """Add a model reply's reported cost (OpenRouter's usage.cost) to this run's spend,
         and the call itself to the run's trace. `message` is None when the request failed
-        with `error`; `started` is when the request was sent; `sent` is what the request
-        carried and `predicted` what the budget guard expected it to cost."""
+        with `error`; `started` is when the request was sent."""
         metadata = getattr(message, "response_metadata", None) or {}
         try:
             cost = max(float(metadata.get("cost") or 0.0), 0.0)
@@ -501,13 +469,9 @@ class AgentRuntime:
             finish_reason=str(reason) if reason else None,
             retry=retry,
             error=error[:1000] if error else None,
-            estimated_tokens=sent.tokens if sent is not None else None,
-            predicted_usd=round(predicted, 6) if predicted is not None else None,
         )
         with self._lock:
             self._spent += cost
-            if role == "agent" and message is not None and sent is not None:
-                self._sent = (sent, call)
             if self._run is not None:
                 self._run = self._run.model_copy(
                     update={
@@ -550,80 +514,12 @@ class AgentRuntime:
             calls = self._run.model_calls if self._run is not None else ()
         return next((call.cost_usd for call in reversed(calls) if call.role == "agent"), 0.0)
 
-    def predict(self, outgoing: Outgoing) -> tuple[float, float] | None:
-        """What the next call, and then a final answer, would cost in USD, from what the call
-        sends and the prices the model's providers list; None without listed prices.
-
-        The input this call adds to the last call's prompt is priced at the uncached rate,
-        and what the last call sent at the cache rate. A different set of bound tools changes
-        the prompt near its start (right after the system prompt on DeepSeek, at the start on
-        Claude), so none of it is taken as cached. Each rate is the highest any endpoint lists,
-        since OpenRouter may route the call to any of them; when an earlier call of this run
-        cost more than these prices say, all are scaled up by that ratio (Failure Matrix F13).
-        """
-        if self._prices is None:
-            return None
-        with self._lock:
-            sent = self._sent
-            calls = self._run.model_calls if self._run is not None else ()
-        if sent is None:
-            tokens, cached, output, growth = float(outgoing.tokens), 0, 0, 0.0
-        else:
-            last, call = sent
-            # Provider tokens per estimated token, as the last call measured them. Never
-            # below 1: the estimate counts JSON (tool schemas and results) short.
-            scale = max(1.0, call.input_tokens / last.tokens) if last.tokens else 1.0
-            if outgoing.tools == last.tools:
-                cached = call.input_tokens
-                tokens = cached + max(outgoing.tokens - last.tokens, 0) * scale
-            else:
-                cached, tokens = 0, outgoing.tokens * scale
-            output = call.output_tokens
-            # A final answer after this call carries its reply and tool result too: assume
-            # they add what the last round added.
-            growth = max(outgoing.context - last.context, 0) * scale
-        factor = max(
-            [1.0]
-            + [
-                c.cost_usd / listed
-                for c in calls
-                if c.role == "agent" and c.cost_usd > 0 and (listed := self._listed(c)) > 0
-            ]
-        )
-        rates = self._prices.rates(tokens)
-        call_cost = (
-            rates.input * (tokens - cached) + rates.cached * cached + rates.output * output
-        ) + rates.call
-        # The final answer reads this call's prompt from the cache, as a tool round does.
-        rates = self._prices.rates(tokens + growth)
-        answer = (
-            rates.input * growth + rates.cached * tokens + rates.output * FINAL_ANSWER_TOKENS
-        ) + rates.call
-        return call_cost * factor, answer * factor
-
-    def _listed(self, call: ModelCall) -> float:
-        """What a reported call would have cost at the listed prices."""
-        rates = self._prices.rates(call.input_tokens)
-        return (
-            rates.input * (call.input_tokens - call.cached_tokens)
-            + rates.cached * call.cached_tokens
-            + rates.output * call.output_tokens
-            + rates.call
-        )
-
-    def leaves_no_room(self, outgoing: Outgoing | None = None) -> bool:
-        """The budget would not cover the next call, which sends `outgoing`, and then the
-        final answer (Failure Matrix F13). It is checked before a call, not after it. Without
-        listed prices (Ollama, an injected model, the listing unreadable) each is assumed to
-        cost what the last call did.
-        """
-        if self._budget is None:
-            return False
-        predicted = self.predict(outgoing) if outgoing is not None else None
-        if predicted is None:
-            last = self.last_call_cost()
-            return last > 0 and self._spent + 2 * last > self._budget
-        return self._spent + sum(predicted) > self._budget
+    def leaves_no_room(self) -> bool:
+        """The budget would not cover another tool round and then the final answer, each
+        assumed to cost what the last call did (the context only grows, so calls rarely get
+        cheaper). The budget is checked before a call, not after it (Failure Matrix F13)."""
+        last = self.last_call_cost()
+        return self._budget is not None and last > 0 and self._spent + 2 * last > self._budget
 
     def budget(self) -> dict | None:
         """What the task may still spend, for tool results; None without a budget."""

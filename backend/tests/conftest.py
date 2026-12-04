@@ -25,14 +25,6 @@ def text_only_models(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def unlisted_prices(monkeypatch):
-    """Never read real price listings from tests; a test sets runtime.prices itself."""
-    from workshop.agents.provider import ModelConnection
-
-    monkeypatch.setattr(ModelConnection, "prices", lambda self: None)
-
-
-@pytest.fixture(autouse=True)
 def isolated_model_preferences(monkeypatch, tmp_path):
     """Tests must never overwrite the user's model choice or OS API key."""
     try:

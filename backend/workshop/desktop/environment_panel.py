@@ -1,5 +1,6 @@
 """Native inspection of managed Blender jobs and their physically validated variants."""
 
+import sys
 import threading
 from pathlib import Path
 
@@ -144,15 +145,23 @@ class EnvironmentPanel(QWidget):
 
     def _controls(self, *_):
         provider = self.service.registry.get("blender")
+        blender_supported = sys.platform == "linux"
         self.blender_button.setVisible(
-            provider.executable is None or not provider.executable.is_file()
+            blender_supported and (provider.executable is None or not provider.executable.is_file())
         )
         selected = self._selection()
         job = self.service.get(selected[0]) if selected else None
         variant = next((v for v in job.variants if v.seed == selected[1]), None) if job else None
         snapshot = self.session.snapshot()
         idle = not self.busy and not self.blocked
-        self.import_button.setEnabled(bool(idle and not any(j.active for j in self.service.jobs())))
+        self.import_button.setEnabled(
+            blender_supported and idle and not any(j.active for j in self.service.jobs())
+        )
+        if not blender_supported:
+            self.summary.setText(
+                "Blender scene authoring and import require Linux. "
+                "You can load previously generated and validated scenes here."
+            )
         self.bake.setEnabled(self.import_button.isEnabled())
         self.validate_button.setEnabled(bool(idle and variant and job.status == "ready"))
         self.load_button.setEnabled(

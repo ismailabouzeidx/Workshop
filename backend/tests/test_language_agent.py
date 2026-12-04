@@ -434,6 +434,95 @@ def test_two_tool_groups_loaded_in_one_turn_are_refused_so_none_is_silently_unbo
         runtime.close()
 
 
+@pytest.mark.failure("F13")
+def test_a_simple_object_edit_binds_only_the_objects_group(world):
+    """Loaded to place one box, the world group bound all 19 world tools to every later call
+    (about 17,000 tokens) and its discovery answer listed them again. The objects group binds
+    the few an object edit needs, with simulate, so settling needs no second load."""
+    version = world.snapshot().scene.version
+    box = {
+        "scene_version": version, "id": "box", "shape": "box", "size": [0.3, 0.3, 0.3],
+        "position": [1.0, 0.0, 0.15], "mass": 1.0,
+    }  # fmt: skip
+    model = ToolModel(
+        responses=[
+            call("discover_tools", {"group": "objects"}),
+            call("add_object", box),
+            call(
+                "update_object",
+                {"scene_version": version + 1, "entity_id": "box", "position": [1.1, 0.0, 0.15]},
+            ),
+            call("simulate", {"seconds": 0.2}),
+            call("look", {"views": ["overview"]}),
+            AIMessage(content="The box stands about a metre in front of the Go2."),
+        ]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        runtime.start(language_request(world, "Put a box about one metre in front of the Go2."))
+        wait_for(lambda: not runtime.working, timeout=20)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        objects = {"add_object", "update_object", "remove_object", "list_objects", "simulate"}
+        assert set(model.bindings[1]) == {"discover_tools", "observe", "ask_user", *objects}
+        # The discovery answer lists the same few tools, and names the group among the others.
+        discovery = record.stages[0].result
+        assert {t["name"] for t in discovery["tools"]} == set(model.bindings[1])
+        assert "objects" in discovery["groups"] and "world" in discovery["groups"]
+        assert [s.status for s in record.stages] == ["succeeded"] * 4 + ["rejected"]
+        # A world tool outside the group is refused, naming the group that has it.
+        assert "Call discover_tools(group='world') first" in record.stages[-1].message
+        (placed,) = [e for e in world.snapshot().scene.entities if e.id == "box"]
+        assert placed.position[0] == pytest.approx(1.1)
+    finally:
+        runtime.close()
+
+
+def test_a_tool_in_two_groups_is_offered_in_both_the_smaller_first(world):
+    from workshop.agents.language import LanguageTools
+    from workshop.agents.tools import ALL_TOOL_CONTRACTS, TOOL_GROUPS
+
+    # The objects group is part of world, so a scene build never switches groups to refine
+    # it, and no tool is bound to the model twice.
+    assert set(TOOL_GROUPS["objects"]) < set(TOOL_GROUPS["world"])
+    names = [c.name for c in ALL_TOOL_CONTRACTS]
+    assert len(names) == len(set(names))
+    runtime = AgentRuntime(SessionEnvironment(world))
+    try:
+        tools = LanguageTools(runtime)
+        assert tools.unavailable("add_object") == (
+            "add_object is not loaded. Call discover_tools(group='objects') or "
+            "discover_tools(group='world') first."
+        )
+        assert tools.unavailable("place_model") == (
+            "place_model is not loaded. Call discover_tools(group='world') first."
+        )
+        assert tools.unavailable("simulate").endswith("Call discover_tools({}) first.")
+    finally:
+        runtime.close()
+
+
+@pytest.mark.failure("F13")
+def test_the_groups_the_guide_names_are_the_groups_discovery_loads():
+    import re
+    from typing import get_args
+
+    from workshop.agents.language import DISCOVERY_RULES
+    from workshop.agents.models import DiscoverRequest
+    from workshop.agents.tools import LANGUAGE_CONTRACTS, TOOL_GROUPS
+
+    groups = set(get_args(DiscoverRequest.model_fields["group"].annotation))
+    assert groups == {"core", *TOOL_GROUPS}
+    description = next(c for c in LANGUAGE_CONTRACTS if c.name == "discover_tools").description
+    for text in (DISCOVERY_RULES, description):
+        offered = re.search(r"group='[^.]*'", text).group(0)
+        assert set(re.findall(r"'(\w+)'", offered)) == groups - {"core"}, text
+        assert "objects: add a box or ball" in text or "Load 'objects' to add a box" in text
+    assert "Load 'world' for terrain, structures, surfaces, lights, sky, catalog" in (
+        DISCOVERY_RULES
+    )
+
+
 def test_stop_interrupts_model_request_and_changed_episode_stops_policy(world):
     model = ToolModel(responses=[call("discover_tools")], delay=30)
     runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)

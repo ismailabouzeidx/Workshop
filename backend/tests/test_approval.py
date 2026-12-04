@@ -45,6 +45,8 @@ def run(session, responses, answer):
 
 
 @pytest.mark.failure("F8")
+# remove_object is in the world group and in the small objects group; the gate holds in both.
+@pytest.mark.parametrize("group", ["world", "objects"])
 @pytest.mark.parametrize(
     ("answer", "removed", "told"),
     [
@@ -54,12 +56,12 @@ def run(session, responses, answer):
         (None, False, "The person gave no answer"),
     ],
 )
-def test_removing_the_persons_object_needs_their_approval(world, answer, removed, told):  # noqa: F811
+def test_removing_the_persons_object_needs_their_approval(world, answer, removed, told, group):  # noqa: F811
     version = with_crate(world)
     record, asked = run(
         world,
         [
-            call("discover_tools", {"group": "world"}),
+            call("discover_tools", {"group": group}),
             call("remove_object", {"scene_version": version, "entity_id": "crate"}),
             AIMessage(content="Done."),
         ],

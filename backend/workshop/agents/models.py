@@ -84,7 +84,9 @@ class SimulateRequest(BaseModel):
 
 class DiscoverRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
-    group: Literal["core", "world", "robots", "cameras", "datasets", "training", "assets"] = "core"
+    group: Literal[
+        "core", "objects", "world", "robots", "cameras", "datasets", "training", "assets"
+    ] = "core"
 
 
 class SelectRobotRequest(BaseModel):

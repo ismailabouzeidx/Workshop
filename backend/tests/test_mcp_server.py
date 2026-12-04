@@ -109,6 +109,32 @@ def test_unsupported_hidden_unknown_and_stale_calls_are_error_results(world):
     assert world.snapshot().scene.version == 1  # Nothing changed the world.
 
 
+def test_a_tool_in_two_groups_runs_under_a_group_that_holds_it(world):
+    """add_object, update_object, remove_object and list_objects are in world and in the
+    small objects group; over MCP each still runs under world, the first that lists it."""
+    from workshop.agents.mcp_server import GROUP_OF
+    from workshop.agents.tools import TOOL_GROUPS
+
+    assert all(name in {c.name for c in TOOL_GROUPS[g]} for name, g in GROUP_OF.items())
+    assert {GROUP_OF[c.name] for c in TOOL_GROUPS["objects"]} == {"world"}
+    runtime = AgentRuntime(SessionEnvironment(world))
+
+    async def steps(client):
+        version = (await client.call_tool("observe", {})).structured_content["scene_version"]
+        box = {"id": "box", "shape": "box", "size": [0.3, 0.3, 0.3], "position": [1, 0, 0.15]}
+        added = await client.call_tool("add_object", {"scene_version": version, **box})
+        moved = await client.call_tool(
+            "update_object",
+            {"scene_version": version + 1, "entity_id": "box", "position": [1.2, 0, 0.15]},
+        )
+        return added, moved, await client.call_tool("list_objects", {})
+
+    for result in drive(runtime, steps):
+        assert not result.is_error, result.content[0].text
+    (box,) = [e for e in world.snapshot().scene.entities if e.id == "box"]
+    assert box.position[0] == pytest.approx(1.2)
+
+
 def test_a_second_agent_cannot_take_over_a_connected_runtime(world):
     runtime = AgentRuntime(SessionEnvironment(world))
 

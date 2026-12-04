@@ -37,8 +37,13 @@ SERVER_NAME = "workshop"
 # connected agent's own user.
 HIDDEN = frozenset({"discover_tools", "ask_user"})
 KNOWN = frozenset(c.name for c in ALL_TOOL_CONTRACTS) - HIDDEN
-# The tool group each contract is dispatched under; core tools have none.
-GROUP_OF = {c.name: group for group, contracts in TOOL_GROUPS.items() for c in contracts}
+# The tool group each contract is dispatched under; core tools have none. A tool in more
+# than one group (add_object is in world and objects) runs under the first that lists it.
+GROUP_OF = {
+    c.name: next(group for group, listed in TOOL_GROUPS.items() if c in listed)
+    for contracts in TOOL_GROUPS.values()
+    for c in contracts
+}
 # Hints for the connected agent: calls that rebuild or discard something, and calls that
 # reach past the machine (catalogs, downloads, a hosted critic).
 DESTRUCTIVE = frozenset(

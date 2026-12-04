@@ -349,7 +349,7 @@ agent with the message instead of starting a run of its own.
 
 The model initially receives only `discover_tools`. It returns a typed catalog,
 source joint limits, units, world identity and the available discovery groups.
-Core discovery exposes robot actions and learning lifecycle. Focused world,
+Core discovery exposes robot actions and learning lifecycle. Focused objects, world,
 robots, cameras and training groups bind their own contracts with observe/discovery.
 A middleware adapter then filters
 bindings to the selected backend's actual advertised tools, plus the harness's

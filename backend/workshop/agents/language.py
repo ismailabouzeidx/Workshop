@@ -81,8 +81,10 @@ Use list_training_tasks for the skills the selected robot supports.
 # How the loop loads and reads its tool groups.
 DISCOVERY_RULES = """\
 observe and list_training_runs take exactly {}: never add robot or entity_id arguments.
-discover_tools({}) loads core tools. Use discover_tools with group='world', 'robots',
-'cameras', 'datasets', 'training' or 'assets' to load a focused group.
+discover_tools({}) loads core tools. Use discover_tools with group='objects', 'world',
+'robots', 'cameras', 'datasets', 'training' or 'assets' to load a focused group.
+Load 'objects' to add a box or ball, or to move, list or remove objects; it can also simulate.
+Load 'world' for terrain, structures, surfaces, lights, sky, catalog models, looks and checks.
 One group is bound at a time.
 Discovery can be repeated. Inspect its schemas before acting. Do not invent tools or fields.
 """
@@ -674,7 +676,12 @@ class LanguageTools:
                 f"Training job {job} is running. Until it finishes, only wait_for_training, "
                 "training_report, training_status and cancel_training are available."
             )
-        groups = [g for g, tools in TOOL_GROUPS.items() if name in {t.name for t in tools}]
+        # A tool can be in more than one group (add_object is in objects and world): name
+        # each, the smallest first, since every tool of the loaded group goes with each call.
+        groups = sorted(
+            (g for g, tools in TOOL_GROUPS.items() if name in {t.name for t in tools}),
+            key=lambda g: len(TOOL_GROUPS[g]),
+        )
         if name in {t.name for t in (*TOOL_CONTRACTS, *LANGUAGE_CONTRACTS, *TRAINING_CONTRACTS)}:
             groups.insert(0, "core")
         if not groups:
@@ -682,7 +689,9 @@ class LanguageTools:
         if self.discovered and self.group in groups:
             return f"{name} is unsupported for the selected entity, device or setup."
         load = (
-            "discover_tools({})" if groups[0] == "core" else f"discover_tools(group='{groups[0]}')"
+            "discover_tools({})"
+            if groups[0] == "core"
+            else " or ".join(f"discover_tools(group='{g}')" for g in groups)
         )
         return f"{name} is not loaded. Call {load} first."
 
@@ -705,6 +714,9 @@ class LanguageTools:
             if "move_joints" in caps.tools:
                 names.add("move_joints")
             return (*contracts, *(tool for tool in ALL_TOOL_CONTRACTS if tool.name in names))
+        if self.group == "objects":
+            # An object edit usually ends by letting the robot settle; that needs no second load.
+            return (*contracts, *(tool for tool in LANGUAGE_CONTRACTS if tool.name == "simulate"))
         if self.group == "assets":
             if self.runtime.environments is None:
                 return ()
@@ -925,13 +937,9 @@ class LanguageTools:
                     "episode": snapshot.episode,
                     "groups": (
                         "core",
-                        "world",
-                        "robots",
-                        "cameras",
-                        "datasets",
-                        "training",
-                    )
-                    + (("assets",) if self.runtime.environments is not None else ()),
+                        *(g for g in TOOL_GROUPS if g != "assets"),
+                        *(("assets",) if self.runtime.environments is not None else ()),
+                    ),
                     "units": "meters; Z-up; quaternion wxyz; joints rad and rad/s",
                     "capabilities": caps.model_dump(mode="json"),
                     "tools": [

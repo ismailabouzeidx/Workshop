@@ -147,9 +147,10 @@ LANGUAGE_CONTRACTS = (
         title="Discover this robot's tools",
         request_model=DiscoverRequest,
         description="Discover implemented tools and world identity. {} loads core tools. "
-        "Use group='world', 'robots', 'cameras', 'datasets', 'training' or 'assets'. "
-        "core: observe, simulate, move_joints and cancel_action for the selected robot, "
-        "and training jobs. world: terrain, "
+        "Use group='objects', 'world', 'robots', 'cameras', 'datasets', 'training' or "
+        "'assets'. core: observe, simulate, move_joints and cancel_action for the selected "
+        "robot, and training jobs. objects: add a box or ball, move, list or remove objects, "
+        "and simulate. world: terrain, "
         "objects, catalog models, structures, surfaces, lights, sky, looks and checks. "
         "robots: list, spawn and "
         "select robots. cameras: RGB-D cameras. datasets: record and export LeRobot or COCO. "
@@ -528,6 +529,16 @@ WORLD_CONTRACTS = (
         None,
     ),
 )
+# A simple object edit (add a box or a ball, move or remove an object, then let the robot
+# settle) needs only these. Loaded for it, the world group bound all 19 world tools to every
+# later call, about 17,000 tokens at 4 characters a token, and its discovery answer listed
+# them again: the next call read about 51,000 tokens against 6,000 before (F13). The world
+# group keeps them too, so building a scene never has to switch groups to refine it.
+OBJECT_CONTRACTS = tuple(
+    c
+    for c in WORLD_CONTRACTS
+    if c.name in ("add_object", "update_object", "remove_object", "list_objects")
+)
 ROBOT_CONTRACTS = (
     ToolContract(
         "plan_arm_motion",
@@ -739,6 +750,8 @@ TRAINING_SETUP_CONTRACTS = (
 )
 TOOL_GROUPS = {
     "world": WORLD_CONTRACTS,
+    # A subset of world: these tools are in both groups.
+    "objects": OBJECT_CONTRACTS,
     "robots": ROBOT_CONTRACTS,
     "cameras": CAMERA_CONTRACTS,
     "datasets": DATASET_CONTRACTS,

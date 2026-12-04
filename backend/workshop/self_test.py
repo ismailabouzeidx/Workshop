@@ -1,9 +1,10 @@
-"""Check that a build carries everything it should: `Workshop.AppImage --self-test`.
+"""Verify a bundled Workshop build with `--self-test`.
 
 Imports the bundled packages, verifies the texture library and the runtime manifests,
-and needs no display, network or GPU, so release builds can run it in CI.
+without a display, network or GPU. Use --desktop to also draw a stepped CPU scene.
 """
 
+import argparse
 import importlib
 import sys
 
@@ -37,6 +38,11 @@ FILES = (
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--desktop", action="store_true", help="open a Qt project and step CPU physics"
+    )
+    args = parser.parse_args()
     for name in MODULES:
         importlib.import_module(name)
     for name in FILES:
@@ -54,7 +60,64 @@ def main():
     print(
         f"Workshop {version}: {len(MODULES)} modules, textures and robots OK; " + ", ".join(sizes)
     )
+    if args.desktop:
+        check_desktop()
     return 0
+
+
+def check_desktop():
+    """Open the bundled editor, step a Go2 on the CPU, and draw the physical state."""
+    import tempfile
+    import time
+    from pathlib import Path
+
+    from PySide6.QtCore import QSettings
+
+    from .contracts import Command
+    from .desktop.application import create_application
+    from .desktop.recent import RecentProjects
+    from .desktop.workspace import DesktopWorkspace
+    from .projects import create_project
+
+    app = create_application(["Workshop self-test"])
+
+    def wait_for(predicate):
+        end = time.monotonic() + 120
+        while time.monotonic() < end:
+            app.processEvents()
+            if predicate():
+                return
+            time.sleep(0.02)
+        raise RuntimeError("The Workshop desktop self-test timed out.")
+
+    with tempfile.TemporaryDirectory(prefix="workshop-self-test-") as folder:
+        root = Path(folder)
+        recent = RecentProjects(QSettings(str(root / "recent.ini"), QSettings.Format.IniFormat))
+        workspace = DesktopWorkspace(app, recent=recent, remember_layout=False)
+        project = create_project(root, "Go2 smoke test", "go2_check")
+        try:
+            workspace.show()
+            workspace.open_project(str(project.file))
+            editor = workspace.editor
+            if editor is None:
+                raise RuntimeError("The Workshop desktop could not open the Go2 project.")
+            wait_for(
+                lambda: editor.snapshot.ready and not editor.bridge.busy and editor.view.isValid()
+            )
+            editor.bridge.submit(Command.STEP)
+            wait_for(lambda: editor.snapshot.steps == 1 and not editor.bridge.busy)
+            image = editor.view.grab().toImage()
+            if (
+                editor.snapshot.device != "cpu"
+                or len(editor.snapshot.entities[-1].joints) != 12
+                or editor.view._failed
+                or image.isNull()
+            ):
+                raise RuntimeError("The Workshop desktop did not render a stepped CPU Go2.")
+            print("Desktop self-test passed: Go2 opened, stepped on CPU, and rendered.")
+        finally:
+            workspace.close()
+            workspace.welcome.close()
 
 
 if __name__ == "__main__":

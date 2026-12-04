@@ -164,6 +164,8 @@ clients can start, finish, inspect and export the same project datasets.
 
 ## Download
 
+For Apple Silicon Macs with macOS 15 or later, see the [Mac preview](docs/macos.md).
+
 Download `Workshop-<version>-x86_64.AppImage` from the
 [latest release](https://github.com/ismailabouzeidx/Workshop/releases/latest), make it
 executable and run it:

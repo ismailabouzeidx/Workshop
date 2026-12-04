@@ -711,8 +711,12 @@ gives what is in the repository now, and the reason for each change.
 - The machine for this report does not use the pinned builds. It uses PyTorch 2.14 for CUDA
   12.6, Warp for CUDA 12, and PySide6 6.9.3. Its OS and its driver cannot use the pinned
   builds. The demo machine of the team uses the pinned builds.
-- **Physics on the CPU only.** Each benchmark run used CPU physics. The GPU path runs the same
-  MuJoCo Warp code, but the two were not compared here.
+- **Physics on the CPU only.** Workshop runs physics on the GPU by default; the CPU path is for
+  machines without a usable GPU. Each benchmark run here used the CPU because the evaluation
+  machine's GPU (a Pascal TITAN Xp, compute capability 6.1) cannot compile MuJoCo Warp's collision
+  kernels; Workshop now falls back to the CPU on such a GPU by itself. The GPU path runs the same
+  MuJoCo Warp code and model, and training runs only on it, but the two were not compared here.
+  Every number in this report reproduces without a GPU (`scripts/reproduce.sh`).
 - **Small samples.** Each task ran 2 or 3 times, so a task's success rate has a wide interval;
   the report gives each interval.
 - **One main model.** DeepSeek V4.1 Flash ran every set; Claude Haiku 5.5 ran held-out v1 once and

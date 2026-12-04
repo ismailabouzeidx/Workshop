@@ -191,7 +191,9 @@ not been verified.
   newer. A terminal-only SSH session is insufficient for the editor.
 - **Simulation:** an NVIDIA GPU and working NVIDIA driver for `cuda:0`.
   Verification used an RTX 3060 Laptop GPU (6 GB) with driver 580.173.02.
-  `WORKSHOP_DEVICE=cpu` selects slower CPU execution.
+  `WORKSHOP_DEVICE=cpu` selects slower CPU execution. Without `WORKSHOP_DEVICE`, Workshop uses
+  the GPU when it can run MuJoCo Warp (compute capability 7.0, Volta, or newer) and the CPU
+  otherwise: on an older GPU such as Pascal, MuJoCo Warp's collision kernels do not compile.
 - **Storage/network:** the initial PyTorch, CUDA, and Qt downloads are large;
   allow several GB of disk space and an internet connection for installation.
 

@@ -82,7 +82,8 @@ def facing_x(quaternion):
 
 def worker_environment():
     """Environment for Workshop's learning processes: this backend, headless rendering."""
-    environment = dict(os.environ, MUJOCO_GL="egl", PYTHONUNBUFFERED="1")
+    gl = "egl" if sys.platform == "linux" else "glfw"
+    environment = dict(os.environ, MUJOCO_GL=gl, PYTHONUNBUFFERED="1")
     backend = str(Path(__file__).resolve().parents[2])
     environment["PYTHONPATH"] = backend + os.pathsep + environment.get("PYTHONPATH", "")
     return environment

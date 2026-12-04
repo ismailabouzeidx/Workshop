@@ -7,6 +7,8 @@ looks as MuJoCo Studio would draw it. Filament objects belong to the thread that
 must be closed there.
 """
 
+import os
+
 import mujoco
 import numpy as np
 from mujoco import mjrf
@@ -36,8 +38,14 @@ class Frames:
 
     def __init__(self, model: mujoco.MjModel):
         self.model = model
+        software = os.name == "nt" and os.environ.get("WORKSHOP_SOFTWARE_RENDERING") == "1"
+        api = (
+            mjrf.GraphicsApi.GRAPHICS_API_VULKAN
+            if software
+            else mjrf.GraphicsApi.GRAPHICS_API_OPENGL
+        )
         self._context = mjrf.Context(
-            mjrf.ContextConfig(graphics_api=mjrf.GraphicsApi.GRAPHICS_API_OPENGL)
+            mjrf.ContextConfig(graphics_api=api, software_rendering=software)
         )
         self._renderer = Renderer(self._context)
         self._scene = native_viewer_cc.ModelScene(

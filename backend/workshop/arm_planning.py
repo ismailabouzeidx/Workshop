@@ -108,8 +108,15 @@ class ArmPlanner:
         )
 
     def route(self, snapshot, xyz, yaw, touching=None, carried=None, quaternion=None):
-        from ompl import base as ob
-        from ompl import geometric as og
+        try:
+            from ompl import base as ob
+            from ompl import geometric as og
+        except ModuleNotFoundError as error:
+            if error.name != "ompl":
+                raise
+            raise ValueError(
+                "Collision-checked arm planning requires the OMPL Python bindings."
+            ) from error
 
         self.sync(snapshot)
         m, d = self.model, self.data

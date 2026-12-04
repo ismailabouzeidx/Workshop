@@ -1,0 +1,222 @@
+{
+  "started_at": "2026-12-04T22:13:38.883201+00:00",
+  "code": {
+    "commit": "a4ba75b71524573831893343a3b68c2b7ad4e598",
+    "dirty": false,
+    "source_sha256": "42f9f49408671abe54a6ce5a0cc1d2e7deb92e689b7860e20551ed4138a6c41e"
+  },
+  "device": "cuda:0",
+  "model": null,
+  "provider": null,
+  "serving_provider": null,
+  "budget_usd": 0.1,
+  "max_spend_usd": null,
+  "repeats": 5,
+  "conditions": [
+    "reference"
+  ],
+  "tasks": [
+    {
+      "id": "wb-m6-obstacle-pick",
+      "split": "workbench",
+      "template": "empty",
+      "robot": "robot_1",
+      "prompt": "Pick up the packet with the Panda and place it in the tray. There is a wall between them on the table; go around or over it.",
+      "answer": null,
+      "approve": false,
+      "scripted": null,
+      "setup": [],
+      "history": [],
+      "fixture": [
+        {
+          "tool": "add_object",
+          "args": {
+            "scene_version": "$scene_version",
+            "id": "table",
+            "shape": "box",
+            "size": [
+              1.0,
+              0.8,
+              0.75
+            ],
+            "position": [
+              0.45,
+              0.0,
+              0.375
+            ],
+            "label": "table",
+            "mass": 0.0
+          }
+        },
+        {
+          "tool": "spawn_robot",
+          "args": {
+            "scene_version": "$scene_version",
+            "asset_id": "menagerie_panda_feadf76d42f8",
+            "position": [
+              0.0,
+              0.0,
+              0.75
+            ]
+          }
+        },
+        {
+          "tool": "select_robot",
+          "args": {
+            "entity_id": "robot_1"
+          }
+        },
+        {
+          "tool": "add_object",
+          "args": {
+            "scene_version": "$scene_version",
+            "id": "packet",
+            "shape": "box",
+            "size": [
+              0.05,
+              0.05,
+              0.04
+            ],
+            "position": [
+              0.45,
+              0.18,
+              0.77
+            ],
+            "label": "packet",
+            "mass": 0.1
+          }
+        },
+        {
+          "tool": "add_object",
+          "args": {
+            "scene_version": "$scene_version",
+            "id": "tray",
+            "shape": "box",
+            "size": [
+              0.16,
+              0.12,
+              0.02
+            ],
+            "position": [
+              0.45,
+              -0.2,
+              0.76
+            ],
+            "label": "tray",
+            "mass": 0.0
+          }
+        },
+        {
+          "tool": "add_object",
+          "args": {
+            "scene_version": "$scene_version",
+            "id": "wall",
+            "shape": "box",
+            "size": [
+              0.3,
+              0.03,
+              0.2
+            ],
+            "position": [
+              0.45,
+              0.0,
+              0.85
+            ],
+            "label": "wall",
+            "mass": 0.0
+          }
+        }
+      ],
+      "reference": null,
+      "import_scene": null,
+      "claims": [
+        "C8",
+        "C9"
+      ],
+      "reference_plan": {
+        "calls": [
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "robots"
+            }
+          },
+          {
+            "tool": "pick_place",
+            "args": {
+              "destination": "tray",
+              "release_offset": [
+                0,
+                0,
+                0.06
+              ],
+              "object": "packet",
+              "grasp_offset": [
+                0,
+                0,
+                0.01
+              ],
+              "yaw": 0,
+              "clearance": 0.12
+            }
+          }
+        ],
+        "answer": "Carried the packet around the wall and placed it in the tray."
+      },
+      "negative_plan": {
+        "calls": [
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "robots"
+            }
+          },
+          {
+            "tool": "pick_place",
+            "args": {
+              "destination": "table",
+              "release_offset": [
+                0.1,
+                0.35,
+                0.43
+              ],
+              "object": "packet",
+              "grasp_offset": [
+                0,
+                0,
+                0.01
+              ],
+              "yaw": 0,
+              "clearance": 0.12
+            }
+          }
+        ],
+        "answer": "Placed the packet in the tray."
+      },
+      "checks": [
+        {
+          "required": true,
+          "robot": null,
+          "score": "outcome",
+          "kind": "pick_placed",
+          "object": "packet",
+          "destination": "tray",
+          "max_height": 0.03,
+          "max_speed": 0.035
+        },
+        {
+          "required": true,
+          "robot": null,
+          "score": "outcome",
+          "kind": "poses_unchanged",
+          "except_pattern": "^packet$",
+          "position_m": 0.001,
+          "angle_deg": 0.5
+        }
+      ],
+      "notes": "Scripted reference passed 4 of 6 probe runs; failures were 'Fewer than two fingers held the object at the end of carry.'"
+    }
+  ],
+  "python": "3.12.12",
+  "finished_at": "2026-12-04T22:15:27.542478+00:00"
+}

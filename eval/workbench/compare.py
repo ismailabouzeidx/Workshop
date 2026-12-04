@@ -15,6 +15,12 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "backend"))
+
+from workshop.benchmark.report import load  # noqa: E402
+from workshop.benchmark.tasks import load_tasks  # noqa: E402
+
 VIEWS = ("overview", "close", "corner")
 TILE = "480x270+6+6"
 
@@ -27,10 +33,12 @@ def configuration(batch: Path, condition: str) -> str:
 
 
 def collect(batches):
+    """Each case's trials, with verdicts judged again from the saved records by the current
+    checks, as the results table and the gate judge them (not the verdict stored at run time)."""
+    tasks = load_tasks(ROOT / "eval" / "workbench" / "cases.json")
     cases = defaultdict(list)
     for batch in batches:
-        for line in (batch / "rows.jsonl").read_text(encoding="utf-8").splitlines():
-            row = json.loads(line)
+        for row in load(batch, tasks)[1]:
             views = batch / "trials" / row.get("run_id", "-") / "views"
             pictures = [views / f"{v}.jpg" for v in VIEWS]
             if row["condition"] == "negative" or not all(p.is_file() for p in pictures):
@@ -81,4 +89,4 @@ def main(out: Path, batches) -> None:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), [Path(p) for p in sys.argv[2:]])
+    main(Path(sys.argv[1]), [Path(p).resolve() for p in sys.argv[2:]])

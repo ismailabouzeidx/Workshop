@@ -42,6 +42,7 @@ def main():
     parser.add_argument(
         "--desktop", action="store_true", help="open a Qt project and step CPU physics"
     )
+    parser.add_argument("--physics", action="store_true", help="step CPU physics without a window")
     args = parser.parse_args()
     for name in MODULES:
         importlib.import_module(name)
@@ -62,7 +63,30 @@ def main():
     )
     if args.desktop:
         check_desktop()
+    if args.physics:
+        check_physics()
     return 0
+
+
+def check_physics():
+    """Step the same Go2 on the CPU without a graphics context."""
+    import tempfile
+    from pathlib import Path
+
+    from .contracts import Command
+    from .projects import create_project
+    from .session import SimulationSession
+
+    with tempfile.TemporaryDirectory(prefix="workshop-physics-test-") as folder:
+        project = create_project(Path(folder), "Go2 physics test", "go2_check")
+        session = SimulationSession("cpu", scene=project.document.scene, assets=project.assets())
+        try:
+            result = session.submit(Command.STEP).result(timeout=180)
+            if not result.ready or result.steps != 1 or len(result.entities[-1].joints) != 12:
+                raise RuntimeError(result.error or "The Go2 physics self-test did not step.")
+            print("CPU physics self-test passed: Go2 stepped through the simulation owner.")
+        finally:
+            session.close()
 
 
 def check_desktop():

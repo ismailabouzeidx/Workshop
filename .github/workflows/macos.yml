@@ -39,8 +39,8 @@ jobs:
             dist/Workshop-*-macOS-arm64.zip.sha256
           if-no-files-found: error
           compression-level: 0
-      - name: Open the relocated app and step a Go2
-        timeout-minutes: 4
+      - name: Step and render a Go2 in the relocated app
+        timeout-minutes: 7
         env:
           WORKSHOP_DEVICE: cpu
           PYTHONUNBUFFERED: "1"
@@ -50,4 +50,5 @@ jobs:
           export WORKSHOP_DATA
           mkdir -p "$destination"
           ditto -x -k dist/Workshop-*-macOS-arm64.zip "$destination"
+          "$destination/Workshop.app/Contents/MacOS/Workshop" --self-test --physics
           "$destination/Workshop.app/Contents/MacOS/Workshop" --self-test --desktop

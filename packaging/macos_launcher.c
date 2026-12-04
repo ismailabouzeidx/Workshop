@@ -56,7 +56,6 @@ int main(int argc, char **argv) {
     setenv("PYTHONDONTWRITEBYTECODE", "1", 1);
     setenv("WORKSHOP_MATERIALS", materials, 0);
     setenv("WORKSHOP_DEVICE", "cpu", 0);
-    setenv("MUJOCO_GL", "glfw", 0);
 
     char **command = calloc((size_t)argc + 3, sizeof *command);
     if (!command) {

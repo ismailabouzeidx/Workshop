@@ -187,6 +187,15 @@ def run_client(key, model, project, runtime, prompt, reference, timeout, artifac
     from ..agents.mcp_server import LoopbackServer
 
     server = LoopbackServer(runtime)
+    # The person at the editor answers each question the same way throughout the run; the host
+    # clears the answerer after every call, so it is set again before each one.
+    relay, call = runtime.relay_question, server.host.call
+
+    async def answered(name, arguments, context=None):
+        runtime.relay_question = relay
+        return await call(name, arguments, context)
+
+    server.host.call = answered
     started = time.time()
     server.start()
     try:

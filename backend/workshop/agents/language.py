@@ -910,6 +910,10 @@ class LanguageTools:
                 )
             )
             self.discovered = True
+            # List only the tools the model can call: without memory, a listed recall_runs
+            # sent a run looking for it until the call limit (Failure Matrix F31).
+            callable_now = self.available_names()
+            contracts = tuple(t for t in contracts if t.name in callable_now)
             self.runtime._stage(
                 key, message=f"{len(contracts)} tools · {len(caps.joints)} joint limits"
             )

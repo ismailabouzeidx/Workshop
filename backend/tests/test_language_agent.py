@@ -1010,17 +1010,23 @@ def test_loading_the_loaded_group_again_at_once_is_refused(world):
 
 
 @pytest.mark.failure("F31")
-def test_a_run_without_memory_is_not_told_to_use_it(world):
+def test_a_run_without_memory_is_neither_told_of_it_nor_shown_it(world):
+    """The rerun on the first fix found a second path: discovery still listed recall_runs, and
+    a run alternated group loads with other reads until the call limit."""
     from workshop.agents.language import MEMORY_RULE
 
     for memory in (True, False):
-        model = ToolModel(responses=[AIMessage(content="Hello.")])
+        model = ToolModel(responses=[call("discover_tools"), AIMessage(content="Hello.")])
         runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda m=model: m)
         runtime.memory = memory
         try:
             runtime.start(language_request(world, "Hello"))
             wait_for(lambda r=runtime: not r.working)
             assert (MEMORY_RULE in model.inputs[0][0].content) == memory
+            (discovery,) = runtime.snapshot().stages
+            listed = {tool["name"] for tool in discovery.result["tools"]}
+            assert ("recall_runs" in listed) == memory
+            assert listed <= set(model.bindings[-1])  # Everything listed can be called.
         finally:
             runtime.close()
 

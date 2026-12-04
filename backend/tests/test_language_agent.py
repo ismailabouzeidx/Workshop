@@ -849,13 +849,10 @@ def test_the_run_closes_while_the_budget_still_covers_the_final_answer(world):
 
 
 def metered_prices():
-    """The provider MeteredModel reports, "Metered": $1 per million uncached input tokens,
-    $0.10 cached, $2 output. "Premium", listed for the same model, charges 40 times that."""
+    """$1 per million uncached input tokens, $0.10 cached, $2 output, at one endpoint."""
     from workshop.agents.provider import PriceList, Rates
 
-    metered = Rates(input=1e-6, cached=1e-7, output=2e-6)
-    premium = Rates(input=4e-5, cached=4e-6, output=8e-5)
-    return PriceList((("Metered", ((0, metered),)), ("Premium", ((0, premium),))))
+    return PriceList((((0, Rates(input=1e-6, cached=1e-7, output=2e-6)),),))
 
 
 class MeteredModel(ToolModel):
@@ -865,7 +862,6 @@ class MeteredModel(ToolModel):
 
     tools_now: list = Field(default_factory=list)
     last: tuple = (0, ())
-    provider: str = "Metered"
 
     def bind_tools(self, tools, **kwargs):
         self.tools_now = list(tools)
@@ -890,7 +886,7 @@ class MeteredModel(ToolModel):
                 "total_tokens": prompt + output,
                 "input_token_details": {"cache_read": cached},
             }
-            generation.message.response_metadata = {"cost": cost, "provider": self.provider}
+            generation.message.response_metadata = {"cost": cost}
         return result
 
 
@@ -928,80 +924,54 @@ def test_the_budget_guard_foresees_a_call_that_a_tool_group_makes_much_larger(wo
     # The closing answer binds no tools, so it reads the 19,000-token group listing
     # uncached: it costs more than a cached answer, but the run stays inside the budget.
     assert after.spent_usd <= 0.04 < before.spent_usd
-    guarded = after.model_calls[1]  # Priced at the provider that served the first call.
+    guarded = after.model_calls[0]
     assert guarded.estimated_tokens and guarded.predicted_usd is not None
-
-
-def guarded_reach_return(world, budget, provider="Metered"):
-    model = MeteredModel(responses=reach_return_model(world).responses, provider=provider)
-    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
-    runtime.prices = metered_prices()
-    try:
-        runtime.start(language_request(world).model_copy(update={"budget_usd": budget}))
-        wait_for(lambda: not runtime.working, timeout=30)
-        return model, runtime.snapshot()
-    finally:
-        runtime.close()
 
 
 @pytest.mark.failure("F13")
 def test_the_budget_guard_never_stops_a_run_that_its_budget_covers(world):
     """Seven tool calls and the answer cost about $0.03 here; a budget of $0.10 covers each
     call and a final answer, so nothing is held back."""
-    model, record = guarded_reach_return(world, 0.10)
-    assert record.status == "completed", record.message
-    assert len(record.stages) == 7 and record.spent_usd < 0.10
-    assert not any("spend budget" in str(m.content).lower() for m in model.inputs[-1][1:])
-    # Each call after the first was priced at the provider that served the one before it,
-    # and no prediction fell short of what the call cost.
-    assert record.model_calls[0].predicted_usd is None
-    for made in record.model_calls[1:]:
-        assert made.provider == "Metered" and made.predicted_usd is not None
-        assert made.predicted_usd >= made.cost_usd * 0.95, made
-
-
-@pytest.mark.failure("F13")
-def test_a_run_on_a_cheap_provider_is_not_priced_at_the_dearest_listed_one(world):
-    """The first guard priced every call at the dearest endpoint listed for the model and, at
-    $0.005, closed every run before its first tool. Priced at the provider that serves the
-    run, a budget that covers the run lets it finish, although the listing also holds one
-    forty times dearer."""
-    model, record = guarded_reach_return(world, 0.05)
-    assert record.status == "completed", record.message
-    assert len(record.stages) == 7 and record.spent_usd < 0.05
-    assert not any("spend budget" in str(m.content).lower() for m in model.inputs[-1][1:])
-    # At the Premium provider's rates the second call alone would pass this budget.
-    second = record.model_calls[1]
-    premium = metered_prices().rates(second.input_tokens, "Premium")
-    assert premium.input * second.input_tokens > 0.05
-
-
-@pytest.mark.failure("F13")
-def test_the_first_call_and_an_unlisted_provider_fall_back_to_the_last_calls_cost(world):
-    """Before any reply nothing says which provider serves the run, so the first call goes
-    ahead as before, even when alone it passes the budget; the run then ends in text. A
-    provider the listing does not name is guarded by the last call's cost too."""
-    model = MeteredModel(responses=[call("discover_tools"), AIMessage(content="Over budget.")])
+    model = MeteredModel(responses=reach_return_model(world).responses)
     runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
     runtime.prices = metered_prices()
     try:
-        # About 7,000 tokens at $1 per million: $0.007, more than this budget.
-        runtime.start(language_request(world).model_copy(update={"budget_usd": 0.005}))
+        runtime.start(language_request(world).model_copy(update={"budget_usd": 0.10}))
         wait_for(lambda: not runtime.working, timeout=30)
         record = runtime.snapshot()
         assert record.status == "completed", record.message
-        assert [s.title for s in record.stages] == ["discover_tools"]
-        assert "spend budget" not in str(model.inputs[0][-1].content).lower()
-        assert record.model_calls[0].predicted_usd is None
-        assert "budget is used up" in model.inputs[1][-1].content
+        assert len(record.stages) == 7 and record.spent_usd < 0.10
+        assert not any("spend budget" in str(m.content).lower() for m in model.inputs[-1][1:])
+        # Every call carried a prediction, and none fell short of what the call cost.
+        for made in record.model_calls:
+            assert made.predicted_usd is not None
+            assert made.predicted_usd >= made.cost_usd * 0.95, made
     finally:
         runtime.close()
-    model, record = guarded_reach_return(world, 0.10, provider="Unlisted")
-    assert record.status == "completed" and len(record.stages) == 7
-    assert all(made.predicted_usd is None for made in record.model_calls)
 
 
-def test_listed_prices_are_read_per_provider_with_the_long_prompt_tier():
+@pytest.mark.failure("F13")
+def test_the_first_call_is_priced_from_its_listed_prices_or_else_let_through(world):
+    """Before any cost is reported, the first call is priced from the listed prices with
+    nothing assumed cached; without a listing, it goes ahead as before."""
+    for prices, closes in ((metered_prices(), True), (None, False)):
+        model = MeteredModel(responses=[AIMessage(content="Nothing done yet.")])
+        runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda m=model: m)
+        runtime.prices = prices
+        try:
+            # About 7,000 tokens at $1 per million: $0.007, more than this budget.
+            runtime.start(language_request(world).model_copy(update={"budget_usd": 0.005}))
+            wait_for(lambda r=runtime: not r.working, timeout=30)
+            record = runtime.snapshot()
+            assert record.status == "completed", record.message
+            note = "room for this answer only ($0.00 of $0.01 spent)"
+            assert (note in str(model.inputs[0][-1].content)) is closes
+            assert (record.model_calls[0].predicted_usd is not None) is closes
+        finally:
+            runtime.close()
+
+
+def test_listed_prices_take_the_dearest_endpoint_and_the_long_prompt_tier():
     from workshop.agents.provider import PriceList
 
     haiku = {
@@ -1014,26 +984,13 @@ def test_listed_prices_are_read_per_provider_with_the_long_prompt_tier():
                        "input_cache_write_1h": "0.000001"}],
     }  # fmt: skip
     cheap = {"prompt": "0.00000002", "completion": "0.0000009", "request": "0.001"}
-    dear = {"prompt": "0.0000006", "completion": "0.0000024"}
-    prices = PriceList.from_listing(
-        {
-            "endpoints": [
-                {"provider_name": "Anthropic", "pricing": haiku},
-                {"provider_name": "Fireworks", "pricing": cheap},
-                {"provider_name": "Fireworks", "pricing": dear},
-            ]
-        }
-    )
-    # New input costs the hour-long cache write, and more from 100,000 prompt tokens.
-    anthropic = prices.rates(50_000, "Anthropic")
-    assert anthropic.input == pytest.approx(2e-7) and anthropic.cached == pytest.approx(1e-8)
-    assert prices.rates(120_000, "anthropic").input == pytest.approx(1e-6)
-    # A provider with several endpoints is priced at its dearest; one with no cache price
-    # reads cached input at the full input price.
-    fireworks = prices.rates(50_000, "Fireworks")
-    assert fireworks.input == pytest.approx(6e-7) and fireworks.cached == pytest.approx(6e-7)
-    assert fireworks.call == pytest.approx(0.001)
-    assert prices.rates(50_000, "Elsewhere") is None and prices.rates(50_000, None) is None
+    prices = PriceList.from_listing({"endpoints": [{"pricing": haiku}, {"pricing": cheap}]})
+    short = prices.rates(50_000)
+    # New input costs the hour-long cache write; an endpoint with no cache price reads its
+    # cached input at the full input price.
+    assert short.input == pytest.approx(2e-7) and short.cached == pytest.approx(2e-8)
+    assert short.output == pytest.approx(9e-7) and short.call == pytest.approx(0.001)
+    assert prices.rates(120_000).input == pytest.approx(1e-6)
 
 
 def test_a_run_out_of_working_time_is_warned_then_ends_in_text(world, monkeypatch):

@@ -302,30 +302,55 @@ checks on the CPU physics. No agent saw the tasks before the commit.
 - [The memory tasks](../eval/README.md#memory-tasks): 3 tasks that need a fact that only an
   earlier run in the project holds.
 
-**Human baseline.** One person does `v2-hip-0.12` with a Python script, the current practice,
-in 30 minutes or less ([protocol](../eval/human/README.md)). The agent and the scripted
-baseline do the same task, with the same pass conditions.
+### Baseline and test design (C4)
 
-**Is the comparison fair?** These conditions are the same for each design: the runtime, the
-physics, the movement executor and its 0.03 rad tolerance, the start state (a new project from
-the same template) and the checks. The conditions alternate in each repeat, so a change in
-provider speed has an effect on each condition. These differences remain:
+**Matched baseline.** The main comparison uses the rules baseline from section 3. The saved
+paraphrase batch contains all 30 pairs (10 cases × 3 repeats) on commit `973cd50`. Within each
+pair the agent and rules got the same prompt, robot and setup in a fresh project, the same
+scripted answers and approval decision, and the same CPU physics, tools, executor and checks.
+The recorded order alternated agent and rules within each repeat. Both passed through the
+same runtime with a $0.10 model budget per run and a $0.40 cap for the batch. The agent spent
+$0.1905 and the rules spent $0 with local patterns. All pairs finished within the batch cap.
+[Runner](../backend/workshop/benchmark/runner.py) · [Batch metadata](../eval/results/2026-12-03-paraphrase/metadata.json)
 
-- The scripted baseline gets the joint and the target as parameters. The agent must find them
-  in the text. This difference helps the baseline.
-- The scripted baseline has no model and no cost limit. Each agent run has a limit of $0.10.
-- DeepSeek and Haiku got the same tasks, code and limit. On held-out v1, Haiku did 1 repeat and
-  DeepSeek 3; on held-out v3, each did 2.
-- The human uses their usual tools, also an AI assistant. The protocol records each tool.
-- We wrote the rules baseline after the tasks, with their wording in view. This helps the
-  rules. The paraphrase set, written after the rules, measures how much: 6 of 30 against 60 of
-  78 on the original wording.
-- Our team wrote the tasks, and our team knows the system. Thus, we committed each held-out set
-  before its first run. Held-out v2 also has a case where we know that the controller fails (a
-  calf under load, F16), so that the set does not contain only tasks that we expect to pass.
+**Cases and protection from tuning.** The team chose 10 of the 26 cases (one from v1, eight
+from v2 and one from v3) and rewrote their prompts. Each task's notes name its original.
+We checked that the start state, scripted answers, approval decision and checks match the
+original for each paraphrase.
+The rules had been written with the original wording in view. Their implementation was
+committed in `b4240e0`, the new wording and checks were committed in `cca6c2d`, and the clean
+`973cd50` run began at 08:41 UTC on December 3. The archived source matches the batch's
+recorded SHA-256. The results below come from that first run of the fixed paraphrases.
+The team used earlier v1 and v2 failures to make fixes, so those results show prior performance.
+[Task definitions](../eval/tasks.json) · [Saved batch](../eval/results/2026-12-03-paraphrase/)
 
-*Pending: the timed attempt by a person, with this protocol. Until then, the comparison with
-the current workflow rests on the documented case in section 1.*
+**Selection check.** We compared performance on the originals selected for rewriting with the
+ones left out. Each original had three runs per condition. The original results match on task
+inputs and checks and come from their historical code snapshots. The new wording is the
+same-code comparison.
+
+| Cases | Agent passes | Rules passes |
+|---|---:|---:|
+| Original wording, 10 cases selected for rewriting | 24/30 | 24/30 |
+| Original wording, 16 other cases | 35/48 | 36/48 |
+| New wording, all 10 selected cases | 26/30 | 6/30 |
+
+The selected originals had equal pass counts. The team chose the cases by hand, and all 10 start
+from the Go2 template. They cover movement, clarification, refusal, scene editing, camera
+placement, training validation and approval. The rules' six passes came from two cases in
+which keeping the scene unchanged satisfies the required checks. We kept all 10 cases in
+the primary result, including the ambiguous hip request (F30). As a sensitivity check,
+omitting it leaves 26/27 passes for the agent and 6/27 for the rules. The three repeats per
+case measure repeatability on these prompts.
+[Original batches](../eval/results/README.md#the-rules-baseline-and-the-paraphrases-2026-12-03) · [Per-case results](../eval/results/2026-12-03-paraphrase-report.md)
+
+**Other comparisons.** The scripted movement gets the joint and target as parameters and has
+no model cost. DeepSeek and Haiku ran on the same code with a $0.10 per-run budget in each
+model comparison. In the v1 regression, Haiku did one repeat per case with a $0.30 batch cap.
+DeepSeek did three with a $0.40 cap. On v3, each did two. The separate 30-minute human attempt
+on `v2-hip-0.12` is pending. Its protocol records the participant's usual tools, and section 1
+documents the current workflow.
+[Human protocol](../eval/human/README.md) · [Session log](../eval/human/sessions.csv)
 
 ## 5. Results
 

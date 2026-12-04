@@ -73,20 +73,35 @@ def recall(records: Path | None, request: RecallRuns) -> dict:
         movements = _movements(run)
         joints = {name for movement in movements for name in movement["targets"]}
         text = " ".join([prompt.lower(), *(j.lower() for j in joints)])
-        if words and not all(word in text for word in words):
+        # Any word may match, and runs that match more words come first: requiring every
+        # word hid a run asked for as "spawn robot" when its request said "Spawn a Go1" (F32).
+        matched = sum(word in text for word in words)
+        if words and not matched:
             continue
         if request.joint and request.joint not in joints:
             continue
         found.append(
-            {
-                "run_id": str(run.id),
-                "started": run.created_at.isoformat(timespec="seconds"),
-                "request": prompt[:400],
-                "status": run.status,
-                "acceptance": run.acceptance.line if run.acceptance else None,
-                "movements": movements[:MOVEMENTS],
-                "cost_usd": round(run.spent_usd, 4),
-            }
+            (
+                matched,
+                {
+                    "run_id": str(run.id),
+                    "started": run.created_at.isoformat(timespec="seconds"),
+                    "request": prompt[:400],
+                    "status": run.status,
+                    "acceptance": run.acceptance.line if run.acceptance else None,
+                    "movements": movements[:MOVEMENTS],
+                    "cost_usd": round(run.spent_usd, 4),
+                },
+            )
         )
-    found.sort(key=lambda item: item["started"], reverse=True)
-    return {"note": NOTE, "runs": found[: request.limit], "searched": min(len(files), SEARCHED)}
+    found.sort(key=lambda item: (item[0], item[1]["started"]), reverse=True)
+    searched = min(len(files), SEARCHED)
+    runs = [run for _, run in found[: request.limit]]
+    result = {"note": NOTE, "runs": runs, "searched": searched}
+    if not found and searched:
+        # Told only "no runs", a model said that the project had no earlier runs (F32).
+        result["note"] = (
+            f"None of the {searched} earlier runs in this project matched. They exist: "
+            "call recall_runs with other words, or with no query for the latest runs."
+        )
+    return result

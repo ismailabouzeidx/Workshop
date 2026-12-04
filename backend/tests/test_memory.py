@@ -5,6 +5,7 @@ import json
 import shutil
 from pathlib import Path
 
+import pytest
 from langchain_core.messages import AIMessage
 from test_agent import wait_for
 from test_language_agent import ToolModel, call, language_request, world  # noqa: F401
@@ -16,6 +17,7 @@ from workshop.agents.runtime import AgentRuntime
 RUNS = Path(__file__).resolve().parents[2] / "eval" / "results" / "2026-12-03-heldout-v2" / "runs"
 HIP = "d1054343-dd01-4f56-9186-8289954575ad"  # v2-hip-0.12: front-right hip to 0.12 and back.
 CALF = "7a237356-b16f-4204-a434-b3a7163504dc"  # v2-calf-then-hip: the calf stopped short.
+GO1 = "1043116e-6aa5-4386-af0d-ee9f8494d185"  # v2-go1-thigh: "Spawn a Go1 beside the Go2, ..."
 
 
 def saved(tmp_path, *run_ids) -> Path:
@@ -39,6 +41,21 @@ def test_earlier_runs_are_found_by_words_or_joint_with_their_measurements(tmp_pa
     assert hip["movements"][0]["targets"] == {"FR_hip_joint": 0.12}
     assert len(recall(records, RecallRuns(limit=1))["runs"]) == 1
     assert recall(records, RecallRuns(query="camera"))["runs"] == []
+
+
+@pytest.mark.failure("F32")
+def test_a_search_finds_the_run_without_every_word_and_says_when_none_matched(tmp_path):
+    """In the memory rerun, "spawn robot" found nothing, because the earlier request said
+    "Spawn a Go1", and the agent told the person that the project had no earlier runs."""
+    records = saved(tmp_path, HIP, GO1)
+    found = recall(records, RecallRuns(query="spawn robot"))["runs"]
+    assert [run["run_id"] for run in found] == [GO1]
+    for query, order in (("go1 thigh settle", [GO1, HIP]), ("front-right hip settle", [HIP, GO1])):
+        # Both runs match "settle"; the one that matches more words comes first.
+        assert [run["run_id"] for run in recall(records, RecallRuns(query=query))["runs"]] == order
+    none = recall(records, RecallRuns(query="camera"))
+    assert none["runs"] == [] and "None of the 2 earlier runs" in none["note"]
+    assert "None of" not in recall(tmp_path / "empty", RecallRuns(query="camera"))["note"]
 
 
 def test_memory_returns_measurements_never_the_earlier_answer(tmp_path):

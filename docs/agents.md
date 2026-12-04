@@ -129,6 +129,11 @@ control-rate demonstrations separately. [Recording and export](data-collection.m
 When a task leaves out something that matters, such as "add a camera" without
 saying where, the model asks: the Agent panel shows its question with suggested
 answers and a box for your own. Otherwise its reply ends with the assumptions it made.
+The reply appears in the Agent panel as the model writes it, and a reasoning model's
+thinking shows dimmed above it while it works out what to do, so a long model call reads
+as progress rather than a stalled "Thinking…". The thinking stays with each turn afterwards;
+the composer's **Thinking** switch shows or hides it everywhere and is remembered. Enter
+sends a message; Shift+Enter starts a new line.
 Stopping a model turn also cancels a training job it started. After the turn finishes,
 use **Training → Cancel training** to stop its independent learning job.
 
@@ -217,8 +222,10 @@ Register it in Claude Code once, with absolute paths:
 claude mcp add workshop --env PYTHONPATH=/path/to/workshop/backend -- /path/to/workshop/.venv/bin/python -m workshop.agents.mcp_server --project /path/to/workshop-projects/demo --device cpu
 ```
 
-The connected agent shows up in the project as a run of stages, and the scene is saved to
-the project when it disconnects, so opening the project in the editor shows what it built.
+The connected agent shows up in the project as a run of stages. When it disconnects, the
+scene is saved to the project and the run is added to the project's conversation, so
+opening the project in the editor shows what it built and how its run ended. The agent's
+own replies stay in its client: MCP never sends them to Workshop.
 
 ## Run the reference workflow
 

@@ -42,6 +42,7 @@ from ..training.service import TrainingService
 from .camera_panel import CameraPanel
 from .conversation import Conversation
 from .conversation_view import ConversationView
+from .enter_sends import EnterSends
 from .environment_panel import EnvironmentPanel
 from .icons import icon
 from .mcp_hosting import McpHosting
@@ -247,6 +248,17 @@ class AgentPanel(QFrame):
         )
         self.budget.valueChanged.connect(self.preferences.save_budget_usd)
         context.addWidget(self.budget)
+        self.thinking = QToolButton()
+        self.thinking.setObjectName("composerToggle")
+        self.thinking.setText("Thinking")
+        self.thinking.setCheckable(True)
+        self.thinking.setChecked(self.preferences.show_thinking())
+        self.thinking.setAccessibleName("Show the model's thinking")
+        self.thinking.setToolTip(
+            "Show the model's reasoning above each answer, as it streams and afterwards."
+        )
+        self.thinking.toggled.connect(self._show_thinking)
+        context.addWidget(self.thinking)
         context.addStretch()
         submission = QHBoxLayout()
         submission.addStretch()
@@ -255,9 +267,10 @@ class AgentPanel(QFrame):
         self.run_button.setObjectName("sendButton")
         self.run_button.setShortcut("Ctrl+Return")
         self.run_button.setFixedSize(30, 30)
-        self.run_button.setToolTip("Send message")
+        self.run_button.setToolTip("Send message (Enter; Shift+Enter for a new line)")
         self.run_button.setAccessibleName("Run agent task")
         self.run_button.clicked.connect(self._start)
+        EnterSends(self.prompt, self.run_button)
         self.stop_button = QPushButton(icon("stop", "#e4e4e7"), "")
         self.stop_button.setFixedSize(30, 30)
         self.stop_button.setToolTip("Stop task")
@@ -303,6 +316,7 @@ class AgentPanel(QFrame):
         # The model's final answer, and the choices it made that nobody specified.
         self.reply = ConversationView()
         self.reply.dataset_root = session.dataset_root
+        self.reply.show_thinking = self.thinking.isChecked()
         self.reply.activity_requested.connect(lambda: self._show_details(0))
         self.reply.hide()
         self.task_layout.insertWidget(2, self.reply, 1)
@@ -463,6 +477,11 @@ class AgentPanel(QFrame):
     def _use_starter(self, prompt):
         self.prompt.setPlainText(prompt)
         self.prompt.setFocus()
+
+    def _show_thinking(self, on):
+        self.preferences.save_show_thinking(on)
+        self.reply.show_thinking = on
+        self._presentation()
 
     def _presentation(self):
         language = self.mode.currentIndex() == 0

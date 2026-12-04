@@ -225,6 +225,14 @@ class AgentRun(BaseModel):
     current_identity: TaskIdentity | None = None
     model: str | None = None
     model_response: str = ""
+    # While running, the reply the model is writing (or its last, while that reply's tools
+    # run) and the reasoning it streams before it, as they arrive; the Agent panel shows
+    # them. The tail only, and cleared when the run ends: model_response is the answer.
+    live_reply: str = ""
+    live_thinking: str = ""
+    # All the reasoning the model streamed during the run, a blank line between its
+    # replies; kept with the record (its tail) so the turn can show its thinking later.
+    thinking: str = ""
     question: PendingQuestion | None = None
     backend: str
     device: str

@@ -1,13 +1,43 @@
 """Native Markdown presentation of the project conversation."""
 
 import html
+from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QTextDocument
+from PySide6.QtCore import QRectF, Qt, QUrl, Signal
+from PySide6.QtGui import (
+    QColor,
+    QDesktopServices,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QTextCursor,
+    QTextDocument,
+    QTextFormat,
+    QTextFrameFormat,
+    QTextTable,
+)
 from PySide6.QtWidgets import QFrame, QTextBrowser
 
 from ..agents.acceptance import ACCEPTED, REVIEW, status_text
 from .conversation import activity_summary, dataset_links
+
+# Rich text draws its tables square and has no border-radius, so these backgrounds come
+# off the tables after each render and are painted rounded behind the text (_round).
+BUBBLE = "#18181b"  # the person's message
+CARD = "#141416"  # what a run produced, such as a dataset
+FAILURE = "#2a1416"  # a run that failed, with why
+TABLE = "#0f0f11"  # a reply's own Markdown table, its grid replaced by row lines
+RULE = "#26262b"
+RADIUS = 12
+# A table's panel colour, kept on its format once its own background is taken off.
+PANEL = QTextFormat.Property.UserProperty.value + 1
+# Set on the document, not in the page's head, so a turn inserted alone reads the same.
+PAGE = (
+    "p { margin-top:8px; margin-bottom:12px; } pre { white-space:pre-wrap; } "
+    "a { color:#a1a1aa; text-decoration:none; }"
+)
+# The latest part of a turn's reasoning shown, when thinking is on.
+THINKING_SHOWN = 6000
 
 
 class ConversationView(QTextBrowser):
@@ -25,7 +55,14 @@ class ConversationView(QTextBrowser):
         self._folders = {}
         self.anchorClicked.connect(self._follow)
         self.assumed = ()
+        # Each turn's reasoning, while it streams and afterwards; the Agent panel's Thinking
+        # switch sets it.
+        self.show_thinking = True
+        self.document().setDefaultStyleSheet(PAGE)
         self._key = None
+        self._past_turns = self._past_current = self._past_thinking = None
+        self._live_start, self._live = 0, ""
+        self._panels = []
 
     def _follow(self, url):
         relative = self._folders.get(url.toString())
@@ -48,12 +85,15 @@ class ConversationView(QTextBrowser):
             if self.dataset_root:
                 preview = (self.dataset_root / link.relative_path / "preview.png").resolve()
                 if preview.is_relative_to(self.dataset_root.resolve()) and preview.is_file():
+                    # Through loadResource, which rounds the picture's corners.
+                    rounded = QUrl.fromLocalFile(str(preview))
+                    rounded.setScheme("preview")
                     thumbnail = (
-                        f"<td><img src='{html.escape(preview.as_uri())}' "
+                        f"<td><img src='{html.escape(rounded.toString())}' "
                         "alt='First recorded frame'></td>"
                     )
             rows.append(
-                "<table bgcolor='#202124' cellspacing='0' cellpadding='8'><tr>"
+                f"<table bgcolor='{CARD}' cellspacing='0' cellpadding='10'><tr>"
                 f"{thumbnail}<td><b>{html.escape(link.dataset)}</b> · {label}<br>"
                 f"{link.episodes} {episodes} · {link.frames:,} frames<br>"
                 f"<a href='{key}'>Open dataset ↗</a></td></tr></table>"
@@ -61,57 +101,156 @@ class ConversationView(QTextBrowser):
         return "".join(rows)
 
     def show_turns(self, turns, record, split_assumptions):
-        key = (turns, record)
+        key = (turns, record, self.show_thinking)
         if key == self._key:
             return
         self._key = key
         scrollbar = self.verticalScrollBar()
         follow = scrollbar.value() >= scrollbar.maximum() - 24
         position = scrollbar.value()
-        rows = []
-        self._folders.clear()
-        for turn in turns:
-            if record is None or turn.id != record.id:
-                rows.append(
+        current = record.id if record is not None else None
+        live = self._live_turn(record, split_assumptions)
+        if (
+            turns != self._past_turns
+            or current != self._past_current
+            or self.show_thinking != self._past_thinking
+        ):
+            # The finished turns changed: lay the whole page out again.
+            self._past_turns, self._past_current = turns, current
+            self._past_thinking = self.show_thinking
+            self._folders.clear()
+            self.setHtml(
+                "".join(
                     self._turn(
                         turn.prompt,
                         turn.response,
                         status_text(turn.status, turn.result),
                         turn.summary,
+                        thinking=turn.thinking if self.show_thinking else "",
                         dataset_html=self._datasets(turn.id, turn.datasets),
                         reference=turn.reference,
                     )
-                )
-        if record is not None and record.profile == "language":
-            response, self.assumed = split_assumptions(record.model_response or "")
-            rows.append(
-                self._turn(
-                    record.request.prompt,
-                    response,
-                    status_text(record.status, record.outcome),
-                    activity_summary(record),
-                    activity=True,
-                    dataset_html=self._datasets(record.id, dataset_links(record)),
-                    reference=record.request.reference,
+                    for turn in turns
+                    if turn.id != current
                 )
             )
-            if self.assumed:
-                rows.append(
-                    "<p style='color:#c4b798'>Assumptions: "
-                    + html.escape(" · ".join(self.assumed))
-                    + "</p>"
-                )
-        self.setHtml(
-            "<html><head><style>body { color:#e4e4e7; font-size:14px; }"
-            "p { margin-top:8px; margin-bottom:12px; }"
-            "pre { white-space:pre-wrap; } a { color:#a1a1aa; text-decoration:none; }"
-            "</style></head><body>" + "".join(rows) + "</body></html>"
-        )
+            cursor = QTextCursor(self.document())
+            cursor.movePosition(QTextCursor.MoveOperation.End)
+            cursor.insertBlock()
+            self._live_start, self._live = cursor.position(), ""
+        if live != self._live:
+            # A streaming reply changes only the live turn at the end: replace just that,
+            # so the turns above keep their layout and the page does not flicker.
+            cursor = QTextCursor(self.document())
+            cursor.setPosition(self._live_start)
+            cursor.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
+            if live:
+                cursor.insertHtml(live)
+            else:
+                cursor.removeSelectedText()
+            self._live = live
+        self._round()
         scrollbar.setValue(scrollbar.maximum() if follow else position)
+
+    def _live_turn(self, record, split_assumptions):
+        """The run in progress, or the last one, as its turn: while it works, the reply as
+        the model writes it."""
+        if record is None or record.profile != "language":
+            self.assumed = ()
+            return ""
+        response, self.assumed = split_assumptions(record.model_response or "")
+        if record.active and not record.model_response:
+            response = record.live_reply
+        return self._turn(
+            record.request.prompt,
+            response,
+            status_text(record.status, record.outcome),
+            activity_summary(record),
+            activity=True,
+            thinking=record.thinking if self.show_thinking else "",
+            assumptions=self.assumed,
+            dataset_html=self._datasets(record.id, dataset_links(record)),
+            reference=record.request.reference,
+        )
+
+    def _round(self):
+        """Take each new table's square background off and keep it to paint rounded; a
+        reply's own Markdown table loses its grid for row lines on a rounded panel. A table
+        keeps its panel colour, so one seen before is not taken for a Markdown table."""
+        self._panels = []
+        frames = list(self.document().rootFrame().childFrames())
+        while frames:
+            frame = frames.pop()
+            frames.extend(frame.childFrames())
+            if not isinstance(frame, QTextTable):
+                continue
+            form = frame.format()
+            if not form.hasProperty(PANEL):
+                if form.background().style() == Qt.BrushStyle.NoBrush:
+                    form.setProperty(PANEL, QColor(TABLE))
+                    form.setBorder(0)
+                    form.setBorderCollapse(True)
+                    form.setCellSpacing(0)
+                    form.setCellPadding(7)
+                    _rule(frame)
+                else:
+                    form.setProperty(PANEL, form.background().color())
+                    form.clearBackground()
+                frame.setFormat(form)
+            self._panels.append((frame, form.colorProperty(PANEL), form.cellPadding()))
+
+    def loadResource(self, kind, name):
+        """A dataset's preview with rounded corners, to sit inside its rounded card."""
+        if name.scheme() != "preview":
+            return super().loadResource(kind, name)
+        path = Path(name.path()).resolve()
+        root = self.dataset_root.resolve() if self.dataset_root else None
+        picture = QImage()
+        if root and path.name == "preview.png" and path.is_relative_to(root):
+            picture.load(str(path))
+        if picture.isNull():
+            return picture
+        rounded = QImage(picture.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        rounded.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(rounded)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        outline = QPainterPath()
+        outline.addRoundedRect(QRectF(picture.rect()), RADIUS - 4, RADIUS - 4)
+        painter.setClipPath(outline)
+        painter.drawImage(0, 0, picture)
+        painter.end()
+        return rounded
+
+    def paintEvent(self, event):
+        if self._panels:
+            painter = QPainter(self.viewport())
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.translate(
+                -self.horizontalScrollBar().value(), -self.verticalScrollBar().value()
+            )
+            layout = self.document().documentLayout()
+            for frame, color, padding in self._panels:
+                # A table's bounding rect has its full size but starts at its first cell's
+                # text, inside the cell padding; with no border or spacing, step back out.
+                box = layout.frameBoundingRect(frame).translated(-padding, -padding)
+                painter.setBrush(color)
+                painter.drawRoundedRect(box, RADIUS, RADIUS)
+            painter.end()
+        super().paintEvent(event)
 
     @staticmethod
     def _turn(
-        prompt, response, status, summary, *, activity=False, reference=None, dataset_html=""
+        prompt,
+        response,
+        status,
+        summary,
+        *,
+        activity=False,
+        reference=None,
+        thinking="",
+        assumptions=(),
+        dataset_html="",
     ):
         document = QTextDocument()
         document.setMarkdown(response)
@@ -122,11 +261,20 @@ class ConversationView(QTextBrowser):
             else ""
         )
         return (
-            "<table width='100%' cellspacing='0' cellpadding='12'><tr>"
-            "<td bgcolor='#1e1e1e'><span style='color:#a1a1aa;font-size:11px'>You</span>"
+            f"<table width='100%' bgcolor='{BUBBLE}' cellspacing='0' cellpadding='14'><tr>"
+            "<td><span style='color:#a1a1aa;font-size:11px'>You</span>"
             f"<p>{html.escape(prompt).replace(chr(10), '<br>')}{attachment}</p></td></tr></table>"
             "<p style='color:#a1a1aa;font-size:11px;margin-top:26px'>Workshop</p>"
+            + _thinking(thinking)
             + prose
+            # Part of the answer, so above what the run produced and how it ended.
+            + (
+                "<p style='color:#c4b798'>Assumptions: "
+                + html.escape(" · ".join(assumptions))
+                + "</p>"
+                if assumptions
+                else ""
+            )
             + dataset_html
             + _summary(summary, status)
             + ("<p><a href='activity:latest'>View activity ↗</a></p>" if activity else "")
@@ -134,18 +282,51 @@ class ConversationView(QTextBrowser):
         )
 
 
+def _rule(table):
+    """A line under every row but the last, in place of a Markdown table's grid."""
+    for row in range(table.rows() - 1):
+        for column in range(table.columns()):
+            cell = table.cellAt(row, column)
+            form = cell.format().toTableCellFormat()
+            form.setBottomBorder(1)
+            form.setBottomBorderBrush(QColor(RULE))
+            form.setBottomBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+            cell.setFormat(form)
+
+
+def _thinking(thinking, shown=THINKING_SHOWN):
+    """A turn's reasoning, dimmed above its answer, its latest part only."""
+    if not thinking.strip():
+        return ""
+    tail = thinking if len(thinking) <= shown else "…" + thinking[-shown:]
+    return (
+        "<p style='color:#71717a;font-size:12px'><i>"
+        + html.escape(tail.strip()).replace(chr(10), "<br>")
+        + "</i></p>"
+    )
+
+
 def _summary(summary, status):
-    """The run's summary line; its acceptance verdict, when it moved a robot, on a line of
-    its own so a result that needs checking is not read as done."""
+    """The run's summary line, its status after a separator rather than after the summary's
+    own full stop ("7 tool calls · completed"); a failure as a red card that says why, and an
+    acceptance verdict, when the run moved a robot, on a line of its own so a result that
+    needs checking is not read as done."""
+    if status == "failed":
+        return (
+            f"<table width='100%' bgcolor='{FAILURE}' cellspacing='0' cellpadding='12'><tr><td>"
+            "<span style='color:#f87171;font-weight:600'>Failed</span><br>"
+            f"<span style='color:#fecaca'>{html.escape(summary.strip())}</span>"
+            "</td></tr></table>"
+        )
     for marker, color in ((REVIEW, "#e5b567"), (ACCEPTED, "#8fc99a")):
         head, found, verdict = summary.partition(marker)
         if found:
             return (
-                f"<p style='color:#a1a1aa;font-size:12px'>{html.escape(head.strip())}"
-                f" · {html.escape(status)}</p>"
+                "<p style='color:#a1a1aa;font-size:12px'>"
+                f"{html.escape(head.strip().removesuffix('.'))} · {html.escape(status)}</p>"
                 f"<p style='color:{color};font-size:13px'><b>{marker}</b>{html.escape(verdict)}</p>"
             )
     return (
-        f"<p style='color:#a1a1aa;font-size:12px'>{html.escape(summary)}"
-        f" · {html.escape(status)}</p>"
+        "<p style='color:#a1a1aa;font-size:12px'>"
+        f"{html.escape(summary.strip().removesuffix('.'))} · {html.escape(status)}</p>"
     )

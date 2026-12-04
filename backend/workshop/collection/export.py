@@ -100,18 +100,22 @@ def lerobot(episodes, output, name, spec):
     joints = spec["joints"]
     vector = {"dtype": "float32", "shape": (len(joints),), "names": joints}
     camera = f"observation.images.{spec['camera_id']}"
+    # The camera as video, as LeRobot records its own datasets: an MP4 under videos/ that
+    # players and the dataset viewer open, far smaller than PNGs inside the parquet. Its
+    # yuv420p frames need even sides, so any other camera keeps lossless images.
+    video = spec["width"] % 2 == 0 and spec["height"] % 2 == 0
     dataset = LeRobotDataset.create(
         f"workshop/{name}",
         fps=spec["fps"],
         robot_type=spec["robot_type"],
         root=output,
-        use_videos=False,
+        use_videos=video,
         features={
             "observation.state": vector,
             "observation.velocity": vector,
             "action": vector,
             camera: {
-                "dtype": "image",
+                "dtype": "video" if video else "image",
                 "shape": (spec["height"], spec["width"], 3),
                 "names": ["height", "width", "channels"],
             },
@@ -133,6 +137,11 @@ def lerobot(episodes, output, name, spec):
             dataset.save_episode()
     finally:
         dataset.finalize()
+        # LeRobot stages every frame as a PNG under images/ while it writes an episode and
+        # leaves the emptied folders behind, which read as a missing camera.
+        staging = Path(output) / "images"
+        if staging.is_dir() and not any(path.is_file() for path in staging.rglob("*")):
+            shutil.rmtree(staging)
 
 
 def main(folder, format_name, output, ids):

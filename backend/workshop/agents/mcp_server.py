@@ -648,6 +648,21 @@ def saving(project, session):
     return after_call
 
 
+def keep_turn(project, record) -> None:
+    """Add a finished run to `project`'s conversation, as the editor's Agent panel does for
+    the runs it hosts, so the editor opens the project on what the agent did. Over stdio
+    no Agent panel is open to do it."""
+    from ..desktop.conversation import Conversation
+
+    if record is None or record.active or record.profile != "language":
+        return
+    conversation = Conversation(project.file.parent / ".workshop" / "conversation.json")
+    if not conversation.error:
+        conversation.complete(record)
+    if conversation.error:
+        print(conversation.error, file=sys.stderr)
+
+
 def claim_stdout():
     """The protocol owns the original stdout. Everything else this process prints,
     before, during and after serving (warp kernel loads, MuJoCo warnings at exit), goes
@@ -753,6 +768,7 @@ def main(argv=None) -> int:
         except Exception as error:
             print(f"Could not save the project: {error}", file=sys.stderr)
         if runtime is not None:
+            keep_turn(project, runtime.snapshot())
             runtime.close()
         if session is not None:
             session.close()

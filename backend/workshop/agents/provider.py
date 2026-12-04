@@ -18,6 +18,9 @@ class ModelConnection:
     base_url: str = "http://127.0.0.1:11434"
     provider: str = "openrouter"
     api_key: str = field(default="", repr=False)
+    # OpenRouter only: the one serving provider to use (an endpoint tag such as "anthropic" or
+    # "deepseek"), with no fallback to another. None lets OpenRouter route each request.
+    serving_provider: str | None = None
 
     @property
     def label(self):
@@ -38,6 +41,7 @@ class ModelConnection:
             base_url=os.getenv("WORKSHOP_AGENT_BASE_URL", "").strip() or "http://127.0.0.1:11434",
             provider=os.getenv("WORKSHOP_AGENT_PROVIDER", "openrouter").strip().lower(),
             api_key=os.getenv("OPENROUTER_API_KEY", "").strip(),
+            serving_provider=os.getenv("WORKSHOP_OPENROUTER_PROVIDER", "").strip() or None,
         )
 
     def validate(self):
@@ -98,6 +102,10 @@ class ModelConnection:
                 timeout=600_000,
                 max_retries=0,
                 model_kwargs=CACHED if "anthropic/" in self.model else {},
+                # LangChain's own provider routing: pinned to one serving provider when set.
+                openrouter_provider={"order": [self.serving_provider], "allow_fallbacks": False}
+                if self.serving_provider
+                else None,
                 # Explicitly disable SDK retries as well as adapter retries.
                 client=OpenRouter(
                     api_key=self.api_key,

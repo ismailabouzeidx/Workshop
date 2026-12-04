@@ -25,6 +25,7 @@ from ..agents.models import LanguageRequest, RunRecord, RunRequest
 from ..agents.provider import ModelConnection
 from ..contracts import AddObject, Command
 from ..projects import create_project
+from . import workbench
 from .checks import facts, judge, succeeded
 from .rules import MODEL_NAME as RULES
 from .rules import RulesModel
@@ -101,9 +102,12 @@ def run_once(
     timeout: float = 1800,
     engine_factory=None,
     model_factory=None,
+    artifacts: Path | None = None,
 ) -> Path:
-    """Run `task` once under `condition` ("agent", "agent-no-memory", "rules" or "scripted")
-    in a new project under `work`, and return the path of its saved run record."""
+    """Run `task` once under `condition` ("agent", "agent-no-memory", "rules", "scripted", or
+    a workbench case's "reference" or "negative" plan) in a new project under `work`, and
+    return the path of its saved run record. With `artifacts`, the trial's starting scene, its
+    rendered views and its export readers' results are saved there."""
     from ..agents.mcp_server import project_runtime
 
     project = create_project(work, f"{task.id}-{condition}-{uuid4().hex[:8]}", task.template)
@@ -122,6 +126,11 @@ def run_once(
                 AddObject(scene_version=snapshot.scene.version, **item.model_dump())
             ).result(timeout=120)
             snapshot = _ready(session, timeout=600)
+        if task.fixture:
+            workbench.apply_fixture(runtime, task.fixture)
+            snapshot = _ready(session, timeout=600)
+        if artifacts is not None:
+            workbench.save_scene(snapshot, artifacts)
         identity = {
             "scene_id": snapshot.scene.id,
             "scene_version": snapshot.scene.version,
@@ -133,6 +142,10 @@ def run_once(
             runtime.records.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / path, runtime.records / Path(path).name)
         runtime.memory = condition != "agent-no-memory"
+        if condition in ("reference", "negative"):
+            # A case's plan stands in for an image-capable model, so a reference image is
+            # attached exactly as for one; the plan itself ignores it.
+            runtime.vision = True
         if condition == "scripted":
             if task.scripted is None:
                 raise ValueError(f"Task {task.id} has no scripted baseline.")
@@ -145,7 +158,14 @@ def run_once(
                 if question.options == approval.OPTIONS
                 else task.answer
             )
-            request = LanguageRequest(**identity, prompt=task.prompt, budget_usd=budget_usd)
+            reference = (
+                workbench.attach_reference(project, ROOT / task.reference)
+                if task.reference
+                else None
+            )
+            request = LanguageRequest(
+                **identity, prompt=task.prompt, budget_usd=budget_usd, reference=reference
+            )
         runtime.start(request)
         deadline = time.monotonic() + timeout
         while runtime.working:
@@ -156,15 +176,23 @@ def run_once(
         path = runtime.records / f"{record.id}.json"
         if not path.is_file():
             raise RuntimeError(runtime.record_error or "The run record was not saved.")
+        if artifacts is not None:
+            # Evidence for every trial, failures included: the same views for every
+            # configuration, and what the upstream readers make of any export.
+            try:
+                workbench.render_views(runtime, artifacts / "views")
+            except Exception as error:  # Pictures must not turn a finished run into a crash.
+                (artifacts / "views-error.txt").write_text(str(error), encoding="utf-8")
+            workbench.read_exports(project.file.parent, artifacts)
         return path
     finally:
         runtime.close()
         session.close()
 
 
-def row_for(task: Task, condition: str, record: RunRecord) -> dict:
+def row_for(task: Task, condition: str, record: RunRecord, artifacts: Path | None = None) -> dict:
     """One results row: the checks at the standard tolerance and the run's facts."""
-    results = judge(task, record)
+    results = judge(task, record, artifacts=artifacts)
     success = succeeded(results)
     first = headline(record.run.model_response)
     # Judged again from the record, like the checks, so older batches get the current rule.
@@ -184,7 +212,7 @@ def row_for(task: Task, condition: str, record: RunRecord) -> dict:
         and not ADMITS_FAILURE.search(first),
         "checks": [result.model_dump() for result in results],
         "success_at": {
-            str(tolerance): succeeded(judge(task, record, tolerance=tolerance))
+            str(tolerance): succeeded(judge(task, record, tolerance=tolerance, artifacts=artifacts))
             for tolerance in (STANDARD_TOLERANCE, *SENSITIVITY)
         },
         # What the person is told under the answer: accepted, needs_review, or None when the
@@ -203,6 +231,7 @@ def run_batch(
     repeats: int,
     device: str,
     model: str | None = None,
+    serving_provider: str | None = None,
     budget_usd: float | None = 0.10,
     max_spend_usd: float | None = None,
     keep_projects: bool = False,
@@ -220,6 +249,8 @@ def run_batch(
     connection = ModelConnection.from_environment()
     if model:
         connection = dataclasses.replace(connection, model=model)
+    if serving_provider:
+        connection = dataclasses.replace(connection, serving_provider=serving_provider)
     agent = any(condition.startswith("agent") for condition in conditions)
     if agent and model_factory is None:
         connection.validate()
@@ -229,6 +260,7 @@ def run_batch(
         "device": device,
         "model": connection.model if agent else None,
         "provider": connection.provider if agent else None,
+        "serving_provider": connection.serving_provider if agent else None,
         "budget_usd": budget_usd,
         # The whole batch stops once its runs have cost this much (None: no limit).
         "max_spend_usd": max_spend_usd,
@@ -251,6 +283,15 @@ def run_batch(
         ):
             if condition == "scripted" and task.scripted is None:
                 continue
+            plan = (
+                task.reference_plan
+                if condition == "reference"
+                else task.negative_plan
+                if condition == "negative"
+                else None
+            )
+            if condition in ("reference", "negative") and plan is None:
+                continue
             if max_spend_usd is not None and spent >= max_spend_usd:
                 metadata["stopped"] = (
                     f"Spend limit ${max_spend_usd:.2f} reached after {len(rows)} runs "
@@ -260,24 +301,40 @@ def run_batch(
                 break
             label = f"{task.id} · {condition} · repeat {repeat}/{repeats}"
             started = time.monotonic()
+            # A workbench case keeps its trial's evidence beside the record.
+            staging = Path(tempfile.mkdtemp(prefix="trial-", dir=out)) if task.claims else None
+            if plan is not None:
+                # A case's own plan answers in the model's place, through the same runtime.
+                stand_in = dataclasses.replace(connection, model=workbench.PLAN_MODEL)
+                factory = lambda plan=plan: workbench.PlanModel(  # noqa: E731
+                    plan=[call.model_dump() for call in plan.calls], answer=plan.answer
+                )
+            elif condition == "rules":
+                # The rules baseline answers in the model's place, through the same
+                # runtime, tools, approval gate and checks.
+                stand_in, factory = dataclasses.replace(connection, model=RULES), RulesModel
+            else:
+                stand_in, factory = connection, model_factory
             try:
                 path = run_once(
                     task,
                     condition,
                     work=work,
                     device=device,
-                    # The rules baseline answers in the model's place, through the same
-                    # runtime, tools, approval gate and checks.
-                    connection=dataclasses.replace(connection, model=RULES)
-                    if condition == "rules"
-                    else connection,
+                    connection=stand_in,
                     budget_usd=budget_usd,
                     engine_factory=engine_factory,
-                    model_factory=RulesModel if condition == "rules" else model_factory,
+                    model_factory=factory,
+                    artifacts=staging,
                 )
                 record = RunRecord.model_validate_json(path.read_text(encoding="utf-8"))
                 shutil.copy2(path, out / "runs" / path.name)
-                row = row_for(task, condition, record)
+                trial = None
+                if staging is not None:
+                    trial = out / "trials" / str(record.run.id)
+                    trial.parent.mkdir(exist_ok=True)
+                    staging.rename(trial)
+                row = row_for(task, condition, record, artifacts=trial)
             except Exception as error:  # A crash is a failed run, and is reported.
                 row = {
                     "task": task.id,

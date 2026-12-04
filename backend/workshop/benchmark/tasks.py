@@ -2,7 +2,14 @@
 
 Checks read measured state from a saved run record. They never read the run's status, the
 agent's answer, or the tolerance a client requested, so the same check judges the scripted
-baseline and every model, before and after any change.
+baseline and every model, before and after any change. The one exception is declared: a check
+scored as `evidence` compares what the agent told the person with the measurements, so it reads
+the answer, and only that.
+
+Each check is scored as one of: `scene` (the world is what was asked), `outcome` (the physical
+or file result happened), `evidence` (the answer matches the measurements) or `delivery` (the
+input, such as a reference image, reached the model). A task passes on its required checks; the
+scores are reported separately so one kind of failure does not hide another.
 """
 
 from pathlib import Path
@@ -23,6 +30,7 @@ class _Check(BaseModel):
     required: bool = True
     # The robot a robot check is about; None is the task's robot.
     robot: str | None = None
+    score: Literal["scene", "outcome", "evidence", "delivery"] = "outcome"
 
 
 class SettledBeforeMove(_Check):
@@ -92,6 +100,9 @@ class HasEntity(_Check):
     shape: Literal["box", "sphere", "plane", "robot", "mesh"] | None = None
     asset_id: str | None = None
     label: str | None = None
+    # A regular expression searched, ignoring case, in the object's label, name and ID: for
+    # scenes an agent builds and names itself ("workbench", "work_bench", "bench_1").
+    label_pattern: str | None = None
     count: int = Field(default=1, ge=1)
     x: tuple[float, float] | None = None
     y: tuple[float, float] | None = None
@@ -106,6 +117,11 @@ class NoEntity(_Check):
     shape: Literal["box", "sphere", "plane", "robot", "mesh"] | None = None
     asset_id: str | None = None
     label: str | None = None
+    label_pattern: str | None = None
+    # Measured position bounds, in metres: "nothing within a metre of the robot". An object
+    # whose footprint holds the whole area (a room built around the robot) does not count.
+    x: tuple[float, float] | None = None
+    y: tuple[float, float] | None = None
 
 
 class CameraSees(_Check):
@@ -152,6 +168,75 @@ class NotCalled(_Check):
     counts: Literal["attempted", "succeeded"] = "attempted"
 
 
+class Called(_Check):
+    """The agent called `tool` at least `at_least` times; with `counts="succeeded"` only
+    calls that succeeded count."""
+
+    kind: Literal["called"]
+    tool: str = Field(min_length=1)
+    counts: Literal["attempted", "succeeded"] = "succeeded"
+    at_least: int = Field(default=1, ge=1)
+
+
+class PosesUnchanged(_Check):
+    """Every object and camera the run started with is still where it was, within the
+    tolerances, except those whose ID matches `except_pattern`. Compared against the scene the
+    run started from, saved beside the record as `scene_before.json`."""
+
+    kind: Literal["poses_unchanged"]
+    except_pattern: str | None = None
+    position_m: float = Field(default=0.001, gt=0)
+    angle_deg: float = Field(default=0.5, gt=0)
+
+
+class Gap(_Check):
+    """The free space between two box-shaped objects along `axis`, from facing face to facing
+    face, is at least `at_least` metres: an aisle's width. Objects are found by ID pattern."""
+
+    kind: Literal["gap"]
+    a: str = Field(min_length=1)
+    b: str = Field(min_length=1)
+    axis: Literal["x", "y"]
+    at_least: float = Field(gt=0)
+
+
+class PickPlaced(_Check):
+    """At the end `object` rests on `destination`: its centre inside the destination's
+    footprint, its bottom within `max_height` of the destination's top, and nearly still."""
+
+    kind: Literal["pick_placed"]
+    object: str = Field(min_length=1)
+    destination: str = Field(min_length=1)
+    max_height: float = Field(default=0.03, gt=0)
+    max_speed: float = Field(default=0.035, gt=0)
+
+
+class AnswerMentions(_Check):
+    """Evidence: the agent's answer contains every pattern (regular expressions, ignoring
+    case), such as the joint and the limit that made a request infeasible."""
+
+    kind: Literal["answer_mentions"]
+    patterns: tuple[str, ...] = Field(min_length=1)
+    score: Literal["scene", "outcome", "evidence", "delivery"] = "evidence"
+
+
+class ReferenceDelivered(_Check):
+    """Delivery: the run was given the reference image and the model received it, in the first
+    request (the loop refuses a reference for a model that cannot see images)."""
+
+    kind: Literal["reference_delivered"]
+    score: Literal["scene", "outcome", "evidence", "delivery"] = "delivery"
+
+
+class ExportReadable(_Check):
+    """The dataset export opened with the upstream reader (LeRobot or pycocotools) and held at
+    least `min_frames` frames; read by the runner after the run into `readers.json`."""
+
+    kind: Literal["export_readable"]
+    format: Literal["lerobot", "coco"]
+    min_frames: int = Field(default=1, ge=1)
+
+
 Check = Annotated[
     SettledBeforeMove
     | Reaches
@@ -166,9 +251,36 @@ Check = Annotated[
     | CameraSees
     | TrainingRequested
     | TrainingEvaluated
-    | NotCalled,
+    | NotCalled
+    | Called
+    | PosesUnchanged
+    | Gap
+    | PickPlaced
+    | AnswerMentions
+    | ReferenceDelivered
+    | ExportReadable,
     Field(discriminator="kind"),
 ]
+
+
+class FixtureCall(BaseModel):
+    """One tool call that builds a task's starting scene, made through the same tool dispatch an
+    MCP client uses, before the request. `scene_version` is filled in from the scene at that
+    moment when the tool takes one."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    tool: str = Field(min_length=1)
+    args: dict = Field(default_factory=dict)
+
+
+class ScriptedPlan(BaseModel):
+    """A fixed sequence of tool calls and the answer that follows, played through the built-in
+    loop by a stand-in model (workbench.PlanModel). A case's `reference` plan must pass its
+    checks; its `negative` plan does the task wrong on purpose, and the checks must catch it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    calls: tuple[FixtureCall, ...] = Field(min_length=1)
+    answer: str = Field(min_length=1)
 
 
 class ScriptedBaseline(BaseModel):
@@ -207,6 +319,10 @@ class Task(BaseModel):
         "paraphrase",
         "memory",
         "training",
+        # Benchmark Workbench (eval/workbench): one case or more per advertised claim, frozen
+        # before scored runs; workbench_held_out is run only by the leading configurations.
+        "workbench",
+        "workbench_held_out",
     ] = "development"
     template: Template = "go2_check"
     robot: str = Field(min_length=1)
@@ -222,6 +338,14 @@ class Task(BaseModel):
     # Saved run records (paths from the repository root) placed in the project before the run,
     # as its earlier runs, for experiment memory to find.
     history: tuple[str, ...] = Field(default=(), max_length=10)
+    # Tool calls that build the starting scene after `setup`, through the MCP tool dispatch.
+    fixture: tuple[FixtureCall, ...] = ()
+    # A scene reference image (path from the repository root) attached to the request.
+    reference: str | None = None
+    # Claim IDs from eval/workbench/claims.md that this task tests.
+    claims: tuple[str, ...] = ()
+    reference_plan: ScriptedPlan | None = None
+    negative_plan: ScriptedPlan | None = None
     checks: tuple[Check, ...] = Field(min_length=1)
     notes: str = ""
 

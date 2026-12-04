@@ -37,7 +37,9 @@ def _rejudged(batch: Path, row: dict, task) -> dict:
         return row
     path = batch / "runs" / f"{row['run_id']}.json"
     record = RunRecord.model_validate_json(path.read_text(encoding="utf-8"))
-    return {**row_for(task, row["condition"], record), "repeat": row["repeat"]}
+    trial = batch / "trials" / row["run_id"]
+    artifacts = trial if trial.is_dir() else None
+    return {**row_for(task, row["condition"], record, artifacts=artifacts), "repeat": row["repeat"]}
 
 
 def wilson(successes: int, runs: int):

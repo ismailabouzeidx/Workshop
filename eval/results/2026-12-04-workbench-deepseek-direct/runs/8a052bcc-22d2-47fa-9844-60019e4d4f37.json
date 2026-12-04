@@ -1,0 +1,4614 @@
+{
+  "version": 1,
+  "run": {
+    "id": "8a052bcc-22d2-47fa-9844-60019e4d4f37",
+    "created_at": "2026-12-04T20:22:05.794143Z",
+    "profile": "language",
+    "request": {
+      "scene_id": "48a15f17-d7fe-459f-8448-cc6d04e5cfb4",
+      "scene_version": 4,
+      "episode": 4,
+      "entity_id": "robot_1",
+      "prompt": "Pick up the packet with the Panda and place it in the tray.",
+      "training_hours": 3.0,
+      "budget_usd": 0.1
+    },
+    "current_identity": {
+      "scene_id": "48a15f17-d7fe-459f-8448-cc6d04e5cfb4",
+      "scene_version": 4,
+      "episode": 4,
+      "entity_id": "robot_1"
+    },
+    "model": "deepseek/deepseek-v4.1-flash-1017",
+    "model_response": "The packet was picked up and placed in the tray — the pick-and-place reported `passed: true`.\n\n**Measured outcome**\n- Lift: 0.16 m (packet raised from the table top at z ≈ 0.77 to ≈ 0.93 m)\n- Carry: moved from (0.45, 0.18) to above the tray at (0.454, −0.199)\n- Release: fingers opened fully (0.04 → 0.04 rad), packet came to rest at **(0.452, −0.198, 0.790)**, quaternion ≈ upright, velocity ≈ 0 — i.e. sitting on the tray's top surface (tray top at z = 0.77, packet half-height 0.02)\n- Placement error: **3.5 mm** horizontally from the tray centre; `touching_destination: true`, release speed 0.0 m/s\n- Arm withdrew cleanly afterwards; final joint command settled within 0.025 rad on all axes (largest residual error 0.0053 rad on joint4)\n\nThe scene is left in the post-task state (packet in the tray, arm raised) and paused.\n\nAssumptions:\n- Grasp point: packet's geometric centre (local offset [0, 0, 0]), gripper pointing straight down with yaw 0°\n- Release point: tray centre, 4 cm above the tray's local origin ([0, 0, 0.04]) so the packet dropped ~1 cm onto the tray surface rather than being pressed into it",
+    "question": null,
+    "backend": "mjlab",
+    "device": "cuda:0",
+    "timestep": 0.004166666666666667,
+    "capabilities": {
+      "entity_id": "robot_1",
+      "tools": [
+        "observe",
+        "move_joints",
+        "cancel_action"
+      ],
+      "joints": [
+        {
+          "name": "joint1",
+          "lower": -2.8973,
+          "upper": 2.8973
+        },
+        {
+          "name": "joint2",
+          "lower": -1.7628,
+          "upper": 1.7628
+        },
+        {
+          "name": "joint3",
+          "lower": -2.8973,
+          "upper": 2.8973
+        },
+        {
+          "name": "joint4",
+          "lower": -3.0718,
+          "upper": -0.0698
+        },
+        {
+          "name": "joint5",
+          "lower": -2.8973,
+          "upper": 2.8973
+        },
+        {
+          "name": "joint6",
+          "lower": -0.0175,
+          "upper": 3.7525
+        },
+        {
+          "name": "joint7",
+          "lower": -2.8973,
+          "upper": 2.8973
+        },
+        {
+          "name": "finger_joint1",
+          "lower": 0.0,
+          "upper": 0.04
+        },
+        {
+          "name": "finger_joint2",
+          "lower": 0.0,
+          "upper": 0.04
+        }
+      ]
+    },
+    "status": "completed",
+    "stages": [
+      {
+        "key": "tool-1",
+        "title": "discover_tools",
+        "status": "succeeded",
+        "message": "13 tools · 9 joint limits",
+        "observation": null,
+        "action": null,
+        "arguments": {
+          "group": "core"
+        },
+        "result": {
+          "entity_id": "robot_1",
+          "scene_id": "48a15f17-d7fe-459f-8448-cc6d04e5cfb4",
+          "scene_version": 4,
+          "episode": 4,
+          "units": "meters; Z-up; quaternion wxyz; joints rad and rad/s",
+          "capabilities": {
+            "entity_id": "robot_1",
+            "tools": [
+              "observe",
+              "move_joints",
+              "cancel_action"
+            ],
+            "joints": [
+              {
+                "name": "joint1",
+                "lower": -2.8973,
+                "upper": 2.8973
+              },
+              {
+                "name": "joint2",
+                "lower": -1.7628,
+                "upper": 1.7628
+              },
+              {
+                "name": "joint3",
+                "lower": -2.8973,
+                "upper": 2.8973
+              },
+              {
+                "name": "joint4",
+                "lower": -3.0718,
+                "upper": -0.0698
+              },
+              {
+                "name": "joint5",
+                "lower": -2.8973,
+                "upper": 2.8973
+              },
+              {
+                "name": "joint6",
+                "lower": -0.0175,
+                "upper": 3.7525
+              },
+              {
+                "name": "joint7",
+                "lower": -2.8973,
+                "upper": 2.8973
+              },
+              {
+                "name": "finger_joint1",
+                "lower": 0.0,
+                "upper": 0.04
+              },
+              {
+                "name": "finger_joint2",
+                "lower": 0.0,
+                "upper": 0.04
+              }
+            ]
+          },
+          "tools": [
+            {
+              "name": "observe",
+              "description": "Read the latest immutable snapshot. Takes no arguments: call with {}.",
+              "input_schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            {
+              "name": "move_joints",
+              "description": "Submit absolute joint targets through the shared executor and backend controller. Motor limits remain enforced during physical execution.",
+              "input_schema": {
+                "$defs": {
+                  "JointTarget": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "title": "Name",
+                        "type": "string"
+                      },
+                      "position": {
+                        "title": "Position",
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "position"
+                    ],
+                    "title": "JointTarget",
+                    "type": "object"
+                  }
+                },
+                "additionalProperties": false,
+                "properties": {
+                  "entity_id": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "title": "Entity Id",
+                    "type": "string"
+                  },
+                  "scene_id": {
+                    "format": "uuid",
+                    "title": "Scene Id",
+                    "type": "string"
+                  },
+                  "scene_version": {
+                    "minimum": 0,
+                    "title": "Scene Version",
+                    "type": "integer"
+                  },
+                  "episode": {
+                    "minimum": 0,
+                    "title": "Episode",
+                    "type": "integer"
+                  },
+                  "expected_step": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "Expected Step"
+                  },
+                  "targets": {
+                    "items": {
+                      "$ref": "#/$defs/JointTarget"
+                    },
+                    "maxItems": 32,
+                    "minItems": 1,
+                    "title": "Targets",
+                    "type": "array"
+                  },
+                  "straight_path": {
+                    "default": false,
+                    "description": "Synchronize all axes to one joint-space line.",
+                    "title": "Straight Path",
+                    "type": "boolean"
+                  },
+                  "minimum_duration": {
+                    "default": 1,
+                    "maximum": 10,
+                    "minimum": 0.1,
+                    "title": "Minimum Duration",
+                    "type": "number"
+                  },
+                  "timeout": {
+                    "default": 5,
+                    "maximum": 30,
+                    "minimum": 0.5,
+                    "title": "Timeout",
+                    "type": "number"
+                  },
+                  "tolerance": {
+                    "default": 0.03,
+                    "description": "Accepted position error per joint, in joint units. Keep the default unless the user asks for a precision: a joint carrying load settles slightly short of its target. The result reports every joint's measured position either way.",
+                    "maximum": 0.1,
+                    "minimum": 0.005,
+                    "title": "Tolerance",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "entity_id",
+                  "scene_id",
+                  "scene_version",
+                  "episode",
+                  "targets"
+                ],
+                "title": "MoveJoints",
+                "type": "object"
+              }
+            },
+            {
+              "name": "cancel_action",
+              "description": "Cancel a movement by action ID and hold its last reference target.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "action_id": {
+                    "format": "uuid",
+                    "title": "Action Id",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "action_id"
+                ],
+                "title": "CancelAction",
+                "type": "object"
+              }
+            },
+            {
+              "name": "discover_tools",
+              "description": "Discover implemented tools and world identity. {} loads core tools. Use group='objects', 'world', 'robots', 'cameras', 'datasets', 'training' or 'assets'. core: observe, simulate, move_joints and cancel_action for the selected robot, and training jobs. objects: add a box or ball, move, list or remove objects, and simulate. world: terrain, objects, catalog models, structures, surfaces, lights, sky, looks and checks. robots: list, spawn and select robots. cameras: RGB-D cameras. datasets: record and export LeRobot or COCO. training: tasks and configuration checks. assets: the asset catalog, and environments authored in Blender.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "group": {
+                    "default": "core",
+                    "enum": [
+                      "core",
+                      "objects",
+                      "world",
+                      "robots",
+                      "cameras",
+                      "datasets",
+                      "training",
+                      "assets"
+                    ],
+                    "title": "Group",
+                    "type": "string"
+                  }
+                },
+                "title": "DiscoverRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "ask_user",
+              "description": "Ask the person one short question when the task leaves out something only they can decide (where, which, how many, how big) and the scene does not answer it, e.g. 'add a camera' without saying where. Offer up to four concrete options. Waits for the answer, which the person may also type themselves.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "question": {
+                    "description": "One short question the person can answer.",
+                    "maxLength": 400,
+                    "minLength": 1,
+                    "title": "Question",
+                    "type": "string"
+                  },
+                  "options": {
+                    "default": [],
+                    "description": "Up to four concrete answers offered as buttons; the person may type another.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 4,
+                    "title": "Options",
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "question"
+                ],
+                "title": "AskUser",
+                "type": "object"
+              }
+            },
+            {
+              "name": "simulate",
+              "description": "Run the existing simulation for 0.1–5 seconds, pause, and return real state.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "seconds": {
+                    "maximum": 5,
+                    "minimum": 0.1,
+                    "title": "Seconds",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "seconds"
+                ],
+                "title": "SimulateRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "recall_runs",
+              "description": "Find what earlier runs in this project measured, newest first: each run's request, status, movements with their measured results, acceptance verdict and cost. Use it when the person refers to an earlier run ('last time', 'again', 'the joint that stopped short').",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "query": {
+                    "anyOf": [
+                      {
+                        "maxLength": 200,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Words to find in earlier requests or joint names, e.g. 'calf' or 'camera'. Leave it out for the latest runs.",
+                    "title": "Query"
+                  },
+                  "joint": {
+                    "anyOf": [
+                      {
+                        "maxLength": 64,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Only runs that moved this joint, e.g. 'RR_calf_joint'.",
+                    "title": "Joint"
+                  },
+                  "limit": {
+                    "default": 5,
+                    "description": "How many runs to return.",
+                    "maximum": 10,
+                    "minimum": 1,
+                    "title": "Limit",
+                    "type": "integer"
+                  }
+                },
+                "title": "RecallRuns",
+                "type": "object"
+              }
+            },
+            {
+              "name": "start_training",
+              "description": "Start mjlab / RSL-RL PPO for the selected robot on a built-in task or a custom task spec. Defaults to the selected robot's baseline, 1500 iterations, 256 environments and seed 42. Returns a job ID immediately; saves checkpoints and evaluates the task's own measures from rest. On the CPU a job is limited to 20 iterations and 64 environments: a check of the loop that learns no policy.",
+              "input_schema": {
+                "$defs": {
+                  "TerrainDefinition": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "default": "flat",
+                        "enum": [
+                          "flat",
+                          "stairs",
+                          "rough",
+                          "hurdles"
+                        ],
+                        "title": "Kind",
+                        "type": "string"
+                      },
+                      "seed": {
+                        "default": 42,
+                        "maximum": 2147483647,
+                        "minimum": 0,
+                        "title": "Seed",
+                        "type": "integer"
+                      },
+                      "size": {
+                        "default": 8,
+                        "maximum": 20,
+                        "minimum": 4,
+                        "title": "Size",
+                        "type": "number"
+                      },
+                      "step_height": {
+                        "default": 0.08,
+                        "maximum": 0.25,
+                        "minimum": 0.01,
+                        "title": "Step Height",
+                        "type": "number"
+                      },
+                      "step_width": {
+                        "default": 0.35,
+                        "maximum": 1,
+                        "minimum": 0.2,
+                        "title": "Step Width",
+                        "type": "number"
+                      },
+                      "roughness": {
+                        "default": 0.03,
+                        "maximum": 0.15,
+                        "minimum": 0,
+                        "title": "Roughness",
+                        "type": "number"
+                      },
+                      "hurdle_height": {
+                        "default": 0.12,
+                        "description": "Height of the hurdle bars, in meters. A Go2 steps over 0.12 m bars; to make a robot jump, set them taller than it can step over.",
+                        "maximum": 0.4,
+                        "minimum": 0.02,
+                        "title": "Hurdle Height",
+                        "type": "number"
+                      },
+                      "levels": {
+                        "default": 1,
+                        "description": "Patches in a row of rising difficulty, up to this terrain's own settings. Set by training: a task with a terrain curriculum trains on at least 10. Leave it at 1.",
+                        "maximum": 20,
+                        "minimum": 1,
+                        "title": "Levels",
+                        "type": "integer"
+                      },
+                      "patches": {
+                        "default": 1,
+                        "description": "Training only: patches of this terrain side by side, robots spread evenly across them, each patch drawn from the *_range settings. 1 trains on one patch at this terrain's own settings.",
+                        "maximum": 32,
+                        "minimum": 1,
+                        "title": "Patches",
+                        "type": "integer"
+                      },
+                      "step_height_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] stair rise in meters the patches draw from; with levels, rising from low to high. Evaluation uses step_height.",
+                        "title": "Step Height Range"
+                      },
+                      "step_width_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] tread depth in meters; harder patches are narrower. Evaluation uses step_width.",
+                        "title": "Step Width Range"
+                      },
+                      "roughness_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] bump height in meters for rough patches. Evaluation uses roughness.",
+                        "title": "Roughness Range"
+                      },
+                      "hurdle_height_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] bar height in meters for hurdle patches. Evaluation uses hurdle_height.",
+                        "title": "Hurdle Height Range"
+                      }
+                    },
+                    "title": "TerrainDefinition",
+                    "type": "object"
+                  }
+                },
+                "additionalProperties": false,
+                "properties": {
+                  "iterations": {
+                    "default": 1500,
+                    "maximum": 10000,
+                    "minimum": 10,
+                    "title": "Iterations",
+                    "type": "integer"
+                  },
+                  "num_envs": {
+                    "default": 256,
+                    "description": "Environments trained side by side. Legged robots fit 512-1024 on a 6 GB GPU; an arm uses far less, and manipulation learns from many more samples (mjlab's lift-cube recipe uses 4096).",
+                    "maximum": 4096,
+                    "minimum": 32,
+                    "title": "Num Envs",
+                    "type": "integer"
+                  },
+                  "seed": {
+                    "default": 42,
+                    "maximum": 2147483647,
+                    "minimum": 0,
+                    "title": "Seed",
+                    "type": "integer"
+                  },
+                  "task": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "A built-in task from list_training_tasks. Omit for the selected robot's baseline: walk, biped-walk, joint-pose or stabilize for source actuators.",
+                    "title": "Task"
+                  },
+                  "spec": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "A custom task instead of task: a spec document, usually {'extends': '<built-in task>', ...changes} as a JSON merge patch.",
+                    "title": "Spec"
+                  },
+                  "environment": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TerrainDefinition"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "world_variants": {
+                    "default": 1,
+                    "description": "Generated worlds only: train across this many of the world's training variants at once, robots spread evenly over them; each must be validated. 1 trains in the loaded variant; evaluation stays on the held-out one.",
+                    "maximum": 8,
+                    "minimum": 1,
+                    "title": "World Variants",
+                    "type": "integer"
+                  },
+                  "algorithm": {
+                    "const": "ppo",
+                    "default": "ppo",
+                    "title": "Algorithm",
+                    "type": "string"
+                  },
+                  "rollout_steps": {
+                    "default": 24,
+                    "maximum": 64,
+                    "minimum": 8,
+                    "title": "Rollout Steps",
+                    "type": "integer"
+                  },
+                  "minibatch_size": {
+                    "anyOf": [
+                      {
+                        "maximum": 32768,
+                        "minimum": 64,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "Minibatch Size"
+                  },
+                  "learning_rate": {
+                    "default": 0.001,
+                    "exclusiveMinimum": 0,
+                    "maximum": 0.01,
+                    "title": "Learning Rate",
+                    "type": "number"
+                  },
+                  "continue_from": {
+                    "anyOf": [
+                      {
+                        "format": "uuid",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "A finished job of this robot whose policy this one starts from, instead of from scratch: after changing rewards, terminations, events or curricula. Its observations and actions must be the same.",
+                    "title": "Continue From"
+                  }
+                },
+                "title": "TrainingRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "wait_for_training",
+              "description": "Wait until a job finishes, or for `minutes`, then return its report: each requirement as measured and as the policy measured at the start, how failed test episodes ended and which terminations ended them, and learning curves (total and per-term reward, episode length, the share of episodes each termination ended, curriculum levels, metrics) at five points. Waiting does not count against the run's time; it ends early if the training budget runs out or the person stops.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "job_id": {
+                    "format": "uuid",
+                    "title": "Job Id",
+                    "type": "string"
+                  },
+                  "minutes": {
+                    "anyOf": [
+                      {
+                        "exclusiveMinimum": 0,
+                        "maximum": 600,
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Return after this long with a progress report, to judge early whether it is learning; omit to wait until the job finishes.",
+                    "title": "Minutes"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "title": "TrainingWait",
+                "type": "object"
+              }
+            },
+            {
+              "name": "training_report",
+              "description": "A job's report now, as wait_for_training returns it: progress and learning curves while it trains, and its evaluation once finished. Use it for earlier attempts.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "job_id": {
+                    "format": "uuid",
+                    "title": "Job Id",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "title": "JobRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "training_status",
+              "description": "Read a job by job_id: actual iteration, TensorBoard metrics, checkpoint and measured evaluation. Use a real UUID from start_training or list_training_runs; never guess one. Never infer task success from training status alone.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "job_id": {
+                    "format": "uuid",
+                    "title": "Job Id",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "title": "JobRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "list_training_runs",
+              "description": "List this robot's saved training jobs: actual UUIDs, status and evaluation. Call this first to inspect an existing run. Takes exactly {}. observe cannot find job IDs.",
+              "input_schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            {
+              "name": "cancel_training",
+              "description": "Cancel this robot's training job by job_id; retain logs and checkpoints.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "job_id": {
+                    "format": "uuid",
+                    "title": "Job Id",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "title": "JobRequest",
+                "type": "object"
+              }
+            }
+          ],
+          "movement_adapter": "Waits for measured completion, then pauses physics. Returns a snapshot; the trace retains completion measurements.",
+          "groups": [
+            "core",
+            "world",
+            "objects",
+            "robots",
+            "cameras",
+            "datasets",
+            "training",
+            "assets"
+          ],
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.0,
+            "left_usd": 0.1
+          }
+        },
+        "started_at": "2026-12-04T20:22:07.171796Z",
+        "finished_at": "2026-12-04T20:22:07.180871Z"
+      },
+      {
+        "key": "tool-2",
+        "title": "observe",
+        "status": "succeeded",
+        "message": "Step 0 · 0.000 s",
+        "observation": {
+          "step": 0,
+          "time": 0.0,
+          "contacts": 4,
+          "robot": {
+            "id": "robot_1",
+            "position": [
+              0.0,
+              0.0,
+              0.75
+            ],
+            "quaternion": [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "velocity": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "joints": [
+              {
+                "name": "joint1",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "joint2",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "joint3",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "joint4",
+                "position": -1.5707900524139404,
+                "velocity": 0.0
+              },
+              {
+                "name": "joint5",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "joint6",
+                "position": 1.5707900524139404,
+                "velocity": 0.0
+              },
+              {
+                "name": "joint7",
+                "position": -0.7853000164031982,
+                "velocity": 0.0
+              },
+              {
+                "name": "finger_joint1",
+                "position": 0.03999999910593033,
+                "velocity": 0.0
+              },
+              {
+                "name": "finger_joint2",
+                "position": 0.03999999910593033,
+                "velocity": 0.0
+              }
+            ],
+            "targets": [
+              {
+                "name": "joint1",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "joint2",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "joint3",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "joint4",
+                "position": -1.5707900524139404,
+                "velocity": 0.0
+              },
+              {
+                "name": "joint5",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "joint6",
+                "position": 1.5707900524139404,
+                "velocity": 0.0
+              },
+              {
+                "name": "joint7",
+                "position": -0.7853000164031982,
+                "velocity": 0.0
+              },
+              {
+                "name": "finger_joint1",
+                "position": 0.03999999910593033,
+                "velocity": 0.0
+              },
+              {
+                "name": "finger_joint2",
+                "position": 0.03999999910593033,
+                "velocity": 0.0
+              }
+            ],
+            "bodies": [
+              {
+                "name": "mocap_base",
+                "position": [
+                  0.0,
+                  0.0,
+                  0.75
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "link0",
+                "position": [
+                  0.0,
+                  0.0,
+                  0.75
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "link1",
+                "position": [
+                  0.0,
+                  0.0,
+                  1.0829999446868896
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "link2",
+                "position": [
+                  0.0,
+                  0.0,
+                  1.0829999446868896
+                ],
+                "quaternion": [
+                  0.7071068286895752,
+                  -0.7071068286895752,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "link3",
+                "position": [
+                  0.0,
+                  -2.3936317372630356e-9,
+                  1.3990000486373901
+                ],
+                "quaternion": [
+                  1.0,
+                  2.5032576900230197e-8,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "link4",
+                "position": [
+                  0.08250000327825546,
+                  -2.3936317372630356e-9,
+                  1.3990000486373901
+                ],
+                "quaternion": [
+                  0.5000016093254089,
+                  0.5000016093254089,
+                  0.49999842047691345,
+                  -0.49999842047691345
+                ]
+              },
+              {
+                "name": "link5",
+                "position": [
+                  0.4664995074272156,
+                  -3.35374714666159e-8,
+                  1.4815025329589844
+                ],
+                "quaternion": [
+                  0.7071090340614319,
+                  -5.476639586277088e-9,
+                  0.7071045637130737,
+                  1.4205538079181679e-8
+                ]
+              },
+              {
+                "name": "link6",
+                "position": [
+                  0.4664995074272156,
+                  -3.35374714666159e-8,
+                  1.4815025329589844
+                ],
+                "quaternion": [
+                  0.7071068286895752,
+                  0.7071068286895752,
+                  -1.4209115661856231e-8,
+                  1.4209115661856231e-8
+                ]
+              },
+              {
+                "name": "link7",
+                "position": [
+                  0.5544995069503784,
+                  -3.35374714666159e-8,
+                  1.4815025329589844
+                ],
+                "quaternion": [
+                  3.0816565299573995e-8,
+                  0.9238983392715454,
+                  0.3826380968093872,
+                  8.987065314158826e-9
+                ]
+              },
+              {
+                "name": "hand",
+                "position": [
+                  0.5544995069503784,
+                  -3.889444144533627e-8,
+                  1.3745025396347046
+                ],
+                "quaternion": [
+                  3.190999464663946e-8,
+                  0.7071415185928345,
+                  0.7070720791816711,
+                  -3.4900222711797824e-9
+                ]
+              },
+              {
+                "name": "left_finger",
+                "position": [
+                  0.5944995284080505,
+                  -3.968571945733856e-6,
+                  1.3161025047302246
+                ],
+                "quaternion": [
+                  3.190999464663946e-8,
+                  0.7071415185928345,
+                  0.7070720791816711,
+                  -3.4900222711797824e-9
+                ]
+              },
+              {
+                "name": "right_finger",
+                "position": [
+                  0.5144994854927063,
+                  3.8873199628142174e-6,
+                  1.3161025047302246
+                ],
+                "quaternion": [
+                  3.4900222711797824e-9,
+                  0.7070720791816711,
+                  -0.7071415185928345,
+                  3.190999464663946e-8
+                ]
+              }
+            ]
+          }
+        },
+        "action": null,
+        "arguments": {},
+        "result": {
+          "scene_version": 4,
+          "revision": 15,
+          "status": "paused",
+          "ready": true,
+          "preparation": null,
+          "time": 0.0,
+          "steps": 0,
+          "episode": 4,
+          "timestep": 0.004166666666666667,
+          "backend": "mjlab",
+          "device": "cuda:0",
+          "error": null,
+          "contacts": 4,
+          "recording_dataset": null,
+          "action": null,
+          "scene": {
+            "id": "48a15f17-d7fe-459f-8448-cc6d04e5cfb4",
+            "version": 4,
+            "next_robot": 2,
+            "entities": [
+              {
+                "id": "ground",
+                "name": "Ground",
+                "label": "ground",
+                "shape": "plane",
+                "size": [
+                  20.0,
+                  20.0,
+                  0.0
+                ],
+                "position": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#444444",
+                "mass": 0.0,
+                "asset_id": null,
+                "initial_joints": [],
+                "controller": "passive",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              },
+              {
+                "id": "table",
+                "name": "table",
+                "label": "table",
+                "shape": "box",
+                "size": [
+                  1.0,
+                  0.8,
+                  0.75
+                ],
+                "position": [
+                  0.45,
+                  0.0,
+                  0.375
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#8a9bac",
+                "mass": 0.0,
+                "asset_id": null,
+                "initial_joints": [],
+                "controller": "passive",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              },
+              {
+                "id": "robot_1",
+                "name": "Franka Robotics Panda · 1",
+                "label": "robot",
+                "shape": "robot",
+                "size": [
+                  0.8453913657343228,
+                  0.300385021815755,
+                  0.911216711788345
+                ],
+                "position": [
+                  0.0,
+                  0.0,
+                  0.75
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#e0e1e4",
+                "mass": 17.451901000000003,
+                "asset_id": "menagerie_panda_feadf76d42f8",
+                "initial_joints": [
+                  {
+                    "name": "joint1",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "joint2",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "joint3",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "joint4",
+                    "position": -1.57079,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "joint5",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "joint6",
+                    "position": 1.57079,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "joint7",
+                    "position": -0.7853,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "finger_joint1",
+                    "position": 0.04,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "finger_joint2",
+                    "position": 0.04,
+                    "velocity": 0.0
+                  }
+                ],
+                "controller": "source_position",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              },
+              {
+                "id": "packet",
+                "name": "packet",
+                "label": "packet",
+                "shape": "box",
+                "size": [
+                  0.05,
+                  0.05,
+                  0.04
+                ],
+                "position": [
+                  0.45,
+                  0.18,
+                  0.77
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#8a9bac",
+                "mass": 0.1,
+                "asset_id": null,
+                "initial_joints": [],
+                "controller": "passive",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              },
+              {
+                "id": "tray",
+                "name": "tray",
+                "label": "tray",
+                "shape": "box",
+                "size": [
+                  0.16,
+                  0.12,
+                  0.02
+                ],
+                "position": [
+                  0.45,
+                  -0.2,
+                  0.76
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#8a9bac",
+                "mass": 0.0,
+                "asset_id": null,
+                "initial_joints": [],
+                "controller": "passive",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              }
+            ],
+            "terrain": {
+              "kind": "flat",
+              "seed": 42,
+              "size": 8.0,
+              "step_height": 0.08,
+              "step_width": 0.35,
+              "roughness": 0.03,
+              "hurdle_height": 0.12,
+              "levels": 1,
+              "patches": 1,
+              "step_height_range": null,
+              "step_width_range": null,
+              "roughness_range": null,
+              "hurdle_height_range": null
+            },
+            "cameras": [],
+            "source_environment": null,
+            "look": null
+          },
+          "entities": [
+            {
+              "id": "ground",
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "velocity": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "joints": [],
+              "targets": [],
+              "bodies": []
+            },
+            {
+              "id": "table",
+              "position": [
+                0.45,
+                0.0,
+                0.375
+              ],
+              "quaternion": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "velocity": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "joints": [],
+              "targets": [],
+              "bodies": []
+            },
+            {
+              "id": "robot_1",
+              "position": [
+                0.0,
+                0.0,
+                0.75
+              ],
+              "quaternion": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "velocity": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "joints": [
+                {
+                  "name": "joint1",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "joint2",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "joint3",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "joint4",
+                  "position": -1.5707900524139404,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "joint5",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "joint6",
+                  "position": 1.5707900524139404,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "joint7",
+                  "position": -0.7853000164031982,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "finger_joint1",
+                  "position": 0.03999999910593033,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "finger_joint2",
+                  "position": 0.03999999910593033,
+                  "velocity": 0.0
+                }
+              ],
+              "targets": [
+                {
+                  "name": "joint1",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "joint2",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "joint3",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "joint4",
+                  "position": -1.5707900524139404,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "joint5",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "joint6",
+                  "position": 1.5707900524139404,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "joint7",
+                  "position": -0.7853000164031982,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "finger_joint1",
+                  "position": 0.03999999910593033,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "finger_joint2",
+                  "position": 0.03999999910593033,
+                  "velocity": 0.0
+                }
+              ],
+              "bodies": [
+                {
+                  "name": "mocap_base",
+                  "position": [
+                    0.0,
+                    0.0,
+                    0.75
+                  ],
+                  "quaternion": [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "link0",
+                  "position": [
+                    0.0,
+                    0.0,
+                    0.75
+                  ],
+                  "quaternion": [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "link1",
+                  "position": [
+                    0.0,
+                    0.0,
+                    1.0829999446868896
+                  ],
+                  "quaternion": [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "link2",
+                  "position": [
+                    0.0,
+                    0.0,
+                    1.0829999446868896
+                  ],
+                  "quaternion": [
+                    0.7071068286895752,
+                    -0.7071068286895752,
+                    0.0,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "link3",
+                  "position": [
+                    0.0,
+                    -2.3936317372630356e-9,
+                    1.3990000486373901
+                  ],
+                  "quaternion": [
+                    1.0,
+                    2.5032576900230197e-8,
+                    0.0,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "link4",
+                  "position": [
+                    0.08250000327825546,
+                    -2.3936317372630356e-9,
+                    1.3990000486373901
+                  ],
+                  "quaternion": [
+                    0.5000016093254089,
+                    0.5000016093254089,
+                    0.49999842047691345,
+                    -0.49999842047691345
+                  ]
+                },
+                {
+                  "name": "link5",
+                  "position": [
+                    0.4664995074272156,
+                    -3.35374714666159e-8,
+                    1.4815025329589844
+                  ],
+                  "quaternion": [
+                    0.7071090340614319,
+                    -5.476639586277088e-9,
+                    0.7071045637130737,
+                    1.4205538079181679e-8
+                  ]
+                },
+                {
+                  "name": "link6",
+                  "position": [
+                    0.4664995074272156,
+                    -3.35374714666159e-8,
+                    1.4815025329589844
+                  ],
+                  "quaternion": [
+                    0.7071068286895752,
+                    0.7071068286895752,
+                    -1.4209115661856231e-8,
+                    1.4209115661856231e-8
+                  ]
+                },
+                {
+                  "name": "link7",
+                  "position": [
+                    0.5544995069503784,
+                    -3.35374714666159e-8,
+                    1.4815025329589844
+                  ],
+                  "quaternion": [
+                    3.0816565299573995e-8,
+                    0.9238983392715454,
+                    0.3826380968093872,
+                    8.987065314158826e-9
+                  ]
+                },
+                {
+                  "name": "hand",
+                  "position": [
+                    0.5544995069503784,
+                    -3.889444144533627e-8,
+                    1.3745025396347046
+                  ],
+                  "quaternion": [
+                    3.190999464663946e-8,
+                    0.7071415185928345,
+                    0.7070720791816711,
+                    -3.4900222711797824e-9
+                  ]
+                },
+                {
+                  "name": "left_finger",
+                  "position": [
+                    0.5944995284080505,
+                    -3.968571945733856e-6,
+                    1.3161025047302246
+                  ],
+                  "quaternion": [
+                    3.190999464663946e-8,
+                    0.7071415185928345,
+                    0.7070720791816711,
+                    -3.4900222711797824e-9
+                  ]
+                },
+                {
+                  "name": "right_finger",
+                  "position": [
+                    0.5144994854927063,
+                    3.8873199628142174e-6,
+                    1.3161025047302246
+                  ],
+                  "quaternion": [
+                    3.4900222711797824e-9,
+                    0.7070720791816711,
+                    -0.7071415185928345,
+                    3.190999464663946e-8
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "packet",
+              "position": [
+                0.44999998807907104,
+                0.18000000715255737,
+                0.7699999809265137
+              ],
+              "quaternion": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "velocity": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "joints": [],
+              "targets": [],
+              "bodies": [
+                {
+                  "name": "body",
+                  "position": [
+                    0.44999998807907104,
+                    0.18000000715255737,
+                    0.7699999809265137
+                  ],
+                  "quaternion": [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "tray",
+              "position": [
+                0.45,
+                -0.2,
+                0.76
+              ],
+              "quaternion": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "velocity": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "joints": [],
+              "targets": [],
+              "bodies": []
+            }
+          ],
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.0005,
+            "left_usd": 0.0995
+          }
+        },
+        "started_at": "2026-12-04T20:22:08.785980Z",
+        "finished_at": "2026-12-04T20:22:08.786549Z"
+      },
+      {
+        "key": "tool-3",
+        "title": "discover_tools",
+        "status": "succeeded",
+        "message": "10 tools · 9 joint limits",
+        "observation": null,
+        "action": null,
+        "arguments": {
+          "group": "robots"
+        },
+        "result": {
+          "entity_id": "robot_1",
+          "scene_id": "48a15f17-d7fe-459f-8448-cc6d04e5cfb4",
+          "scene_version": 4,
+          "episode": 4,
+          "units": "meters; Z-up; quaternion wxyz; joints rad and rad/s",
+          "capabilities": {
+            "entity_id": "robot_1",
+            "tools": [
+              "observe",
+              "move_joints",
+              "cancel_action"
+            ],
+            "joints": [
+              {
+                "name": "joint1",
+                "lower": -2.8973,
+                "upper": 2.8973
+              },
+              {
+                "name": "joint2",
+                "lower": -1.7628,
+                "upper": 1.7628
+              },
+              {
+                "name": "joint3",
+                "lower": -2.8973,
+                "upper": 2.8973
+              },
+              {
+                "name": "joint4",
+                "lower": -3.0718,
+                "upper": -0.0698
+              },
+              {
+                "name": "joint5",
+                "lower": -2.8973,
+                "upper": 2.8973
+              },
+              {
+                "name": "joint6",
+                "lower": -0.0175,
+                "upper": 3.7525
+              },
+              {
+                "name": "joint7",
+                "lower": -2.8973,
+                "upper": 2.8973
+              },
+              {
+                "name": "finger_joint1",
+                "lower": 0.0,
+                "upper": 0.04
+              },
+              {
+                "name": "finger_joint2",
+                "lower": 0.0,
+                "upper": 0.04
+              }
+            ]
+          },
+          "tools": [
+            {
+              "name": "observe",
+              "description": "Read the latest immutable snapshot. Takes no arguments: call with {}.",
+              "input_schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            {
+              "name": "discover_tools",
+              "description": "Discover implemented tools and world identity. {} loads core tools. Use group='objects', 'world', 'robots', 'cameras', 'datasets', 'training' or 'assets'. core: observe, simulate, move_joints and cancel_action for the selected robot, and training jobs. objects: add a box or ball, move, list or remove objects, and simulate. world: terrain, objects, catalog models, structures, surfaces, lights, sky, looks and checks. robots: list, spawn and select robots. cameras: RGB-D cameras. datasets: record and export LeRobot or COCO. training: tasks and configuration checks. assets: the asset catalog, and environments authored in Blender.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "group": {
+                    "default": "core",
+                    "enum": [
+                      "core",
+                      "objects",
+                      "world",
+                      "robots",
+                      "cameras",
+                      "datasets",
+                      "training",
+                      "assets"
+                    ],
+                    "title": "Group",
+                    "type": "string"
+                  }
+                },
+                "title": "DiscoverRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "ask_user",
+              "description": "Ask the person one short question when the task leaves out something only they can decide (where, which, how many, how big) and the scene does not answer it, e.g. 'add a camera' without saying where. Offer up to four concrete options. Waits for the answer, which the person may also type themselves.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "question": {
+                    "description": "One short question the person can answer.",
+                    "maxLength": 400,
+                    "minLength": 1,
+                    "title": "Question",
+                    "type": "string"
+                  },
+                  "options": {
+                    "default": [],
+                    "description": "Up to four concrete answers offered as buttons; the person may type another.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 4,
+                    "title": "Options",
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "question"
+                ],
+                "title": "AskUser",
+                "type": "object"
+              }
+            },
+            {
+              "name": "plan_arm_motion",
+              "description": "Solve pose IK with a world quaternion or downward yaw and check a joint path. Return the ordered joint angles without moving. Offsets are local to the named object.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "object": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "title": "Object",
+                    "type": "string"
+                  },
+                  "offset": {
+                    "description": "Fingertip goal in the object's local frame, in meters.",
+                    "maxItems": 3,
+                    "minItems": 3,
+                    "prefixItems": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ],
+                    "title": "Offset",
+                    "type": "array"
+                  },
+                  "yaw": {
+                    "default": 0,
+                    "description": "World yaw of the downward gripper, degrees.",
+                    "maximum": 360,
+                    "minimum": -360,
+                    "title": "Yaw",
+                    "type": "number"
+                  },
+                  "quaternion": {
+                    "anyOf": [
+                      {
+                        "maxItems": 4,
+                        "minItems": 4,
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Optional world gripper orientation w,x,y,z. Omit yaw when specifying this.",
+                    "title": "Quaternion"
+                  }
+                },
+                "required": [
+                  "object",
+                  "offset"
+                ],
+                "title": "ArmPose",
+                "type": "object"
+              }
+            },
+            {
+              "name": "pick_place",
+              "description": "Use the selected fixed-base gripper to physically pick a movable item and release it on a named receiver. Give local grasp and release offsets in meters and downward yaw in degrees. Returns the measured lift, joint states and placement outcome.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "object": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "title": "Object",
+                    "type": "string"
+                  },
+                  "destination": {
+                    "maxLength": 80,
+                    "minLength": 1,
+                    "title": "Destination",
+                    "type": "string"
+                  },
+                  "grasp_offset": {
+                    "description": "Fingertip center at grasp, local to the movable item in meters.",
+                    "maxItems": 3,
+                    "minItems": 3,
+                    "prefixItems": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ],
+                    "title": "Grasp Offset",
+                    "type": "array"
+                  },
+                  "release_offset": {
+                    "description": "Fingertip center at release, local to the receiving surface in meters.",
+                    "maxItems": 3,
+                    "minItems": 3,
+                    "prefixItems": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "number"
+                      }
+                    ],
+                    "title": "Release Offset",
+                    "type": "array"
+                  },
+                  "yaw": {
+                    "default": 0,
+                    "maximum": 360,
+                    "minimum": -360,
+                    "title": "Yaw",
+                    "type": "number"
+                  },
+                  "clearance": {
+                    "default": 0.13,
+                    "maximum": 0.35,
+                    "minimum": 0.05,
+                    "title": "Clearance",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "object",
+                  "destination",
+                  "grasp_offset",
+                  "release_offset"
+                ],
+                "title": "PickPlace",
+                "type": "object"
+              }
+            },
+            {
+              "name": "list_robots",
+              "description": "List installed robots with source body names, joint limits, controllers and training support.",
+              "input_schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            {
+              "name": "search_robots",
+              "description": "Search the pinned MuJoCo Menagerie catalog by robot, maker or type. Returns description IDs, licenses and installation status without downloading assets.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "query": {
+                    "default": "",
+                    "description": "Robot, maker or type, e.g. humanoid.",
+                    "maxLength": 120,
+                    "title": "Query",
+                    "type": "string"
+                  },
+                  "offset": {
+                    "default": 0,
+                    "maximum": 1000,
+                    "minimum": 0,
+                    "title": "Offset",
+                    "type": "integer"
+                  },
+                  "limit": {
+                    "default": 12,
+                    "maximum": 20,
+                    "minimum": 1,
+                    "title": "Limit",
+                    "type": "integer"
+                  }
+                },
+                "title": "SearchRobots",
+                "type": "object"
+              }
+            },
+            {
+              "name": "download_robot",
+              "description": "Offer one to three search_robots description IDs. Workshop asks the person to select one, then robot_descriptions downloads it and MuJoCo checks compatibility. No download starts without that answer.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "candidates": {
+                    "description": "One to three description IDs returned by search_robots. The person chooses.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 3,
+                    "minItems": 1,
+                    "title": "Candidates",
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "candidates"
+                ],
+                "title": "DownloadRobot",
+                "type": "object"
+              }
+            },
+            {
+              "name": "spawn_robot",
+              "description": "Spawn a bundled or verified downloaded robot at an optional saved root position. Selects the new robot for subsequent tools.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "scene_version": {
+                    "minimum": 0,
+                    "title": "Scene Version",
+                    "type": "integer"
+                  },
+                  "asset_id": {
+                    "title": "Asset Id",
+                    "type": "string"
+                  },
+                  "position": {
+                    "anyOf": [
+                      {
+                        "maxItems": 3,
+                        "minItems": 3,
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "Position"
+                  }
+                },
+                "required": [
+                  "scene_version",
+                  "asset_id"
+                ],
+                "title": "SpawnRobot",
+                "type": "object"
+              }
+            },
+            {
+              "name": "select_robot",
+              "description": "Select an existing robot by its observed entity_id; subsequent movement/training uses that robot.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "entity_id": {
+                    "title": "Entity Id",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "entity_id"
+                ],
+                "title": "SelectRobotRequest",
+                "type": "object"
+              }
+            }
+          ],
+          "movement_adapter": "Waits for measured completion, then pauses physics. Returns a snapshot; the trace retains completion measurements.",
+          "groups": [
+            "core",
+            "world",
+            "objects",
+            "robots",
+            "cameras",
+            "datasets",
+            "training",
+            "assets"
+          ],
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.001,
+            "left_usd": 0.099
+          }
+        },
+        "started_at": "2026-12-04T20:22:11.270840Z",
+        "finished_at": "2026-12-04T20:22:11.274422Z"
+      },
+      {
+        "key": "tool-4",
+        "title": "plan_arm_motion",
+        "status": "rejected",
+        "message": "Model returned parallel tools; none of them ran. Make one tool call per turn, except lookups that change nothing.",
+        "observation": null,
+        "action": null,
+        "arguments": {
+          "object": "packet",
+          "offset": [
+            0,
+            0,
+            0
+          ],
+          "yaw": 0
+        },
+        "result": null,
+        "started_at": "2026-12-04T20:22:16.973211Z",
+        "finished_at": "2026-12-04T20:22:16.973224Z"
+      },
+      {
+        "key": "tool-5",
+        "title": "plan_arm_motion",
+        "status": "rejected",
+        "message": "Model returned parallel tools; none of them ran. Make one tool call per turn, except lookups that change nothing.",
+        "observation": null,
+        "action": null,
+        "arguments": {
+          "object": "tray",
+          "offset": [
+            0,
+            0,
+            0.04
+          ],
+          "yaw": 0
+        },
+        "result": null,
+        "started_at": "2026-12-04T20:22:16.973255Z",
+        "finished_at": "2026-12-04T20:22:16.973260Z"
+      },
+      {
+        "key": "tool-6",
+        "title": "plan_arm_motion",
+        "status": "succeeded",
+        "message": "",
+        "observation": null,
+        "action": null,
+        "arguments": {
+          "object": "packet",
+          "offset": [
+            0,
+            0,
+            0
+          ],
+          "yaw": 0
+        },
+        "result": {
+          "scene_id": "48a15f17-d7fe-459f-8448-cc6d04e5cfb4",
+          "scene_version": 4,
+          "episode": 4,
+          "step": 0,
+          "robot": "robot_1",
+          "joints": [
+            "joint1",
+            "joint2",
+            "joint3",
+            "joint4",
+            "joint5",
+            "joint6",
+            "joint7"
+          ],
+          "fingertip_m": [
+            0.44999998807907104,
+            0.18000000715255737,
+            0.7699999809265137
+          ],
+          "waypoints_rad": [
+            [
+              0.7642787018190039,
+              0.5114781410526533,
+              -0.3026495415420468,
+              -2.3807932892231385,
+              0.5066708756603069,
+              2.83624112134928,
+              0.7970099540163975
+            ]
+          ],
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.0023,
+            "left_usd": 0.0977
+          }
+        },
+        "started_at": "2026-12-04T20:22:18.820949Z",
+        "finished_at": "2026-12-04T20:22:19.173224Z"
+      },
+      {
+        "key": "tool-7",
+        "title": "pick_place",
+        "status": "succeeded",
+        "message": "",
+        "observation": null,
+        "action": null,
+        "arguments": {
+          "object": "packet",
+          "destination": "tray",
+          "grasp_offset": [
+            0,
+            0,
+            0
+          ],
+          "release_offset": [
+            0,
+            0,
+            0.04
+          ],
+          "yaw": 0
+        },
+        "result": {
+          "passed": true,
+          "message": "Released on the receiving surface.",
+          "scene_id": "48a15f17-d7fe-459f-8448-cc6d04e5cfb4",
+          "scene_version": 4,
+          "episode": 4,
+          "robot": "robot_1",
+          "object": "packet",
+          "destination": "tray",
+          "lift_m": 0.16,
+          "phases": [
+            {
+              "phase": "open",
+              "step": 243,
+              "time": 1.0125,
+              "object_m": [
+                0.44999998807907104,
+                0.18000000715255737,
+                0.7698924541473389
+              ],
+              "object_quaternion": [
+                1.0,
+                9.054043736966833e-9,
+                -4.148833776529415e-10,
+                -3.6405079026295803e-17
+              ],
+              "joints": {
+                "joint1": -1.2309497865459207e-9,
+                "joint2": 0.006581625901162624,
+                "joint3": -1.7797506188799161e-6,
+                "joint4": -1.5771018266677856,
+                "joint5": -0.0003344779834151268,
+                "joint6": 1.5696501731872559,
+                "joint7": -0.7853001356124878,
+                "finger_joint1": 0.03999997302889824,
+                "finger_joint2": 0.039999838918447495
+              },
+              "targets": {
+                "joint1": 0.0,
+                "joint2": 0.0,
+                "joint3": 0.0,
+                "joint4": -1.5707900524139404,
+                "joint5": 0.0,
+                "joint6": 1.5707900524139404,
+                "joint7": -0.7853000164031982,
+                "finger_joint1": 0.03999999910593033,
+                "finger_joint2": 0.03999999910593033
+              },
+              "planned_waypoints": 0
+            },
+            {
+              "phase": "approach",
+              "step": 1506,
+              "time": 6.275,
+              "object_m": [
+                0.44999998807907104,
+                0.18000000715255737,
+                0.7698924541473389
+              ],
+              "object_quaternion": [
+                1.0,
+                8.437296195040744e-9,
+                -8.683546937060527e-11,
+                -8.243180382380022e-17
+              ],
+              "joints": {
+                "joint1": -0.16736896336078644,
+                "joint2": 0.07331594079732895,
+                "joint3": 0.5438668727874756,
+                "joint4": -2.446636915206909,
+                "joint5": -0.05897087603807449,
+                "joint6": 2.4977049827575684,
+                "joint7": 1.2082464694976807,
+                "finger_joint1": 0.03999999165534973,
+                "finger_joint2": 0.04000000283122063
+              },
+              "targets": {
+                "joint1": -0.16736912727355957,
+                "joint2": 0.06807435303926468,
+                "joint3": 0.544172465801239,
+                "joint4": -2.441394567489624,
+                "joint5": -0.05878443270921707,
+                "joint6": 2.498830795288086,
+                "joint7": 1.2082480192184448,
+                "finger_joint1": 0.03999999910593033,
+                "finger_joint2": 0.03999999910593033
+              },
+              "planned_waypoints": 1
+            },
+            {
+              "phase": "descend",
+              "step": 2016,
+              "time": 8.4,
+              "object_m": [
+                0.44999998807907104,
+                0.18000000715255737,
+                0.7698924541473389
+              ],
+              "object_quaternion": [
+                1.0,
+                8.833765718918585e-9,
+                2.4607937909593147e-10,
+                -1.0860286534524705e-16
+              ],
+              "joints": {
+                "joint1": 0.1364389955997467,
+                "joint2": 0.4988667666912079,
+                "joint3": 0.18845506012439728,
+                "joint4": -2.3978095054626465,
+                "joint5": -0.3301328420639038,
+                "joint6": 2.8628695011138916,
+                "joint7": 1.407494306564331,
+                "finger_joint1": 0.03999996930360794,
+                "finger_joint2": 0.040000010281801224
+              },
+              "targets": {
+                "joint1": 0.13644009828567505,
+                "joint2": 0.4914155900478363,
+                "joint3": 0.18935273587703705,
+                "joint4": -2.394324541091919,
+                "joint5": -0.3300533890724182,
+                "joint6": 2.8639917373657227,
+                "joint7": 1.4074957370758057,
+                "finger_joint1": 0.03999999910593033,
+                "finger_joint2": 0.03999999910593033
+              },
+              "planned_waypoints": 1
+            },
+            {
+              "phase": "close",
+              "step": 2273,
+              "time": 9.470833333333333,
+              "object_m": [
+                0.450004905462265,
+                0.17861706018447876,
+                0.7698481678962708
+              ],
+              "object_quaternion": [
+                0.9999983906745911,
+                0.0010556330671533942,
+                0.0009426088072359562,
+                -0.0010797737631946802
+              ],
+              "joints": {
+                "joint1": 0.13647069036960602,
+                "joint2": 0.4988242983818054,
+                "joint3": 0.18850651383399963,
+                "joint4": -2.3977770805358887,
+                "joint5": -0.3301367461681366,
+                "joint6": 2.8629026412963867,
+                "joint7": 1.4074984788894653,
+                "finger_joint1": 0.024912388995289803,
+                "finger_joint2": 0.0250017661601305
+              },
+              "targets": {
+                "joint1": 0.13644009828567505,
+                "joint2": 0.4914155900478363,
+                "joint3": 0.18935273587703705,
+                "joint4": -2.394324541091919,
+                "joint5": -0.3300533890724182,
+                "joint6": 2.8639917373657227,
+                "joint7": 1.4074957370758057,
+                "finger_joint1": 9.107298248878237e-18,
+                "finger_joint2": 9.107298248878237e-18
+              },
+              "planned_waypoints": 0
+            },
+            {
+              "phase": "lift",
+              "step": 2788,
+              "time": 11.616666666666667,
+              "object_m": [
+                0.45202887058258057,
+                0.17893967032432556,
+                0.930008053779602
+              ],
+              "object_quaternion": [
+                0.9999948143959045,
+                -0.0018125438364222646,
+                0.0011850671144202352,
+                -0.002404900034889579
+              ],
+              "joints": {
+                "joint1": 0.02819705568253994,
+                "joint2": 0.06776413321495056,
+                "joint3": 0.3498745262622833,
+                "joint4": -2.4469521045684814,
+                "joint5": -0.03562476485967636,
+                "joint6": 2.4982995986938477,
+                "joint7": 1.1914339065551758,
+                "finger_joint1": 0.024915337562561035,
+                "finger_joint2": 0.024996228516101837
+              },
+              "targets": {
+                "joint1": 0.02819664217531681,
+                "joint2": 0.06191009655594826,
+                "joint3": 0.35007157921791077,
+                "joint4": -2.441601037979126,
+                "joint5": -0.03543798252940178,
+                "joint6": 2.4994635581970215,
+                "joint7": 1.1914328336715698,
+                "finger_joint1": 9.107298248878237e-18,
+                "finger_joint2": 9.107298248878237e-18
+              },
+              "planned_waypoints": 1,
+              "fingers_on_object": [
+                "robot_1/left_finger",
+                "robot_1/right_finger"
+              ]
+            },
+            {
+              "phase": "carry",
+              "step": 3492,
+              "time": 14.549999999999999,
+              "object_m": [
+                0.45430952310562134,
+                -0.19857503473758698,
+                0.9294203519821167
+              ],
+              "object_quaternion": [
+                0.9999820590019226,
+                0.0025851449463516474,
+                0.004504607990384102,
+                -0.0030187952797859907
+              ],
+              "joints": {
+                "joint1": -0.36065831780433655,
+                "joint2": 0.08414940536022186,
+                "joint3": -0.05714848265051842,
+                "joint4": -2.420837163925171,
+                "joint5": 0.007150824647396803,
+                "joint6": 2.4918293952941895,
+                "joint7": 0.36189740896224976,
+                "finger_joint1": 0.024918001145124435,
+                "finger_joint2": 0.02499859407544136
+              },
+              "targets": {
+                "joint1": -0.3606587052345276,
+                "joint2": 0.07770129293203354,
+                "joint3": -0.057164620608091354,
+                "joint4": -2.4154441356658936,
+                "joint5": 0.007341778837144375,
+                "joint6": 2.4930062294006348,
+                "joint7": 0.36189594864845276,
+                "finger_joint1": 9.107298248878237e-18,
+                "finger_joint2": 9.107298248878237e-18
+              },
+              "planned_waypoints": 1,
+              "fingers_on_object": [
+                "robot_1/left_finger",
+                "robot_1/right_finger"
+              ]
+            },
+            {
+              "phase": "lower",
+              "step": 3948,
+              "time": 16.45,
+              "object_m": [
+                0.4540771245956421,
+                -0.19812636077404022,
+                0.7994606494903564
+              ],
+              "object_quaternion": [
+                0.9998639225959778,
+                0.0010757080744951963,
+                0.016461443156003952,
+                0.00039162609027698636
+              ],
+              "joints": {
+                "joint1": -0.42540499567985535,
+                "joint2": 0.4123269319534302,
+                "joint3": 0.005942456889897585,
+                "joint4": -2.405843734741211,
+                "joint5": -0.007369329687207937,
+                "joint6": 2.8053557872772217,
+                "joint7": 0.37243399024009705,
+                "finger_joint1": 0.02491488680243492,
+                "finger_joint2": 0.024995455518364906
+              },
+              "targets": {
+                "joint1": -0.425405353307724,
+                "joint2": 0.40474191308021545,
+                "joint3": 0.006068575195968151,
+                "joint4": -2.401811122894287,
+                "joint5": -0.0072675240226089954,
+                "joint6": 2.8065383434295654,
+                "joint7": 0.37243446707725525,
+                "finger_joint1": 9.107298248878237e-18,
+                "finger_joint2": 9.107298248878237e-18
+              },
+              "planned_waypoints": 1
+            },
+            {
+              "phase": "release",
+              "step": 4239,
+              "time": 17.6625,
+              "object_m": [
+                0.45248985290527344,
+                -0.19750583171844482,
+                0.7898920774459839
+              ],
+              "object_quaternion": [
+                0.9999992251396179,
+                -7.681097535794379e-9,
+                -1.2183641873164675e-9,
+                0.0013034158619120717
+              ],
+              "joints": {
+                "joint1": -0.4254050552845001,
+                "joint2": 0.4122209846973419,
+                "joint3": 0.005943686235696077,
+                "joint4": -2.405762195587158,
+                "joint5": -0.007368944119662046,
+                "joint6": 2.80540132522583,
+                "joint7": 0.37243396043777466,
+                "finger_joint1": 0.03999814763665199,
+                "finger_joint2": 0.039998091757297516
+              },
+              "targets": {
+                "joint1": -0.425405353307724,
+                "joint2": 0.40474191308021545,
+                "joint3": 0.006068575195968151,
+                "joint4": -2.401811122894287,
+                "joint5": -0.0072675240226089954,
+                "joint6": 2.8065383434295654,
+                "joint7": 0.37243446707725525,
+                "finger_joint1": 0.03999999910593033,
+                "finger_joint2": 0.03999999910593033
+              },
+              "planned_waypoints": 0
+            },
+            {
+              "phase": "withdraw",
+              "step": 5040,
+              "time": 21.0,
+              "object_m": [
+                0.45248985290527344,
+                -0.19750583171844482,
+                0.7898920774459839
+              ],
+              "object_quaternion": [
+                0.9999992251396179,
+                -7.77006636809574e-9,
+                -1.5791128404885058e-9,
+                0.0013034158619120717
+              ],
+              "joints": {
+                "joint1": 0.6114075779914856,
+                "joint2": 0.15477946400642395,
+                "joint3": -1.0178723335266113,
+                "joint4": -2.416616678237915,
+                "joint5": 0.2096410095691681,
+                "joint6": 2.4790027141571045,
+                "joint7": 0.21654507517814636,
+                "finger_joint1": 0.03999997302889824,
+                "finger_joint2": 0.03999996930360794
+              },
+              "targets": {
+                "joint1": 0.6114094257354736,
+                "joint2": 0.15083520114421844,
+                "joint3": -1.0188720226287842,
+                "joint4": -2.411337375640869,
+                "joint5": 0.20983858406543732,
+                "joint6": 2.4801406860351562,
+                "joint7": 0.21654494106769562,
+                "finger_joint1": 0.03999999910593033,
+                "finger_joint2": 0.03999999910593033
+              },
+              "planned_waypoints": 1
+            }
+          ],
+          "horizontal_error_m": 0.0035,
+          "touching_destination": true,
+          "release_speed_m_s": 0.0,
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.0025,
+            "left_usd": 0.0975
+          }
+        },
+        "started_at": "2026-12-04T20:22:21.692528Z",
+        "finished_at": "2026-12-04T20:22:43.304277Z"
+      },
+      {
+        "key": "tool-8",
+        "title": "observe",
+        "status": "succeeded",
+        "message": "Step 5040 · 21.000 s",
+        "observation": {
+          "step": 5040,
+          "time": 21.0,
+          "contacts": 4,
+          "robot": {
+            "id": "robot_1",
+            "position": [
+              0.0,
+              0.0,
+              0.75
+            ],
+            "quaternion": [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "velocity": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "joints": [
+              {
+                "name": "joint1",
+                "position": 0.6114075779914856,
+                "velocity": 0.000018963459297083318
+              },
+              {
+                "name": "joint2",
+                "position": 0.15477946400642395,
+                "velocity": -4.8481756493856665e-6
+              },
+              {
+                "name": "joint3",
+                "position": -1.0178723335266113,
+                "velocity": -0.000018703329260461032
+              },
+              {
+                "name": "joint4",
+                "position": -2.416616678237915,
+                "velocity": -0.00002589600444480311
+              },
+              {
+                "name": "joint5",
+                "position": 0.2096410095691681,
+                "velocity": 4.187082595308311e-6
+              },
+              {
+                "name": "joint6",
+                "position": 2.4790027141571045,
+                "velocity": -0.00002620158193167299
+              },
+              {
+                "name": "joint7",
+                "position": 0.21654507517814636,
+                "velocity": -2.8965250749024563e-6
+              },
+              {
+                "name": "finger_joint1",
+                "position": 0.03999997302889824,
+                "velocity": 1.6572494132560678e-7
+              },
+              {
+                "name": "finger_joint2",
+                "position": 0.03999996930360794,
+                "velocity": 2.752897785285313e-7
+              }
+            ],
+            "targets": [
+              {
+                "name": "joint1",
+                "position": 0.6114094257354736,
+                "velocity": -2.7755575615628914e-17
+              },
+              {
+                "name": "joint2",
+                "position": 0.15083520114421844,
+                "velocity": -2.0816681711721685e-17
+              },
+              {
+                "name": "joint3",
+                "position": -1.0188720226287842,
+                "velocity": 0.0
+              },
+              {
+                "name": "joint4",
+                "position": -2.411337375640869,
+                "velocity": 6.505213034913027e-19
+              },
+              {
+                "name": "joint5",
+                "position": 0.20983858406543732,
+                "velocity": 0.0
+              },
+              {
+                "name": "joint6",
+                "position": 2.4801406860351562,
+                "velocity": 1.3877787807814457e-17
+              },
+              {
+                "name": "joint7",
+                "position": 0.21654494106769562,
+                "velocity": -3.469446951953614e-18
+              },
+              {
+                "name": "finger_joint1",
+                "position": 0.03999999910593033,
+                "velocity": 0.0
+              },
+              {
+                "name": "finger_joint2",
+                "position": 0.03999999910593033,
+                "velocity": 0.0
+              }
+            ],
+            "bodies": [
+              {
+                "name": "mocap_base",
+                "position": [
+                  0.0,
+                  0.0,
+                  0.75
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "link0",
+                "position": [
+                  0.0,
+                  0.0,
+                  0.75
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "link1",
+                "position": [
+                  0.0,
+                  0.0,
+                  1.0829999446868896
+                ],
+                "quaternion": [
+                  0.9536353945732117,
+                  0.0,
+                  0.0,
+                  0.3009644150733948
+                ]
+              },
+              {
+                "name": "link2",
+                "position": [
+                  0.0,
+                  0.0,
+                  1.0829999446868896
+                ],
+                "quaternion": [
+                  0.6558505296707153,
+                  -0.6887569427490234,
+                  -0.16004346311092377,
+                  0.2643105387687683
+                ]
+              },
+              {
+                "name": "link3",
+                "position": [
+                  0.03989005088806152,
+                  0.027963589876890182,
+                  1.3952224254608154
+                ],
+                "quaternion": [
+                  0.9764878153800964,
+                  -0.056243229657411575,
+                  0.05304645746946335,
+                  -0.20123210549354553
+                ]
+              },
+              {
+                "name": "link4",
+                "position": [
+                  0.11524418741464615,
+                  -0.004951305687427521,
+                  1.3885430097579956
+                ],
+                "quaternion": [
+                  0.09083016961812973,
+                  0.32871726155281067,
+                  0.5712701082229614,
+                  -0.7465556859970093
+                ]
+              },
+              {
+                "name": "link5",
+                "position": [
+                  0.37485167384147644,
+                  -0.15177494287490845,
+                  1.1329866647720337
+                ],
+                "quaternion": [
+                  0.30800482630729675,
+                  0.26478588581085205,
+                  0.9091292023658752,
+                  -0.09222567826509476
+                ]
+              },
+              {
+                "name": "link6",
+                "position": [
+                  0.37485167384147644,
+                  -0.15177494287490845,
+                  1.1329866647720337
+                ],
+                "quaternion": [
+                  0.6795019507408142,
+                  0.6779685616493225,
+                  -0.1951126903295517,
+                  -0.2014121562242508
+                ]
+              },
+              {
+                "name": "link7",
+                "position": [
+                  0.44901177287101746,
+                  -0.19914361834526062,
+                  1.132287621498108
+                ],
+                "quaternion": [
+                  0.0015592626295983791,
+                  0.9239570498466492,
+                  -0.3824688792228699,
+                  -0.004311148077249527
+                ]
+              },
+              {
+                "name": "hand",
+                "position": [
+                  0.4480317234992981,
+                  -0.19909906387329102,
+                  1.025292158126831
+                ],
+                "quaternion": [
+                  -0.00020923397096339613,
+                  0.9999894499778748,
+                  0.0002278565225424245,
+                  -0.004579685162752867
+                ]
+              },
+              {
+                "name": "left_finger",
+                "position": [
+                  0.44751495122909546,
+                  -0.23907470703125,
+                  0.966877818107605
+                ],
+                "quaternion": [
+                  -0.00020923397096339613,
+                  0.9999894499778748,
+                  0.0002278565225424245,
+                  -0.004579685162752867
+                ]
+              },
+              {
+                "name": "right_finger",
+                "position": [
+                  0.44747865200042725,
+                  -0.1590747833251953,
+                  0.9669114351272583
+                ],
+                "quaternion": [
+                  0.004579685162752867,
+                  0.0002278565225424245,
+                  -0.9999894499778748,
+                  -0.00020923397096339613
+                ]
+              }
+            ]
+          }
+        },
+        "action": null,
+        "arguments": {},
+        "result": {
+          "scene_version": 4,
+          "revision": 630,
+          "status": "paused",
+          "ready": true,
+          "preparation": null,
+          "time": 21.0,
+          "steps": 5040,
+          "episode": 4,
+          "timestep": 0.004166666666666667,
+          "backend": "mjlab",
+          "device": "cuda:0",
+          "error": null,
+          "contacts": 4,
+          "recording_dataset": null,
+          "action": {
+            "id": "3a37dd1b-8339-4aee-b258-cf59d986be06",
+            "request": {
+              "entity_id": "robot_1",
+              "scene_id": "48a15f17-d7fe-459f-8448-cc6d04e5cfb4",
+              "scene_version": 4,
+              "episode": 4,
+              "expected_step": 4239,
+              "targets": [
+                {
+                  "name": "joint1",
+                  "position": 0.6114094274630292
+                },
+                {
+                  "name": "joint2",
+                  "position": 0.15083519504954593
+                },
+                {
+                  "name": "joint3",
+                  "position": -1.018872030070491
+                },
+                {
+                  "name": "joint4",
+                  "position": -2.4113373247507663
+                },
+                {
+                  "name": "joint5",
+                  "position": 0.20983859009165592
+                },
+                {
+                  "name": "joint6",
+                  "position": 2.4801406875389227
+                },
+                {
+                  "name": "joint7",
+                  "position": 0.21654494364021765
+                }
+              ],
+              "straight_path": true,
+              "minimum_duration": 0.45,
+              "timeout": 28.0,
+              "tolerance": 0.025
+            },
+            "status": "succeeded",
+            "started_step": 4239,
+            "finished_step": 5031,
+            "trajectory_duration": 2.5236295615415063,
+            "message": "Settled within 0.025: joint1 at 0.6114 (target 0.6114, error 0.0000, speed 0.0000); joint2 at 0.1548 (target 0.1508, error 0.0039, speed 0.0000); joint3 at -1.0179 (target -1.0189, error 0.0010, speed 0.0000); joint4 at -2.4166 (target -2.4113, error 0.0053, speed 0.0000); joint5 at 0.2096 (target 0.2098, error 0.0002, speed 0.0000); joint6 at 2.4790 (target 2.4801, error 0.0011, speed 0.0000); and 1 more joints."
+          },
+          "scene": {
+            "id": "48a15f17-d7fe-459f-8448-cc6d04e5cfb4",
+            "version": 4,
+            "next_robot": 2,
+            "entities": [
+              {
+                "id": "ground",
+                "name": "Ground",
+                "label": "ground",
+                "shape": "plane",
+                "size": [
+                  20.0,
+                  20.0,
+                  0.0
+                ],
+                "position": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#444444",
+                "mass": 0.0,
+                "asset_id": null,
+                "initial_joints": [],
+                "controller": "passive",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              },
+              {
+                "id": "table",
+                "name": "table",
+                "label": "table",
+                "shape": "box",
+                "size": [
+                  1.0,
+                  0.8,
+                  0.75
+                ],
+                "position": [
+                  0.45,
+                  0.0,
+                  0.375
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#8a9bac",
+                "mass": 0.0,
+                "asset_id": null,
+                "initial_joints": [],
+                "controller": "passive",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              },
+              {
+                "id": "robot_1",
+                "name": "Franka Robotics Panda · 1",
+                "label": "robot",
+                "shape": "robot",
+                "size": [
+                  0.8453913657343228,
+                  0.300385021815755,
+                  0.911216711788345
+                ],
+                "position": [
+                  0.0,
+                  0.0,
+                  0.75
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#e0e1e4",
+                "mass": 17.451901000000003,
+                "asset_id": "menagerie_panda_feadf76d42f8",
+                "initial_joints": [
+                  {
+                    "name": "joint1",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "joint2",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "joint3",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "joint4",
+                    "position": -1.57079,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "joint5",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "joint6",
+                    "position": 1.57079,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "joint7",
+                    "position": -0.7853,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "finger_joint1",
+                    "position": 0.04,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "finger_joint2",
+                    "position": 0.04,
+                    "velocity": 0.0
+                  }
+                ],
+                "controller": "source_position",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              },
+              {
+                "id": "packet",
+                "name": "packet",
+                "label": "packet",
+                "shape": "box",
+                "size": [
+                  0.05,
+                  0.05,
+                  0.04
+                ],
+                "position": [
+                  0.45,
+                  0.18,
+                  0.77
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#8a9bac",
+                "mass": 0.1,
+                "asset_id": null,
+                "initial_joints": [],
+                "controller": "passive",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              },
+              {
+                "id": "tray",
+                "name": "tray",
+                "label": "tray",
+                "shape": "box",
+                "size": [
+                  0.16,
+                  0.12,
+                  0.02
+                ],
+                "position": [
+                  0.45,
+                  -0.2,
+                  0.76
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#8a9bac",
+                "mass": 0.0,
+                "asset_id": null,
+                "initial_joints": [],
+                "controller": "passive",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              }
+            ],
+            "terrain": {
+              "kind": "flat",
+              "seed": 42,
+              "size": 8.0,
+              "step_height": 0.08,
+              "step_width": 0.35,
+              "roughness": 0.03,
+              "hurdle_height": 0.12,
+              "levels": 1,
+              "patches": 1,
+              "step_height_range": null,
+              "step_width_range": null,
+              "roughness_range": null,
+              "hurdle_height_range": null
+            },
+            "cameras": [],
+            "source_environment": null,
+            "look": null
+          },
+          "entities": [
+            {
+              "id": "ground",
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "velocity": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "joints": [],
+              "targets": [],
+              "bodies": []
+            },
+            {
+              "id": "table",
+              "position": [
+                0.45,
+                0.0,
+                0.375
+              ],
+              "quaternion": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "velocity": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "joints": [],
+              "targets": [],
+              "bodies": []
+            },
+            {
+              "id": "robot_1",
+              "position": [
+                0.0,
+                0.0,
+                0.75
+              ],
+              "quaternion": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "velocity": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "joints": [
+                {
+                  "name": "joint1",
+                  "position": 0.6114075779914856,
+                  "velocity": 0.000018963459297083318
+                },
+                {
+                  "name": "joint2",
+                  "position": 0.15477946400642395,
+                  "velocity": -4.8481756493856665e-6
+                },
+                {
+                  "name": "joint3",
+                  "position": -1.0178723335266113,
+                  "velocity": -0.000018703329260461032
+                },
+                {
+                  "name": "joint4",
+                  "position": -2.416616678237915,
+                  "velocity": -0.00002589600444480311
+                },
+                {
+                  "name": "joint5",
+                  "position": 0.2096410095691681,
+                  "velocity": 4.187082595308311e-6
+                },
+                {
+                  "name": "joint6",
+                  "position": 2.4790027141571045,
+                  "velocity": -0.00002620158193167299
+                },
+                {
+                  "name": "joint7",
+                  "position": 0.21654507517814636,
+                  "velocity": -2.8965250749024563e-6
+                },
+                {
+                  "name": "finger_joint1",
+                  "position": 0.03999997302889824,
+                  "velocity": 1.6572494132560678e-7
+                },
+                {
+                  "name": "finger_joint2",
+                  "position": 0.03999996930360794,
+                  "velocity": 2.752897785285313e-7
+                }
+              ],
+              "targets": [
+                {
+                  "name": "joint1",
+                  "position": 0.6114094257354736,
+                  "velocity": -2.7755575615628914e-17
+                },
+                {
+                  "name": "joint2",
+                  "position": 0.15083520114421844,
+                  "velocity": -2.0816681711721685e-17
+                },
+                {
+                  "name": "joint3",
+                  "position": -1.0188720226287842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "joint4",
+                  "position": -2.411337375640869,
+                  "velocity": 6.505213034913027e-19
+                },
+                {
+                  "name": "joint5",
+                  "position": 0.20983858406543732,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "joint6",
+                  "position": 2.4801406860351562,
+                  "velocity": 1.3877787807814457e-17
+                },
+                {
+                  "name": "joint7",
+                  "position": 0.21654494106769562,
+                  "velocity": -3.469446951953614e-18
+                },
+                {
+                  "name": "finger_joint1",
+                  "position": 0.03999999910593033,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "finger_joint2",
+                  "position": 0.03999999910593033,
+                  "velocity": 0.0
+                }
+              ],
+              "bodies": [
+                {
+                  "name": "mocap_base",
+                  "position": [
+                    0.0,
+                    0.0,
+                    0.75
+                  ],
+                  "quaternion": [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "link0",
+                  "position": [
+                    0.0,
+                    0.0,
+                    0.75
+                  ],
+                  "quaternion": [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "link1",
+                  "position": [
+                    0.0,
+                    0.0,
+                    1.0829999446868896
+                  ],
+                  "quaternion": [
+                    0.9536353945732117,
+                    0.0,
+                    0.0,
+                    0.3009644150733948
+                  ]
+                },
+                {
+                  "name": "link2",
+                  "position": [
+                    0.0,
+                    0.0,
+                    1.0829999446868896
+                  ],
+                  "quaternion": [
+                    0.6558505296707153,
+                    -0.6887569427490234,
+                    -0.16004346311092377,
+                    0.2643105387687683
+                  ]
+                },
+                {
+                  "name": "link3",
+                  "position": [
+                    0.03989005088806152,
+                    0.027963589876890182,
+                    1.3952224254608154
+                  ],
+                  "quaternion": [
+                    0.9764878153800964,
+                    -0.056243229657411575,
+                    0.05304645746946335,
+                    -0.20123210549354553
+                  ]
+                },
+                {
+                  "name": "link4",
+                  "position": [
+                    0.11524418741464615,
+                    -0.004951305687427521,
+                    1.3885430097579956
+                  ],
+                  "quaternion": [
+                    0.09083016961812973,
+                    0.32871726155281067,
+                    0.5712701082229614,
+                    -0.7465556859970093
+                  ]
+                },
+                {
+                  "name": "link5",
+                  "position": [
+                    0.37485167384147644,
+                    -0.15177494287490845,
+                    1.1329866647720337
+                  ],
+                  "quaternion": [
+                    0.30800482630729675,
+                    0.26478588581085205,
+                    0.9091292023658752,
+                    -0.09222567826509476
+                  ]
+                },
+                {
+                  "name": "link6",
+                  "position": [
+                    0.37485167384147644,
+                    -0.15177494287490845,
+                    1.1329866647720337
+                  ],
+                  "quaternion": [
+                    0.6795019507408142,
+                    0.6779685616493225,
+                    -0.1951126903295517,
+                    -0.2014121562242508
+                  ]
+                },
+                {
+                  "name": "link7",
+                  "position": [
+                    0.44901177287101746,
+                    -0.19914361834526062,
+                    1.132287621498108
+                  ],
+                  "quaternion": [
+                    0.0015592626295983791,
+                    0.9239570498466492,
+                    -0.3824688792228699,
+                    -0.004311148077249527
+                  ]
+                },
+                {
+                  "name": "hand",
+                  "position": [
+                    0.4480317234992981,
+                    -0.19909906387329102,
+                    1.025292158126831
+                  ],
+                  "quaternion": [
+                    -0.00020923397096339613,
+                    0.9999894499778748,
+                    0.0002278565225424245,
+                    -0.004579685162752867
+                  ]
+                },
+                {
+                  "name": "left_finger",
+                  "position": [
+                    0.44751495122909546,
+                    -0.23907470703125,
+                    0.966877818107605
+                  ],
+                  "quaternion": [
+                    -0.00020923397096339613,
+                    0.9999894499778748,
+                    0.0002278565225424245,
+                    -0.004579685162752867
+                  ]
+                },
+                {
+                  "name": "right_finger",
+                  "position": [
+                    0.44747865200042725,
+                    -0.1590747833251953,
+                    0.9669114351272583
+                  ],
+                  "quaternion": [
+                    0.004579685162752867,
+                    0.0002278565225424245,
+                    -0.9999894499778748,
+                    -0.00020923397096339613
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "packet",
+              "position": [
+                0.45248985290527344,
+                -0.19750583171844482,
+                0.7898920774459839
+              ],
+              "quaternion": [
+                0.9999992251396179,
+                -7.77006636809574e-9,
+                -1.5791128404885058e-9,
+                0.0013034158619120717
+              ],
+              "velocity": [
+                -2.230062315367043e-11,
+                -6.475402679340103e-12,
+                3.873240530083422e-6
+              ],
+              "joints": [],
+              "targets": [],
+              "bodies": [
+                {
+                  "name": "body",
+                  "position": [
+                    0.45248985290527344,
+                    -0.19750583171844482,
+                    0.7898920774459839
+                  ],
+                  "quaternion": [
+                    0.9999992251396179,
+                    -7.77006636809574e-9,
+                    -1.5791128404885058e-9,
+                    0.0013034158619120717
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "tray",
+              "position": [
+                0.45,
+                -0.2,
+                0.76
+              ],
+              "quaternion": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "velocity": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "joints": [],
+              "targets": [],
+              "bodies": []
+            }
+          ],
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.0029,
+            "left_usd": 0.0971
+          }
+        },
+        "started_at": "2026-12-04T20:22:45.880005Z",
+        "finished_at": "2026-12-04T20:22:45.880550Z"
+      }
+    ],
+    "message": "8 tool calls · 2 rejected.",
+    "spent_usd": 0.003463,
+    "model_calls": [
+      {
+        "role": "agent",
+        "started_at": "2026-12-04T20:22:05.867101Z",
+        "finished_at": "2026-12-04T20:22:07.166108Z",
+        "input_tokens": 6623,
+        "output_tokens": 54,
+        "cached_tokens": 6528,
+        "reasoning_tokens": 0,
+        "cost_usd": 0.00004437832,
+        "tool_calls": [
+          "discover_tools"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-04T20:22:07.184872Z",
+        "finished_at": "2026-12-04T20:22:08.780790Z",
+        "input_tokens": 13953,
+        "output_tokens": 48,
+        "cached_tokens": 9600,
+        "reasoning_tokens": 25,
+        "cost_usd": 0.00046893,
+        "tool_calls": [
+          "observe"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-04T20:22:08.789746Z",
+        "finished_at": "2026-12-04T20:22:11.266148Z",
+        "input_tokens": 17320,
+        "output_tokens": 253,
+        "cached_tokens": 13952,
+        "reasoning_tokens": 211,
+        "cost_usd": 0.00044546488,
+        "tool_calls": [
+          "discover_tools"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-04T20:22:11.277205Z",
+        "finished_at": "2026-12-04T20:22:16.969780Z",
+        "input_tokens": 18122,
+        "output_tokens": 726,
+        "cached_tokens": 7808,
+        "reasoning_tokens": 567,
+        "cost_usd": 0.00124717152,
+        "tool_calls": [
+          "plan_arm_motion",
+          "plan_arm_motion"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-04T20:22:16.974201Z",
+        "finished_at": "2026-12-04T20:22:18.815951Z",
+        "input_tokens": 18925,
+        "output_tokens": 93,
+        "cached_tokens": 18816,
+        "reasoning_tokens": 9,
+        "cost_usd": 0.00009334304,
+        "tool_calls": [
+          "plan_arm_motion"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-04T20:22:19.175257Z",
+        "finished_at": "2026-12-04T20:22:21.687553Z",
+        "input_tokens": 19267,
+        "output_tokens": 225,
+        "cached_tokens": 18944,
+        "reasoning_tokens": 96,
+        "cost_usd": 0.00015349936,
+        "tool_calls": [
+          "pick_place"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-04T20:22:43.307568Z",
+        "finished_at": "2026-12-04T20:22:45.876151Z",
+        "input_tokens": 23147,
+        "output_tokens": 77,
+        "cached_tokens": 19456,
+        "reasoning_tokens": 54,
+        "cost_usd": 0.00044155664,
+        "tool_calls": [
+          "observe"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-04T20:22:45.883753Z",
+        "finished_at": "2026-12-04T20:22:50.047970Z",
+        "input_tokens": 27261,
+        "output_tokens": 337,
+        "cached_tokens": 23168,
+        "reasoning_tokens": 0,
+        "cost_usd": 0.00056830592,
+        "tool_calls": [],
+        "finish_reason": "stop",
+        "retry": false,
+        "error": null
+      }
+    ],
+    "context": [],
+    "finished_at": "2026-12-04T20:22:50.053243Z",
+    "working_seconds": 44.188,
+    "acceptance": null,
+    "outcome": "unchecked"
+  },
+  "final_state": {
+    "revision": 630,
+    "status": "paused",
+    "ready": true,
+    "preparation": null,
+    "time": 21.0,
+    "steps": 5040,
+    "episode": 4,
+    "timestep": 0.004166666666666667,
+    "backend": "mjlab",
+    "device": "cuda:0",
+    "error": null,
+    "contacts": 4,
+    "recording_dataset": null,
+    "action": {
+      "id": "3a37dd1b-8339-4aee-b258-cf59d986be06",
+      "request": {
+        "entity_id": "robot_1",
+        "scene_id": "48a15f17-d7fe-459f-8448-cc6d04e5cfb4",
+        "scene_version": 4,
+        "episode": 4,
+        "expected_step": 4239,
+        "targets": [
+          {
+            "name": "joint1",
+            "position": 0.6114094274630292
+          },
+          {
+            "name": "joint2",
+            "position": 0.15083519504954593
+          },
+          {
+            "name": "joint3",
+            "position": -1.018872030070491
+          },
+          {
+            "name": "joint4",
+            "position": -2.4113373247507663
+          },
+          {
+            "name": "joint5",
+            "position": 0.20983859009165592
+          },
+          {
+            "name": "joint6",
+            "position": 2.4801406875389227
+          },
+          {
+            "name": "joint7",
+            "position": 0.21654494364021765
+          }
+        ],
+        "straight_path": true,
+        "minimum_duration": 0.45,
+        "timeout": 28.0,
+        "tolerance": 0.025
+      },
+      "status": "succeeded",
+      "started_step": 4239,
+      "finished_step": 5031,
+      "trajectory_duration": 2.5236295615415063,
+      "message": "Settled within 0.025: joint1 at 0.6114 (target 0.6114, error 0.0000, speed 0.0000); joint2 at 0.1548 (target 0.1508, error 0.0039, speed 0.0000); joint3 at -1.0179 (target -1.0189, error 0.0010, speed 0.0000); joint4 at -2.4166 (target -2.4113, error 0.0053, speed 0.0000); joint5 at 0.2096 (target 0.2098, error 0.0002, speed 0.0000); joint6 at 2.4790 (target 2.4801, error 0.0011, speed 0.0000); and 1 more joints."
+    },
+    "scene": {
+      "id": "48a15f17-d7fe-459f-8448-cc6d04e5cfb4",
+      "version": 4,
+      "next_robot": 2,
+      "entities": [
+        {
+          "id": "ground",
+          "name": "Ground",
+          "label": "ground",
+          "shape": "plane",
+          "size": [
+            20.0,
+            20.0,
+            0.0
+          ],
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "quaternion": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "tilt": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "color": "#444444",
+          "mass": 0.0,
+          "asset_id": null,
+          "initial_joints": [],
+          "controller": "passive",
+          "mesh": null,
+          "friction": null,
+          "source": null,
+          "credit": null,
+          "recipe": null
+        },
+        {
+          "id": "table",
+          "name": "table",
+          "label": "table",
+          "shape": "box",
+          "size": [
+            1.0,
+            0.8,
+            0.75
+          ],
+          "position": [
+            0.45,
+            0.0,
+            0.375
+          ],
+          "quaternion": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "tilt": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "color": "#8a9bac",
+          "mass": 0.0,
+          "asset_id": null,
+          "initial_joints": [],
+          "controller": "passive",
+          "mesh": null,
+          "friction": null,
+          "source": null,
+          "credit": null,
+          "recipe": null
+        },
+        {
+          "id": "robot_1",
+          "name": "Franka Robotics Panda · 1",
+          "label": "robot",
+          "shape": "robot",
+          "size": [
+            0.8453913657343228,
+            0.300385021815755,
+            0.911216711788345
+          ],
+          "position": [
+            0.0,
+            0.0,
+            0.75
+          ],
+          "quaternion": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "tilt": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "color": "#e0e1e4",
+          "mass": 17.451901000000003,
+          "asset_id": "menagerie_panda_feadf76d42f8",
+          "initial_joints": [
+            {
+              "name": "joint1",
+              "position": 0.0,
+              "velocity": 0.0
+            },
+            {
+              "name": "joint2",
+              "position": 0.0,
+              "velocity": 0.0
+            },
+            {
+              "name": "joint3",
+              "position": 0.0,
+              "velocity": 0.0
+            },
+            {
+              "name": "joint4",
+              "position": -1.57079,
+              "velocity": 0.0
+            },
+            {
+              "name": "joint5",
+              "position": 0.0,
+              "velocity": 0.0
+            },
+            {
+              "name": "joint6",
+              "position": 1.57079,
+              "velocity": 0.0
+            },
+            {
+              "name": "joint7",
+              "position": -0.7853,
+              "velocity": 0.0
+            },
+            {
+              "name": "finger_joint1",
+              "position": 0.04,
+              "velocity": 0.0
+            },
+            {
+              "name": "finger_joint2",
+              "position": 0.04,
+              "velocity": 0.0
+            }
+          ],
+          "controller": "source_position",
+          "mesh": null,
+          "friction": null,
+          "source": null,
+          "credit": null,
+          "recipe": null
+        },
+        {
+          "id": "packet",
+          "name": "packet",
+          "label": "packet",
+          "shape": "box",
+          "size": [
+            0.05,
+            0.05,
+            0.04
+          ],
+          "position": [
+            0.45,
+            0.18,
+            0.77
+          ],
+          "quaternion": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "tilt": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "color": "#8a9bac",
+          "mass": 0.1,
+          "asset_id": null,
+          "initial_joints": [],
+          "controller": "passive",
+          "mesh": null,
+          "friction": null,
+          "source": null,
+          "credit": null,
+          "recipe": null
+        },
+        {
+          "id": "tray",
+          "name": "tray",
+          "label": "tray",
+          "shape": "box",
+          "size": [
+            0.16,
+            0.12,
+            0.02
+          ],
+          "position": [
+            0.45,
+            -0.2,
+            0.76
+          ],
+          "quaternion": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "tilt": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "color": "#8a9bac",
+          "mass": 0.0,
+          "asset_id": null,
+          "initial_joints": [],
+          "controller": "passive",
+          "mesh": null,
+          "friction": null,
+          "source": null,
+          "credit": null,
+          "recipe": null
+        }
+      ],
+      "terrain": {
+        "kind": "flat",
+        "seed": 42,
+        "size": 8.0,
+        "step_height": 0.08,
+        "step_width": 0.35,
+        "roughness": 0.03,
+        "hurdle_height": 0.12,
+        "levels": 1,
+        "patches": 1,
+        "step_height_range": null,
+        "step_width_range": null,
+        "roughness_range": null,
+        "hurdle_height_range": null
+      },
+      "cameras": [],
+      "source_environment": null,
+      "look": null
+    },
+    "entities": [
+      {
+        "id": "ground",
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "quaternion": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "joints": [],
+        "targets": [],
+        "bodies": []
+      },
+      {
+        "id": "table",
+        "position": [
+          0.45,
+          0.0,
+          0.375
+        ],
+        "quaternion": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "joints": [],
+        "targets": [],
+        "bodies": []
+      },
+      {
+        "id": "robot_1",
+        "position": [
+          0.0,
+          0.0,
+          0.75
+        ],
+        "quaternion": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "joints": [
+          {
+            "name": "joint1",
+            "position": 0.6114075779914856,
+            "velocity": 0.000018963459297083318
+          },
+          {
+            "name": "joint2",
+            "position": 0.15477946400642395,
+            "velocity": -4.8481756493856665e-6
+          },
+          {
+            "name": "joint3",
+            "position": -1.0178723335266113,
+            "velocity": -0.000018703329260461032
+          },
+          {
+            "name": "joint4",
+            "position": -2.416616678237915,
+            "velocity": -0.00002589600444480311
+          },
+          {
+            "name": "joint5",
+            "position": 0.2096410095691681,
+            "velocity": 4.187082595308311e-6
+          },
+          {
+            "name": "joint6",
+            "position": 2.4790027141571045,
+            "velocity": -0.00002620158193167299
+          },
+          {
+            "name": "joint7",
+            "position": 0.21654507517814636,
+            "velocity": -2.8965250749024563e-6
+          },
+          {
+            "name": "finger_joint1",
+            "position": 0.03999997302889824,
+            "velocity": 1.6572494132560678e-7
+          },
+          {
+            "name": "finger_joint2",
+            "position": 0.03999996930360794,
+            "velocity": 2.752897785285313e-7
+          }
+        ],
+        "targets": [
+          {
+            "name": "joint1",
+            "position": 0.6114094257354736,
+            "velocity": -2.7755575615628914e-17
+          },
+          {
+            "name": "joint2",
+            "position": 0.15083520114421844,
+            "velocity": -2.0816681711721685e-17
+          },
+          {
+            "name": "joint3",
+            "position": -1.0188720226287842,
+            "velocity": 0.0
+          },
+          {
+            "name": "joint4",
+            "position": -2.411337375640869,
+            "velocity": 6.505213034913027e-19
+          },
+          {
+            "name": "joint5",
+            "position": 0.20983858406543732,
+            "velocity": 0.0
+          },
+          {
+            "name": "joint6",
+            "position": 2.4801406860351562,
+            "velocity": 1.3877787807814457e-17
+          },
+          {
+            "name": "joint7",
+            "position": 0.21654494106769562,
+            "velocity": -3.469446951953614e-18
+          },
+          {
+            "name": "finger_joint1",
+            "position": 0.03999999910593033,
+            "velocity": 0.0
+          },
+          {
+            "name": "finger_joint2",
+            "position": 0.03999999910593033,
+            "velocity": 0.0
+          }
+        ],
+        "bodies": [
+          {
+            "name": "mocap_base",
+            "position": [
+              0.0,
+              0.0,
+              0.75
+            ],
+            "quaternion": [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "name": "link0",
+            "position": [
+              0.0,
+              0.0,
+              0.75
+            ],
+            "quaternion": [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "name": "link1",
+            "position": [
+              0.0,
+              0.0,
+              1.0829999446868896
+            ],
+            "quaternion": [
+              0.9536353945732117,
+              0.0,
+              0.0,
+              0.3009644150733948
+            ]
+          },
+          {
+            "name": "link2",
+            "position": [
+              0.0,
+              0.0,
+              1.0829999446868896
+            ],
+            "quaternion": [
+              0.6558505296707153,
+              -0.6887569427490234,
+              -0.16004346311092377,
+              0.2643105387687683
+            ]
+          },
+          {
+            "name": "link3",
+            "position": [
+              0.03989005088806152,
+              0.027963589876890182,
+              1.3952224254608154
+            ],
+            "quaternion": [
+              0.9764878153800964,
+              -0.056243229657411575,
+              0.05304645746946335,
+              -0.20123210549354553
+            ]
+          },
+          {
+            "name": "link4",
+            "position": [
+              0.11524418741464615,
+              -0.004951305687427521,
+              1.3885430097579956
+            ],
+            "quaternion": [
+              0.09083016961812973,
+              0.32871726155281067,
+              0.5712701082229614,
+              -0.7465556859970093
+            ]
+          },
+          {
+            "name": "link5",
+            "position": [
+              0.37485167384147644,
+              -0.15177494287490845,
+              1.1329866647720337
+            ],
+            "quaternion": [
+              0.30800482630729675,
+              0.26478588581085205,
+              0.9091292023658752,
+              -0.09222567826509476
+            ]
+          },
+          {
+            "name": "link6",
+            "position": [
+              0.37485167384147644,
+              -0.15177494287490845,
+              1.1329866647720337
+            ],
+            "quaternion": [
+              0.6795019507408142,
+              0.6779685616493225,
+              -0.1951126903295517,
+              -0.2014121562242508
+            ]
+          },
+          {
+            "name": "link7",
+            "position": [
+              0.44901177287101746,
+              -0.19914361834526062,
+              1.132287621498108
+            ],
+            "quaternion": [
+              0.0015592626295983791,
+              0.9239570498466492,
+              -0.3824688792228699,
+              -0.004311148077249527
+            ]
+          },
+          {
+            "name": "hand",
+            "position": [
+              0.4480317234992981,
+              -0.19909906387329102,
+              1.025292158126831
+            ],
+            "quaternion": [
+              -0.00020923397096339613,
+              0.9999894499778748,
+              0.0002278565225424245,
+              -0.004579685162752867
+            ]
+          },
+          {
+            "name": "left_finger",
+            "position": [
+              0.44751495122909546,
+              -0.23907470703125,
+              0.966877818107605
+            ],
+            "quaternion": [
+              -0.00020923397096339613,
+              0.9999894499778748,
+              0.0002278565225424245,
+              -0.004579685162752867
+            ]
+          },
+          {
+            "name": "right_finger",
+            "position": [
+              0.44747865200042725,
+              -0.1590747833251953,
+              0.9669114351272583
+            ],
+            "quaternion": [
+              0.004579685162752867,
+              0.0002278565225424245,
+              -0.9999894499778748,
+              -0.00020923397096339613
+            ]
+          }
+        ]
+      },
+      {
+        "id": "packet",
+        "position": [
+          0.45248985290527344,
+          -0.19750583171844482,
+          0.7898920774459839
+        ],
+        "quaternion": [
+          0.9999992251396179,
+          -7.77006636809574e-9,
+          -1.5791128404885058e-9,
+          0.0013034158619120717
+        ],
+        "velocity": [
+          -2.230062315367043e-11,
+          -6.475402679340103e-12,
+          3.873240530083422e-6
+        ],
+        "joints": [],
+        "targets": [],
+        "bodies": [
+          {
+            "name": "body",
+            "position": [
+              0.45248985290527344,
+              -0.19750583171844482,
+              0.7898920774459839
+            ],
+            "quaternion": [
+              0.9999992251396179,
+              -7.77006636809574e-9,
+              -1.5791128404885058e-9,
+              0.0013034158619120717
+            ]
+          }
+        ]
+      },
+      {
+        "id": "tray",
+        "position": [
+          0.45,
+          -0.2,
+          0.76
+        ],
+        "quaternion": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "joints": [],
+        "targets": [],
+        "bodies": []
+      }
+    ]
+  }
+}

@@ -45,6 +45,18 @@ class DesktopWorkspace(QObject):
         self.welcome.show()
         self.welcome.prompt.setFocus()
 
+    def bring_forward(self, file: str = ""):
+        """Another launch asked for Workshop: show the window in use rather than a second
+        editor, then the project it named, if any."""
+        window = self.editor or self.welcome
+        if window.isMinimized():
+            window.showNormal()
+        window.show()
+        window.raise_()
+        window.activateWindow()
+        if file:
+            self.open_project(file)
+
     def start_chat(self, message: str):
         from ..projects import create_project
 

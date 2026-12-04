@@ -1,9 +1,11 @@
 """Start the native editor: python -m workshop.desktop."""
 
 import sys
+from pathlib import Path
 
 from .. import runtime_install
 from .application import create_application
+from .single_instance import SingleInstance
 from .workspace import DesktopWorkspace
 
 
@@ -20,6 +22,12 @@ def load_triton_before_opengl() -> None:
 
 def main() -> int:
     app = create_application(sys.argv)
+    # Absolute, since the running editor that may take it works in another folder.
+    request = str(Path(sys.argv[1]).expanduser().resolve()) if len(sys.argv) > 1 else ""
+    # Before the slow start-up below, so a second click while this editor starts finds it.
+    instance = SingleInstance()
+    if not instance.claim(request):
+        return 0  # The running editor comes forward, with the project if one was named.
     if runtime_install.managed() and runtime_install.activate() is None:
         from .runtime_dialog import RuntimeDialog
 
@@ -28,10 +36,11 @@ def main() -> int:
     # After the runtime is active (it provides torch and triton), before the first window.
     load_triton_before_opengl()
     workspace = DesktopWorkspace(app)
+    instance.requested.connect(workspace.bring_forward)
     try:
         workspace.show()
-        if len(sys.argv) > 1:
-            workspace.open_project(sys.argv[1])
+        if request:
+            workspace.open_project(request)
         return app.exec()
     finally:
         workspace.close()

@@ -83,6 +83,10 @@ also documents failed movements, approval behavior, and model costs.
 
 ## Get started
 
+Linux is the preferred platform for Workshop and has the most complete feature
+support. You may still encounter bugs on Linux. The macOS and Windows builds
+are previews.
+
 Download the [Linux x86_64 AppImage](https://github.com/ismailabouzeidx/Workshop/releases/latest),
 make it executable, and launch it.
 
@@ -95,6 +99,7 @@ On first launch, choose CPU physics or the CUDA runtime for GPU physics and trai
 To start with a robot in the scene, create a **Go2 agent workflow** project.
 
 For Apple Silicon Macs with macOS 15 or later, see the [Mac preview](docs/macos.md).
+For Windows 11 x64, see the [Windows preview and CUDA setup](docs/windows.md).
 
 [Run from source](docs/getting-started.md) ·
 [Release and runtime setup](docs/release.md) ·

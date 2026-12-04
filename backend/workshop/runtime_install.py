@@ -222,6 +222,11 @@ def default_device():
     runtime = active()
     if runtime is not None:
         return "cuda:0" if runtime.flavor == "cuda" else "cpu"
+    if os.name == "nt":
+        import torch
+
+        supported = torch.cuda.is_available() and torch.cuda.get_device_capability(0) >= MIN_COMPUTE
+        return "cuda:0" if supported else "cpu"
     return "cuda:0" if physics_gpu() else "cpu"
 
 

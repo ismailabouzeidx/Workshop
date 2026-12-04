@@ -48,14 +48,28 @@ class MacGLContext:
 
 class ClassicFrames:
     def __init__(self, model):
-        from mujoco.rendering.classic.gl_context import GLContext
-
         self.model = model
         self._scene = mujoco.MjvScene(model, maxgeom=10000)
-        self._gl = MacGLContext() if sys.platform == "darwin" else GLContext(0, 0)
+        if sys.platform == "darwin":
+            self._gl = MacGLContext()
+        elif sys.platform == "win32":
+            from mujoco.glfw import GLContext
+
+            self._gl = GLContext(1, 1)
+        else:
+            from mujoco.rendering.classic.gl_context import GLContext
+
+            self._gl = GLContext(0, 0)
         self._pixels = None
         try:
             self._gl.make_current()
+            if sys.platform == "win32":
+                import glfw
+
+                if not glfw.get_current_context():
+                    raise RuntimeError(
+                        "MuJoCo could not open an OpenGL context. Check the GPU driver."
+                    )
             self._context = mujoco.MjrContext(model, mujoco.mjtFontScale.mjFONTSCALE_150)
         except Exception:
             self._gl.free()

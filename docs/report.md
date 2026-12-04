@@ -39,6 +39,20 @@ run; section 5):
 - **Memory:** on 3 tasks that need a fact from an earlier run, the agent passed 17 of 18 runs
   with experiment memory and 0 of 18 without it, over two batches.
 
+**Training, the proposal's main loop.** The proposal's pilot loop is inspect, configure, train
+and evaluate. The agent runs all four on a GPU, through the same tools and approval gate
+([training.md](training.md)). Asked to make the Go2 push a ball into a goal, it built the
+pitch, trained eight attempts in 2 h 34 min, rolled back after each regression, added rewards,
+and passed: 8 goals in 8 test episodes. Asked to make the Go2 jump obstacles, it found that
+the walking rewards penalized lifted feet, added flight and push-off rewards, and passed: 7 of
+8 test robots cleared every bar, then 32 of 32 in a longer test. Asked to teach the G1 to walk,
+it passed on its third attempt: 8 of 8 robots walked 9.6 m at 0.52 m/s. The built-in `walk`
+task trained the Go2, ANYmal C and Spot from scratch in 14-28 minutes each, 8 of 8 robots
+surviving, against an untrained policy that does not move. These are case studies with one
+seed each, run on a GPU before this evaluation; the benchmark above measures the parts of the
+loop that run on any machine (inspection, scene setup, training configuration and its repair,
+approval), because the evaluation machine's GPU cannot run MuJoCo Warp.
+
 **Recommendation.** Use a rules pipeline for a request whose wording is known in advance. Use the
 agent when the wording varies, or when a measured result must change the next step, with a
 budget of $0.02 for each scene edit.
@@ -698,7 +712,7 @@ gives what is in the repository now, and the reason for each change.
 | Proposal | Now | Reason or location |
 |---|---|---|
 | Six metrics | `report` calculates five for each batch: tool-call success, invalid calls, completion time, success after a failed call, and cost per successful task in USD (failed runs included). | Section 5 |
-| Policy performance on held-out environments | One verified training run: Go2 walk, seed 42, 8 test environments, compared with the untrained policy ([training-verification.json](training-verification.json)). | One seed only. GPU-minutes are not recorded. Training needs a GPU, and the benchmark machine has no supported GPU. |
+| Policy performance on held-out environments | Each trained policy is judged on 8 test environments with their own seed, against the untrained policy ([training-verification.json](training-verification.json), [task-verification.json](task-verification.json)). `walk` from scratch: Go2 0.488 m/s in 14.3 min, ANYmal C 0.484 m/s in 18.3 min, Spot 0.518 m/s in 27.5 min, 8/8 survived each. Agent-driven case studies: ball to goal 8/8, hurdles 7/8 then 32/32, G1 walk 8/8 ([training.md](training.md)). | One seed per task, and training minutes come from the case-study logs, not from the run records. Training needs a GPU, and the evaluation machine's GPU cannot run MuJoCo Warp. |
 | Compare with the manual workflow | A protocol, committed before the attempt ([eval/human](../eval/human/README.md)). | Pending: one timed attempt by a person. Section 1 gives a documented case. |
 | Compare with a fixed pipeline | The scripted baseline, through the same runtime and checks. | Sections 3 and 4 |
 | Retrieval and experiment memory (documents, past runs, configurations, failures) | Built on 3 December for past runs: the `recall_runs` tool searches the saved run records and returns only what they measured, with each run's ID and date; the conversation gives the latest 10 turns as request, opening sentence and measured outcome. No search of documents or configurations. | The memory on/off test is in section 5: 9 of 9 with memory, then 8 of 9 on the fixed code; 0 of 9 without in each batch. Earlier answers are left out because a claim in one spread into new runs (F9). |

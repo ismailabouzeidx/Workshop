@@ -13,9 +13,13 @@ def isolated_installed_packages(monkeypatch, tmp_path):
 @pytest.fixture(scope="session")
 def qt_app():
     pytest.importorskip("PySide6", reason="desktop tests need Qt")
+    from workshop.desktop.__main__ import load_triton_before_opengl
     from workshop.desktop.application import create_application
 
-    return create_application([])
+    app = create_application([])
+    # As the editor's own start does, before any test's window makes an OpenGL context.
+    load_triton_before_opengl()
+    return app
 
 
 @pytest.fixture(autouse=True)

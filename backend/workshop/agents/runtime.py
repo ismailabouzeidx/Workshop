@@ -500,6 +500,7 @@ class AgentRuntime:
             error=error[:1000] if error else None,
             estimated_tokens=sent.tokens if sent is not None else None,
             predicted_usd=round(predicted, 6) if predicted is not None else None,
+            provider=str(metadata["provider"]) if metadata.get("provider") else None,
         )
         with self._lock:
             self._spent += cost
@@ -549,36 +550,38 @@ class AgentRuntime:
 
     def predict(self, outgoing: Outgoing) -> tuple[float, float] | None:
         """What the next call, and then a final answer, would cost in USD, from what the call
-        sends and the prices the model's providers list; None without listed prices.
+        sends and what the provider that served the last call lists; None before the first
+        reply, or when that provider is not named or not listed (Failure Matrix F13).
 
-        The input this call adds to the last call's prompt is priced at the uncached rate,
-        and what the last call sent at the cache rate. A different set of bound tools changes
-        the prompt near its start (right after the system prompt on DeepSeek, at the start on
-        Claude), so none of it is taken as cached. Each rate is the highest any endpoint lists,
-        since OpenRouter may route the call to any of them; when an earlier call of this run
-        cost more than these prices say, all are scaled up by that ratio (Failure Matrix F13).
+        OpenRouter keeps a run on one provider while its prompt cache holds, so the last
+        call's provider is the likeliest next one. The input this call adds to the last call's
+        prompt is priced at its uncached rate, and what the last call sent at its cache rate. A
+        different set of bound tools changes the prompt near its start (right after the system
+        prompt on DeepSeek, at the start on Claude), so none of it is taken as cached. When an
+        earlier call of this run cost more than its provider's prices say, all are scaled up by
+        that ratio.
         """
-        if self._prices is None:
-            return None
         with self._lock:
             sent = self._sent
             calls = self._run.model_calls if self._run is not None else ()
-        if sent is None:
-            tokens, cached, output, growth = float(outgoing.tokens), 0, 0, 0.0
+        if self._prices is None or sent is None:
+            return None
+        last, call = sent
+        # Provider tokens per estimated token, as the last call measured them. Never below 1:
+        # the estimate counts JSON (tool schemas and results) short.
+        scale = max(1.0, call.input_tokens / last.tokens) if last.tokens else 1.0
+        if outgoing.tools == last.tools:
+            cached = call.input_tokens
+            tokens = cached + max(outgoing.tokens - last.tokens, 0) * scale
         else:
-            last, call = sent
-            # Provider tokens per estimated token, as the last call measured them. Never
-            # below 1: the estimate counts JSON (tool schemas and results) short.
-            scale = max(1.0, call.input_tokens / last.tokens) if last.tokens else 1.0
-            if outgoing.tools == last.tools:
-                cached = call.input_tokens
-                tokens = cached + max(outgoing.tokens - last.tokens, 0) * scale
-            else:
-                cached, tokens = 0, outgoing.tokens * scale
-            output = call.output_tokens
-            # A final answer after this call carries its reply and tool result too: assume
-            # they add what the last round added.
-            growth = max(outgoing.context - last.context, 0) * scale
+            cached, tokens = 0, outgoing.tokens * scale
+        # A final answer after this call carries its reply and tool result too: assume they
+        # add what the last round added.
+        growth = max(outgoing.context - last.context, 0) * scale
+        rates = self._prices.rates(tokens, call.provider)
+        after = self._prices.rates(tokens + growth, call.provider)
+        if rates is None or after is None:
+            return None
         factor = max(
             [1.0]
             + [
@@ -587,20 +590,27 @@ class AgentRuntime:
                 if c.role == "agent" and c.cost_usd > 0 and (listed := self._listed(c)) > 0
             ]
         )
-        rates = self._prices.rates(tokens)
         call_cost = (
-            rates.input * (tokens - cached) + rates.cached * cached + rates.output * output
-        ) + rates.call
+            rates.input * (tokens - cached)
+            + rates.cached * cached
+            + rates.output * call.output_tokens
+            + rates.call
+        )
         # The final answer reads this call's prompt from the cache, as a tool round does.
-        rates = self._prices.rates(tokens + growth)
         answer = (
-            rates.input * growth + rates.cached * tokens + rates.output * FINAL_ANSWER_TOKENS
-        ) + rates.call
+            after.input * growth
+            + after.cached * tokens
+            + after.output * FINAL_ANSWER_TOKENS
+            + after.call
+        )
         return call_cost * factor, answer * factor
 
     def _listed(self, call: ModelCall) -> float:
-        """What a reported call would have cost at the listed prices."""
-        rates = self._prices.rates(call.input_tokens)
+        """What a reported call would have cost at its provider's listed prices; 0 when the
+        provider is not listed."""
+        rates = self._prices.rates(call.input_tokens, call.provider)
+        if rates is None:
+            return 0.0
         return (
             rates.input * (call.input_tokens - call.cached_tokens)
             + rates.cached * call.cached_tokens
@@ -610,9 +620,9 @@ class AgentRuntime:
 
     def leaves_no_room(self, outgoing: Outgoing | None = None) -> bool:
         """The budget would not cover the next call, which sends `outgoing`, and then the
-        final answer (Failure Matrix F13). It is checked before a call, not after it. Without
-        listed prices (Ollama, an injected model, the listing unreadable) each is assumed to
-        cost what the last call did.
+        final answer (Failure Matrix F13). It is checked before a call, not after it. Before the
+        first reply, and without the last provider's listed prices (Ollama, an injected model,
+        an unnamed or unlisted provider), each is assumed to cost what the last call did.
         """
         if self._budget is None:
             return False

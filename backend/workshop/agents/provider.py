@@ -145,20 +145,26 @@ class Rates:
 
 @dataclass(frozen=True)
 class PriceList:
-    """Each provider endpoint's price tiers, (fewest prompt tokens, rates), as OpenRouter lists
-    them. OpenRouter may route any call to any endpoint, and their prices differ: DeepSeek
-    V4.1 Flash's 21 endpoints listed $0.02-0.15 per million input tokens on 4 Dec."""
+    """Each provider endpoint's price tiers, (fewest prompt tokens, rates), by provider name, as
+    OpenRouter lists them. Prices differ widely between providers: DeepSeek V4.1 Flash's
+    endpoints listed $0.02-0.60 per million input tokens on 4 Dec, and pricing every call at the
+    dearest closed every $0.005 run at once (Failure Matrix F13)."""
 
-    endpoints: tuple[tuple[tuple[int, Rates], ...], ...]
+    endpoints: tuple[tuple[str, tuple[tuple[int, Rates], ...]], ...]
 
-    def rates(self, prompt_tokens: float) -> Rates:
-        """The highest rates any endpoint charges for a prompt of this size."""
+    def rates(self, prompt_tokens: float, provider: str | None) -> Rates | None:
+        """What `provider` charges for a prompt of this size, at its dearest endpoint when it
+        lists several; None when it is not listed."""
+        name = (provider or "").casefold()
         chosen = [
             max((tier for tier in tiers if prompt_tokens >= tier[0]), key=lambda t: t[0])[1]
-            for tiers in self.endpoints
+            for listed, tiers in self.endpoints
+            if name and listed.casefold() == name
         ]
+        if not chosen:
+            return None
         fields = ("input", "cached", "output", "call")
-        return Rates(*(max(getattr(rates, name) for rates in chosen) for name in fields))
+        return Rates(*(max(getattr(rates, field) for rates in chosen) for field in fields))
 
     @classmethod
     def from_listing(cls, listing: dict) -> "PriceList":
@@ -172,7 +178,7 @@ class PriceList:
                 for o in pricing.get("overrides") or ()
                 if "min_prompt_tokens" in o
             ]
-            endpoints.append(tuple(tiers))
+            endpoints.append((str(endpoint.get("provider_name") or ""), tuple(tiers)))
         if not endpoints:
             raise ValueError("No endpoints are listed.")
         return cls(tuple(endpoints))

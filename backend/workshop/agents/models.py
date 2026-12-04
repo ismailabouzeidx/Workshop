@@ -204,6 +204,8 @@ class ModelCall(BaseModel):
     # the guard predicted before sending it; None where it made no prediction (F13).
     estimated_tokens: int | None = None
     predicted_usd: float | None = None
+    # The provider OpenRouter routed the call to (its response's `provider`), if named.
+    provider: str | None = None
 
 
 class Acceptance(BaseModel):

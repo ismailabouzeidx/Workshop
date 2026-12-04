@@ -18,7 +18,7 @@ Open **Data collection** in the project toolbar for direct control or to inspect
 
 ## Agent and MCP controls
 
-The built-in agent discovers the `datasets` group. The same tools are available through the existing [MCP server](../README.md#drive-workshop-from-another-agent-mcp). For example, ask the agent to “record the pick-and-place from the bench camera, mark the outcome, and export the demonstration for LeRobot.”
+The built-in agent discovers the `datasets` group. The same tools are available through the existing [MCP server](agents.md#drive-workshop-from-another-agent-mcp). For example, ask the agent to “record the pick-and-place from the bench camera, mark the outcome, and export the demonstration for LeRobot.”
 
 | Tool | Arguments and result |
 | --- | --- |

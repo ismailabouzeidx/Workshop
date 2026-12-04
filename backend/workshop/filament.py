@@ -7,6 +7,7 @@ looks as MuJoCo Studio would draw it. Filament objects belong to the thread that
 must be closed there. Windows uses MuJoCo's classic OpenGL renderer.
 """
 
+import os
 import sys
 
 import mujoco
@@ -127,7 +128,10 @@ class FilamentFrames:
         self._pixels = None
 
 
-Frames = ClassicFrames if sys.platform == "win32" else FilamentFrames
+windows_renderer = os.environ.get("WORKSHOP_WINDOWS_RENDERER", "classic")
+Frames = (
+    ClassicFrames if sys.platform == "win32" and windows_renderer == "classic" else FilamentFrames
+)
 
 
 def line(start, end, color, width=1.5) -> mujoco.MjvGeom:

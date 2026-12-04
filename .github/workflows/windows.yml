@@ -31,15 +31,10 @@ jobs:
           version: "0.11.21"
       - name: Bundle the Windows x64 app
         run: python packaging/build_windows.py
-      - name: Open the relocated app and run a Go2 job on CPU
-        timeout-minutes: 14
-        env:
-          WORKSHOP_DEVICE: cpu
-          GALLIUM_DRIVER: llvmpipe
-          PYTHONUNBUFFERED: "1"
+      - name: Relocate the package and prepare the CI graphics driver
+        timeout-minutes: 6
         run: |
           $destination = Join-Path $env:RUNNER_TEMP 'Workshop smoke test'
-          $env:WORKSHOP_DATA = Join-Path $env:RUNNER_TEMP 'Workshop data'
           $archive = Get-ChildItem dist -Filter 'Workshop-*-Windows-x64.zip' | Select-Object -First 1
           7z x -y "-o$destination" $archive.FullName
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -52,8 +47,47 @@ jobs:
           7z x -y "-o$mesaFiles" $mesa 'x64\*.dll'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Copy-Item (Join-Path $mesaFiles 'x64\*.dll') (Join-Path $destination 'Workshop\python')
-          $launcher = Join-Path $destination 'Workshop\Workshop.cmd'
-          & $launcher --self-test --physics --desktop --training --device cpu
+      - name: Capture the classic OpenGL reference viewport
+        timeout-minutes: 5
+        env:
+          WORKSHOP_DEVICE: cpu
+          WORKSHOP_WINDOWS_RENDERER: classic
+          GALLIUM_DRIVER: llvmpipe
+          PYTHONUNBUFFERED: "1"
+        run: |
+          $env:WORKSHOP_DATA = Join-Path $env:RUNNER_TEMP 'Workshop classic data'
+          $launcher = Join-Path $env:RUNNER_TEMP 'Workshop smoke test\Workshop\Workshop.cmd'
+          & $launcher --self-test --screenshot screenshots/classic-opengl.png
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Capture the same viewport with Filament over OpenGL
+        timeout-minutes: 5
+        continue-on-error: true
+        env:
+          WORKSHOP_DEVICE: cpu
+          WORKSHOP_WINDOWS_RENDERER: filament
+          GALLIUM_DRIVER: llvmpipe
+          PYTHONUNBUFFERED: "1"
+        run: |
+          $env:WORKSHOP_DATA = Join-Path $env:RUNNER_TEMP 'Workshop Filament data'
+          $launcher = Join-Path $env:RUNNER_TEMP 'Workshop smoke test\Workshop\Workshop.cmd'
+          & $launcher --self-test --screenshot screenshots/filament-opengl.png
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workshop-windows-viewports
+          path: screenshots/*.png
+          if-no-files-found: warn
+      - name: Run the default desktop renderer and a Go2 job on CPU
+        timeout-minutes: 14
+        env:
+          WORKSHOP_DEVICE: cpu
+          GALLIUM_DRIVER: llvmpipe
+          PYTHONUNBUFFERED: "1"
+        run: |
+          $env:WORKSHOP_DATA = Join-Path $env:RUNNER_TEMP 'Workshop data'
+          $launcher = Join-Path $env:RUNNER_TEMP 'Workshop smoke test\Workshop\Workshop.cmd'
+          & $launcher --self-test --desktop --physics --training --device cpu
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:

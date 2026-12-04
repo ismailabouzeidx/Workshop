@@ -43,6 +43,7 @@ def main():
     parser.add_argument(
         "--desktop", action="store_true", help="open a Qt project and step CPU physics"
     )
+    parser.add_argument("--screenshot", metavar="PNG", help="save the stepped desktop viewport")
     parser.add_argument("--physics", action="store_true", help="step CPU physics without a window")
     parser.add_argument("--training", action="store_true", help="run and check a short Go2 PPO job")
     parser.add_argument("--device", default="cpu", help="training device, such as cpu or cuda:0")
@@ -64,8 +65,8 @@ def main():
     print(
         f"Workshop {version}: {len(MODULES)} modules, textures and robots OK; " + ", ".join(sizes)
     )
-    if args.desktop:
-        check_desktop()
+    if args.desktop or args.screenshot:
+        check_desktop(args.screenshot)
     if args.physics:
         check_physics()
     if args.training:
@@ -94,7 +95,7 @@ def check_physics():
             session.close()
 
 
-def check_desktop():
+def check_desktop(screenshot=None):
     """Open the bundled editor, step a Go2 on the CPU, and draw the physical state."""
     import faulthandler
     import tempfile
@@ -107,6 +108,7 @@ def check_desktop():
     from .desktop.application import create_application
     from .desktop.recent import RecentProjects
     from .desktop.workspace import DesktopWorkspace
+    from .filament import Frames
     from .projects import create_project
 
     app = create_application(["Workshop self-test"])
@@ -135,6 +137,9 @@ def check_desktop():
             editor = workspace.editor
             if editor is None:
                 raise RuntimeError("The Workshop desktop could not open the Go2 project.")
+            if screenshot:
+                editor.resize(1280, 800)
+                editor.set_workspace_mode("scene")
             editor.view.render_failed.connect(failures.append)
             wait_for(
                 lambda: editor.snapshot.ready and not editor.bridge.busy and editor.view.isValid()
@@ -149,7 +154,21 @@ def check_desktop():
                 or image.isNull()
             ):
                 raise RuntimeError("The Workshop desktop did not render a stepped CPU Go2.")
-            print("Desktop self-test passed: Go2 opened, stepped on CPU, and rendered.")
+            if screenshot:
+                editor.view.set_selection("go2_1", highlight=False)
+                editor.view.frame_selection()
+                wait_for(lambda: not editor.view._dirty)
+                frame = editor.view.frame()
+                if frame is None or not (frame != frame[0, 0]).any():
+                    raise RuntimeError("The desktop viewport rendered a flat color.")
+                path = Path(screenshot)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if not editor.view.grab().save(str(path), "PNG"):
+                    raise RuntimeError(f"Could not save the viewport screenshot to {path}.")
+                print(f"Saved the {Frames.__name__} viewport to {path}.")
+            print(
+                f"Desktop self-test passed: Go2 stepped on CPU and rendered with {Frames.__name__}."
+            )
         finally:
             workspace.close()
             workspace.welcome.close()

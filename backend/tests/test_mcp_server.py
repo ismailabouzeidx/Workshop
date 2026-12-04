@@ -11,6 +11,7 @@ from workshop.agents.language import LanguageTools
 from workshop.agents.mcp_server import (
     HIDDEN,
     build_server,
+    keep_turn,
     open_or_create,
     saving,
     tool_definitions,
@@ -167,6 +168,30 @@ def test_the_stdio_server_saves_its_project_after_each_call_that_changes_the_sce
 def load_scene(project):
     scene = json.loads(project.file.read_text())["scene"]
     return scene["id"], scene["version"]
+
+
+def test_the_stdio_server_keeps_a_finished_run_in_the_project_conversation(world, tmp_path):
+    """No Agent panel saves the turn over stdio, so the server does: the editor then opens
+    the project on what the outside agent did."""
+    from workshop.desktop.conversation import Conversation
+
+    project = open_or_create(tmp_path / "demo")
+    file = project.file.parent / ".workshop" / "conversation.json"
+    runtime = AgentRuntime(SessionEnvironment(world))
+
+    async def steps(client):
+        result = await client.call_tool("observe", {})
+        keep_turn(project, runtime.snapshot())  # Still running: nothing to keep yet.
+        return result
+
+    assert not drive(runtime, steps).is_error
+    assert not file.exists()
+    keep_turn(project, runtime.snapshot())
+    keep_turn(project, runtime.snapshot())  # The same run is kept once.
+    (turn,) = Conversation(file).data.turns
+    assert turn.prompt.endswith("drives the tools over MCP.")
+    assert turn.status == "completed"
+    assert turn.summary.endswith("after 1 tool call: observe.")
 
 
 def test_open_or_create_makes_a_project_folder(tmp_path):

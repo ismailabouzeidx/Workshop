@@ -217,8 +217,10 @@ Register it in Claude Code once, with absolute paths:
 claude mcp add workshop --env PYTHONPATH=/path/to/workshop/backend -- /path/to/workshop/.venv/bin/python -m workshop.agents.mcp_server --project /path/to/workshop-projects/demo --device cpu
 ```
 
-The connected agent shows up in the project as a run of stages, and the scene is saved to
-the project when it disconnects, so opening the project in the editor shows what it built.
+The connected agent shows up in the project as a run of stages. When it disconnects, the
+scene is saved to the project and the run is added to the project's conversation, so
+opening the project in the editor shows what it built and how its run ended. The agent's
+own replies stay in its client: MCP never sends them to Workshop.
 
 ## Run the reference workflow
 

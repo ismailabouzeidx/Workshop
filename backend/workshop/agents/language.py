@@ -17,6 +17,7 @@ from langchain.agents.middleware import (
     ToolCallLimitMiddleware,
 )
 from langchain.agents.middleware.context_editing import ClearToolUsesEdit
+from langchain_core.callbacks import AsyncCallbackHandler
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict
@@ -591,6 +592,40 @@ ANNOUNCEMENT = re.compile(
 )
 # Sentence and clause boundaries within a reply's last line.
 CLAUSES = re.compile(r"[.!?:;]\s*")
+
+
+class ReplyStream(AsyncCallbackHandler):
+    """Puts the agent's reply on its run as the model writes it, the text and the reasoning
+    streamed before it, so the Agent panel shows the model at work instead of a still
+    "Thinking…". Only the agent's own model node: a model a tool calls (the scene critic)
+    is not the agent speaking."""
+
+    def __init__(self, runtime):
+        self.runtime = runtime
+        self._replies = set()
+
+    async def on_chat_model_start(self, serialized, messages, *, run_id, metadata=None, **kwargs):
+        if (metadata or {}).get("langgraph_node") == "model":
+            self._replies.add(run_id)
+            self.runtime.reply_started()
+
+    async def on_llm_new_token(self, token, *, chunk=None, run_id, **kwargs):
+        if run_id not in self._replies:
+            return
+        message = getattr(chunk, "message", None)
+        text = message.text if message is not None else token
+        # OpenRouter and Ollama stream a reasoning model's thinking beside its text.
+        thinking = (getattr(message, "additional_kwargs", None) or {}).get("reasoning_content")
+        self.runtime.reply_streamed(
+            text if isinstance(text, str) else "",
+            thinking if isinstance(thinking, str) else "",
+        )
+
+    async def on_llm_end(self, response, *, run_id, **kwargs):
+        self._replies.discard(run_id)
+
+    async def on_llm_error(self, error, *, run_id, **kwargs):
+        self._replies.discard(run_id)
 
 
 def trace_reply(response):
@@ -1604,7 +1639,7 @@ async def execute_language(runtime):
             },
             # Graph steps, about six per model call: only a backstop, so the call
             # limits are what end a run, with their own message.
-            config={"recursion_limit": 8 * CALL_CEILING},
+            config={"recursion_limit": 8 * CALL_CEILING, "callbacks": [ReplyStream(runtime)]},
         )
     )
     # Three generation jobs (baked lighting takes minutes each) and the model time to

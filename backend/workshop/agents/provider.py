@@ -94,6 +94,9 @@ class ModelConnection:
                 model=self.model,
                 api_key=self.api_key,
                 base_url="https://openrouter.ai/api/v1",
+                # Each reply arrives as it is written, so the Agent panel can show it; the
+                # stream ends with the same usage and cost a whole reply reports.
+                streaming=True,
                 temperature=0,
                 # Whole-scene Blender scripts are long, and a reasoning model spends part
                 # of this on its thinking before the call; tokens are billed as used.

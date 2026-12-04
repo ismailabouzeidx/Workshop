@@ -70,7 +70,8 @@ def activity_summary(record):
             if stage.title == "start_recording":
                 return f"Recording · {(stage.arguments or {}).get('dataset', 'episode')}"
             break
-    return active or "Thinking…"
+    # Between tool calls the model is reasoning, or already writing the reply it streams.
+    return active or ("Writing…" if getattr(record, "live_reply", "") else "Thinking…")
 
 
 # Each new request gets this many earlier turns as context: what was asked, how the answer

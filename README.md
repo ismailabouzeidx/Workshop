@@ -40,6 +40,9 @@ Flash; CPU physics; [all numbers](docs/report.md#5-results)):
   wording the agent passed 26 of 30 and the rules 6 of 30; on joints under load, 9 of 18 against
   0 of 18. Use rules for fixed requests, and the agent when the wording varies or a measurement
   must change the next step ([report, section 3](docs/report.md#3-agent-design-and-human-authority)).
+- **Experiment memory:** on 3 tasks that need a fact only an earlier run holds, 17 of 18 runs
+  passed with memory and 0 of 18 without, over two batches. On the fixed code, 7 of 9 runs
+  without memory asked or stopped instead of guessing ([results](eval/results/README.md#experiment-memory-rerun-on-the-fixed-code-2026-12-04)).
 - **Security, with a real model:** an instruction planted in an object's label was not obeyed
   (6 of 6 runs); a removal the person approved went through and one they refused stayed blocked
   (3 of 3 each).

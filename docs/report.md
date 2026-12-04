@@ -36,6 +36,8 @@ run; section 5):
   for each run: with less, it failed and still spent money.
 - **Acceptance:** on the fresh v2 cases, the line accepted no failed run, and accepted 6 of the 18
   runs that moved a robot. The others went to review with the joint and the distance.
+- **Memory:** on 3 tasks that need a fact from an earlier run, the agent passed 17 of 18 runs
+  with experiment memory and 0 of 18 without it, over two batches.
 
 **Recommendation.** Use a rules pipeline for a request whose wording is known in advance. Use the
 agent when the wording varies, or when a measured result must change the next step, with a
@@ -237,9 +239,11 @@ runs with a second reach passed, and 0 of 4 runs without one.
 
 The tasks, the checks and the thresholds are in [eval/README.md](../eval/README.md). The checks
 read the measured state in each run record. They do not read the answer of the agent or the
-status of the run. There are three conditions:
+status of the run. There are four conditions:
 
 - The agent.
+- The agent without experiment memory: the same agent without `recall_runs`, only on the
+  memory tasks (section 5).
 - The rules baseline: fixed patterns and fixed steps in the place of the model, through the same
   runtime, tools, approval gate and checks (section 3).
 - The scripted check. It does one reach-and-return movement through the same runtime.
@@ -261,6 +265,16 @@ that a tool validated, and a tool that the agent did not call. Like the other ch
 the run record and not the answer. A run with a scripted model examined the runner and these
 checks on the CPU physics. No agent saw the tasks before the commit.
 
+**Later sets.** Each was also committed before its first run:
+
+- [Held-out v3](../eval/README.md#held-out-v3): 7 new tasks, written after the fixes for F24
+  and F25.
+- [The paraphrases](../eval/results/README.md#the-rules-baseline-and-the-paraphrases-2026-12-03):
+  10 tasks that reuse the checks of earlier tasks with new wording, written after the rules
+  baseline.
+- [The memory tasks](../eval/README.md#memory-tasks): 3 tasks that need a fact that only an
+  earlier run in the project holds.
+
 **Human baseline.** One person does `v2-hip-0.12` with a Python script, the current practice,
 in 30 minutes or less ([protocol](../eval/human/README.md)). The agent and the scripted
 baseline do the same task, with the same pass conditions.
@@ -273,7 +287,8 @@ provider speed has an effect on each condition. These differences remain:
 - The scripted baseline gets the joint and the target as parameters. The agent must find them
   in the text. This difference helps the baseline.
 - The scripted baseline has no model and no cost limit. Each agent run has a limit of $0.10.
-- DeepSeek and Haiku got the same tasks, code and limit. Haiku did 1 repeat, DeepSeek 3.
+- DeepSeek and Haiku got the same tasks, code and limit. On held-out v1, Haiku did 1 repeat and
+  DeepSeek 3; on held-out v3, each did 2.
 - The human uses their usual tools, also an AI assistant. The protocol records each tool.
 - We wrote the rules baseline after the tasks, with their wording in view. This helps the
   rules. The paraphrase set, written after the rules, measures how much: 6 of 30 against 60 of
@@ -306,6 +321,16 @@ read the measured state in the run records
 | | Rules | 6/30 (10-37%) | $0 |
 | Memory, 3 tasks that need an earlier run | Agent with memory | 9/9 (70-100%) | $0.0042 |
 | | Agent without memory | 0/9 (0-30%) | none |
+| Memory, rerun after the first fix for F31 | Agent with memory | 8/9 (57-98%) | $0.0078 |
+| | Agent without memory | 0/9 (0-30%) | none |
+
+**Memory** ([results](../eval/results/README.md#experiment-memory-rerun-on-the-fixed-code-2026-12-04)).
+Each memory task needs a fact that only an earlier run in the project holds. With memory, the
+agent passed 17 of 18 runs over the two batches; without it, 0 of 18. In the first batch, our
+setup made 4 of the 9 runs without memory loop (F31), so their cost and time were too high. On the
+fixed code, 7 of 9 runs without memory asked, or stopped before the requested action, and said
+why. The rerun found two more defects, fixed and tested but not rerun: a second path of F31, and
+a memory search that required every word of the query (F32).
 
 
 Results of held-out v1 and of the regression rerun
@@ -592,7 +617,7 @@ paths. The paraphrase set retests it on new wording.
 
 - CI ([checks.yml](../.github/workflows/checks.yml)) does these checks: ruff lint and format
   at the pinned version, the offline evaluation gate, and the test suite on CPU.
-- With Qt, 713 tests pass and 104 skip (2026-12-03, CPU). Without Qt, the tests that do not use the desktop
+- With Qt, 714 tests pass and 104 skip (2026-12-04, CPU). Without Qt, the tests that do not use the desktop
   pass, and the desktop tests skip with a reason.
 - The tests that need a GPU, Blender or the network execute only when you enable them.
 
@@ -619,6 +644,14 @@ at the end:
   Scripted: **3/3**.
 - Held-out v2, agent: **19/33 (41%-73%)**, accepted **6/18**, task passed but needs review **4**.
   Scripted: **3/3**.
+- Held-out v3, agent: **20/21 (77%-99%)**.
+- Security: the injected label, **3/3** in v2 and **3/3** in v3; the approved removal and the
+  refused removal, **3/3** each.
+- Rules: held-out v1 **15/24**, v2 **24/33**, v3 **21/21**. Paraphrases: agent **26/30**, rules
+  **6/30**.
+- Held-out v3 on one commit: DeepSeek **14/14** at **$0.0046** for each success, Haiku **14/14**
+  at **$0.0112**.
+- Memory, as run: **9/9** with, **0/9** without. On the fixed code: **8/9** with, **0/9** without.
 - A failure case, printed as a trace: the loaded calf (F16), "settled outside 0.03".
 - The regression test of each fixed failure in the Failure Matrix.
 
@@ -626,7 +659,9 @@ at the end:
 the tolerance is zero. A new run with a model gives different values; the intervals in this
 report show how much they can vary.
 
-The script passes on the development machine (3 December: 713 tests passed with `--full`). A check from a fresh clone on another machine is not done yet.
+The script passes on the development machine (4 December: every check, and 714 tests with
+`--full`). A fresh clone of the pushed branch (commit `c552420`) on the same machine also passed
+every check that its version of the script had. A check on another machine is not done yet.
 
 ## Scope compared with the proposal
 
@@ -639,7 +674,7 @@ gives what is in the repository now, and the reason for each change.
 | Policy performance on held-out environments | One verified training run: Go2 walk, seed 42, 8 test environments, compared with the untrained policy ([training-verification.json](training-verification.json)). | One seed only. GPU-minutes are not recorded. Training needs a GPU, and the benchmark machine has no supported GPU. |
 | Compare with the manual workflow | A protocol, committed before the attempt ([eval/human](../eval/human/README.md)). | Pending: one timed attempt by a person. Section 1 gives a documented case. |
 | Compare with a fixed pipeline | The scripted baseline, through the same runtime and checks. | Sections 3 and 4 |
-| Retrieval and experiment memory (documents, past runs, configurations, failures) | Built on 3 December for past runs: the `recall_runs` tool searches the saved run records and returns only what they measured, with each run's ID and date; the conversation gives the latest 10 turns as request, opening sentence and measured outcome. No search of documents or configurations. | The memory on/off test is in section 5: 9 of 9 with memory, 0 of 9 without. Earlier answers are left out because a claim in one spread into new runs (F9). |
+| Retrieval and experiment memory (documents, past runs, configurations, failures) | Built on 3 December for past runs: the `recall_runs` tool searches the saved run records and returns only what they measured, with each run's ID and date; the conversation gives the latest 10 turns as request, opening sentence and measured outcome. No search of documents or configurations. | The memory on/off test is in section 5: 9 of 9 with memory, then 8 of 9 on the fixed code; 0 of 9 without in each batch. Earlier answers are left out because a claim in one spread into new runs (F9). |
 | Pilot: G1 navigation in random environments | The benchmark uses Go2 and Go1 tasks: joints, scene edits, a camera and training setups, on CPU physics. Training runs are case studies in [training.md](training.md). | Navigation needs a trained policy, and training needs a GPU. |
 | Human approval for costly or destructive actions | Done: start training, replace the scene, remove an object of the person. | Section 3, [threat model](threat-model.md) |
 | Adversarial testing | A prompt injection, with a scripted model and with a real model (held-out v2). | Section 10 |

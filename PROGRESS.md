@@ -1,6 +1,6 @@
 # Progress and open issues
 
-Last updated 2026-12-03. Presentation: **Saturday 5 December** (10 min talk + 5 min Q&A).
+Last updated 2026-12-04. Presentation: **Saturday 5 December** (10 min talk + 5 min Q&A).
 
 This file tracks the gaps between Workshop and the EECE 503P/798S grading rubric
 (`../EECE503P - Project grading rubric.pdf`, `../EECE503P - Project grading slides.pdf`)
@@ -51,8 +51,8 @@ reviewer gives 4 to C2, C6, C9 and C12. Two items need a person: C1 and C13.
 | Fri 4 Dec | Report summary and fresh-clone check. Poster: change G1 to Go2. Talk and defenses. Push. | Team |
 | Sat 5 Dec | Presentation | Team |
 
-The GPU items stay with Adam and Ismail: training over 3 seeds, the training-setup trace and
-GPU-minutes.
+The GPU items stay with Adam and Ismail: training over 3 seeds and GPU-minutes. The
+training-setup trace needed no GPU and is done ([traces, section 5](docs/traces.md#5-training-setup-find-the-error-and-correct-it)).
 
 ## Status by component
 
@@ -64,10 +64,10 @@ GPU-minutes.
 | Harness tracing | Done (`7d464f8`), with a trace command (`10a6619`). GPU-minutes not done. | Enables C5, C7, C8, C11 |
 | Human approval | Done (`8e0bab0`) | C10 |
 | Training and policy evaluation | Strong, single-seed | C5 |
-| Experiment memory | Not built. Proposal: future work in the report (see P2) | Proposal promise |
-| **Agent evaluation suite + baseline** | 22 tasks: development, held-out v1 and held-out v2 (run on 3 Dec: agent 19/33, scripted 3/3). Scripted baseline, 2 models. | **C4, C5, C8, C11** |
+| Experiment memory | Done 3 Dec: `recall_runs` searches the saved runs and returns what they measured; the memory on/off test: 17/18 with memory, 0/18 without, over two batches ([results](eval/results/README.md#experiment-memory-rerun-on-the-fixed-code-2026-12-04)). The rerun found F32 and a second path of F31, fixed and tested, not rerun | Proposal promise, C3 |
+| **Agent evaluation suite + baseline** | 42 tasks: development 3, held-out v1 8, v2 11, v3 7, paraphrases 10, memory 3. Rules and scripted baselines, 2 models, memory on and off. | **C4, C5, C8, C11** |
 | Failure Matrix, threat model | Done ([failure-matrix.md](docs/failure-matrix.md), [threat-model.md](docs/threat-model.md)) | C9, C10 |
-| CI, report, reproduction | CI done. Report draft. Fresh-clone check not done. | C12 bonus, C13 |
+| CI, report, reproduction | CI done. Report done; `scripts/reproduce.sh` compares its numbers with the records. A rerun on another machine is not done. | C12 bonus, C13 |
 
 ---
 
@@ -87,7 +87,7 @@ Code: `backend/workshop/agents/models.py` (`Stage`, `AgentRun`), `agents/runtime
 
 Start from `../../workshop/eval/prompts_v0.json`; it targets the Gymnasium/Hopper plan, so port it to Workshop's tools.
 
-- [ ] Write 15–25 tasks, each with a **deterministic checker** on the final snapshot / project file: (11 so far in `eval/tasks.json`: 3 development, 8 held-out v1)
+- [x] Write 15–25 tasks, each with a **deterministic checker** on the final snapshot / project file: (42 in `eval/tasks.json`: 3 development, 8 held-out v1, 11 v2, 7 v3, 10 paraphrases, 3 memory)
   - [x] Direct tool tasks (spawn, move joints, observe) (`1f8eb54`)
   - [x] Scene tasks (e.g. add a camera that sees the robot): `held-box-in-front`, `v2-ball-and-box`, `v2-camera-right`.
   - [x] 1–2 short training tasks with a reduced budget: `v2-fix-training-setup` and `v2-validate-training` examine the setup on the CPU. A training run needs a GPU.
@@ -100,10 +100,11 @@ Start from `../../workshop/eval/prompts_v0.json`; it targets the Gymnasium/Hoppe
 - [x] Headless batch runner (the MCP server / `AgentRuntime` already run without the GUI). (`backend/workshop/benchmark`, `scripts/run-benchmark.sh`)
 - [ ] Conditions on the same tasks, inputs and budgets:
   - [x] Scripted pipeline (`go2_joint_check` LangGraph workflow in `runtime.py`) where it applies
+  - [x] Rules baseline on every task and on the paraphrases (`backend/workshop/benchmark/rules.py`)
   - [ ] Agent with model A (small local, e.g. Ollama `qwen3`)
-  - [x] Agent with model B (stronger, via OpenRouter): Claude Haiku 5.5 on the held-out tasks, 1 repeat each to protect the budget ([results](eval/results/README.md#regression-rerun-and-a-second-model-2026-12-01))
+  - [x] Agent with model B (stronger, via OpenRouter): Claude Haiku 5.5 on the held-out tasks, 1 repeat each to protect the budget ([results](eval/results/README.md#regression-rerun-and-a-second-model-2026-12-01)), and on held-out v3 with the same code as DeepSeek: 14/14 each
   - [ ] Timed human on about 5 tasks (manual baseline)
-- [ ] 3 repeats per task × condition. Done for DeepSeek on v1 (24 runs) and v2 (33 runs). Haiku has 1 repeat.
+- [ ] 3 repeats per task × condition. Done for DeepSeek on v1 (24 runs), v2 (33), v3 (21), the paraphrases (30) and memory on/off (18). Haiku has 1 repeat on v1 and 2 on v3.
 - [ ] Metrics script computing the proposal's six metrics with counts and confidence intervals:
   - [x] Tool-call success rate
   - [x] Invalid tool-call rate
@@ -147,7 +148,7 @@ checksums on downloads; spend and time budgets.
 
 - [x] Scripted pipeline vs agent on the same cases (comes from the eval suite). Held-out v1 (`7231e02`).
 - [x] Trace one agent decision that changed an outcome (e.g. a training retry that fixed a failing gate). A second reach of the Go1 hip ([traces, section 3](docs/traces.md#3-a-decision-that-changed-the-outcome-try-the-move-again)).
-- [ ] Optional ablation: frame-sheet images on/off, or training retries on/off.
+- [x] Ablation: experiment memory on and off on the same tasks and budget ([report, section 5](docs/report.md#5-results)). Not done: frame-sheet images, training retries.
 
 ### P1: Training robustness (C5, poster "policy performance")
 
@@ -160,8 +161,8 @@ These items need a GPU. Owners: Adam and Ismail.
 
 ### P2: Error analysis and regression (C11)
 
-- [ ] Group eval-suite failures by consequence: wrong final state, wasted compute, needless question, refused feasible task.
-- [ ] Label each as agent mistake vs tool/data fault, using the run records.
+- [x] Group eval-suite failures by consequence: wrong final state, wasted compute, needless question, refused feasible task. ([report, section 11](docs/report.md#11-error-analysis-and-regression): 24 of 89 held-out runs)
+- [x] Label each as agent mistake vs tool/data fault, using the run records. (Same table: the controller 14, the harness 8, the agent 1, the cost of a model call 1)
 - [x] Fix one cause, rerun the affected cases, report remaining failure frequency. F12 (`9641204`). F17: 4 of 4 failed runs hid the failure before the fix, 0 of 6 after.
 - [x] A regression test for each fixed Failure Matrix row (`5b42ff9`) and an offline gate on all saved runs (`8d7eb03`).
 
@@ -169,26 +170,24 @@ These items need a GPU. Owners: Adam and Ismail.
 
 - [x] One success trace and one failure trace linking request → model decisions → tool calls → final state. ([docs/traces.md](docs/traces.md), `10a6619`)
 - [x] One fault located from a trace, fixed, retested, with before/after. F12, from three batches.
-- [ ] One training-setup trace (GPU).
+- [x] One training-setup trace. It needed no GPU: validation runs on the CPU ([traces, section 5](docs/traces.md#5-training-setup-find-the-error-and-correct-it)).
 
 ### P2: Engineering and reproducibility (C12, C13)
 
 - [x] GitHub Actions workflow running `make lint && make test` on push and pull request (bonus needs a regression it caught). (`5fbf24b`. The bonus is not done.)
 - [x] Show a targeted test catching a broken contract, and valid workflows still passing. The gate failed when the acceptance share changed from 20% to 50% (report, section 11).
 - [x] Reviewer rerun section: exact commands for the main test and one failure case, expected output and tolerance; one path runnable on CPU.
-- [ ] Technical report linking version, inputs, configuration, test command, traces and results to each claim. Draft: [docs/report.md](docs/report.md).
+- [x] Technical report linking version, inputs, configuration, test command, traces and results to each claim: [docs/report.md](docs/report.md). `scripts/reproduce.sh` compares its numbers with the records.
 - [ ] Fresh-clone check: clone, build, and do the Reproduce commands. Record the commit.
 
 ### P2: Experiment memory (proposal promise)
 
 Proposal of 2 Dec (not confirmed): the report describes the memory that Workshop has now. This
 memory is the saved run records, the project conversation and the movement log. For each, the
-report gives its scope, how long it stays, how the agent gets it, and its privacy. The report
-gives experiment memory as future work.
+report gives its scope, how long it stays, how the agent gets it, and its privacy. Built on
+3 December: the minimal version below.
 
-
-- [ ] Either scope it down in the report as future work, or
-- [ ] Minimal version: index saved run records, add a `find_past_runs(task, robot)` tool; compare memory on/off at the same budget.
+- [x] Minimal version: index saved run records, add a `find_past_runs(task, robot)` tool; compare memory on/off at the same budget. (`recall_runs` in `backend/workshop/agents/memory.py`; on/off results in [report, section 5](docs/report.md#5-results))
 
 ### P2: Problem framing (C1, C2)
 
@@ -221,4 +220,4 @@ Suggested split:
 - [x] MCP server (stdio and loopback HTTP) for outside agents
 - [x] Sandboxed Blender world generation and multi-source asset catalogs
 - [x] LeRobot / COCO dataset export
-- [x] 817 tests (CPU run with Qt, 2026-12-03: 713 passed, 104 skipped for GPU, Blender or network), ruff lint, CI, pinned physics dependencies, AppImage release
+- [x] 818 tests (CPU run with Qt, 2026-12-04: 714 passed, 104 skipped for GPU, Blender or network), ruff lint, CI, pinned physics dependencies, AppImage release

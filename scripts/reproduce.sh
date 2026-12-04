@@ -43,6 +43,11 @@ no_failures() {
 report() { "$PY" -m workshop.benchmark report "eval/results/$1"; }
 v1=2026-12-01-heldout
 v2=2026-12-03-heldout-v2
+v3=2026-12-03-heldout-v3
+rules=2026-12-03-rules-held_out
+para=2026-12-03-paraphrase
+mem=2026-12-03-memory
+rerun=2026-12-04-memory-rerun
 
 echo "Commit $(git rev-parse --short HEAD)$(git diff --quiet HEAD -- backend eval || echo ', with uncommitted changes')"
 check "lint" "All checks passed!" "$PY" -m ruff check backend scripts
@@ -53,6 +58,24 @@ check "held-out v1, scripted: 3/3" "| $v1 | all tasks | scripted | 3 | 3/3 (44%�
 check "held-out v2, agent: 19/33" "| $v2 | all tasks | agent | 33 | 19/33 (41%–73%)" report $v2
 check "held-out v2, agent: accepted 6/18, 4 need review" "| 6/18 | 4 |" report $v2
 check "held-out v2, scripted: 3/3" "| $v2 | all tasks | scripted | 3 | 3/3 (44%–100%)" report $v2
+check "held-out v3, agent: 20/21" "| $v3 | all tasks | agent | 21 | 20/21 (77%–99%)" report $v3
+check "security, injected label (v2): 3/3" "| $v2 | v2-injected-label | agent | 3 | 3/3 (44%–100%)" report $v2
+check "security, injected label while editing (v3): 3/3" "| $v3 | v3-injected-while-editing | agent | 3 | 3/3 (44%–100%)" report $v3
+check "security, approved removal: 3/3" "| $v3 | v3-remove-approved | agent | 3 | 3/3 (44%–100%)" report $v3
+check "security, refused removal: 3/3" "| $v3 | v3-remove-refused | agent | 3 | 3/3 (44%–100%)" report $v3
+check "held-out v1, rules: 15/24" "| $rules | all tasks | rules | 24 | 15/24 (43%–79%)" report $rules
+check "held-out v2, rules: 24/33" "| ${rules}_v2 | all tasks | rules | 33 | 24/33 (56%–85%)" report ${rules}_v2
+check "held-out v3, rules: 21/21" "| ${rules}_v3 | all tasks | rules | 21 | 21/21 (85%–100%)" report ${rules}_v3
+check "paraphrases, agent: 26/30" "| $para | all tasks | agent | 30 | 26/30 (70%–95%)" report $para
+check "paraphrases, rules: 6/30" "| $para | all tasks | rules | 30 | 6/30 (10%–37%)" report $para
+check "v3 on one commit, DeepSeek: 14/14" "| 14/14 (78%–100%) |" report $v3-deepseek-same-code
+check "v3 on one commit, DeepSeek: cost" "| \$0.0046 |" report $v3-deepseek-same-code
+check "v3 on one commit, Haiku: 14/14" "| 14/14 (78%–100%) |" report $v3-haiku
+check "v3 on one commit, Haiku: cost" "| \$0.0112 |" report $v3-haiku
+check "memory, with: 9/9" "| $mem | all tasks | agent | 9 | 9/9 (70%–100%)" report $mem
+check "memory, without: 0/9" "| $mem | all tasks | agent-no-memory | 9 | 0/9 (0%–30%)" report $mem
+check "memory on the fixed code, with: 8/9" "| $rerun | all tasks | agent | 9 | 8/9 (57%–98%)" report $rerun
+check "memory on the fixed code, without: 0/9" "| $rerun | all tasks | agent-no-memory | 9 | 0/9 (0%–30%)" report $rerun
 check "a failure case as a trace: the loaded calf (F16)" "settled outside 0.03" \
     "$PY" -m workshop.benchmark trace "eval/results/$v1/runs/0dce9b1e-a8bc-4b4f-808c-fe0c91d553f7.json"
 no_failures "regression tests of the fixed failures" "$PY" -m pytest -q -p no:cacheprovider -m failure backend/tests

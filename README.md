@@ -2,25 +2,51 @@
   <img src="resources/workshop.svg" width="56" height="56" alt="">
   <h1>Workshop</h1>
   <p><strong>A robotics simulator and agent harness.</strong></p>
-  <p>Build, run, and verify MuJoCo experiments in plain language.</p>
+  <p>Build a robot environment, train a policy, and measure how it performs in simulation.</p>
   <p>
-    <a href="https://github.com/ismailabouzeidx/Workshop/releases/latest">Download for Linux</a> ·
-    <a href="#what-you-can-do">Capabilities</a> ·
-    <a href="#get-started">Get started</a> ·
-    <a href="#benchmark-results">Benchmark results</a>
+    <a href="#from-scene-to-evaluated-policy">Full workflow</a> ·
+    <a href="#evaluation-evidence">Evaluation evidence</a> ·
+    <a href="#reproduce-the-results">Reproduce the results</a> ·
+    <a href="#get-started">Get started</a>
   </p>
 </div>
+
+Workshop helps robotics students and researchers prepare and verify MuJoCo
+experiments from one workspace. Use OpenRouter or Ollama in the desktop app,
+or connect Codex, Claude Code, or another MCP client.
+[Connect an agent](docs/agents.md) · [Users and workflow evidence](docs/report.md#1-users-and-workflow)
+
+## From scene to evaluated policy
+
+1. **Build the scene.** Describe the environment, place a robot and task objects,
+   then inspect the scene and check it in physics. [Environment guide](docs/blender-environments.md)
+2. **Define and train the task.** Set the rewards, evaluation requirements and
+   compute budget. Workshop validates the setup and asks for approval before
+   starting PPO. [Training guide](docs/training.md#training-in-attempts)
+3. **Evaluate and replay.** Compare the trained policy with its starting policy
+   on the same evaluation episodes. Inspect measured outcomes, failure reasons
+   and the replay before deciding whether to keep or revise the policy.
+   [Task evaluation](docs/training.md#task-evaluation)
+
+### Case study: Go2 scores on a generated football field
+
+DeepSeek V4.1 Flash built an 18 × 10 m pitch, replaced a rejected 2 cm floor
+with a 4 cm floor, and ran eight attempts over **2 h 34 min** of GPU training.
+The first policy scored **0/8**. The final policy scored **8/8** under its final
+task specification. During iteration, the agent widened the goal from 1.2 m to
+2 m and allowed shin contact. The attempt log records these changes and the
+intermediate failures. [Football-field case study](docs/training.md#a-verified-agent-run)
+
+A separate Claude-led football-field run is in progress. For the comparison, record
+elapsed time from task handoff through verified evaluation and GPU training time
+across all attempts. Compare both workflows on the same task, evaluation episodes,
+and fixed pass criteria.
+
+## What you can do
 
 <p align="center">
   <img src="docs/images/workshop-chat-scene.png" alt="Workshop showing an agent conversation and a live Panda workbench scene side by side">
 </p>
-
-Use OpenRouter or Ollama in the desktop app, or connect an MCP client such as
-Codex or Claude Code. Workshop validates tool calls against a single simulation,
-asks for approval before training, replacing a scene, or removing user objects,
-and saves measured outcomes and traces for follow-up experiments. [Connect an agent](docs/agents.md)
-
-## What you can do
 
 <table>
   <tr>
@@ -61,25 +87,25 @@ and saves measured outcomes and traces for follow-up experiments. [Connect an ag
   </tr>
 </table>
 
-## Benchmark results
+## Evaluation evidence
 
-The benchmark checks measured simulation state against predefined criteria.
-The agent results below use DeepSeek V4.1 Flash on CPU physics. The rules baseline
-uses the same tools and checks.
+The CPU agent benchmark used DeepSeek V4.1 Flash. Its checks read saved simulation
+measurements against predefined task criteria.
 
-| Test | Result |
-| --- | --- |
-| Held-out tasks | **19/33** passed on v2 and **20/21** on v3 |
-| New wording | **26/30** agent passes and **6/30** rules passes |
-| Original wording | **59/78** agent passes and **60/78** rules passes |
-| Tasks requiring prior results | **17/18** passed with run memory and **0/18** with memory disabled |
-| CPU training workflow | **9/9** benchmark runs passed. These checked training, evaluation, and approval handling. |
+| Test | Result | Evidence |
+| --- | --- | --- |
+| Learned Go2 walking policy | **0.479 m/s** after training versus approximately **0 m/s** for the starting policy across eight evaluation episodes. One GPU training seed. | [Training run and measurements](docs/training-verification.json) |
+| Full CPU training workflow | **9/9** passed tests of training, evaluation, and approval handling. Each job was capped at 20 iterations and 64 environments for workflow verification. | [Training protocol and results](eval/results/README.md#training-on-the-cpu-the-whole-loop-2026-12-04) |
+| Held-out agent tasks | **19/33** on v2 and **20/21** on fresh v3 cases, with success determined from run measurements. | [Results and uncertainty](docs/report.md#5-results) |
+| Matched rules baseline | On new wording, **26/30** agent passes and **6/30** rules passes. Both got the same prompts, tools and checks. They tied **24/30** on the selected originals. | [Frozen tests and selection check](docs/report.md#baseline-and-test-design-c4) |
+| Human control | An approved removal succeeded **3/3** times. A refused removal stayed blocked **3/3** times. | [Approval and final-state evidence](docs/report.md#10-security-and-human-control) |
+| Cost under budget limits | In the three-repeat scene-edit sweep, **$0.01** allowed 1/3 successes and **$0.02** allowed 3/3. Cost per success includes failed attempts. | [Budget, latency, and failures](docs/report.md#8-cost-and-constraints) |
 
-CPU training is limited to 20 iterations and 64 environments for workflow checks.
-Learned-policy results come from GPU case studies with one seed each. The report
-also documents failed movements, approval behavior, and model costs.
-[Evaluation report](docs/report.md) · [Recorded runs](eval/results/README.md) ·
-[Failure matrix](docs/failure-matrix.md)
+For a failure from request through diagnosis, inspect the loaded-calf trace and
+the documented repair and retest. For the full review, the evidence index maps
+all 13 application criteria to tests, traces and results.
+[Failure trace](docs/traces.md#2-failure-move-a-calf-that-carries-load) ·
+[Failure matrix](docs/failure-matrix.md) · [Evidence index](docs/report.md#evidence-index)
 
 ## Get started
 

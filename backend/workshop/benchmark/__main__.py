@@ -33,7 +33,7 @@ def main(argv=None) -> int:
     run.add_argument(
         "--condition",
         action="append",
-        choices=("agent", "agent-no-memory", "rules", "scripted"),
+        choices=("agent", "agent-no-memory", "rules", "scripted", "reference", "negative"),
         help="condition to run (default: agent and scripted)",
     )
     run.add_argument("--model", help="model ID (default: WORKSHOP_AGENT_MODEL)")

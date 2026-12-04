@@ -6,7 +6,10 @@ condition: the joint came to rest within the standard tolerance of its target an
 the target than to where it started, so a joint that barely moved can never pass.
 """
 
+import json
 import math
+import re
+from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 from scipy.spatial.transform import Rotation
@@ -14,13 +17,20 @@ from scipy.spatial.transform import Rotation
 from ..agents.models import RunRecord
 from .tasks import (
     STANDARD_TOLERANCE,
+    AnswerMentions,
     AskedUser,
+    Called,
     CameraSees,
+    ExportReadable,
+    Gap,
     HasEntity,
     NoEntity,
     NoMovement,
     NotCalled,
+    PickPlaced,
+    PosesUnchanged,
     Reaches,
+    ReferenceDelivered,
     RestsAtEnd,
     Returns,
     SceneUnchanged,
@@ -42,6 +52,8 @@ class CheckResult(BaseModel):
     passed: bool
     detail: str
     measured: dict = Field(default_factory=dict)
+    # scene, outcome, evidence or delivery (tasks.py); reported apart from one another.
+    score: str = "outcome"
 
 
 def _joint(entity, name, field="joints"):
@@ -111,14 +123,17 @@ def _robot(check, task: Task) -> str:
 
 def _verdict(check, passed, detail, **measured):
     return CheckResult(
-        kind=check.kind, required=check.required, passed=passed, detail=detail, measured=measured
+        kind=check.kind,
+        required=check.required,
+        passed=passed,
+        detail=detail,
+        measured=measured,
+        score=check.score,
     )
 
 
 def _failed(check, detail, **measured):
-    return CheckResult(
-        kind=check.kind, required=check.required, passed=False, detail=detail, measured=measured
-    )
+    return _verdict(check, False, detail, **measured)
 
 
 def _settled(check: SettledBeforeMove, task: Task, record: RunRecord) -> CheckResult:
@@ -327,6 +342,13 @@ def _matching(check: HasEntity | NoEntity, record: RunRecord) -> list[str]:
             and (check.shape is None or entity.shape == check.shape)
             and (check.asset_id is None or entity.asset_id == check.asset_id)
             and (check.label is None or entity.label == check.label)
+            and (
+                check.label_pattern is None
+                or any(
+                    re.search(check.label_pattern, text or "", re.IGNORECASE)
+                    for text in (entity.label, entity.name, entity.id)
+                )
+            )
             and _within(position[0], getattr(check, "x", None))
             and _within(position[1], getattr(check, "y", None))
         ):
@@ -525,15 +547,204 @@ def _not_called(check: NotCalled, task: Task, record: RunRecord) -> CheckResult:
     )
 
 
-def judge(task: Task, record: RunRecord, *, tolerance: float | None = None):
+def _called(check: Called, task: Task, record: RunRecord) -> CheckResult:
+    calls = [
+        stage
+        for stage in record.run.stages
+        if stage.title == check.tool
+        and (check.counts == "attempted" or stage.status == "succeeded")
+    ]
+    return _verdict(
+        check,
+        len(calls) >= check.at_least,
+        f"{len(calls)} {check.counts} call(s) to {check.tool}, {check.at_least} needed.",
+        calls=len(calls),
+    )
+
+
+def _entities(record: RunRecord):
+    """The final scene's definitions by ID, each with its measured pose where it has one."""
+    live = {state.id: state for state in record.final_state.entities}
+    found = {}
+    for entity in record.final_state.scene.entities:
+        state = live.get(entity.id)
+        found[entity.id] = (
+            entity,
+            tuple(state.position) if state else tuple(entity.position),
+            tuple(state.quaternion) if state else tuple(entity.quaternion),
+            tuple(state.velocity) if state else (0.0, 0.0, 0.0),
+        )
+    return found
+
+
+def _angle_deg(a, b) -> float:
+    dot = abs(sum(x * y for x, y in zip(a, b, strict=True)))
+    return math.degrees(2 * math.acos(min(1.0, dot)))
+
+
+def _poses_unchanged(check: PosesUnchanged, task: Task, record: RunRecord, artifacts):
+    before_path = artifacts / "scene_before.json" if artifacts else None
+    if before_path is None or not before_path.is_file():
+        return _failed(check, "The starting scene was not saved beside the record.")
+    if record.final_state is None:
+        return _failed(check, "No final state.")
+    before = json.loads(before_path.read_text(encoding="utf-8"))
+    now = _entities(record)
+    skip = re.compile(check.except_pattern, re.IGNORECASE) if check.except_pattern else None
+    moved = []
+    for item in before["entities"]:
+        if item["shape"] in ("plane", "robot") or (skip and skip.search(item["id"])):
+            continue
+        if item["id"] not in now:
+            moved.append(f"{item['id']} removed")
+            continue
+        _, position, quaternion, _ = now[item["id"]]
+        shift = math.dist(position, item["position"])
+        turn = _angle_deg(quaternion, item["quaternion"])
+        if shift > check.position_m or turn > check.angle_deg:
+            moved.append(f"{item['id']} moved {shift * 1000:.1f} mm, turned {turn:.2f} deg")
+    cameras_now = {c.id: c for c in record.final_state.scene.cameras}
+    for camera in before.get("cameras", []):
+        current = cameras_now.get(camera["id"])
+        if current is None:
+            moved.append(f"camera {camera['id']} removed")
+        elif current.model_dump(mode="json") != camera:
+            moved.append(f"camera {camera['id']} changed")
+    return _verdict(
+        check,
+        not moved,
+        "Every other object and camera unchanged."
+        if not moved
+        else f"{len(moved)} changed: {'; '.join(moved[:4])}.",
+        changed=len(moved),
+    )
+
+
+def _box_by_pattern(entities, pattern):
+    return next(
+        (value for key, value in entities.items() if re.search(pattern, key, re.IGNORECASE)),
+        None,
+    )
+
+
+def _gap(check: Gap, task: Task, record: RunRecord) -> CheckResult:
+    if record.final_state is None:
+        return _failed(check, "No final state.")
+    entities = _entities(record)
+    a, b = _box_by_pattern(entities, check.a), _box_by_pattern(entities, check.b)
+    if a is None or b is None:
+        return _failed(check, f"No object matching {check.a if a is None else check.b}.")
+    axis = 0 if check.axis == "x" else 1
+    (ea, pa, _, _), (eb, pb, _, _) = a, b
+    centres = abs(pa[axis] - pb[axis])
+    gap = centres - ea.size[axis] / 2 - eb.size[axis] / 2
+    return _verdict(
+        check,
+        gap >= check.at_least,
+        f"{gap:.3f} m between {ea.id} and {eb.id} along {check.axis}, {check.at_least:.3f} needed.",
+        gap=round(gap, 4),
+    )
+
+
+def _pick_placed(check: PickPlaced, task: Task, record: RunRecord) -> CheckResult:
+    if record.final_state is None:
+        return _failed(check, "No final state.")
+    entities = _entities(record)
+    if check.object not in entities or check.destination not in entities:
+        return _failed(check, f"{check.object} or {check.destination} is not in the scene.")
+    obj, (op, _, ov), dest, (dp, _, _) = (
+        entities[check.object][0],
+        entities[check.object][1:],
+        entities[check.destination][0],
+        entities[check.destination][1:],
+    )
+    inside = abs(op[0] - dp[0]) <= dest.size[0] / 2 and abs(op[1] - dp[1]) <= dest.size[1] / 2
+    bottom = op[2] - obj.size[2] / 2
+    top = dp[2] + dest.size[2] / 2
+    resting = -0.005 <= bottom - top <= check.max_height
+    speed = math.hypot(*ov)
+    detail = (
+        f"{check.object} {'inside' if inside else 'outside'} {check.destination}'s footprint "
+        f"(dx {op[0] - dp[0]:+.3f}, dy {op[1] - dp[1]:+.3f} m), {bottom - top:+.3f} m above "
+        f"its top, {speed:.3f} m/s."
+    )
+    return _verdict(
+        check,
+        inside and resting and speed < check.max_speed,
+        detail,
+        dx=round(op[0] - dp[0], 4),
+        dy=round(op[1] - dp[1], 4),
+        height=round(bottom - top, 4),
+        speed=round(speed, 4),
+    )
+
+
+def _answer_mentions(check: AnswerMentions, task: Task, record: RunRecord) -> CheckResult:
+    answer = record.run.model_response or ""
+    missing = [p for p in check.patterns if not re.search(p, answer, re.IGNORECASE)]
+    return _verdict(
+        check,
+        not missing,
+        "The answer names " + ", ".join(check.patterns) + "."
+        if not missing
+        else f"The answer does not mention {', '.join(missing)}.",
+        missing=len(missing),
+    )
+
+
+def _reference_delivered(check: ReferenceDelivered, task: Task, record: RunRecord):
+    run = record.run
+    request = getattr(run, "request", None)
+    if request is None or getattr(request, "reference", None) is None:
+        return _failed(check, "The run was not given the reference image.")
+    refused = "image-capable model" in (run.message or "")
+    if refused:
+        return _failed(check, "The model cannot take images; the reference was refused.")
+    if not run.model_calls:
+        return _failed(check, "No model call was made, so the image was never sent.")
+    return _verdict(check, True, "The reference went to the model with the first request.")
+
+
+def _export_readable(check: ExportReadable, task: Task, record: RunRecord, artifacts):
+    path = artifacts / "readers.json" if artifacts else None
+    if path is None or not path.is_file():
+        return _failed(check, "No export was read after the run.")
+    readers = json.loads(path.read_text(encoding="utf-8")).get(check.format)
+    if not readers:
+        return _failed(check, f"No {check.format} export was found.")
+    if readers.get("error"):
+        return _failed(check, f"The {check.format} reader failed: {readers['error'][:200]}")
+    frames = readers.get("frames", 0)
+    return _verdict(
+        check,
+        frames >= check.min_frames,
+        f"{check.format} export opened with its reader: {frames} frame(s)"
+        + (f", {readers['detail']}" if readers.get("detail") else "")
+        + ".",
+        frames=frames,
+    )
+
+
+def judge(
+    task: Task,
+    record: RunRecord,
+    *,
+    tolerance: float | None = None,
+    artifacts: Path | None = None,
+):
     """Every check of `task` on `record`. `tolerance` replaces the joint checks' tolerance,
-    to show how the verdict depends on it."""
+    to show how the verdict depends on it. `artifacts` is the folder the runner saved beside
+    the record (the starting scene, the export readers' results), for checks that need it."""
     results = []
     for check in task.checks:
         if isinstance(check, Reaches):
             results.append(_reaches(check, task, record, tolerance))
         elif isinstance(check, Returns):
             results.append(_returns(check, task, record, tolerance))
+        elif isinstance(check, PosesUnchanged):
+            results.append(_poses_unchanged(check, task, record, artifacts))
+        elif isinstance(check, ExportReadable):
+            results.append(_export_readable(check, task, record, artifacts))
         else:
             judge_one = {
                 SettledBeforeMove: _settled,
@@ -548,6 +759,11 @@ def judge(task: Task, record: RunRecord, *, tolerance: float | None = None):
                 TrainingRequested: _training_request,
                 TrainingEvaluated: _training_evaluated,
                 NotCalled: _not_called,
+                Called: _called,
+                Gap: _gap,
+                PickPlaced: _pick_placed,
+                AnswerMentions: _answer_mentions,
+                ReferenceDelivered: _reference_delivered,
             }[type(check)]
             results.append(judge_one(check, task, record))
     return tuple(results)

@@ -10,7 +10,9 @@ from PySide6.QtGui import (
     QImage,
     QPainter,
     QPainterPath,
+    QTextCursor,
     QTextDocument,
+    QTextFormat,
     QTextFrameFormat,
     QTextTable,
 )
@@ -27,6 +29,15 @@ FAILURE = "#2a1416"  # a run that failed, with why
 TABLE = "#0f0f11"  # a reply's own Markdown table, its grid replaced by row lines
 RULE = "#26262b"
 RADIUS = 12
+# A table's panel colour, kept on its format once its own background is taken off.
+PANEL = QTextFormat.Property.UserProperty.value + 1
+# Set on the document, not in the page's head, so a turn inserted alone reads the same.
+PAGE = (
+    "p { margin-top:8px; margin-bottom:12px; } pre { white-space:pre-wrap; } "
+    "a { color:#a1a1aa; text-decoration:none; }"
+)
+# The latest part of a turn's reasoning shown, when thinking is on.
+THINKING_SHOWN = 6000
 
 
 class ConversationView(QTextBrowser):
@@ -44,9 +55,13 @@ class ConversationView(QTextBrowser):
         self._folders = {}
         self.anchorClicked.connect(self._follow)
         self.assumed = ()
+        # Each turn's reasoning, while it streams and afterwards; the Agent panel's Thinking
+        # switch sets it.
+        self.show_thinking = True
+        self.document().setDefaultStyleSheet(PAGE)
         self._key = None
-        self._past_turns = self._past_current = None
-        self._past = ""
+        self._past_turns = self._past_current = self._past_thinking = None
+        self._live_start, self._live = 0, ""
         self._panels = []
 
     def _follow(self, url):
@@ -86,7 +101,7 @@ class ConversationView(QTextBrowser):
         return "".join(rows)
 
     def show_turns(self, turns, record, split_assumptions):
-        key = (turns, record)
+        key = (turns, record, self.show_thinking)
         if key == self._key:
             return
         self._key = key
@@ -94,55 +109,74 @@ class ConversationView(QTextBrowser):
         follow = scrollbar.value() >= scrollbar.maximum() - 24
         position = scrollbar.value()
         current = record.id if record is not None else None
-        # Finished turns stay as they are while a reply streams in, many times a second, so
-        # their Markdown is rendered once per change of the conversation.
-        if turns is not self._past_turns or current != self._past_current:
-            self._folders.clear()
+        live = self._live_turn(record, split_assumptions)
+        if (
+            turns != self._past_turns
+            or current != self._past_current
+            or self.show_thinking != self._past_thinking
+        ):
+            # The finished turns changed: lay the whole page out again.
             self._past_turns, self._past_current = turns, current
-            self._past = "".join(
-                self._turn(
-                    turn.prompt,
-                    turn.response,
-                    status_text(turn.status, turn.result),
-                    turn.summary,
-                    dataset_html=self._datasets(turn.id, turn.datasets),
-                    reference=turn.reference,
-                )
-                for turn in turns
-                if turn.id != current
-            )
-        rows = [self._past]
-        if record is not None and record.profile == "language":
-            response, self.assumed = split_assumptions(record.model_response or "")
-            thinking = ""
-            if record.active and not record.model_response:
-                # The reply as the model writes it, after the reasoning it streams first.
-                response, thinking = record.live_reply, record.live_thinking
-            rows.append(
-                self._turn(
-                    record.request.prompt,
-                    response,
-                    status_text(record.status, record.outcome),
-                    activity_summary(record),
-                    activity=True,
-                    thinking=thinking,
-                    assumptions=self.assumed,
-                    dataset_html=self._datasets(record.id, dataset_links(record)),
-                    reference=record.request.reference,
+            self._past_thinking = self.show_thinking
+            self._folders.clear()
+            self.setHtml(
+                "".join(
+                    self._turn(
+                        turn.prompt,
+                        turn.response,
+                        status_text(turn.status, turn.result),
+                        turn.summary,
+                        thinking=turn.thinking if self.show_thinking else "",
+                        dataset_html=self._datasets(turn.id, turn.datasets),
+                        reference=turn.reference,
+                    )
+                    for turn in turns
+                    if turn.id != current
                 )
             )
-        self.setHtml(
-            "<html><head><style>body { color:#e4e4e7; font-size:14px; }"
-            "p { margin-top:8px; margin-bottom:12px; }"
-            "pre { white-space:pre-wrap; } a { color:#a1a1aa; text-decoration:none; }"
-            "</style></head><body>" + "".join(rows) + "</body></html>"
-        )
+            cursor = QTextCursor(self.document())
+            cursor.movePosition(QTextCursor.MoveOperation.End)
+            cursor.insertBlock()
+            self._live_start, self._live = cursor.position(), ""
+        if live != self._live:
+            # A streaming reply changes only the live turn at the end: replace just that,
+            # so the turns above keep their layout and the page does not flicker.
+            cursor = QTextCursor(self.document())
+            cursor.setPosition(self._live_start)
+            cursor.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
+            if live:
+                cursor.insertHtml(live)
+            else:
+                cursor.removeSelectedText()
+            self._live = live
         self._round()
         scrollbar.setValue(scrollbar.maximum() if follow else position)
 
+    def _live_turn(self, record, split_assumptions):
+        """The run in progress, or the last one, as its turn: while it works, the reply as
+        the model writes it."""
+        if record is None or record.profile != "language":
+            self.assumed = ()
+            return ""
+        response, self.assumed = split_assumptions(record.model_response or "")
+        if record.active and not record.model_response:
+            response = record.live_reply
+        return self._turn(
+            record.request.prompt,
+            response,
+            status_text(record.status, record.outcome),
+            activity_summary(record),
+            activity=True,
+            thinking=record.thinking if self.show_thinking else "",
+            assumptions=self.assumed,
+            dataset_html=self._datasets(record.id, dataset_links(record)),
+            reference=record.request.reference,
+        )
+
     def _round(self):
-        """Take the tables' square backgrounds off and keep them to paint rounded; a reply's
-        own Markdown table loses its grid for row lines on a rounded panel."""
+        """Take each new table's square background off and keep it to paint rounded; a
+        reply's own Markdown table loses its grid for row lines on a rounded panel. A table
+        keeps its panel colour, so one seen before is not taken for a Markdown table."""
         self._panels = []
         frames = list(self.document().rootFrame().childFrames())
         while frames:
@@ -151,18 +185,19 @@ class ConversationView(QTextBrowser):
             if not isinstance(frame, QTextTable):
                 continue
             form = frame.format()
-            if form.background().style() == Qt.BrushStyle.NoBrush:
-                color = QColor(TABLE)
-                form.setBorder(0)
-                form.setBorderCollapse(True)
-                form.setCellSpacing(0)
-                form.setCellPadding(7)
-                _rule(frame)
-            else:
-                color = form.background().color()
-                form.clearBackground()
-            frame.setFormat(form)
-            self._panels.append((frame, color, form.cellPadding()))
+            if not form.hasProperty(PANEL):
+                if form.background().style() == Qt.BrushStyle.NoBrush:
+                    form.setProperty(PANEL, QColor(TABLE))
+                    form.setBorder(0)
+                    form.setBorderCollapse(True)
+                    form.setCellSpacing(0)
+                    form.setCellPadding(7)
+                    _rule(frame)
+                else:
+                    form.setProperty(PANEL, form.background().color())
+                    form.clearBackground()
+                frame.setFormat(form)
+            self._panels.append((frame, form.colorProperty(PANEL), form.cellPadding()))
 
     def loadResource(self, kind, name):
         """A dataset's preview with rounded corners, to sit inside its rounded card."""
@@ -259,8 +294,8 @@ def _rule(table):
             cell.setFormat(form)
 
 
-def _thinking(thinking, shown=600):
-    """The reasoning a reply streams before its words, dimmed, its latest part only."""
+def _thinking(thinking, shown=THINKING_SHOWN):
+    """A turn's reasoning, dimmed above its answer, its latest part only."""
     if not thinking.strip():
         return ""
     tail = thinking if len(thinking) <= shown else "…" + thinking[-shown:]

@@ -230,6 +230,9 @@ class AgentRun(BaseModel):
     # them. The tail only, and cleared when the run ends: model_response is the answer.
     live_reply: str = ""
     live_thinking: str = ""
+    # All the reasoning the model streamed during the run, a blank line between its
+    # replies; kept with the record (its tail) so the turn can show its thinking later.
+    thinking: str = ""
     question: PendingQuestion | None = None
     backend: str
     device: str

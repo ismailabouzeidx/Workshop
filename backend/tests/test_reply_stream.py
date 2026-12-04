@@ -56,6 +56,7 @@ def test_the_reply_streams_onto_the_run_until_the_answer_replaces_it(world):
         record = runtime.snapshot()
         assert record.model_response == answer and len(record.model_calls) == 1
         assert record.live_reply == record.live_thinking == ""
+        assert record.thinking == "They said hi."  # Kept, for the turn to show later.
     finally:
         runtime.close()
 
@@ -90,3 +91,51 @@ def test_a_model_a_tool_calls_does_not_speak_for_the_agent(world):
     assert runtime.snapshot().live_reply == "Placing the table first."
     runtime.release("completed", "Done.")
     assert runtime.snapshot().live_reply == ""
+
+
+def test_thinking_stays_with_its_turn_and_shows_only_when_switched_on(world, qt_app):
+    from workshop.desktop.conversation import Conversation
+    from workshop.desktop.conversation_view import ConversationView
+
+    runtime = AgentRuntime(SessionEnvironment(world))
+    runtime.host(language_request(world, prompt="Place a table"), client="Test")
+    for words, thought in (
+        ("Placing it.", "The table goes under the arm."),
+        ("Done.", "Check the cube."),
+    ):
+        runtime.reply_started()
+        runtime.reply_streamed(words, thought)
+    runtime.release("completed", "Done.")
+    record = runtime.snapshot()
+    assert record.thinking == "The table goes under the arm.\n\nCheck the cube."
+    conversation = Conversation(None)
+    conversation.complete(record)
+    (turn,) = conversation.data.turns
+    assert turn.thinking == record.thinking
+    view = ConversationView()
+    view.show_turns((turn,), None, lambda text: (text, ()))
+    assert "Check the cube." in view.toPlainText()
+    view.show_thinking = False
+    view.show_turns((turn,), None, lambda text: (text, ()))
+    assert "Check the cube." not in view.toPlainText()
+
+
+def test_a_streaming_reply_rewrites_only_its_own_turn(world, qt_app):
+    from workshop.desktop.conversation import Turn
+    from workshop.desktop.conversation_view import ConversationView
+
+    earlier = Turn(id=uuid4(), prompt="hi", response="Hello.", status="completed", summary="")
+    runtime = AgentRuntime(SessionEnvironment(world))
+    runtime.host(language_request(world, prompt="Place a table"), client="Test")
+    view = ConversationView()
+    layouts = []
+    whole_page = view.setHtml
+    view.setHtml = lambda page: (layouts.append(page), whole_page(page))
+    for word in ("Placing ", "the ", "table ", "first."):
+        runtime.reply_streamed(word, "")
+        view.show_turns((earlier,), runtime.snapshot(), lambda text: (text, ()))
+    shown = view.toPlainText()
+    # The earlier turn was laid out once; each new word replaced only the live turn.
+    assert len(layouts) == 1 and shown.count("Hello.") == 1
+    assert "Placing the table first." in shown and shown.count("Place a table") == 1
+    runtime.release("completed", "Done.")

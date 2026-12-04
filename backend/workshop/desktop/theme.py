@@ -176,7 +176,7 @@ QListWidget#sidebarProjects::item { padding: 0 8px; border-radius: 8px; }
 QListWidget#sidebarProjects::item:selected { background: #1f1f23; color: #fafafa; }
 QListWidget#sidebarProjects::item:hover:!selected { background: #17171a; }
 QLabel#conversationHeading { font-size: 13px; font-weight: 500; color: #a1a1aa; }
-QTextBrowser#conversation { background: #000000; border: 0; padding: 8px 0;
+QTextBrowser#conversation { background: #000000; color: #e4e4e7; border: 0; padding: 8px 0;
   font-family: Inter, sans-serif; font-size: 14px; }
 QToolBar#workspace { background: #000000; padding: 10px 14px;
   border-bottom: 1px solid #161618; }
@@ -185,6 +185,8 @@ QPushButton#taskStarter { background: transparent; color: #a1a1aa; border: 0; }
 QPushButton#taskStarter:hover { background: #121214; }
 
 QPushButton#composerModel { padding: 4px 6px; color: #a1a1aa; text-align: left; }
+QToolButton#composerToggle { padding: 4px 9px; color: #71717a; }
+QToolButton#composerToggle:checked { background: #1f1f23; color: #e4e4e7; }
 QPushButton#sendButton { background: #4169eb; border: 0; border-radius: 8px; padding: 0; }
 QPushButton#sendButton:hover { background: #557bf2; }
 QPushButton#sendButton:disabled { background: #38383d; }

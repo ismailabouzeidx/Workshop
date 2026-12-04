@@ -15,6 +15,10 @@ from ..agents.models import Outcome
 from ..collection.models import DatasetName, Format
 from ..scene import SceneReference
 
+# How much of a run's reasoning its turn keeps, from the end: 40 turns stay well inside the
+# conversation's 1 MiB.
+THINKING_KEPT = 6000
+
 
 class DatasetLink(BaseModel):
     dataset: DatasetName
@@ -116,6 +120,9 @@ class Turn(BaseModel):
     result: Outcome | None = None
     reference: SceneReference | None = None
     datasets: tuple[DatasetLink, ...] = ()
+    # The tail of the model's reasoning during the run, shown when thinking is toggled on;
+    # never sent back to the model.
+    thinking: str = Field(default="", max_length=THINKING_KEPT)
 
 
 class Transcript(BaseModel):
@@ -169,6 +176,7 @@ class Conversation:
             outcome=measured(record),
             result=getattr(record, "outcome", None),
             reference=getattr(record.request, "reference", None),
+            thinking=(getattr(record, "thinking", "") or "")[-THINKING_KEPT:],
         )
         self.data.turns = (*tuple(t for t in self.data.turns if t.id != turn.id), turn)[-40:]
         self.save()

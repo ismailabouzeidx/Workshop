@@ -248,6 +248,17 @@ class AgentPanel(QFrame):
         )
         self.budget.valueChanged.connect(self.preferences.save_budget_usd)
         context.addWidget(self.budget)
+        self.thinking = QToolButton()
+        self.thinking.setObjectName("composerToggle")
+        self.thinking.setText("Thinking")
+        self.thinking.setCheckable(True)
+        self.thinking.setChecked(self.preferences.show_thinking())
+        self.thinking.setAccessibleName("Show the model's thinking")
+        self.thinking.setToolTip(
+            "Show the model's reasoning above each answer, as it streams and afterwards."
+        )
+        self.thinking.toggled.connect(self._show_thinking)
+        context.addWidget(self.thinking)
         context.addStretch()
         submission = QHBoxLayout()
         submission.addStretch()
@@ -305,6 +316,7 @@ class AgentPanel(QFrame):
         # The model's final answer, and the choices it made that nobody specified.
         self.reply = ConversationView()
         self.reply.dataset_root = session.dataset_root
+        self.reply.show_thinking = self.thinking.isChecked()
         self.reply.activity_requested.connect(lambda: self._show_details(0))
         self.reply.hide()
         self.task_layout.insertWidget(2, self.reply, 1)
@@ -465,6 +477,11 @@ class AgentPanel(QFrame):
     def _use_starter(self, prompt):
         self.prompt.setPlainText(prompt)
         self.prompt.setFocus()
+
+    def _show_thinking(self, on):
+        self.preferences.save_show_thinking(on)
+        self.reply.show_thinking = on
+        self._presentation()
 
     def _presentation(self):
         language = self.mode.currentIndex() == 0

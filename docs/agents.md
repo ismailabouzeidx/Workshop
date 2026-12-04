@@ -131,8 +131,9 @@ saying where, the model asks: the Agent panel shows its question with suggested
 answers and a box for your own. Otherwise its reply ends with the assumptions it made.
 The reply appears in the Agent panel as the model writes it, and a reasoning model's
 thinking shows dimmed above it while it works out what to do, so a long model call reads
-as progress rather than a stalled "Thinking…". Enter sends a message; Shift+Enter starts a
-new line.
+as progress rather than a stalled "Thinking…". The thinking stays with each turn afterwards;
+the composer's **Thinking** switch shows or hides it everywhere and is remembered. Enter
+sends a message; Shift+Enter starts a new line.
 Stopping a model turn also cancels a training job it started. After the turn finishes,
 use **Training → Cancel training** to stop its independent learning job.
 

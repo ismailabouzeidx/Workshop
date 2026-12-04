@@ -36,6 +36,8 @@ ANSWER_SECONDS = 1800
 # The tail of a streaming reply and of its reasoning a run keeps for the Agent panel; the
 # answer itself is kept whole in model_response once the reply is done.
 LIVE_CHARACTERS = 8000
+# The tail of a whole run's reasoning its record keeps.
+THINKING_CHARACTERS = 20000
 
 
 class RunCancelled(Exception):
@@ -450,10 +452,16 @@ class AgentRuntime:
         self.close_session()
 
     def reply_started(self) -> None:
-        """A model reply begins: the last one's streamed words give way to it."""
+        """A model reply begins: the last one's streamed words give way to it, and its
+        reasoning will follow the run's earlier reasoning after a blank line."""
         with self._lock:
             if self._run is not None and self._run.active:
-                self._run = self._run.model_copy(update={"live_reply": "", "live_thinking": ""})
+                thinking = self._run.thinking
+                if thinking and not thinking.endswith("\n\n"):
+                    thinking += "\n\n"
+                self._run = self._run.model_copy(
+                    update={"live_reply": "", "live_thinking": "", "thinking": thinking}
+                )
 
     def reply_streamed(self, text: str = "", thinking: str = "") -> None:
         """Add the newest words of the reply being written, and of its reasoning, for the
@@ -467,6 +475,7 @@ class AgentRuntime:
                 update={
                     "live_reply": (self._run.live_reply + text)[-LIVE_CHARACTERS:],
                     "live_thinking": (self._run.live_thinking + thinking)[-LIVE_CHARACTERS:],
+                    "thinking": (self._run.thinking + thinking)[-THINKING_CHARACTERS:],
                 }
             )
 

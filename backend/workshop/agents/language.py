@@ -169,6 +169,8 @@ If a requested target, object or action cannot be done as asked (for example a t
 a joint's limits), say so and offer the nearest alternative; do not do the alternative unless
 the person agrees.
 move_joints accepts absolute radians, validates limits, waits for measured completion, and pauses.
+It corrects a joint that settles short under load itself: command the position asked for, never
+a compensated one. Its result names any held target it moved past the request.
 It reports where each joint settled, so keep its default tolerance unless the user asks for a
 precision. When they do, use it; if a joint settles outside it, report the measured position
 and carry on with the task, since the same movement under the same load stops short again.

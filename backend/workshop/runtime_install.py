@@ -36,6 +36,8 @@ WHEEL_NAME = re.compile(r"[A-Za-z0-9_.+-]+\.whl")
 UNPACKED = 1.7
 # The pinned CUDA wheels target the CUDA 13 driver family.
 MIN_DRIVER = 13000
+# The oldest GPU generation whose kernel-parameter space fits MuJoCo Warp's kernels (Volta).
+MIN_COMPUTE = (7, 0)
 USER_AGENT = "Workshop runtime installer (github.com/ismailabouzeidx/Workshop)"
 
 
@@ -178,20 +180,49 @@ def nvidia_gpu():
     return name.value.decode(errors="replace") or "NVIDIA GPU", version.value
 
 
+def gpu_compute_capability():
+    """The first NVIDIA GPU's compute capability as (major, minor), or None."""
+    try:
+        cuda = ctypes.CDLL("libcuda.so.1")
+    except OSError:
+        return None
+    device, major, minor = ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+    # CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR and _MINOR.
+    if (
+        cuda.cuInit(0)
+        or cuda.cuDeviceGet(ctypes.byref(device), 0)
+        or cuda.cuDeviceGetAttribute(ctypes.byref(major), 75, device)
+        or cuda.cuDeviceGetAttribute(ctypes.byref(minor), 76, device)
+    ):
+        return None
+    return major.value, minor.value
+
+
+def physics_gpu():
+    """Whether the first NVIDIA GPU can run MuJoCo Warp physics. Its collision and camera
+    kernels need more kernel-parameter space than a GPU before Volta (compute capability 7.0)
+    allows: on a Pascal GPU they fail to compile, so such a GPU runs physics on the CPU."""
+    if not nvidia_gpu():
+        return False
+    capability = gpu_compute_capability()
+    return capability is None or capability >= MIN_COMPUTE
+
+
 def recommended():
     gpu = nvidia_gpu()
     return "cuda" if gpu and gpu[1] >= MIN_DRIVER else "cpu"
 
 
 def default_device():
-    """Where physics runs: WORKSHOP_DEVICE, else the installed runtime, else the GPU."""
+    """Where physics runs: WORKSHOP_DEVICE, else the installed runtime, else a GPU that can
+    run MuJoCo Warp, else the CPU."""
     configured = os.environ.get("WORKSHOP_DEVICE", "").strip()
     if configured:
         return configured
     runtime = active()
     if runtime is not None:
         return "cuda:0" if runtime.flavor == "cuda" else "cpu"
-    return "cuda:0" if nvidia_gpu() else "cpu"
+    return "cuda:0" if physics_gpu() else "cpu"
 
 
 def missing_message():

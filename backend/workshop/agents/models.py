@@ -204,6 +204,13 @@ class ModelCall(BaseModel):
     retry: bool = False
     # The request failed (provider or network error); no reply came back.
     error: str | None = None
+    # The request's size as the budget guard estimated it (LangChain's
+    # count_tokens_approximately over the prompt, messages and tool schemas), and the cost
+    # the guard predicted before sending it; None where it made no prediction (F13).
+    estimated_tokens: int | None = None
+    predicted_usd: float | None = None
+    # The provider OpenRouter routed the call to (its response's `provider`), if named.
+    provider: str | None = None
 
 
 class Acceptance(BaseModel):

@@ -18,6 +18,7 @@ from langchain.agents.middleware import (
 )
 from langchain.agents.middleware.context_editing import ClearToolUsesEdit
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.messages.utils import count_tokens_approximately
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict
 
@@ -30,7 +31,7 @@ from ..training.service import busy_message
 from . import approval, memory
 from .memory import RecallRuns
 from .models import AskUser, DiscoverRequest, SimulateRequest, Stage, ToolDiscovery, TrainingWait
-from .runtime import EnvironmentChanged, RunCancelled, describe_error
+from .runtime import EnvironmentChanged, Outgoing, RunCancelled, describe_error
 from .tools import (
     ALL_TOOL_CONTRACTS,
     ASSET_CONTRACTS,
@@ -1235,6 +1236,19 @@ def budget_guidance(runtime):
     )
 
 
+def outgoing(request) -> Outgoing:
+    """What a model request sends: its system prompt, messages and bound tool schemas, as
+    LangChain's count_tokens_approximately counts them (Failure Matrix F13)."""
+    context = [m for m in (request.system_message, *request.messages) if m is not None]
+    tokens = count_tokens_approximately(context)
+    schemas = count_tokens_approximately([], tools=request.tools) if request.tools else 0
+    return Outgoing(
+        tokens=tokens + schemas,
+        context=tokens,
+        tools=frozenset(getattr(t, "name", None) or t["name"] for t in request.tools),
+    )
+
+
 class CapabilityGate(AgentMiddleware):
     """Filter bindings after discovery and reject unsupported or parallel operations."""
 
@@ -1288,7 +1302,17 @@ class CapabilityGate(AgentMiddleware):
         runtime = self.toolkit.runtime
         left = RUN_SECONDS - runtime.working_seconds()
         calls_left = self.allowance(MODEL_CALLS) - self.model_calls
-        if runtime.exhausted or runtime.leaves_no_room() or left <= 0 or calls_left == 0:
+        # The budget is judged on this call as it would be sent, tools and all: loading a
+        # group can make one call many times the cost of the last (F13).
+        no_room = runtime.leaves_no_room(
+            outgoing(
+                request.override(
+                    tools=[tool for tool in request.tools if tool.name in allowed],
+                    messages=messages,
+                )
+            )
+        )
+        if runtime.exhausted or no_room or left <= 0 or calls_left == 0:
             # The budget or the time is spent: no more tools, just the account of what
             # was done.
             allowed = set()
@@ -1300,7 +1324,7 @@ class CapabilityGate(AgentMiddleware):
                         f"The spend budget is used up (${budget['spent_usd']:.2f} of "
                         f"${budget['limit_usd']:.2f})."
                     )
-                elif runtime.leaves_no_room():
+                elif no_room:
                     spent = (
                         f"The spend budget has room for this answer only "
                         f"(${budget['spent_usd']:.2f} of ${budget['limit_usd']:.2f} spent)."
@@ -1413,6 +1437,8 @@ class CapabilityGate(AgentMiddleware):
 
     async def _call(self, handler, request, *, retry=False):
         runtime = self.toolkit.runtime
+        sent = outgoing(request)
+        predicted = runtime.predict(sent)
         started = datetime.now(UTC)
         retry, self.recovering = retry or self.recovering, False
         try:
@@ -1420,13 +1446,26 @@ class CapabilityGate(AgentMiddleware):
         except Exception as error:
             # A provider or network failure is part of the trace too, and the request sent
             # again after it is marked as a retry.
-            runtime.charge(None, started=started, retry=retry, error=describe_error(error))
+            runtime.charge(
+                None,
+                started=started,
+                retry=retry,
+                error=describe_error(error),
+                sent=sent,
+                predicted=predicted and predicted[0],
+            )
             self.recovering = transient(error)
             # Sent again, the request must carry the closing instruction again.
             self.closing = False
             raise
         trace_reply(response)
-        runtime.charge(self._message(response), started=started, retry=retry)
+        runtime.charge(
+            self._message(response),
+            started=started,
+            retry=retry,
+            sent=sent,
+            predicted=predicted and predicted[0],
+        )
         return response
 
     @staticmethod
@@ -1535,6 +1574,14 @@ async def execute_language(runtime):
         runtime.vision
         if runtime.vision is not None
         else not runtime._model_factory and runtime._connection.vision()
+    )
+    # The model's listed prices, for the budget guard (F13); an injected test model has none.
+    runtime._prices = (
+        runtime.prices
+        if runtime.prices is not None
+        else None
+        if runtime._model_factory
+        else runtime._connection.prices()
     )
     toolkit = LanguageTools(runtime)
     prompt = SYSTEM_PROMPT if runtime.memory else SYSTEM_PROMPT.replace(MEMORY_RULE, "")

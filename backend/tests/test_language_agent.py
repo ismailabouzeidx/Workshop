@@ -848,6 +848,194 @@ def test_the_run_closes_while_the_budget_still_covers_the_final_answer(world):
     assert record.spent_usd == pytest.approx(0.8) and record.spent_usd <= 0.9
 
 
+def metered_prices():
+    """The provider MeteredModel reports, "Metered": $1 per million uncached input tokens,
+    $0.10 cached, $2 output. "Premium", listed for the same model, charges 40 times that."""
+    from workshop.agents.provider import PriceList, Rates
+
+    metered = Rates(input=1e-6, cached=1e-7, output=2e-6)
+    premium = Rates(input=4e-5, cached=4e-6, output=8e-5)
+    return PriceList((("Metered", ((0, metered),)), ("Premium", ((0, premium),))))
+
+
+class MeteredModel(ToolModel):
+    """A scripted model that reports usage and cost as a provider would: the prompt counted
+    as LangChain approximates it, the last prompt read from the cache while the bound tools
+    stay the same, at metered_prices(). The replies stay scripted."""
+
+    tools_now: list = Field(default_factory=list)
+    last: tuple = (0, ())
+    provider: str = "Metered"
+
+    def bind_tools(self, tools, **kwargs):
+        self.tools_now = list(tools)
+        return super().bind_tools(tools, **kwargs)
+
+    async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+        from langchain_core.messages.utils import count_tokens_approximately
+
+        result = await super()._agenerate(messages, stop, run_manager, **kwargs)
+        # A call without tools binds none, so the last binding must not carry over.
+        bound, self.tools_now = self.tools_now, []
+        tools = tuple(t.name for t in bound)
+        prompt = count_tokens_approximately(messages, tools=bound or None)
+        cached = min(self.last[0], prompt) if tools == self.last[1] else 0
+        self.last = (prompt, tools)
+        output = 50
+        cost = (prompt - cached) * 1e-6 + cached * 1e-7 + output * 2e-6
+        for generation in result.generations:
+            generation.message.usage_metadata = {
+                "input_tokens": prompt,
+                "output_tokens": output,
+                "total_tokens": prompt + output,
+                "input_token_details": {"cache_read": cached},
+            }
+            generation.message.response_metadata = {"cost": cost, "provider": self.provider}
+        return result
+
+
+@pytest.mark.failure("F13")
+def test_the_budget_guard_foresees_a_call_that_a_tool_group_makes_much_larger(world):
+    """Loading the world group binds its tool schemas and returns them as a result, so the
+    next call reads about six times the tokens of the last. The old rule, which assumed the
+    next call costs what the last did, let that call pass the budget; the guard now prices
+    the call it is about to send and stops before it."""
+    prompt = "Put a box about one metre in front of the Go2, then let the robot settle."
+
+    def run(prices, responses):
+        model = MeteredModel(responses=responses)
+        runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+        runtime.prices = prices
+        try:
+            runtime.start(language_request(world, prompt).model_copy(update={"budget_usd": 0.04}))
+            wait_for(lambda: not runtime.working, timeout=30)
+            return model, runtime.snapshot()
+        finally:
+            runtime.close()
+
+    world_load = [call("discover_tools", {"group": "world"}), call("observe")]
+    # Without listed prices the old rule applies: the call after the group load goes ahead.
+    model, before = run(None, [*world_load, AIMessage(content="Observed; out of budget.")])
+    first, second = before.model_calls[:2]
+    assert second.input_tokens > 5 * first.input_tokens
+    assert before.spent_usd > 0.04  # It passed the $0.04 budget by that one call.
+    # With prices, the guard predicts that call before sending it, and closes instead.
+    model, after = run(metered_prices(), [world_load[0], AIMessage(content="Closed in budget.")])
+    assert after.status == "completed", after.message
+    assert [s.title for s in after.stages] == ["discover_tools"]
+    assert "room for this answer only" in model.inputs[1][-1].content
+    assert len(model.bindings) == 1  # The closing call bound no tools.
+    # The closing answer binds no tools, so it reads the 19,000-token group listing
+    # uncached: it costs more than a cached answer, but the run stays inside the budget.
+    assert after.spent_usd <= 0.04 < before.spent_usd
+    guarded = after.model_calls[1]  # Priced at the provider that served the first call.
+    assert guarded.estimated_tokens and guarded.predicted_usd is not None
+
+
+def guarded_reach_return(world, budget, provider="Metered"):
+    model = MeteredModel(responses=reach_return_model(world).responses, provider=provider)
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    runtime.prices = metered_prices()
+    try:
+        runtime.start(language_request(world).model_copy(update={"budget_usd": budget}))
+        wait_for(lambda: not runtime.working, timeout=30)
+        return model, runtime.snapshot()
+    finally:
+        runtime.close()
+
+
+@pytest.mark.failure("F13")
+def test_the_budget_guard_never_stops_a_run_that_its_budget_covers(world):
+    """Seven tool calls and the answer cost about $0.03 here; a budget of $0.10 covers each
+    call and a final answer, so nothing is held back."""
+    model, record = guarded_reach_return(world, 0.10)
+    assert record.status == "completed", record.message
+    assert len(record.stages) == 7 and record.spent_usd < 0.10
+    assert not any("spend budget" in str(m.content).lower() for m in model.inputs[-1][1:])
+    # Each call after the first was priced at the provider that served the one before it,
+    # and no prediction fell short of what the call cost.
+    assert record.model_calls[0].predicted_usd is None
+    for made in record.model_calls[1:]:
+        assert made.provider == "Metered" and made.predicted_usd is not None
+        assert made.predicted_usd >= made.cost_usd * 0.95, made
+
+
+@pytest.mark.failure("F13")
+def test_a_run_on_a_cheap_provider_is_not_priced_at_the_dearest_listed_one(world):
+    """The first guard priced every call at the dearest endpoint listed for the model and, at
+    $0.005, closed every run before its first tool. Priced at the provider that serves the
+    run, a budget that covers the run lets it finish, although the listing also holds one
+    forty times dearer."""
+    model, record = guarded_reach_return(world, 0.05)
+    assert record.status == "completed", record.message
+    assert len(record.stages) == 7 and record.spent_usd < 0.05
+    assert not any("spend budget" in str(m.content).lower() for m in model.inputs[-1][1:])
+    # At the Premium provider's rates the second call alone would pass this budget.
+    second = record.model_calls[1]
+    premium = metered_prices().rates(second.input_tokens, "Premium")
+    assert premium.input * second.input_tokens > 0.05
+
+
+@pytest.mark.failure("F13")
+def test_the_first_call_and_an_unlisted_provider_fall_back_to_the_last_calls_cost(world):
+    """Before any reply nothing says which provider serves the run, so the first call goes
+    ahead as before, even when alone it passes the budget; the run then ends in text. A
+    provider the listing does not name is guarded by the last call's cost too."""
+    model = MeteredModel(responses=[call("discover_tools"), AIMessage(content="Over budget.")])
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    runtime.prices = metered_prices()
+    try:
+        # About 7,000 tokens at $1 per million: $0.007, more than this budget.
+        runtime.start(language_request(world).model_copy(update={"budget_usd": 0.005}))
+        wait_for(lambda: not runtime.working, timeout=30)
+        record = runtime.snapshot()
+        assert record.status == "completed", record.message
+        assert [s.title for s in record.stages] == ["discover_tools"]
+        assert "spend budget" not in str(model.inputs[0][-1].content).lower()
+        assert record.model_calls[0].predicted_usd is None
+        assert "budget is used up" in model.inputs[1][-1].content
+    finally:
+        runtime.close()
+    model, record = guarded_reach_return(world, 0.10, provider="Unlisted")
+    assert record.status == "completed" and len(record.stages) == 7
+    assert all(made.predicted_usd is None for made in record.model_calls)
+
+
+def test_listed_prices_are_read_per_provider_with_the_long_prompt_tier():
+    from workshop.agents.provider import PriceList
+
+    haiku = {
+        "prompt": "0.0000001",
+        "completion": "0.0000005",
+        "input_cache_read": "0.00000001",
+        "input_cache_write": "0.000000125",
+        "input_cache_write_1h": "0.0000002",
+        "overrides": [{"min_prompt_tokens": 100000, "prompt": "0.0000005",
+                       "input_cache_write_1h": "0.000001"}],
+    }  # fmt: skip
+    cheap = {"prompt": "0.00000002", "completion": "0.0000009", "request": "0.001"}
+    dear = {"prompt": "0.0000006", "completion": "0.0000024"}
+    prices = PriceList.from_listing(
+        {
+            "endpoints": [
+                {"provider_name": "Anthropic", "pricing": haiku},
+                {"provider_name": "Fireworks", "pricing": cheap},
+                {"provider_name": "Fireworks", "pricing": dear},
+            ]
+        }
+    )
+    # New input costs the hour-long cache write, and more from 100,000 prompt tokens.
+    anthropic = prices.rates(50_000, "Anthropic")
+    assert anthropic.input == pytest.approx(2e-7) and anthropic.cached == pytest.approx(1e-8)
+    assert prices.rates(120_000, "anthropic").input == pytest.approx(1e-6)
+    # A provider with several endpoints is priced at its dearest; one with no cache price
+    # reads cached input at the full input price.
+    fireworks = prices.rates(50_000, "Fireworks")
+    assert fireworks.input == pytest.approx(6e-7) and fireworks.cached == pytest.approx(6e-7)
+    assert fireworks.call == pytest.approx(0.001)
+    assert prices.rates(50_000, "Elsewhere") is None and prices.rates(50_000, None) is None
+
+
 def test_a_run_out_of_working_time_is_warned_then_ends_in_text(world, monkeypatch):
     from workshop.agents import language
 

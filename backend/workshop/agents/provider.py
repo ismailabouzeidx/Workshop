@@ -120,29 +120,119 @@ class ModelConnection:
             client_kwargs={"timeout": 600, "trust_env": False},
         )
 
+    def prices(self) -> "PriceList | None":
+        """What the model's providers list per token on OpenRouter; None where nothing is
+        listed (Ollama, a hosting agent, or the listing cannot be read). Probed on the agent
+        thread, never the GUI."""
+        if self.provider != "openrouter" or not self.model:
+            return None
+        try:
+            return PriceList.from_listing(_listing(self.model))
+        except (OSError, ValueError, KeyError, TypeError):
+            return None  # Unknown: the budget guard falls back to the last call's cost.
+
+
+@dataclass(frozen=True)
+class Rates:
+    """USD per token. `input` is input the provider does not read from its prompt cache,
+    including a cache write where one costs more; `call` is a fee per request."""
+
+    input: float
+    cached: float
+    output: float
+    call: float = 0.0
+
+
+@dataclass(frozen=True)
+class PriceList:
+    """Each provider endpoint's price tiers, (fewest prompt tokens, rates), by provider name, as
+    OpenRouter lists them. Prices differ widely between providers: DeepSeek V4.1 Flash's
+    endpoints listed $0.02-0.60 per million input tokens on 4 Dec, and pricing every call at the
+    dearest closed every $0.005 run at once (Failure Matrix F13)."""
+
+    endpoints: tuple[tuple[str, tuple[tuple[int, Rates], ...]], ...]
+
+    def rates(self, prompt_tokens: float, provider: str | None) -> Rates | None:
+        """What `provider` charges for a prompt of this size, at its dearest endpoint when it
+        lists several; None when it is not listed."""
+        name = (provider or "").casefold()
+        chosen = [
+            max((tier for tier in tiers if prompt_tokens >= tier[0]), key=lambda t: t[0])[1]
+            for listed, tiers in self.endpoints
+            if name and listed.casefold() == name
+        ]
+        if not chosen:
+            return None
+        fields = ("input", "cached", "output", "call")
+        return Rates(*(max(getattr(rates, field) for rates in chosen) for field in fields))
+
+    @classmethod
+    def from_listing(cls, listing: dict) -> "PriceList":
+        endpoints = []
+        for endpoint in listing["endpoints"]:
+            pricing = endpoint["pricing"]
+            # A long prompt can cost more: Claude Haiku's rates rise fivefold from 100,000
+            # prompt tokens.
+            tiers = [(0, _rates(pricing))] + [
+                (int(o["min_prompt_tokens"]), _rates({**pricing, **o}))
+                for o in pricing.get("overrides") or ()
+                if "min_prompt_tokens" in o
+            ]
+            endpoints.append((str(endpoint.get("provider_name") or ""), tuple(tiers)))
+        if not endpoints:
+            raise ValueError("No endpoints are listed.")
+        return cls(tuple(endpoints))
+
+
+def _rates(pricing: dict) -> Rates:
+    def price(key):
+        value = pricing.get(key)
+        return float(value) if value not in (None, "") else None
+
+    prompt = price("prompt") or 0.0
+    # Workshop asks Claude models for an hour-long cache entry (CACHED), whose write costs
+    # twice the input price; new input is priced at the dearest way in.
+    uncached = max(prompt, price("input_cache_write") or 0.0, price("input_cache_write_1h") or 0.0)
+    cached = price("input_cache_read")
+    return Rates(
+        input=uncached,
+        cached=prompt if cached is None else cached,
+        output=max(price("completion") or 0.0, price("internal_reasoning") or 0.0),
+        call=price("request") or 0.0,
+    )
+
 
 _VISION: dict[tuple[str, str, str], bool] = {}
+_LISTINGS: dict[str, dict] = {}
+
+
+def _listing(model: str) -> dict:
+    """OpenRouter's public listing of a model's endpoints: capabilities and prices. No API key
+    or task content is sent. Kept for the process once read."""
+    if model not in _LISTINGS:
+        import httpx
+
+        try:
+            response = httpx.get(
+                f"https://openrouter.ai/api/v1/models/{quote(model, safe='/')}/endpoints",
+                headers={"User-Agent": "Workshop/1.0"},
+                timeout=10,
+            )
+            response.raise_for_status()
+        except httpx.HTTPError as error:
+            raise ValueError(f"Could not read the model listing: {error}") from error
+        _LISTINGS[model] = response.json()["data"]
+    return _LISTINGS[model]
 
 
 def probe_vision(provider, model, base_url) -> bool:
     import httpx
 
+    if provider == "openrouter":
+        return "image" in _listing(model)["architecture"]["input_modalities"]
     try:
-        return _probe_vision(httpx, provider, model, base_url)
+        response = httpx.post(f"{base_url.rstrip('/')}/api/show", json={"model": model}, timeout=10)
+        response.raise_for_status()
     except httpx.HTTPError as error:
         raise ValueError(f"Could not read model capabilities: {error}") from error
-
-
-def _probe_vision(httpx, provider, model, base_url) -> bool:
-    if provider == "openrouter":
-        # Public model metadata; no API key or task content is sent.
-        response = httpx.get(
-            f"https://openrouter.ai/api/v1/models/{quote(model, safe='/')}/endpoints",
-            headers={"User-Agent": "Workshop/1.0"},
-            timeout=10,
-        )
-        response.raise_for_status()
-        return "image" in response.json()["data"]["architecture"]["input_modalities"]
-    response = httpx.post(f"{base_url.rstrip('/')}/api/show", json={"model": model}, timeout=10)
-    response.raise_for_status()
     return "vision" in response.json().get("capabilities", [])

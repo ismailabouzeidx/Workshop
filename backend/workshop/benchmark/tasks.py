@@ -118,7 +118,8 @@ class NoEntity(_Check):
     asset_id: str | None = None
     label: str | None = None
     label_pattern: str | None = None
-    # Measured position bounds, in metres: "nothing within a metre of the robot".
+    # Measured position bounds, in metres: "nothing within a metre of the robot". An object
+    # whose footprint holds the whole area (a room built around the robot) does not count.
     x: tuple[float, float] | None = None
     y: tuple[float, float] | None = None
 

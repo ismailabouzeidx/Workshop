@@ -351,9 +351,25 @@ def _matching(check: HasEntity | NoEntity, record: RunRecord) -> list[str]:
             )
             and _within(position[0], getattr(check, "x", None))
             and _within(position[1], getattr(check, "y", None))
+            and not (isinstance(check, NoEntity) and _encloses(entity, position, check))
         ):
             found.append(f"{entity.id} at ({position[0]:.2f}, {position[1]:.2f})")
     return found
+
+
+def _encloses(entity, position, check) -> bool:
+    """Whether an object's footprint holds the whole area a check keeps clear, as a room built
+    around the robot does: its walls stand at its edges, not in the area, so it does not
+    obstruct it. Without both bounds there is no area to hold."""
+    if check.x is None or check.y is None or entity.shape not in ("box", "mesh"):
+        return False
+    half_x, half_y = entity.size[0] / 2, entity.size[1] / 2
+    return (
+        position[0] - half_x <= check.x[0]
+        and position[0] + half_x >= check.x[1]
+        and position[1] - half_y <= check.y[0]
+        and position[1] + half_y >= check.y[1]
+    )
 
 
 def _has_entity(check: HasEntity, task: Task, record: RunRecord) -> CheckResult:

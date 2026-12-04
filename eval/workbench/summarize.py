@@ -17,7 +17,7 @@ from workshop.benchmark.report import load, wilson  # noqa: E402
 from workshop.benchmark.tasks import load_tasks  # noqa: E402
 
 AREAS = {"s": "Scene", "m": "Motion", "d": "Data", "t": "Training", "i": "Approvals"}
-SCORES = ("scene", "outcome", "evidence", "delivery")
+SCORES = ("scene", "outcome", "evidence", "delivery", "policy")
 
 
 def area(task_id: str) -> str:

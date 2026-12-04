@@ -1,6 +1,10 @@
 # Releases
 
-Workshop ships as one AppImage for x86_64 Linux. It carries a portable CPython 3.13
+Each GitHub release includes a Linux x86_64 AppImage, an Apple Silicon macOS ZIP,
+and a Windows 11 x64 ZIP, with a SHA-256 checksum for each package. Linux is the
+preferred platform. The [Mac](macos.md) and [Windows](windows.md) builds are previews.
+
+The Linux AppImage carries a portable CPython 3.13
 ([python-build-standalone](https://github.com/astral-sh/python-build-standalone)), Qt
 (PySide6 essentials), MuJoCo, the agent stack, Workshop itself, its robots and the CC0
 texture library. The image also includes mjlab, built from the exact Git revision in
@@ -71,9 +75,19 @@ APPIMAGE_EXTRACT_AND_RUN=1 dist/Workshop-*-x86_64.AppImage --self-test
 
 ## Publishing
 
-Push a version tag. `.github/workflows/release.yml` builds and self-tests the AppImage
-on Ubuntu 24.04 and attaches it and its checksum to a GitHub release:
+Tag the `main` commit you want to release. Use an unused version number such as
+`v0.1.0` for the first release.
 
 ```bash
-git tag v0.1.0 && git push origin v0.1.0
+git fetch origin main
+git tag -a v0.1.0 origin/main -m "Workshop 0.1.0"
+git push origin v0.1.0
 ```
+
+**Release Workshop** builds and tests all three packages on native runners. When
+all builds and checksum checks pass, the workflow publishes one release with
+all six files and GitHub-generated notes.
+
+To get test downloads from a branch before tagging, run **Release Workshop** from
+the Actions tab and select that branch. Download the packages from the run's
+artifacts.

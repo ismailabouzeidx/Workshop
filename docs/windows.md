@@ -3,9 +3,10 @@
 The preview targets Windows 11 x64. Install Microsoft's Visual Studio Build Tools
 with **Desktop development with C++** and a Windows SDK so Warp can compile CPU
 physics kernels. Use a local desktop session with an OpenGL-capable driver.
-Download `workshop-windows-x64` from the Windows Actions run,
-extract both ZIP layers, and open `Workshop.cmd`. Workshop includes its own Python
-and stores application data under `%LOCALAPPDATA%\Workshop`.
+Download `Workshop-…-Windows-x64.zip` from the
+[latest GitHub release](https://github.com/ismailabouzeidx/Workshop/releases/latest),
+extract it, and open `Workshop.cmd`. Workshop includes its own Python and stores
+application data under `%LOCALAPPDATA%\Workshop`.
 
 Create a **Go2 agent workflow** project and click **Play** to start simulating.
 The CPU runtime also supports the short policy-training smoke test.
@@ -46,5 +47,6 @@ python packaging/build_windows.py
 ```
 
 The Windows Actions workflow runs the packaged app on the standard Windows runner.
+For a branch build, the same ZIP is inside the `workshop-windows-x64` Actions artifact.
 To exercise CUDA on Windows, dispatch it with the label of a Windows x64 runner
 that has a compatible NVIDIA GPU.

@@ -87,8 +87,9 @@ Linux is the preferred platform for Workshop and has the most complete feature
 support. You may still encounter bugs on Linux. The macOS and Windows builds
 are previews.
 
-Download the [Linux x86_64 AppImage](https://github.com/ismailabouzeidx/Workshop/releases/latest),
-make it executable, and launch it.
+Get the Linux x86_64 AppImage, Apple Silicon Mac ZIP, or Windows 11 x64 ZIP from
+the [latest GitHub release](https://github.com/ismailabouzeidx/Workshop/releases/latest).
+On Linux, make the AppImage executable and launch it.
 
 ```bash
 chmod +x Workshop-*-x86_64.AppImage

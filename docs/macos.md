@@ -7,8 +7,8 @@ The Mac build targets **Apple Silicon (M1 or later) with macOS 15 or later**. In
 About This Mac, check that the processor is listed as an Apple chip. The app
 includes Python and the CPU physics runtime.
 
-1. Download and unzip `Workshop-…-macOS-arm64.zip` from the **Build Workshop for
-   macOS** Actions run's `workshop-macos-arm64` artifact.
+1. Download and unzip `Workshop-…-macOS-arm64.zip` from the
+   [latest GitHub release](https://github.com/ismailabouzeidx/Workshop/releases/latest).
 2. Move `Workshop.app` to Applications and open it. This preview is ad-hoc
    signed. If macOS blocks a trusted copy, use **System Settings → Privacy &
    Security → Open Anyway**.
@@ -45,6 +45,7 @@ The build writes `dist/Workshop-…-macOS-arm64.zip` and a SHA-256 checksum. The
 desktop self-test opens a real Go2 project, steps CPU physics, and renders that
 state through the native viewport. The Metal self-test verifies that a short Go2
 PPO job updates its policy weights on MPS and evaluates the saved checkpoint.
+For a branch build, the same ZIP is inside the `workshop-macos-arm64` Actions artifact.
 
 ## Run from a checkout
 

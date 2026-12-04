@@ -470,4 +470,40 @@ Flash, $0.10 per run. Cost $0.196. Records: [`2026-12-03-memory/`](2026-12-03-me
    the model then loaded the core tool group 26–47 times in a row until the limit of 48 calls.
    The successes do not depend on this: those tasks need a fact that only the earlier run holds.
    F31 is fixed: an identical group load right after the same one is refused, and a run without
-   memory is not told to use it. A rerun of both conditions on the fixed code follows.
+   memory is not told to use it. [The rerun on that code](#experiment-memory-rerun-on-the-fixed-code-2026-12-04)
+   follows.
+
+# Experiment memory, rerun on the fixed code (2026-12-04)
+
+The same 3 memory tasks and settings, on the clean commit `c552420`, with the first fix for F31:
+3 repeats of each condition, alternating, $0.10 per run, batch limit $0.15. Cost $0.139.
+Records: [`2026-12-04-memory-rerun/`](2026-12-04-memory-rerun/);
+[report](2026-12-04-memory-rerun-report.md).
+
+| | With memory | Without memory |
+|---|---|---|
+| `mem-repeat-last-move` | 3/3 | 0/3 |
+| `mem-same-joint-new-target` | 3/3 | 0/3 |
+| `mem-same-robot-kind` | 2/3 | 0/3 |
+| **All** | **8/9 (57–98%)** | **0/9 (0–30%)** |
+| Cost per successful task | $0.0078 | none ($0.076 spent) |
+| Median run time | 21 s | 24 s |
+| Median model calls | 7 | 11 |
+| Runs that reached the call limit | 0 | 1 (F31, a second path) |
+
+1. **The result holds on the fixed code:** 8 of 9 with memory, 0 of 9 without. Across both
+   batches, 17 of 18 with memory and 0 of 18 without.
+2. **Without memory, the agent now asks instead of looping.** 7 of the 9 runs asked, or stopped
+   before the requested action, and said why. One run spawned a Go2, a guess. The median run took 24 s, not
+   58 s, and the no-memory runs cost $0.076 in total, not $0.158.
+3. **F31 had a second path.** One run still reached the limit of 48 calls: discovery still listed
+   `recall_runs`, so the model alternated a core-group load with other reads, which the refusal
+   of an identical repeat does not catch. Discovery now lists only the tools that the model can
+   call. This second fix is tested, not rerun.
+4. **A memory search failed (F32).** In one `mem-same-robot-kind` run, the agent searched for
+   "spawn robot". A run matched only when its request had every word, and the earlier request said
+   "Spawn a Go1". The search returned nothing; the agent spawned a Go2 and told the person that
+   the project had no earlier runs. Now a run matches when any word matches, runs that match more
+   words come first, and an empty result says how many runs exist. Tested, not rerun.
+5. **The cost per success rose** from $0.0042 to $0.0078: the failed run ($0.012) and one run that
+   loaded the robot group and then the core group again to settle the new robot ($0.022).

@@ -9,6 +9,11 @@ It judges whether the robot did what it was commanded, not whether the commands 
 right ones for the request: a return to where a joint rested, when the person meant the target
 it held, is accepted here and failed by the benchmark's task checks.
 
+A finished run's outcome, shown beside its status wherever the status is shown, names what was
+measured: accepted, needs_review, movements_failed (a movement did not succeed) or unchecked
+(no movement, so nothing judged it). The status cannot: a run is "completed" whenever the
+model stops, even when every movement failed (Failure Matrix F3).
+
 Why these numbers: a movement succeeds within its own tolerance, 0.03 joint units unless the
 client asks otherwise. On a short move that lets a joint stop far short and still succeed: in
 the saved benchmark runs, Go2 hip reaches of 0.05 and 0.08 rad passed while ending 0.02-0.03
@@ -23,7 +28,7 @@ import math
 from scipy.spatial.transform import Rotation
 
 from ..scene import EntityState, Snapshot
-from .models import Acceptance, AgentRun
+from .models import Acceptance, AgentRun, Outcome, RunRecord
 
 FLOOR = 0.01  # joint units: rad, or m for a sliding joint
 SHARE = 0.20  # of the commanded move
@@ -31,6 +36,15 @@ MAX_TILT_DEGREES = 10.0
 LISTED_REASONS = 3
 ACCEPTED = "Accepted:"
 REVIEW = "Needs review:"
+# How each outcome reads beside a run's status.
+LABELS = {
+    "accepted": "accepted",
+    "needs_review": "needs review",
+    "movements_failed": "movements failed",
+    "unchecked": "not checked",
+}
+# Statuses a person could read as task success; "failed" and "cancelled" already say otherwise.
+SUCCESS_WORDS = frozenset({"completed", "succeeded"})
 
 
 def limit(move: float) -> float:
@@ -100,6 +114,40 @@ def judge(run: AgentRun, final: Snapshot | None = None) -> Acceptance | None:
         )
         status = "accepted"
     return Acceptance(status=status, movements=movements, reasons=tuple(reasons), line=line)
+
+
+def outcome(run: AgentRun, verdict: Acceptance | None) -> Outcome:
+    """What the measurements say about a finished run, to show beside its status.
+
+    The status says how the run ended; "completed" says only that the model stopped, even when
+    every movement failed (Failure Matrix F3). `verdict` is `judge`'s for the same run, None
+    when it moved nothing: such a run is unchecked, as nothing here judged its result. A
+    movement that did not succeed (failed or cancelled, as the benchmark counts
+    movements_failed) makes it movements_failed; otherwise the verdict decides. Like `judge`,
+    it never reads the model's answer.
+    """
+    if verdict is None:
+        return "unchecked"
+    if any(stage.action is not None and stage.action.status != "succeeded" for stage in run.stages):
+        return "movements_failed"
+    return verdict.status
+
+
+def recorded_outcome(record: RunRecord) -> Outcome:
+    """A saved run's outcome: as stored, or for a record saved before outcomes were stored,
+    from its verdict, judged now when that was not stored either."""
+    run = record.run
+    if run.outcome is not None:
+        return run.outcome
+    verdict = run.acceptance if run.acceptance is not None else judge(run, record.final_state)
+    return outcome(run, verdict)
+
+
+def status_text(status: str, measured: str | None) -> str:
+    """A run's status as people and agents read it, with the `measured` outcome beside a
+    status that reads as success: "completed · movements failed", "succeeded · needs review"."""
+    label = LABELS.get(measured) if status in SUCCESS_WORDS else None
+    return f"{status} · {label}" if label else status
 
 
 def _joint(robot, target, before, after, initial) -> list[str]:

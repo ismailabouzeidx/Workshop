@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QTextDocument
 from PySide6.QtWidgets import QFrame, QTextBrowser
 
-from ..agents.acceptance import ACCEPTED, REVIEW
+from ..agents.acceptance import ACCEPTED, REVIEW, status_text
 from .conversation import activity_summary, dataset_links
 
 
@@ -76,7 +76,7 @@ class ConversationView(QTextBrowser):
                     self._turn(
                         turn.prompt,
                         turn.response,
-                        turn.status,
+                        status_text(turn.status, turn.result),
                         turn.summary,
                         dataset_html=self._datasets(turn.id, turn.datasets),
                         reference=turn.reference,
@@ -88,7 +88,7 @@ class ConversationView(QTextBrowser):
                 self._turn(
                     record.request.prompt,
                     response,
-                    record.status,
+                    status_text(record.status, record.outcome),
                     activity_summary(record),
                     activity=True,
                     dataset_html=self._datasets(record.id, dataset_links(record)),

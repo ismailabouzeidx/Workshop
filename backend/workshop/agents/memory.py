@@ -1,10 +1,10 @@
 """Experiment memory: what earlier runs in this project measured, found by words or by joint.
 
-Only measured facts come back: each earlier run's request, status, movements with their
-measured results, the acceptance verdict and cost, with the run's ID and date. The model's
-earlier answers do not: they are claims, and a cause copied from an earlier answer once spread
-a wrong explanation into new runs (Failure Matrix F9). The saved run records under
-`.workshop/runs/` are the memory; nothing else is stored.
+Only measured facts come back: each earlier run's request, status and measured outcome,
+movements with their measured results, the acceptance verdict and cost, with the run's ID and
+date. The model's earlier answers do not: they are claims, and a cause copied from an earlier
+answer once spread a wrong explanation into new runs (Failure Matrix F9). The saved run
+records under `.workshop/runs/` are the memory; nothing else is stored.
 """
 
 import re
@@ -12,6 +12,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import acceptance
 from .models import RunRecord
 
 # Read at most this many of the newest records, so a long-lived project stays quick to search.
@@ -20,7 +21,9 @@ MOVEMENTS = 6
 NOTE = (
     "Measured results of earlier runs in this project, newest first. Use them as evidence of "
     "what happened then; the world may have changed since, so observe it before acting. "
-    "Earlier answers are not included: they were claims, not measurements."
+    "Earlier answers are not included: they were claims, not measurements. A status says only "
+    "how a run ended ('completed': the agent stopped); its outcome is what was measured: "
+    "accepted, needs_review, movements_failed, or unchecked when it made no movement."
 )
 
 
@@ -66,9 +69,10 @@ def recall(records: Path | None, request: RecallRuns) -> dict:
     found = []
     for path in files[:SEARCHED]:
         try:
-            run = RunRecord.model_validate_json(path.read_text(encoding="utf-8")).run
+            record = RunRecord.model_validate_json(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue  # An unreadable record is skipped, never guessed at.
+        run = record.run
         prompt = getattr(run.request, "prompt", "") or ""
         movements = _movements(run)
         joints = {name for movement in movements for name in movement["targets"]}
@@ -88,6 +92,7 @@ def recall(records: Path | None, request: RecallRuns) -> dict:
                     "started": run.created_at.isoformat(timespec="seconds"),
                     "request": prompt[:400],
                     "status": run.status,
+                    "outcome": acceptance.recorded_outcome(record),
                     "acceptance": run.acceptance.line if run.acceptance else None,
                     "movements": movements[:MOVEMENTS],
                     "cost_usd": round(run.spent_usd, 4),

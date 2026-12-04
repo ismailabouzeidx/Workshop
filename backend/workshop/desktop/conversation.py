@@ -10,6 +10,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ..agents.acceptance import status_text
+from ..agents.models import Outcome
 from ..collection.models import DatasetName, Format
 from ..scene import SceneReference
 
@@ -108,6 +110,9 @@ class Turn(BaseModel):
     summary: str = Field(max_length=2000)
     # The acceptance verdict and movement results the run measured; empty for older turns.
     outcome: str = Field(default="", max_length=2000)
+    # The run's measured outcome, shown beside its status (AgentRun.outcome); None for older
+    # turns.
+    result: Outcome | None = None
     reference: SceneReference | None = None
     datasets: tuple[DatasetLink, ...] = ()
 
@@ -143,7 +148,9 @@ class Conversation:
                     "role": "assistant",
                     "content": (
                         f"Answer opened: {opening(turn.response)}\n"
-                        f"Recorded outcome: {turn.status}. {turn.summary[:500]}"
+                        # "completed" alone says only that the run ended (F3).
+                        f"Run status: {status_text(turn.status, turn.result)}. "
+                        f"{turn.summary[:500]}"
                         + (f"\nMeasured: {turn.outcome}" if turn.outcome else "")
                     ),
                 },
@@ -159,6 +166,7 @@ class Conversation:
             status=record.status,
             summary=record.message[:2000],
             outcome=measured(record),
+            result=getattr(record, "outcome", None),
             reference=getattr(record.request, "reference", None),
         )
         self.data.turns = (*tuple(t for t in self.data.turns if t.id != turn.id), turn)[-40:]

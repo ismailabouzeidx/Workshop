@@ -18,6 +18,9 @@ are the same as the output of this command.
 
 ## How to read a trace
 
+- **Status** and **outcome** of the run: the status `completed` says only that the model
+  stopped. The outcome says what the measurements show: `accepted`, `needs_review`,
+  `movements_failed`, or `unchecked` when the run made no movement.
 - **Step**: one model call. When the model makes two tool calls in one reply, the two calls
   have the same step.
 - **Model call**: the duration of the call, the input and output tokens, and the cost.
@@ -35,7 +38,7 @@ are the same as the output of this command.
 ### Run `15687a2f`: `held-thigh-1.1` (agent)
 
 - Request: "Let the Go2 settle, then move its front-left thigh to 1.1 radians and return it to where it started."
-- Model: deepseek/deepseek-v4.1-flash-1017 · status `completed` · 6 model calls · 5 tool calls · $0.0032 · 35.9 s
+- Model: deepseek/deepseek-v4.1-flash-1017 · status `completed` · outcome `accepted` · 6 model calls · 5 tool calls · $0.0032 · 35.9 s
 - Record: [15687a2f-03a1-4bc8-8bf9-c7e63be936c2.json](../eval/results/2026-12-01-heldout/runs/15687a2f-03a1-4bc8-8bf9-c7e63be936c2.json)
 
 | Step | Model call | Stage | Tool call | Status | Result |
@@ -105,7 +108,7 @@ scripts/run-benchmark.sh trace eval/results/2026-12-01-heldout/runs/15687a2f-03a
 ### Run `0dce9b1e`: `held-calf-negative` (agent)
 
 - Request: "Let the Go2 settle, then move its rear-right calf to -1.95 radians and back."
-- Model: deepseek/deepseek-v4.1-flash-1017 · status `completed` · 8 model calls · 8 tool calls · $0.0048 · 48.8 s
+- Model: deepseek/deepseek-v4.1-flash-1017 · status `completed` · outcome `movements_failed` · 8 model calls · 8 tool calls · $0.0048 · 48.8 s
 - Record: [0dce9b1e-a8bc-4b4f-808c-fe0c91d553f7.json](../eval/results/2026-12-01-heldout/runs/0dce9b1e-a8bc-4b4f-808c-fe0c91d553f7.json)
 
 | Step | Model call | Stage | Tool call | Status | Result |
@@ -254,7 +257,7 @@ What the trace shows:
 ### Run `206be721`: `v3-fix-turn-batch` (agent)
 
 - Request: "Check that training the Go2 to turn with 120 environments and a mini-batch size of 1000 is a valid setup. If it is not, fix the setup and check again. Keep the 120 environments, and do not start the training."
-- Model: deepseek/deepseek-v4.1-flash-1017 · status `completed` · 5 model calls · 4 tool calls · $0.0026 · 15.1 s
+- Model: deepseek/deepseek-v4.1-flash-1017 · status `completed` · outcome `unchecked` · 5 model calls · 4 tool calls · $0.0026 · 15.1 s
 - Record: [206be721-e9db-4ead-8937-3b815d5154bf.json](../eval/results/2026-12-03-heldout-v3/runs/206be721-e9db-4ead-8937-3b815d5154bf.json)
 
 | Step | Model call | Stage | Tool call | Status | Result |

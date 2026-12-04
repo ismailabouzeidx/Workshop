@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..agents.acceptance import status_text
 from ..agents.environment import SessionEnvironment
 from ..agents.models import LanguageRequest, RunRequest
 from ..agents.provider import ModelConnection
@@ -649,7 +650,8 @@ class AgentPanel(QFrame):
             != self._snapshot.episode
         ):
             self.summary.setText(
-                f"Previous episode · {self._record.status}. Run again to check the current scene."
+                f"Previous episode · {status_text(self._record.status, self._record.outcome)}. "
+                "Run again to check the current scene."
             )
             self.summary.setStyleSheet("")
 
@@ -829,19 +831,27 @@ class AgentPanel(QFrame):
                     if record.active and record.profile == "language"
                     else f"{completed} / 5 · {stage}"
                     if record.active
-                    else f"{record.status.capitalize()} · {record.message}"
+                    else f"{status_text(record.status, record.outcome).capitalize()} · "
+                    f"{record.message}"
                 )
                 + spend
             )
+            # Colored by what was measured, never by the status alone: a run "completes"
+            # whatever became of its task (F3).
             self.summary.setStyleSheet(
                 "color: #edab9f"
-                if record.status == "failed" or any(s.status == "failed" for s in record.stages)
+                if record.status == "failed"
+                or record.outcome == "movements_failed"
+                or any(s.status == "failed" for s in record.stages)
+                else "color: #e5b567"
+                if record.outcome == "needs_review"
                 else "color: #a8d5bc"
-                if not record.active
+                if record.outcome == "accepted"
                 else ""
             )
             self._show_reply(record)
-            self.run_id.setText(f"RUN  {str(record.id)[:8]}  ·  {record.status.upper()}")
+            status = status_text(record.status, record.outcome)
+            self.run_id.setText(f"RUN  {str(record.id)[:8]}  ·  {status.upper()}")
             self.trace.clear()
             self.execution.clear()
             for number, s in enumerate(record.stages, 1):

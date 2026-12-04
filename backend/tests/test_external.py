@@ -492,6 +492,8 @@ def test_language_authorship_validation_and_import_complete_workflow(tmp_path):
     runtime = AgentRuntime(
         SessionEnvironment(session), model_factory=lambda: model, environments=service
     )
+    # The person approves replacing the scene.
+    runtime.relay_question = lambda question: APPROVE
     try:
         runtime.start(
             LanguageRequest(

@@ -1,0 +1,1277 @@
+{
+  "id": "6c3e290f-c784-4d23-b468-f02960f62c35",
+  "created_at": "2026-12-04T12:51:19.993865Z",
+  "task": "Workshop-Go2-Walk-v1",
+  "asset_id": "unitree_go2",
+  "entity_id": "go2_1",
+  "agent_run_id": "e3248085-df06-4faa-a8d3-cf90571d489f",
+  "scene_id": "0f191ed7-1f63-4291-9430-fcb34ca46959",
+  "scene_version": 0,
+  "episode": 0,
+  "request": {
+    "iterations": 1500,
+    "num_envs": 256,
+    "seed": 3,
+    "task": null,
+    "spec": null,
+    "environment": null,
+    "world_variants": 1,
+    "algorithm": "ppo",
+    "rollout_steps": 24,
+    "minibatch_size": null,
+    "learning_rate": 0.001,
+    "continue_from": null
+  },
+  "spec": {
+    "schema_version": 1,
+    "id": "walk",
+    "title": "Walk forward",
+    "description": "Walk forward at 0.5 m/s on flat ground, as mjlab's Go1 velocity task tuned for Workshop's quadrupeds: track the command, stay upright and lift the feet.",
+    "robots": [
+      "quadruped"
+    ],
+    "worlds": [
+      "flat"
+    ],
+    "control": {
+      "type": "joint_position",
+      "joints": [
+        ".*"
+      ],
+      "scale": "motor",
+      "soft_limits": 0.9
+    },
+    "sensors": {
+      "foot_height_scan": {
+        "type": "terrain_height",
+        "frames": [
+          {
+            "kind": "site",
+            "name": "{feet}"
+          }
+        ],
+        "pattern": {
+          "type": "rings",
+          "rings": [
+            {
+              "radius": 0.04,
+              "samples": 4
+            }
+          ],
+          "center": true
+        },
+        "alignment": "yaw",
+        "max_distance": 1.0,
+        "reduction": "min"
+      },
+      "feet_ground_contact": {
+        "type": "contact",
+        "robot": {
+          "mode": "geom",
+          "pattern": "{feet}",
+          "exclude": []
+        },
+        "against": "terrain",
+        "fields": [
+          "found",
+          "force"
+        ],
+        "reduce": "netforce",
+        "slots": 1,
+        "air_time": true,
+        "history": 0
+      },
+      "nonfoot_ground_contact": {
+        "type": "contact",
+        "robot": {
+          "mode": "geom",
+          "pattern": "collision_.*",
+          "exclude": []
+        },
+        "against": "terrain",
+        "fields": [
+          "found",
+          "force"
+        ],
+        "reduce": "netforce",
+        "slots": 1,
+        "air_time": false,
+        "history": 4
+      },
+      "foot_core_contact": {
+        "type": "contact",
+        "robot": {
+          "mode": "geom",
+          "pattern": "{foot_cores}",
+          "exclude": []
+        },
+        "against": "terrain",
+        "fields": [
+          "found"
+        ],
+        "reduce": "netforce",
+        "slots": 1,
+        "air_time": false,
+        "history": 0
+      }
+    },
+    "objects": {},
+    "scene_objects": {},
+    "commands": {
+      "twist": {
+        "type": "velocity",
+        "forward": [
+          0.5,
+          0.5
+        ],
+        "lateral": [
+          0.0,
+          0.0
+        ],
+        "turn": [
+          0.0,
+          0.0
+        ],
+        "heading": null,
+        "heading_stiffness": 0.5,
+        "resample_seconds": [
+          3.0,
+          8.0
+        ],
+        "standing_fraction": 0.0,
+        "heading_fraction": 0.0,
+        "world_fraction": 0.0,
+        "forward_fraction": 0.0,
+        "start_moving": 0.0
+      }
+    },
+    "observations": {
+      "actor": {
+        "terms": {
+          "base_lin_vel": {
+            "term": "mdp.builtin_sensor",
+            "expression": null,
+            "params": {
+              "sensor_name": "robot/imu_lin_vel"
+            },
+            "noise": 0.5,
+            "scale": null,
+            "clip": null,
+            "history": 0
+          },
+          "base_ang_vel": {
+            "term": "mdp.builtin_sensor",
+            "expression": null,
+            "params": {
+              "sensor_name": "robot/imu_ang_vel"
+            },
+            "noise": 0.2,
+            "scale": null,
+            "clip": null,
+            "history": 0
+          },
+          "projected_gravity": {
+            "term": "mdp.projected_gravity",
+            "expression": null,
+            "params": {},
+            "noise": 0.05,
+            "scale": null,
+            "clip": null,
+            "history": 0
+          },
+          "joint_pos": {
+            "term": "mdp.joint_pos_rel",
+            "expression": null,
+            "params": {},
+            "noise": 0.01,
+            "scale": null,
+            "clip": null,
+            "history": 0
+          },
+          "joint_vel": {
+            "term": "mdp.joint_vel_rel",
+            "expression": null,
+            "params": {},
+            "noise": 1.5,
+            "scale": null,
+            "clip": null,
+            "history": 0
+          },
+          "actions": {
+            "term": "mdp.last_action",
+            "expression": null,
+            "params": {},
+            "noise": null,
+            "scale": null,
+            "clip": null,
+            "history": 0
+          },
+          "command": {
+            "term": "mdp.generated_commands",
+            "expression": null,
+            "params": {
+              "command_name": "twist"
+            },
+            "noise": null,
+            "scale": null,
+            "clip": null,
+            "history": 0
+          }
+        },
+        "noise": false,
+        "history": null
+      },
+      "critic": {
+        "terms": {
+          "base_lin_vel": {
+            "term": "mdp.builtin_sensor",
+            "expression": null,
+            "params": {
+              "sensor_name": "robot/imu_lin_vel"
+            },
+            "noise": 0.5,
+            "scale": null,
+            "clip": null,
+            "history": 0
+          },
+          "base_ang_vel": {
+            "term": "mdp.builtin_sensor",
+            "expression": null,
+            "params": {
+              "sensor_name": "robot/imu_ang_vel"
+            },
+            "noise": 0.2,
+            "scale": null,
+            "clip": null,
+            "history": 0
+          },
+          "projected_gravity": {
+            "term": "mdp.projected_gravity",
+            "expression": null,
+            "params": {},
+            "noise": 0.05,
+            "scale": null,
+            "clip": null,
+            "history": 0
+          },
+          "joint_pos": {
+            "term": "mdp.joint_pos_rel",
+            "expression": null,
+            "params": {},
+            "noise": 0.01,
+            "scale": null,
+            "clip": null,
+            "history": 0
+          },
+          "joint_vel": {
+            "term": "mdp.joint_vel_rel",
+            "expression": null,
+            "params": {},
+            "noise": 1.5,
+            "scale": null,
+            "clip": null,
+            "history": 0
+          },
+          "actions": {
+            "term": "mdp.last_action",
+            "expression": null,
+            "params": {},
+            "noise": null,
+            "scale": null,
+            "clip": null,
+            "history": 0
+          },
+          "command": {
+            "term": "mdp.generated_commands",
+            "expression": null,
+            "params": {
+              "command_name": "twist"
+            },
+            "noise": null,
+            "scale": null,
+            "clip": null,
+            "history": 0
+          },
+          "foot_height": {
+            "term": "velocity.foot_height",
+            "expression": null,
+            "params": {
+              "sensor_name": "foot_height_scan"
+            },
+            "noise": null,
+            "scale": null,
+            "clip": null,
+            "history": 0
+          },
+          "foot_air_time": {
+            "term": "velocity.foot_air_time",
+            "expression": null,
+            "params": {
+              "sensor_name": "feet_ground_contact"
+            },
+            "noise": null,
+            "scale": null,
+            "clip": null,
+            "history": 0
+          },
+          "foot_contact": {
+            "term": "velocity.foot_contact",
+            "expression": null,
+            "params": {
+              "sensor_name": "feet_ground_contact"
+            },
+            "noise": null,
+            "scale": null,
+            "clip": null,
+            "history": 0
+          },
+          "foot_contact_forces": {
+            "term": "velocity.foot_contact_forces",
+            "expression": null,
+            "params": {
+              "sensor_name": "feet_ground_contact"
+            },
+            "noise": null,
+            "scale": null,
+            "clip": null,
+            "history": 0
+          }
+        },
+        "noise": false,
+        "history": null
+      }
+    },
+    "rewards": {
+      "action_rate_l2": {
+        "term": "mdp.action_rate_l2",
+        "expression": null,
+        "params": {},
+        "weight": -0.02
+      },
+      "air_time": {
+        "term": "velocity.feet_air_time",
+        "expression": null,
+        "params": {
+          "command_name": "twist",
+          "command_threshold": 0.05,
+          "sensor_name": "feet_ground_contact",
+          "threshold_max": 0.5,
+          "threshold_min": 0.05
+        },
+        "weight": 0.5
+      },
+      "angular_momentum": {
+        "term": "velocity.angular_momentum_penalty",
+        "expression": null,
+        "params": {
+          "sensor_name": "robot/root_angmom"
+        },
+        "weight": 0.0
+      },
+      "body_ang_vel": {
+        "term": "velocity.body_angular_velocity_penalty",
+        "expression": null,
+        "params": {
+          "asset_cfg": {
+            "entity": "robot",
+            "bodies": [
+              "{base}"
+            ]
+          }
+        },
+        "weight": 0.0
+      },
+      "dof_pos_limits": {
+        "term": "mdp.joint_pos_limits",
+        "expression": null,
+        "params": {},
+        "weight": -1.0
+      },
+      "foot_clearance": {
+        "term": "velocity.feet_clearance",
+        "expression": null,
+        "params": {
+          "asset_cfg": {
+            "entity": "robot",
+            "sites": [
+              "{feet}"
+            ]
+          },
+          "command_name": "twist",
+          "command_threshold": 0.05,
+          "height_sensor_name": "foot_height_scan",
+          "target_height": 0.05
+        },
+        "weight": -2.0
+      },
+      "foot_slip": {
+        "term": "velocity.feet_slip",
+        "expression": null,
+        "params": {
+          "asset_cfg": {
+            "entity": "robot",
+            "sites": [
+              "{feet}"
+            ]
+          },
+          "command_name": "twist",
+          "command_threshold": 0.05,
+          "sensor_name": "feet_ground_contact"
+        },
+        "weight": -0.1
+      },
+      "foot_swing_height": {
+        "term": "velocity.feet_swing_height",
+        "expression": null,
+        "params": {
+          "command_name": "twist",
+          "command_threshold": 0.05,
+          "height_sensor_name": "foot_height_scan",
+          "sensor_name": "feet_ground_contact",
+          "target_height": 0.05
+        },
+        "weight": -0.25
+      },
+      "gait_balance": {
+        "term": null,
+        "expression": "square(max(max(contact.feet_ground_contact.last_contact_time, contact.feet_ground_contact.contact_time) / (max(contact.feet_ground_contact.last_contact_time, contact.feet_ground_contact.contact_time) + max(contact.feet_ground_contact.last_air_time, contact.feet_ground_contact.air_time) + 0.001)) - min(max(contact.feet_ground_contact.last_contact_time, contact.feet_ground_contact.contact_time) / (max(contact.feet_ground_contact.last_contact_time, contact.feet_ground_contact.contact_time) + max(contact.feet_ground_contact.last_air_time, contact.feet_ground_contact.air_time) + 0.001)))",
+        "params": {},
+        "weight": -2.0
+      },
+      "planted_foot": {
+        "term": null,
+        "expression": "(norm(command.twist) > 0.1) * clamp(max(contact.feet_ground_contact.contact_time) - 1.0, 0, 2)",
+        "params": {},
+        "weight": -1.0
+      },
+      "pose": {
+        "term": "velocity.variable_posture",
+        "expression": null,
+        "params": {
+          "asset_cfg": {
+            "entity": "robot",
+            "joints": [
+              ".*"
+            ]
+          },
+          "command_name": "twist",
+          "running_threshold": 1.5,
+          "std_running": {
+            "{upper_leg_joints}": 0.3,
+            "{lower_leg_joints}": 0.6,
+            "{other_joints}": 0.3
+          },
+          "std_standing": {
+            "{upper_leg_joints}": 0.05,
+            "{lower_leg_joints}": 0.1,
+            "{other_joints}": 0.05
+          },
+          "std_walking": {
+            "{upper_leg_joints}": 0.3,
+            "{lower_leg_joints}": 0.6,
+            "{other_joints}": 0.15
+          },
+          "walking_threshold": 0.05
+        },
+        "weight": 0.5
+      },
+      "soft_landing": {
+        "term": "velocity.soft_landing",
+        "expression": null,
+        "params": {
+          "command_name": "twist",
+          "command_threshold": 0.05,
+          "sensor_name": "feet_ground_contact"
+        },
+        "weight": -1e-05
+      },
+      "track_angular_velocity": {
+        "term": "velocity.track_angular_velocity",
+        "expression": null,
+        "params": {
+          "command_name": "twist",
+          "std": 0.707106781
+        },
+        "weight": 2.0
+      },
+      "track_linear_velocity": {
+        "term": "velocity.track_linear_velocity",
+        "expression": null,
+        "params": {
+          "command_name": "twist",
+          "std": 0.5
+        },
+        "weight": 4.0
+      },
+      "upright": {
+        "term": "velocity.upright",
+        "expression": null,
+        "params": {
+          "asset_cfg": {
+            "entity": "robot",
+            "bodies": [
+              "{base}"
+            ]
+          },
+          "std": 0.447213595
+        },
+        "weight": 1.0
+      }
+    },
+    "terminations": {
+      "body_too_low": {
+        "term": "mdp.root_height_below_minimum",
+        "expression": null,
+        "params": {
+          "minimum_height": "{crouch_height}"
+        },
+        "time_out": false
+      },
+      "fell_over": {
+        "term": "mdp.bad_orientation",
+        "expression": null,
+        "params": {
+          "limit_angle": 1.221730476
+        },
+        "time_out": false
+      },
+      "nonfoot_contact": {
+        "term": "velocity.illegal_contact",
+        "expression": null,
+        "params": {
+          "force_threshold": 10.0,
+          "sensor_name": "nonfoot_ground_contact"
+        },
+        "time_out": false
+      },
+      "core_without_pad": {
+        "term": null,
+        "expression": "any(contact.foot_core_contact.found and not contact.feet_ground_contact.found)",
+        "params": {},
+        "time_out": false
+      },
+      "time_out": {
+        "term": "mdp.time_out",
+        "expression": null,
+        "params": {},
+        "time_out": true
+      }
+    },
+    "events": {
+      "reset_base": {
+        "term": "mdp.reset_root_state_uniform",
+        "expression": null,
+        "params": {
+          "pose_range": {
+            "x": [
+              -0.5,
+              0.5
+            ],
+            "y": [
+              -0.5,
+              0.5
+            ],
+            "yaw": [
+              -3.14,
+              3.14
+            ],
+            "z": [
+              0.01,
+              0.05
+            ]
+          },
+          "velocity_range": {}
+        },
+        "mode": "reset",
+        "interval_seconds": null
+      },
+      "reset_robot_joints": {
+        "term": "mdp.reset_joints_by_offset",
+        "expression": null,
+        "params": {
+          "asset_cfg": {
+            "entity": "robot",
+            "joints": [
+              ".*"
+            ]
+          },
+          "position_range": [
+            0.0,
+            0.0
+          ],
+          "velocity_range": [
+            0.0,
+            0.0
+          ]
+        },
+        "mode": "reset",
+        "interval_seconds": null
+      }
+    },
+    "metrics": {
+      "mean_action_acc": {
+        "term": "mdp.mean_action_acc",
+        "expression": null,
+        "params": {},
+        "reduce": "mean"
+      }
+    },
+    "curriculum": {},
+    "episode_seconds": 20.0,
+    "physics": {
+      "timestep": 0.005,
+      "decimation": 4,
+      "iterations": 10,
+      "line_search_iterations": 20,
+      "cone": "elliptic",
+      "impratio": 100.0,
+      "disable": [
+        "multiccd",
+        "nativeccd"
+      ],
+      "ccd_iterations": 50,
+      "contacts": 64,
+      "constraints": 256,
+      "contact_matches": 64
+    },
+    "evaluation": {
+      "environments": 8,
+      "seconds": 20.0,
+      "warmup_seconds": 2.0,
+      "episode_seconds": 30.0,
+      "events": {
+        "randomize_terrain": {
+          "term": "mdp.randomize_terrain",
+          "expression": null,
+          "params": {},
+          "mode": "reset",
+          "interval_seconds": null
+        },
+        "reset_base": {
+          "term": "mdp.reset_root_state_uniform",
+          "expression": null,
+          "params": {
+            "pose_range": {
+              "x": [
+                -0.05,
+                0.05
+              ],
+              "y": [
+                -0.05,
+                0.05
+              ],
+              "yaw": [
+                -0.1,
+                0.1
+              ],
+              "z": [
+                0.0,
+                0.01
+              ]
+            },
+            "velocity_range": {}
+          },
+          "mode": "reset",
+          "interval_seconds": null
+        },
+        "reset_robot_joints": {
+          "term": "mdp.reset_joints_by_offset",
+          "expression": null,
+          "params": {
+            "asset_cfg": {
+              "entity": "robot",
+              "joints": [
+                ".*"
+              ]
+            },
+            "position_range": [
+              -0.01,
+              0.01
+            ],
+            "velocity_range": [
+              0.0,
+              0.0
+            ]
+          },
+          "mode": "reset",
+          "interval_seconds": null
+        }
+      },
+      "skip_events": [],
+      "commands": {},
+      "measures": {
+        "forward_velocity": {
+          "title": "Forward velocity",
+          "expression": "base.lin_vel.x",
+          "over": "mean",
+          "across": null,
+          "unit": "m/s"
+        },
+        "velocity_error": {
+          "title": "Velocity error",
+          "expression": "abs(base.lin_vel.x - command.twist.x)",
+          "over": "mean",
+          "across": null,
+          "unit": "m/s"
+        },
+        "distance": {
+          "title": "Forward distance",
+          "expression": "base.pos.x",
+          "over": "change",
+          "across": null,
+          "unit": "m"
+        },
+        "feet_in_swing": {
+          "title": "Feet in swing",
+          "expression": "mean(not contact.feet_ground_contact.found)",
+          "over": "mean",
+          "across": null,
+          "unit": ""
+        },
+        "foot_most_in_air": {
+          "title": "Foot most in the air",
+          "expression": "not contact.feet_ground_contact.found",
+          "over": "mean",
+          "across": "max",
+          "unit": ""
+        },
+        "foot_least_in_air": {
+          "title": "Foot least in the air",
+          "expression": "not contact.feet_ground_contact.found",
+          "over": "mean",
+          "across": "min",
+          "unit": ""
+        },
+        "swing_time": {
+          "title": "Swing time",
+          "expression": "mean(contact.feet_ground_contact.last_air_time)",
+          "over": "mean",
+          "across": null,
+          "unit": "s"
+        },
+        "body_height": {
+          "title": "Body height",
+          "expression": "base.height",
+          "over": "mean",
+          "across": null,
+          "unit": "m"
+        }
+      },
+      "requirements": [
+        {
+          "measure": "survival",
+          "above": null,
+          "at_least": 0.875,
+          "below": null,
+          "at_most": null
+        },
+        {
+          "measure": "velocity_error",
+          "above": null,
+          "at_least": null,
+          "below": 0.2,
+          "at_most": null
+        },
+        {
+          "measure": "distance",
+          "above": 6.0,
+          "at_least": null,
+          "below": null,
+          "at_most": null
+        },
+        {
+          "measure": "foot_most_in_air",
+          "above": null,
+          "at_least": null,
+          "below": 0.8,
+          "at_most": null
+        },
+        {
+          "measure": "foot_least_in_air",
+          "above": 0.1,
+          "at_least": null,
+          "below": null,
+          "at_most": null
+        },
+        {
+          "measure": "swing_time",
+          "above": null,
+          "at_least": 0.1,
+          "below": null,
+          "at_most": null
+        },
+        {
+          "measure": "body_height",
+          "above": null,
+          "at_least": "{crouch_height}",
+          "below": null,
+          "at_most": null
+        }
+      ]
+    }
+  },
+  "spec_sha256": "8db8698632c199926c216252df8a537ff8bf010f90e5b311816ab91b53d05343",
+  "training_scene": {
+    "id": "0f191ed7-1f63-4291-9430-fcb34ca46959",
+    "version": 0,
+    "next_robot": 2,
+    "entities": [
+      {
+        "id": "ground",
+        "name": "Ground",
+        "label": "ground",
+        "shape": "plane",
+        "size": [
+          20.0,
+          20.0,
+          0.0
+        ],
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "quaternion": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "tilt": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "color": "#444444",
+        "mass": 0.0,
+        "asset_id": null,
+        "initial_joints": [],
+        "controller": "passive",
+        "mesh": null,
+        "friction": null,
+        "source": null,
+        "credit": null,
+        "recipe": null
+      },
+      {
+        "id": "go2_1",
+        "name": "Unitree Go2 \u00b7 1",
+        "label": "robot",
+        "shape": "robot",
+        "size": [
+          0.7535877565349274,
+          0.3837414514098779,
+          0.39028287473170553
+        ],
+        "position": [
+          0.0,
+          0.0,
+          0.3
+        ],
+        "quaternion": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "tilt": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "color": "#e0e1e4",
+        "mass": 15.206408000000003,
+        "asset_id": "unitree_go2",
+        "initial_joints": [
+          {
+            "name": "FL_hip_joint",
+            "position": 0.0,
+            "velocity": 0.0
+          },
+          {
+            "name": "FL_thigh_joint",
+            "position": 0.9,
+            "velocity": 0.0
+          },
+          {
+            "name": "FL_calf_joint",
+            "position": -1.8,
+            "velocity": 0.0
+          },
+          {
+            "name": "FR_hip_joint",
+            "position": 0.0,
+            "velocity": 0.0
+          },
+          {
+            "name": "FR_thigh_joint",
+            "position": 0.9,
+            "velocity": 0.0
+          },
+          {
+            "name": "FR_calf_joint",
+            "position": -1.8,
+            "velocity": 0.0
+          },
+          {
+            "name": "RL_hip_joint",
+            "position": 0.0,
+            "velocity": 0.0
+          },
+          {
+            "name": "RL_thigh_joint",
+            "position": 0.9,
+            "velocity": 0.0
+          },
+          {
+            "name": "RL_calf_joint",
+            "position": -1.8,
+            "velocity": 0.0
+          },
+          {
+            "name": "RR_hip_joint",
+            "position": 0.0,
+            "velocity": 0.0
+          },
+          {
+            "name": "RR_thigh_joint",
+            "position": 0.9,
+            "velocity": 0.0
+          },
+          {
+            "name": "RR_calf_joint",
+            "position": -1.8,
+            "velocity": 0.0
+          }
+        ],
+        "controller": "home_hold",
+        "mesh": null,
+        "friction": null,
+        "source": null,
+        "credit": null,
+        "recipe": null
+      }
+    ],
+    "terrain": {
+      "kind": "flat",
+      "seed": 42,
+      "size": 8.0,
+      "step_height": 0.08,
+      "step_width": 0.35,
+      "roughness": 0.03,
+      "hurdle_height": 0.12,
+      "levels": 1,
+      "patches": 1,
+      "step_height_range": null,
+      "step_width_range": null,
+      "roughness_range": null,
+      "hurdle_height_range": null
+    },
+    "cameras": [],
+    "source_environment": null,
+    "look": null
+  },
+  "evaluation_scene": null,
+  "variant_scenes": [],
+  "excluded_entities": [],
+  "device": "cuda:0",
+  "status": "succeeded",
+  "iteration": 1500,
+  "metrics": {
+    "Metrics/air_time_mean": 0.19231078028678894,
+    "Metrics/slip_velocity_mean": 0.06873820722103119,
+    "Metrics/peak_height_mean": 0.05617533251643181,
+    "Metrics/landing_force_mean": 108.080078125,
+    "Episode_Reward/action_rate_l2": -0.0738397091627121,
+    "Episode_Reward/air_time": 0.8313846588134766,
+    "Episode_Reward/angular_momentum": 0.0,
+    "Episode_Reward/body_ang_vel": 0.0,
+    "Episode_Reward/dof_pos_limits": 0.0,
+    "Episode_Reward/foot_clearance": -0.05490510165691376,
+    "Episode_Reward/foot_slip": -0.010562826879322529,
+    "Episode_Reward/foot_swing_height": -0.0007278984412550926,
+    "Episode_Reward/gait_balance": -0.01771659590303898,
+    "Episode_Reward/planted_foot": 0.0,
+    "Episode_Reward/pose": 0.40113019943237305,
+    "Episode_Reward/soft_landing": -0.0001114313563448377,
+    "Episode_Reward/track_angular_velocity": 1.966904878616333,
+    "Episode_Reward/track_linear_velocity": 3.9098267555236816,
+    "Episode_Reward/upright": 0.9964134693145752,
+    "Episode_Metrics/mean_action_acc": 0.41657018661499023,
+    "Metrics/twist/error_vel_xy": 0.14880838990211487,
+    "Metrics/twist/error_vel_yaw": 0.0769108384847641,
+    "Episode_Termination/body_too_low": 0.0,
+    "Episode_Termination/fell_over": 0.0,
+    "Episode_Termination/nonfoot_contact": 0.0,
+    "Episode_Termination/time_out": 1.5,
+    "Episode_Termination/unstable_physics": 0.0,
+    "Loss/value": 5.658206282532774e-05,
+    "Loss/surrogate": -0.005999430548399687,
+    "Loss/entropy": -11.513766288757324,
+    "Loss/learning_rate": 1.4999999621068127e-05,
+    "Policy/mean_std": 0.10158888250589371,
+    "Perf/total_fps": 21465.0,
+    "Perf/collection_time": 0.23914337158203125,
+    "Perf/learning_time": 0.04708361625671387,
+    "Train/mean_reward": 158.9837646484375,
+    "Train/mean_episode_length": 1000.0,
+    "Train/mean_reward/time": 158.9837646484375,
+    "Train/mean_episode_length/time": 1000.0
+  },
+  "directory": "walk-seed-3/.workshop/training/6c3e290f-c784-4d23-b468-f02960f62c35",
+  "checkpoint": "walk-seed-3/.workshop/training/6c3e290f-c784-4d23-b468-f02960f62c35/policy.pt",
+  "evaluation": {
+    "spec_id": "walk",
+    "seed": 1003,
+    "environments": 8,
+    "seconds": 20.0,
+    "survival_fraction": 1.0,
+    "measures": {
+      "forward_velocity": {
+        "title": "Forward velocity",
+        "unit": "m/s",
+        "value": 0.4819885194301605
+      },
+      "velocity_error": {
+        "title": "Velocity error",
+        "unit": "m/s",
+        "value": 0.04977443069219589
+      },
+      "distance": {
+        "title": "Forward distance",
+        "unit": "m",
+        "value": 9.635013580322266
+      },
+      "feet_in_swing": {
+        "title": "Feet in swing",
+        "unit": "",
+        "value": 0.4819444417953491
+      },
+      "foot_most_in_air": {
+        "title": "Foot most in the air",
+        "unit": "",
+        "value": 0.5162500143051147
+      },
+      "foot_least_in_air": {
+        "title": "Foot least in the air",
+        "unit": "",
+        "value": 0.4627777934074402
+      },
+      "swing_time": {
+        "title": "Swing time",
+        "unit": "s",
+        "value": 0.3917037546634674
+      },
+      "body_height": {
+        "title": "Body height",
+        "unit": "m",
+        "value": 0.27607446908950806
+      }
+    },
+    "checks": [
+      {
+        "measure": "survival",
+        "above": null,
+        "at_least": 0.875,
+        "below": null,
+        "at_most": null,
+        "value": 1.0,
+        "passed": true
+      },
+      {
+        "measure": "velocity_error",
+        "above": null,
+        "at_least": null,
+        "below": 0.2,
+        "at_most": null,
+        "value": 0.04977443069219589,
+        "passed": true
+      },
+      {
+        "measure": "distance",
+        "above": 6.0,
+        "at_least": null,
+        "below": null,
+        "at_most": null,
+        "value": 9.635013580322266,
+        "passed": true
+      },
+      {
+        "measure": "foot_most_in_air",
+        "above": null,
+        "at_least": null,
+        "below": 0.8,
+        "at_most": null,
+        "value": 0.5162500143051147,
+        "passed": true
+      },
+      {
+        "measure": "foot_least_in_air",
+        "above": 0.1,
+        "at_least": null,
+        "below": null,
+        "at_most": null,
+        "value": 0.4627777934074402,
+        "passed": true
+      },
+      {
+        "measure": "swing_time",
+        "above": null,
+        "at_least": 0.1,
+        "below": null,
+        "at_most": null,
+        "value": 0.3917037546634674,
+        "passed": true
+      },
+      {
+        "measure": "body_height",
+        "above": null,
+        "at_least": 0.23,
+        "below": null,
+        "at_most": null,
+        "value": 0.27607446908950806,
+        "passed": true
+      }
+    ],
+    "passed": true,
+    "terrain": "flat",
+    "environment_seed": null,
+    "environment_sha256": null,
+    "endings": []
+  },
+  "baseline": {
+    "spec_id": "walk",
+    "seed": 1003,
+    "environments": 8,
+    "seconds": 20.0,
+    "survival_fraction": 1.0,
+    "measures": {
+      "forward_velocity": {
+        "title": "Forward velocity",
+        "unit": "m/s",
+        "value": -0.00026265718042850494
+      },
+      "velocity_error": {
+        "title": "Velocity error",
+        "unit": "m/s",
+        "value": 0.5002624988555908
+      },
+      "distance": {
+        "title": "Forward distance",
+        "unit": "m",
+        "value": -0.04427081346511841
+      },
+      "feet_in_swing": {
+        "title": "Feet in swing",
+        "unit": "",
+        "value": 0.0
+      },
+      "foot_most_in_air": {
+        "title": "Foot most in the air",
+        "unit": "",
+        "value": 0.0
+      },
+      "foot_least_in_air": {
+        "title": "Foot least in the air",
+        "unit": "",
+        "value": 0.0
+      },
+      "swing_time": {
+        "title": "Swing time",
+        "unit": "s",
+        "value": 0.06265608966350555
+      },
+      "body_height": {
+        "title": "Body height",
+        "unit": "m",
+        "value": 0.24283401668071747
+      }
+    },
+    "checks": [
+      {
+        "measure": "survival",
+        "above": null,
+        "at_least": 0.875,
+        "below": null,
+        "at_most": null,
+        "value": 1.0,
+        "passed": true
+      },
+      {
+        "measure": "velocity_error",
+        "above": null,
+        "at_least": null,
+        "below": 0.2,
+        "at_most": null,
+        "value": 0.5002624988555908,
+        "passed": false
+      },
+      {
+        "measure": "distance",
+        "above": 6.0,
+        "at_least": null,
+        "below": null,
+        "at_most": null,
+        "value": -0.04427081346511841,
+        "passed": false
+      },
+      {
+        "measure": "foot_most_in_air",
+        "above": null,
+        "at_least": null,
+        "below": 0.8,
+        "at_most": null,
+        "value": 0.0,
+        "passed": true
+      },
+      {
+        "measure": "foot_least_in_air",
+        "above": 0.1,
+        "at_least": null,
+        "below": null,
+        "at_most": null,
+        "value": 0.0,
+        "passed": false
+      },
+      {
+        "measure": "swing_time",
+        "above": null,
+        "at_least": 0.1,
+        "below": null,
+        "at_most": null,
+        "value": 0.06265608966350555,
+        "passed": false
+      },
+      {
+        "measure": "body_height",
+        "above": null,
+        "at_least": 0.23,
+        "below": null,
+        "at_most": null,
+        "value": 0.24283401668071747,
+        "passed": true
+      }
+    ],
+    "passed": false,
+    "terrain": "flat",
+    "environment_seed": null,
+    "environment_sha256": null,
+    "endings": []
+  },
+  "versions": {
+    "mjlab": "1.6.0",
+    "rsl-rl-lib": "5.5.2",
+    "torch": "2.15.0",
+    "mujoco-core": "4.0.1",
+    "mujoco-studio": "4.0.1",
+    "mujoco-warp": "4.0.1",
+    "warp-lang": "1.19.0"
+  },
+  "checkpoint_sha256": "11615b187c9605ecf91a90a06189cf97c6cc0bf29893faf7235f75ac92d05d8a",
+  "start_checkpoint": null,
+  "start_checkpoint_sha256": null,
+  "video": "walk-seed-3/.workshop/training/6c3e290f-c784-4d23-b468-f02960f62c35/evaluation.mp4",
+  "message": "Training and evaluation finished. Task gate passed."
+}

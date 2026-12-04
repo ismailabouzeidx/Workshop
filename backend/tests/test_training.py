@@ -669,7 +669,7 @@ def test_real_training_job_checkpoint_evaluation_and_cancellation(tmp_path):
         next_job = service.start(
             TrainingRequest(iterations=100), session.snapshot(), "go2_1", uuid4()
         )
-        with pytest.raises(ValueError, match="already owns"):
+        with pytest.raises(ValueError, match=f"{next_job.id} is already running"):
             service.start(TrainingRequest(), session.snapshot(), "go2_1", uuid4())
         wait_for(lambda: service._process is not previous_process, timeout=10)
         process = service._process

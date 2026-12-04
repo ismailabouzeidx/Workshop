@@ -183,12 +183,14 @@ distribution; see [Blender environments](docs/blender-environments.md). The AppI
 on x86_64 Linux with glibc 2.34 or newer: Ubuntu 22.04, Debian 12, Fedora 35 and later.
 How releases are built: [docs/release.md](docs/release.md).
 
+For Windows 11 x64, see the [Windows preview and CUDA setup](docs/windows.md).
+
 ## Build and run from a fresh checkout
 
 Workshop runs directly from the Python source checkout; installing its
 requirements is the build step. There is no separate frontend build or Qt SDK
-installation. Use Linux for the current MVP; Windows and macOS packaging has
-not been verified.
+installation. The instructions below are for Linux. See the [Windows preview](docs/windows.md)
+for its portable build and setup.
 
 ### 1. Prepare the machine
 

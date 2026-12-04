@@ -1,0 +1,87 @@
+name: Build Workshop for Windows
+
+on:
+  push:
+    branches: [windows-port]
+  workflow_dispatch:
+    inputs:
+      cuda_runner:
+        description: Label of a Windows x64 runner with an NVIDIA GPU
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.21"
+      - name: Bundle the Windows x64 app
+        run: python packaging/build_windows.py
+      - name: Open the relocated app and run a Go2 job on CPU
+        timeout-minutes: 14
+        env:
+          WORKSHOP_DEVICE: cpu
+          WORKSHOP_SOFTWARE_RENDERING: "1"
+          PYTHONUNBUFFERED: "1"
+        run: |
+          $destination = Join-Path $env:RUNNER_TEMP 'Workshop smoke test'
+          $env:WORKSHOP_DATA = Join-Path $env:RUNNER_TEMP 'Workshop data'
+          $archive = Get-ChildItem dist -Filter 'Workshop-*-Windows-x64.zip' | Select-Object -First 1
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $destination
+          $launcher = Join-Path $destination 'Workshop\Workshop.cmd'
+          & $launcher --self-test --physics --desktop --training --device cpu
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workshop-windows-x64
+          path: |
+            dist/Workshop-*-Windows-x64.zip
+            dist/Workshop-*-Windows-x64.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+      - name: Install and load the Windows CUDA runtime
+        timeout-minutes: 10
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP 'Workshop smoke test\Workshop\Install-CUDA.cmd'
+          & $installer
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+  cuda:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.cuda_runner != '' }}
+    needs: build
+    runs-on: ${{ inputs.cuda_runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: workshop-windows-x64
+          path: dist
+      - name: Verify a real CUDA policy update and evaluation
+        env:
+          WORKSHOP_DEVICE: cuda:0
+          PYTHONUNBUFFERED: "1"
+        run: |
+          nvidia-smi
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $destination = Join-Path $env:RUNNER_TEMP 'Workshop CUDA test'
+          $env:WORKSHOP_DATA = Join-Path $env:RUNNER_TEMP 'Workshop CUDA data'
+          $archive = Get-ChildItem dist -Filter 'Workshop-*-Windows-x64.zip' | Select-Object -First 1
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath $destination
+          & (Join-Path $destination 'Workshop\Install-CUDA.cmd')
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & (Join-Path $destination 'Workshop\Workshop.cmd') --self-test --training --device cuda:0
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

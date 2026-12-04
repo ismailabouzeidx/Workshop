@@ -33,16 +33,25 @@ from .floors import SLAB, floor_under, thin_slabs
 from .models import Preflight, PreflightRequest, TrainingJob, TrainingPreview, TrainingRequest
 from .video import NAME, PROGRESS, PROGRESS_CLOSE_UP, RECENT
 
-# Training runs on a CUDA GPU. On the CPU it is limited to a small job that checks the whole
+# CPU-only training is limited to a small job that checks the whole
 # loop (setup, PPO updates, the held-out evaluation against the untrained policy, the report):
 # 10 iterations of 32 environments take about 2 minutes, and teach no policy.
 CPU_ITERATIONS = 20
 CPU_ENVIRONMENTS = 64
 
 
+def policy_device_for(physics_device: str) -> str:
+    if physics_device == "cpu" and sys.platform == "darwin":
+        from torch.backends import mps
+
+        if mps.is_available():
+            return "mps"
+    return physics_device
+
+
 def cpu_limit(request: TrainingRequest, device: str) -> str | None:
     """Why `request` cannot train on `device`, or None."""
-    if device.startswith("cuda:"):
+    if device == "mps" or device.startswith("cuda:"):
         return None
     if request.iterations <= CPU_ITERATIONS and request.num_envs <= CPU_ENVIRONMENTS:
         return None
@@ -340,7 +349,8 @@ class TrainingService:
             or (snapshot.action and snapshot.action.active)
         ):
             raise ValueError("Pause a prepared scene and finish its movement before training.")
-        if problem := cpu_limit(request, snapshot.device):
+        policy_device = policy_device_for(snapshot.device)
+        if problem := cpu_limit(request, policy_device):
             raise ValueError(problem)
         with self._lock:
             if self._closed:
@@ -382,6 +392,7 @@ class TrainingService:
                 variant_scenes=variants,
                 excluded_entities=excluded,
                 device=snapshot.device,
+                policy_device="mps" if policy_device == "mps" else None,
                 directory="pending",
                 start_checkpoint=str(start[0]) if start else None,
                 start_checkpoint_sha256=start[1] if start else None,

@@ -94,6 +94,7 @@ chmod +x Workshop-*-x86_64.AppImage
 On first launch, choose CPU physics or the CUDA runtime for GPU physics and training.
 To start with a robot in the scene, create a **Go2 agent workflow** project.
 
+For Apple Silicon Macs with macOS 15 or later, see the [Mac preview](docs/macos.md).
 For Windows 11 x64, see the [Windows preview and CUDA setup](docs/windows.md).
 
 [Run from source](docs/getting-started.md) ·

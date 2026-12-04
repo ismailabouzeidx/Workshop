@@ -1,22 +1,75 @@
 """Draw Workshop frames through MuJoCo's classic OpenGL renderer."""
 
+import sys
+
 import mujoco
 import numpy as np
 
 
+class MacGLContext:
+    """An offscreen Apple context owned by the thread drawing the scene."""
+
+    def __init__(self):
+        import ctypes
+
+        from mujoco.cgl import cgl
+
+        self._cgl = cgl
+        self._context = cgl.CGLContextObj()
+        attributes = cgl.CGLPixelFormatAttribute
+        legacy = (attributes.CGLPFAOpenGLProfile, cgl.CGLOpenGLProfile.CGLOGLPVersion_Legacy)
+        # Virtual Macs can expose a software pixel format only.
+        for flags in ((attributes.CGLPFAAccelerated, *legacy, 0), (*legacy, 0)):
+            pixel_format, count = cgl.CGLPixelFormatObj(), cgl.GLint()
+            try:
+                cgl.CGLChoosePixelFormat(
+                    (ctypes.c_int * len(flags))(*flags),
+                    ctypes.byref(pixel_format),
+                    ctypes.byref(count),
+                )
+                if pixel_format and count.value:
+                    cgl.CGLCreateContext(pixel_format, 0, ctypes.byref(self._context))
+                    if self._context:
+                        return
+            except cgl.CGLError:
+                continue
+            finally:
+                if pixel_format:
+                    cgl.CGLReleasePixelFormat(pixel_format)
+        raise RuntimeError("macOS could not create a hardware or software OpenGL context.")
+
+    def make_current(self):
+        self._cgl.CGLSetCurrentContext(self._context)
+
+    def free(self):
+        self._cgl.CGLSetCurrentContext(None)
+        self._cgl.CGLReleaseContext(self._context)
+
+
 class ClassicFrames:
     def __init__(self, model):
-        import glfw
-        from mujoco.glfw import GLContext
-
         self.model = model
         self._scene = mujoco.MjvScene(model, maxgeom=10000)
-        self._gl = GLContext(1, 1)
+        if sys.platform == "darwin":
+            self._gl = MacGLContext()
+        elif sys.platform == "win32":
+            from mujoco.glfw import GLContext
+
+            self._gl = GLContext(1, 1)
+        else:
+            from mujoco.rendering.classic.gl_context import GLContext
+
+            self._gl = GLContext(0, 0)
         self._pixels = None
         try:
             self._gl.make_current()
-            if not glfw.get_current_context():
-                raise RuntimeError("MuJoCo could not open an OpenGL context. Check the GPU driver.")
+            if sys.platform == "win32":
+                import glfw
+
+                if not glfw.get_current_context():
+                    raise RuntimeError(
+                        "MuJoCo could not open an OpenGL context. Check the GPU driver."
+                    )
             self._context = mujoco.MjrContext(model, mujoco.mjtFontScale.mjFONTSCALE_150)
         except Exception:
             self._gl.free()

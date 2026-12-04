@@ -238,6 +238,11 @@ class TrainingPanel(QWidget):
             f"{job.asset_id} · {job.spec.title if job.spec else job.request.task or 'walk'} · "
             f"{job.training_scene.terrain.kind if job.training_scene else 'flat'}",
             f"{job.request.num_envs} environments · Seed {job.request.seed}",
+            (
+                "Policy · Apple GPU (Metal) · Physics · CPU"
+                if job.policy_device == "mps"
+                else f"Policy and physics · {job.device}"
+            ),
             f"Job {job.id}",
             "",
         ]

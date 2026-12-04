@@ -45,8 +45,14 @@ def main():
     )
     parser.add_argument("--screenshot", metavar="PNG", help="save the stepped desktop viewport")
     parser.add_argument("--physics", action="store_true", help="step CPU physics without a window")
-    parser.add_argument("--training", action="store_true", help="run and check a short Go2 PPO job")
-    parser.add_argument("--device", default="cpu", help="training device, such as cpu or cuda:0")
+    parser.add_argument(
+        "--training",
+        nargs="?",
+        const="auto",
+        choices=("auto", "metal"),
+        help="run a short Go2 PPO job and verify its checkpoint; 'metal' requires an Apple GPU",
+    )
+    parser.add_argument("--device", default="cpu", help="training physics device, such as cuda:0")
     args = parser.parse_args()
     for name in MODULES:
         importlib.import_module(name)
@@ -70,7 +76,7 @@ def main():
     if args.physics:
         check_physics()
     if args.training:
-        check_training(args.device)
+        check_training(args.device, require_metal=args.training == "metal")
     return 0
 
 
@@ -175,7 +181,7 @@ def check_desktop(screenshot=None):
             faulthandler.cancel_dump_traceback_later()
 
 
-def check_training(device="cpu"):
+def check_training(device="cpu", *, require_metal=False):
     """Run the normal learning service and verify the checkpoint's device and weight update."""
     import tempfile
     import time
@@ -188,10 +194,12 @@ def check_training(device="cpu"):
     from .projects import create_project
     from .session import SimulationSession
     from .training.models import TrainingRequest
-    from .training.service import TrainingService
+    from .training.service import TrainingService, policy_device_for
 
-    device_type = torch.device(device).type
-    if device_type == "cuda" and not torch.cuda.is_available():
+    policy_device = policy_device_for(device)
+    if require_metal and policy_device != "mps":
+        raise RuntimeError("Metal training self-test requires a visible Apple GPU (PyTorch MPS).")
+    if torch.device(policy_device).type == "cuda" and not torch.cuda.is_available():
         raise RuntimeError(
             "CUDA training self-test requires a visible NVIDIA GPU and CUDA PyTorch."
         )
@@ -231,7 +239,7 @@ def check_training(device="cpu"):
             locations = set()
 
             def record_location(storage, location):
-                locations.add(location)
+                locations.add(location.split(":", 1)[0] if policy_device == "mps" else location)
                 return storage  # Read the tensors on CPU for comparison.
 
             before = torch.load(directory / "initial.pt", map_location="cpu", weights_only=True)
@@ -241,9 +249,17 @@ def check_training(device="cpu"):
                 and not torch.equal(weight, before["actor_state_dict"][name])
                 for name, weight in after["actor_state_dict"].items()
             )
-            if job.device != device or device not in locations or not weights_changed:
-                raise RuntimeError(f"The Go2 policy did not update its weights on {device}.")
-            print(f"Go2 PPO self-test passed on {device}, including held-out evaluation.")
+            if (
+                job.device != device
+                or job.learning_device != policy_device
+                or policy_device not in locations
+                or not weights_changed
+            ):
+                raise RuntimeError(f"The Go2 policy did not update its weights on {policy_device}.")
+            print(
+                f"Go2 PPO self-test passed on {policy_device}, including held-out evaluation "
+                f"on {device}."
+            )
         finally:
             service.close()
             session.close()

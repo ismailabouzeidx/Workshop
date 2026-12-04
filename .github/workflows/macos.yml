@@ -1,0 +1,71 @@
+name: Build Workshop for macOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [macos-port]
+  pull_request:
+    paths:
+      - ".github/workflows/macos.yml"
+      - "assets/**"
+      - "backend/workshop/**"
+      - "packaging/**"
+      - "requirements.txt"
+      - "resources/**"
+      - "scripts/fetch_materials.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-build-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.21"
+      - name: Build the Apple Silicon app
+        run: python3 packaging/build_macos.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workshop-macos-arm64
+          path: |
+            dist/Workshop-*-macOS-arm64.zip
+            dist/Workshop-*-macOS-arm64.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+      - name: Relocate the app and step a Go2
+        timeout-minutes: 7
+        env:
+          WORKSHOP_DEVICE: cpu
+          PYTHONUNBUFFERED: "1"
+        run: |
+          destination="$RUNNER_TEMP/Workshop smoke test"
+          WORKSHOP_DATA="$RUNNER_TEMP/Workshop data"
+          export WORKSHOP_DATA
+          mkdir -p "$destination"
+          ditto -x -k dist/Workshop-*-macOS-arm64.zip "$destination"
+          "$destination/Workshop.app/Contents/MacOS/Workshop" --self-test --physics
+      - name: Capture the macOS viewport
+        timeout-minutes: 5
+        env:
+          WORKSHOP_DEVICE: cpu
+          PYTHONUNBUFFERED: "1"
+        run: |
+          export WORKSHOP_DATA="$RUNNER_TEMP/Workshop classic data"
+          "$RUNNER_TEMP/Workshop smoke test/Workshop.app/Contents/MacOS/Workshop" \
+            --self-test --screenshot "$GITHUB_WORKSPACE/screenshots/classic-opengl.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: workshop-macos-viewports
+          path: screenshots/classic-opengl.png
+          if-no-files-found: error

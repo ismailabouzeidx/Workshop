@@ -1,0 +1,64 @@
+name: Publish Workshop v0.1.0 from verified packages
+
+on:
+  push:
+    branches: [publish-v0.1.0]
+    paths: [.github/workflows/publish-v0.1.0.yml]
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: publish-workshop-v0.1.0
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      WORKSHOP_RELEASE_TAG: v0.1.0
+      WORKSHOP_RELEASE_COMMIT: a542f70cb03bab3fbba6c466284aeb106435082f
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: '47403542207'
+          artifact-ids: '15877699974,15877373710,15877928022'
+          merge-multiple: true
+          path: release-assets
+      - name: Verify and publish the tagged packages
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$WORKSHOP_RELEASE_TAG"
+          ref="repos/$GH_REPO/git/ref/tags/$tag"
+          tag_object=$(gh api "$ref" --jq .object.sha)
+          commit=$(gh api "repos/$GH_REPO/git/tags/$tag_object" --jq .object.sha)
+          test "$commit" = "$WORKSHOP_RELEASE_COMMIT"
+          packages=(Workshop-0.1.0-x86_64.AppImage Workshop-0.1.0-macOS-arm64.zip
+                    Workshop-0.1.0-Windows-x64.zip)
+          assets=()
+          for package in "${packages[@]}"; do
+            sha256sum --strict --check "$package.sha256"
+            assets+=("$package" "$package.sha256")
+          done
+          if ! is_draft=$(gh release view "$tag" --json isDraft --jq .isDraft); then
+            gh release create "$tag" --verify-tag --draft --title 'Workshop 0.1.0' --generate-notes
+            is_draft=true
+          fi
+          if [[ "$is_draft" == true ]]; then
+            gh release upload "$tag" --clobber "${assets[@]}"
+            gh release edit "$tag" --draft=false
+          fi
+          release=$(gh release view "$tag" --json url,isDraft,assets)
+          jq -e '.isDraft == false' <<< "$release" > /dev/null
+          for asset in "${assets[@]}"; do
+            jq -e --arg name "$asset" '.assets | any(.name == $name and .size > 0)' \
+              <<< "$release" > /dev/null
+          done
+          jq -r '.url, (.assets[] | .name)' <<< "$release"

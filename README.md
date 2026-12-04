@@ -83,6 +83,10 @@ also documents failed movements, approval behavior, and model costs.
 
 ## Get started
 
+Linux is the preferred platform for Workshop and has the most complete feature
+support. You may still encounter bugs on Linux. The macOS and Windows builds
+are previews.
+
 Download the [Linux x86_64 AppImage](https://github.com/ismailabouzeidx/Workshop/releases/latest),
 make it executable, and launch it.
 

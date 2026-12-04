@@ -70,10 +70,11 @@ Flash; CPU physics; [all numbers](docs/report.md#5-results)):
 - The dollar cap is checked between model calls, so one expensive call can pass it: $0.14
   against $0.10 (F13). A simple object edit now loads a 5-tool group, so its calls are about a fifth
   of the size and a run costs $0.001–0.003.
-- The benchmark runs on CPU physics. Training runs are documented as case studies
-  ([training](docs/training.md#a-verified-agent-run)), not benchmarked.
+- The benchmark runs on CPU physics. It runs the whole training loop at a limit that learns no
+  policy; the policies that walk are GPU case studies with one seed each
+  ([training](docs/training.md#a-verified-agent-run)).
 
-**Documents:** [report](docs/report.md) · [Failure Matrix](docs/failure-matrix.md) ·
+**Documents:** [code tour](docs/code-tour.md) · [report](docs/report.md) · [Failure Matrix](docs/failure-matrix.md) ·
 [threat model](docs/threat-model.md) · [traces](docs/traces.md) ·
 [benchmark](eval/README.md) · [architecture](docs/architecture.md) ·
 [tool contracts](docs/harness-tools.md)

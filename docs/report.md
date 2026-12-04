@@ -69,8 +69,9 @@ shows a measured outcome beside its status, so a failed run no longer reads only
 (F3). A simple object edit loads 5 tools instead of 22: $0.001–0.003 a run instead of about
 $0.03 (F13). A guard that priced each call before sending it failed and was reverted (F13).
 
-**Limits.** CPU physics; 2 or 3 repeats of each task; one main model. Training runs need a GPU
-and are case studies, not benchmark tasks. No person was timed on the current workflow, and no
+**Limits.** CPU physics; 2 or 3 repeats of each task; one main model. The benchmark runs the
+training loop on the CPU at a limit that learns no policy; policies that walk need a GPU and are
+case studies with one seed each. No person was timed on the current workflow, and no
 person outside the team has reproduced the results yet (section [Limits](#limits)).
 
 ## 1. Users and workflow
@@ -673,7 +674,7 @@ by 0.029 after the move had reported success.
 
 - CI ([checks.yml](../.github/workflows/checks.yml)) does these checks: ruff lint and format
   at the pinned version, the offline evaluation gate, and the test suite on CPU.
-- With Qt, 714 tests pass and 104 skip (2026-12-04, CPU). Without Qt, the tests that do not use the desktop
+- With Qt, 743 tests pass and 108 skip (2026-12-04, CPU). Without Qt, the tests that do not use the desktop
   pass, and the desktop tests skip with a reason.
 - The tests that need a GPU, Blender or the network execute only when you enable them.
 
@@ -715,7 +716,7 @@ at the end:
 the tolerance is zero. A new run with a model gives different values; the intervals in this
 report show how much they can vary.
 
-The script passes on the development machine (4 December: every check, and 714 tests with
+The script passes on the development machine (4 December: every check, and 743 tests with
 `--full`). A fresh clone of the pushed branch (commit `c552420`) on the same machine also passed
 every check that its version of the script had. A check on another machine is not done yet.
 
@@ -731,7 +732,7 @@ gives what is in the repository now, and the reason for each change.
 | Compare with the manual workflow | A protocol, committed before the attempt ([eval/human](../eval/human/README.md)). | Pending: one timed attempt by a person. Section 1 gives a documented case. |
 | Compare with a fixed pipeline | The scripted baseline, through the same runtime and checks. | Sections 3 and 4 |
 | Retrieval and experiment memory (documents, past runs, configurations, failures) | Built on 3 December for past runs: the `recall_runs` tool searches the saved run records and returns only what they measured, with each run's ID and date; the conversation gives the latest 10 turns as request, opening sentence and measured outcome. No search of documents or configurations. | The memory on/off test is in section 5: 9 of 9 with memory, then 8 of 9 on the fixed code; 0 of 9 without in each batch. Earlier answers are left out because a claim in one spread into new runs (F9). |
-| Pilot: G1 navigation in random environments | The benchmark uses Go2 and Go1 tasks: joints, scene edits, a camera and training setups, on CPU physics. Training runs are case studies in [training.md](training.md). | Navigation needs a trained policy, and training needs a GPU. |
+| Pilot: G1 navigation in random environments | The benchmark uses Go2 and Go1 tasks: joints, scene edits, a camera and training setups and the whole training loop at a limit that learns no policy, on CPU physics. Trained policies are case studies in [training.md](training.md). | Navigation needs a trained policy, and training needs a GPU. |
 | Human approval for costly or destructive actions | Done: start training, replace the scene, remove an object of the person. | Section 3, [threat model](threat-model.md) |
 | Adversarial testing | A prompt injection, with a scripted model and with a real model (held-out v2). | Section 10 |
 

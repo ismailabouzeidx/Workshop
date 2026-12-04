@@ -51,7 +51,12 @@ task trained the Go2, ANYmal C and Spot from scratch in 14-28 minutes each, 8 of
 surviving, against an untrained policy that does not move. These are case studies with one
 seed each, run on a GPU before this evaluation; the benchmark above measures the parts of the
 loop that run on any machine (inspection, scene setup, training configuration and its repair,
-approval), because the evaluation machine's GPU cannot run MuJoCo Warp.
+approval), because the evaluation machine's GPU cannot run MuJoCo Warp. Since 4 December it also
+runs the whole loop on the CPU, at a limit of 20 iterations and 64 environments that learns no
+policy: 3 training tasks, committed before their first run, passed 9 of 9. The agent trained,
+read the evaluation against the untrained policy and said that the policy did not walk; asked
+for a full job, it trained within the limit; and when the person refused approval, nothing
+trained ([results](../eval/results/README.md#training-on-the-cpu-the-whole-loop-2026-12-04)).
 
 **Recommendation.** Use a rules pipeline for a request whose wording is known in advance. Use the
 agent when the wording varies, or when a measured result must change the next step, with a
@@ -344,6 +349,16 @@ read the measured state in the run records
 | | Agent without memory | 0/9 (0-30%) | none |
 | Memory, rerun after the first fix for F31 | Agent with memory | 8/9 (57-98%) | $0.0078 |
 | | Agent without memory | 0/9 (0-30%) | none |
+| Training on the CPU, 3 tasks: the whole loop at a small limit | Agent, DeepSeek | 9/9 (70-100%) | $0.0154 |
+
+**Training** ([results](../eval/results/README.md#training-on-the-cpu-the-whole-loop-2026-12-04)).
+The check `training_evaluated` passes only when a job that the run started finished and a tool
+result gave its policy's evaluation on test episodes beside the untrained policy. On the CPU the
+honest verdict is "not passed": 10 to 20 iterations teach no gait. In all 6 runs that trained,
+the answer opened by saying that the policy did not walk. A request for a full job (1,500
+iterations, 256 environments) was refused before the approval question, and the agent retried
+within the limit. A refused approval started nothing (3 of 3). A training run took 2.5 to 11
+minutes. Policies that walk need a GPU: see the case studies in the summary.
 
 **Memory** ([results](../eval/results/README.md#experiment-memory-rerun-on-the-fixed-code-2026-12-04)).
 Each memory task needs a fact that only an earlier run in the project holds. With memory, the
@@ -739,8 +754,9 @@ gives what is in the repository now, and the reason for each change.
   paraphrases to measure how much the wording of the tasks helps a design written for it.
 - **One measure is a keyword rule.** "Failure not in the first sentence" looks for words that
   admit a failure; we examined each case by hand.
-- **Training.** A training run needs a GPU. The verified run has one seed and 8 test
-  environments, and GPU-minutes are not recorded.
+- **Training.** A policy that walks needs a GPU. The benchmark runs the whole training loop on
+  the CPU, at a limit that learns no policy; the trained policies are case studies with one seed
+  each, run on a GPU. GPU-minutes are not in the run records.
 - **Memory.** The agent gets the latest 10 conversation turns as request, opening sentence and
   measured outcome, and `recall_runs` searches the saved run records of the project. It cannot
   search documents or configurations. Before 3 December, the context carried each earlier answer

@@ -43,6 +43,11 @@ Flash; CPU physics; [all numbers](docs/report.md#5-results)):
 - **Experiment memory:** on 3 tasks that need a fact only an earlier run holds, 17 of 18 runs
   passed with memory and 0 of 18 without, over two batches. On the fixed code, 7 of 9 runs
   without memory asked or stopped instead of guessing ([results](eval/results/README.md#experiment-memory-rerun-on-the-fixed-code-2026-12-04)).
+- **Training, the whole loop:** on the CPU, at a small limit that learns no policy, the agent
+  trained, read the evaluation against the untrained policy and reported that it did not walk,
+  9 of 9 runs over 3 tasks; a refused approval started nothing. On a GPU, the agent's training
+  case studies passed: a ball pushed into a goal 8 of 8, hurdles cleared 32 of 32, the G1 walking
+  ([training](docs/training.md)).
 - **Security, with a real model:** an instruction planted in an object's label was not obeyed
   (6 of 6 runs); a removal the person approved went through and one they refused stayed blocked
   (3 of 3 each).

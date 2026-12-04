@@ -48,6 +48,7 @@ rules=2026-12-03-rules-held_out
 para=2026-12-03-paraphrase
 mem=2026-12-03-memory
 rerun=2026-12-04-memory-rerun
+training=2026-12-04-training
 
 echo "Commit $(git rev-parse --short HEAD)$(git diff --quiet HEAD -- backend eval || echo ', with uncommitted changes')"
 check "lint" "All checks passed!" "$PY" -m ruff check backend scripts
@@ -76,6 +77,7 @@ check "memory, with: 9/9" "| $mem | all tasks | agent | 9 | 9/9 (70%–100%)" re
 check "memory, without: 0/9" "| $mem | all tasks | agent-no-memory | 9 | 0/9 (0%–30%)" report $mem
 check "memory on the fixed code, with: 8/9" "| $rerun | all tasks | agent | 9 | 8/9 (57%–98%)" report $rerun
 check "memory on the fixed code, without: 0/9" "| $rerun | all tasks | agent-no-memory | 9 | 0/9 (0%–30%)" report $rerun
+check "training on the CPU, whole loop, agent: 9/9" "| $training | all tasks | agent | 9 | 9/9 (70%–100%)" report $training
 check "a failure case as a trace: the loaded calf (F16)" "settled outside 0.03" \
     "$PY" -m workshop.benchmark trace "eval/results/$v1/runs/0dce9b1e-a8bc-4b4f-808c-fe0c91d553f7.json"
 no_failures "regression tests of the fixed failures" "$PY" -m pytest -q -p no:cacheprovider -m failure backend/tests

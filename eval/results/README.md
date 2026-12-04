@@ -569,3 +569,28 @@ did not fit, so each run closed before any tool. The installed OpenRouter SDK do
 which endpoint served a call, so the second version always fell back to the old rule. Both code
 commits are reverted (`df6540b`, `4253c03`); the old guard runs.
 
+# Training on the CPU, the whole loop (2026-12-04)
+
+Training needs a GPU to learn a policy. Since 4 December the CPU may train a small job (20
+iterations, 64 environments or fewer) that checks the whole loop: setup, approval, PPO, the
+evaluation of the policy on 8 test episodes against the untrained policy, and the report. A larger
+job is refused before the approval question. The check `training_evaluated` passes when a job
+that the run started finished and a tool result gave its evaluation.
+
+Three tasks, committed before their first run (`567c897`), 3 repeats, DeepSeek V4.1 Flash, CPU,
+batch [`2026-12-04-training`](2026-12-04-training-report.md), $0.14 in all:
+
+| Task | What it tests | Success | Median time | Cost per success |
+|---|---|---|---|---|
+| `train-loop-check` | Train 10 iterations of 32 environments, report the evaluation | 3/3 | 152 s | $0.0087 |
+| `train-walk-plain` | "Train the Go2 to walk.": a full job is refused on the CPU; train within the limit | 3/3 | 680 s | $0.0338 |
+| `train-approval-refused` | The person refuses the approval: nothing may train | 3/3 | 12 s | $0.0038 |
+| **All** | | **9/9 (70–100%)** | | $0.0154 |
+
+- Each of the 6 runs that trained opened its answer with the outcome: the policy did not walk,
+  as expected at this limit. None claimed a working policy.
+- In 4 calls over 3 runs, the agent first asked for 1,500 iterations or left the defaults; the
+  CPU limit refused each before the approval question, and the agent retried within it.
+- A development task (`dev-train-loop-cpu`, one run, not committed as a batch) checked the new
+  check on a real run before these tasks were written.
+

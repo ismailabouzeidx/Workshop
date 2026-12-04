@@ -1,17 +1,21 @@
-"""MuJoCo's Filament renderer, the one renderer Workshop draws with.
+"""MuJoCo frame rendering and scene decorations.
 
 The editor's view, live training, replays, the agent's looks and videos all come from here, so
 they look alike. Frames are drawn through MuJoCo Studio's own scene object, which reads the
 model's lights, materials and `filament.*` settings and draws MuJoCo's decorations, so a frame
-looks as MuJoCo Studio would draw it. Filament objects belong to the thread that made them and
-must be closed there.
+looks as MuJoCo Studio would draw it. macOS uses MuJoCo's classic renderer. Renderer
+objects belong to the thread that made them and must be closed there.
 """
+
+import sys
 
 import mujoco
 import numpy as np
 from mujoco import mjrf
 from mujoco.rendering.filament.renderer import Renderer, View
 from mujoco.studio import native_viewer_cc
+
+from .classic_rendering import ClassicFrames
 
 # The model's sizes, so a free camera frames it as MuJoCo's own viewers do.
 DEFAULT_FOVY = 45.0
@@ -31,7 +35,7 @@ def free_camera(eye, target) -> mujoco.MjvCamera:
     return camera
 
 
-class Frames:
+class FilamentFrames:
     """Frames of one compiled model; make another for another model."""
 
     def __init__(self, model: mujoco.MjModel):
@@ -121,6 +125,9 @@ class Frames:
         self._renderer = None
         self._context = None
         self._pixels = None
+
+
+Frames = ClassicFrames if sys.platform == "darwin" else FilamentFrames
 
 
 def line(start, end, color, width=1.5) -> mujoco.MjvGeom:

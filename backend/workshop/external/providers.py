@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -117,6 +118,8 @@ class BlenderProvider:
         return cls(Path(configured).expanduser().resolve() if configured else None)
 
     def availability(self):
+        if sys.platform != "linux":
+            return False, "Blender scene authoring and import require the Linux sandbox."
         if (
             not self.executable
             or not self.executable.is_file()

@@ -4,8 +4,8 @@
 
 Workshop runs directly from the Python source checkout; installing its
 requirements is the build step. There is no separate frontend build or Qt SDK
-installation. Use Linux for the current MVP; Windows and macOS packaging has
-not been verified.
+installation. Linux is the best-supported platform and this guide covers the
+Linux setup. Apple Silicon users can follow the [Mac preview guide](macos.md).
 
 ### 1. Prepare the machine
 

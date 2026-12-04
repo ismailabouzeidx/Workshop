@@ -42,7 +42,7 @@ def evaluate(job, checkpoint, *, seed, capture=False):
     env = RslRlVecEnvWrapper(environment(cfg, device))
     try:
         runner = MjlabOnPolicyRunner(env, runner_cfg(seed=seed, request=job.request), device=device)
-        runner.load(str(checkpoint))
+        runner.load(str(checkpoint), map_location=device)
         policy = runner.get_inference_policy(device)
         obs, _ = env.reset()
         world = env.unwrapped
@@ -152,7 +152,10 @@ def run(job):
     directory = Path(job.directory)
     if job.spec is None:
         raise ValueError("This job predates task specs and cannot be trained again.")
-    configure_torch_backends()
+    if job.learning_device == "mps" and not torch.backends.mps.is_available():
+        raise RuntimeError("PyTorch Metal (MPS) is unavailable in the training worker.")
+    if job.device.startswith("cuda:"):
+        configure_torch_backends()
     torch.set_num_threads(4)
     cfg = compile_task(
         job.spec,
@@ -185,11 +188,12 @@ def run(job):
     dump_yaml(directory / "params" / "agent.yaml", agent)
     env = RslRlVecEnvWrapper(environment(cfg, job.device))
     try:
-        runner = MjlabOnPolicyRunner(env, agent, str(directory), job.device)
+        # RSL-RL transfers actions to the environment device and rollouts to the learner.
+        runner = MjlabOnPolicyRunner(env, agent, str(directory), job.learning_device)
         if job.start_checkpoint:
             # The earlier job's networks, optimizer and normalization. This job counts its
             # own iterations, and its baseline is the policy it starts from.
-            runner.load(job.start_checkpoint)
+            runner.load(job.start_checkpoint, map_location="cpu")
             runner.current_learning_iteration = 0
         runner.save(str(directory / "initial.pt"))
         write_json(directory / "phase.json", {"status": "training"})
@@ -206,7 +210,10 @@ def run(job):
     import gc
 
     gc.collect()
-    torch.cuda.empty_cache()
+    if job.learning_device == "mps":
+        torch.mps.empty_cache()
+    elif job.learning_device.startswith("cuda:"):
+        torch.cuda.empty_cache()
     write_json(directory / "phase.json", {"status": "evaluating", "checkpoint": str(checkpoint)})
     baseline = evaluate(job, directory / "initial.pt", seed=job.request.seed + 1000)
     learned = evaluate(job, checkpoint, seed=job.request.seed + 1000, capture=True)

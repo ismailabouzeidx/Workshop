@@ -31,7 +31,7 @@ A session has one recorder. Start from either the editor or an agent and finish 
 
 ## Training formats
 
-**LeRobotDataset v3.0** includes lossless RGB in `observation.images.<camera_id>`, measured joint positions in `observation.state`, velocities in `observation.velocity`, absolute joint position references in `action`, and each episode’s task instruction. The SDK writes image-backed Parquet, task and episode indices, statistics, and timestamps relative to the first sample. Joint channel names and order are in `meta/info.json`. Training code can open the directory directly. [LeRobot dataset format](https://huggingface.co/docs/lerobot/lerobot-dataset-v3)
+**LeRobotDataset v3.0** includes RGB video in `observation.images.<camera_id>`, measured joint positions in `observation.state`, velocities in `observation.velocity`, absolute joint position references in `action`, and each episode’s task instruction. As in LeRobot’s own datasets, the camera is an MP4 under `videos/` (AV1, a keyframe every two frames for random access; about a tenth of the size of the PNGs, near-identical at 37 dB on a recorded take), beside the Parquet data, task and episode indices, statistics, and timestamps relative to the first sample. A camera with an odd width or height, which video cannot encode, is stored as lossless images inside the Parquet instead. Joint channel names and order are in `meta/info.json`. Training code can open the directory directly; LeRobot decodes the frames. [LeRobot dataset format](https://huggingface.co/docs/lerobot/lerobot-dataset-v3)
 
 ```python
 from lerobot.datasets.lerobot_dataset import LeRobotDataset

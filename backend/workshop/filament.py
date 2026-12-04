@@ -1,10 +1,10 @@
 """Workshop's MuJoCo frame rendering and scene decorations.
 
 The editor's view, live training, replays, the agent's looks and videos all come from here, so
-they look alike. Linux frames use MuJoCo Studio's own scene object, which reads the
+they look alike. Filament frames use MuJoCo Studio's own scene object, which reads the
 model's lights, materials and `filament.*` settings and draws MuJoCo's decorations, so a frame
 looks as MuJoCo Studio would draw it. Filament objects belong to the thread that made them and
-must be closed there. Windows uses MuJoCo's classic OpenGL renderer.
+must be closed there. Windows also offers MuJoCo's classic OpenGL renderer.
 """
 
 import os
@@ -128,7 +128,7 @@ class FilamentFrames:
         self._pixels = None
 
 
-windows_renderer = os.environ.get("WORKSHOP_WINDOWS_RENDERER", "classic")
+windows_renderer = os.environ.get("WORKSHOP_WINDOWS_RENDERER", "filament")
 Frames = (
     ClassicFrames if sys.platform == "win32" and windows_renderer == "classic" else FilamentFrames
 )

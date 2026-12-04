@@ -28,8 +28,12 @@ Workshop.cmd --self-test --physics --desktop
 Workshop.cmd --self-test --training --device cuda:0
 ```
 
-The Windows preview uses MuJoCo's classic OpenGL renderer. The
-Blender authoring sandbox requires Linux. Collision-checked arm routes require
+The Windows preview uses Filament over OpenGL. To select MuJoCo's classic
+renderer, run `set WORKSHOP_WINDOWS_RENDERER=classic` from Command Prompt before
+launching `Workshop.cmd` in the same window. Windows CI saves comparison PNGs of
+the same Go2 scene with both renderers.
+
+The Blender authoring sandbox requires Linux. Collision-checked arm routes require
 OMPL's Python bindings, which are unavailable in the pinned PyPI release on
 Windows. Git is needed to download additional Menagerie robots.
 

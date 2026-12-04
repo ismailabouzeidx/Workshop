@@ -5,6 +5,7 @@ Usage: python eval/workbench/summarize.py OUT.md eval/results/BATCH [eval/result
 Every row is judged again from its saved record and trial evidence, as the gate does.
 """
 
+import json
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -58,28 +59,43 @@ def recovered(record: RunRecord) -> str:
 
 def main(out: Path, batches: list[Path]) -> None:
     tasks = load_tasks(ROOT / "eval" / "workbench" / "cases.json")
-    groups = defaultdict(list)
-    failures = []
+    # A configuration's latest batch decides each case: a rerun after a fix replaces the earlier
+    # row, which is listed as superseded rather than counted twice.
+    latest = {}
     for batch in batches:
         metadata, rows = load(batch, tasks)
         for row in rows:
-            name = config(metadata, row["condition"])
-            groups[name].append(row)
-            if row["success"] or row["condition"] == "negative":
-                continue
-            if "error" in row:
-                failures.append((name, row["task"], "crash", row["error"][:200], "-", "-", "-", ""))
-                continue
-            path = batch / "runs" / f"{row['run_id']}.json"
-            record = RunRecord.model_validate_json(path.read_text(encoding="utf-8"))
-            step, expected, observed = first_failure(record, row["checks"])
-            views = batch / "trials" / row["run_id"] / "views"
-            evidence = f"[record]({path.relative_to(ROOT)})" + (
-                f" · [views]({views.relative_to(ROOT)})" if views.is_dir() else ""
-            )
-            failures.append(
-                (name, row["task"], step, expected, observed, recovered(record), evidence, "")
-            )
+            if row["condition"] == "reference" and "reliability" in batch.name:
+                continue  # Measures the reference's own rate; reported apart.
+            key = (config(metadata, row["condition"]), row["task"], row.get("repeat", 1))
+            latest[key] = (batch, metadata, row)
+    superseded = []
+    for batch in batches:
+        for row in load(batch, tasks)[1]:
+            metadata = json.loads((batch / "metadata.json").read_text(encoding="utf-8"))
+            key = (config(metadata, row["condition"]), row["task"], row.get("repeat", 1))
+            if key in latest and latest[key][0] != batch:
+                superseded.append((key[0], row["task"], batch.name, latest[key][0].name))
+    groups = defaultdict(list)
+    failures = []
+    for batch, metadata, row in latest.values():
+        name = config(metadata, row["condition"])
+        groups[name].append(row)
+        if row["success"] or row["condition"] == "negative":
+            continue
+        if "error" in row:
+            failures.append((name, row["task"], "crash", row["error"][:200], "-", "-", "-", ""))
+            continue
+        path = batch / "runs" / f"{row['run_id']}.json"
+        record = RunRecord.model_validate_json(path.read_text(encoding="utf-8"))
+        step, expected, observed = first_failure(record, row["checks"])
+        views = batch / "trials" / row["run_id"] / "views"
+        evidence = f"[record]({path.relative_to(ROOT)})" + (
+            f" · [views]({views.relative_to(ROOT)})" if views.is_dir() else ""
+        )
+        failures.append(
+            (name, row["task"], step, expected, observed, recovered(record), evidence, "")
+        )
 
     lines = ["# Benchmark Workbench results", ""]
     lines += [f"Batches: {', '.join(f'`{b.name}`' for b in batches)}.", ""]
@@ -124,6 +140,12 @@ def main(out: Path, batches: list[Path]) -> None:
             + " | ".join(score_cells)
             + f" | {median:.0f} s | {retries} | {cost_cell} | {per} |"
         )
+    if superseded:
+        lines += ["", "Superseded by a later batch (not counted twice):", ""]
+        lines += [
+            f"- {name}, `{task}`: `{old}` replaced by `{new}`"
+            for name, task, old, new in superseded
+        ]
     lines += ["", "## Failure log", ""]
     if not failures:
         lines.append("No failures.")

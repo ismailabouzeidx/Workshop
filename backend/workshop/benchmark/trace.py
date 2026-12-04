@@ -141,11 +141,14 @@ def markdown(path: Path, tasks: TaskSet | None = None, link_from: Path | None = 
     title = f"### Run `{str(run.id)[:8]}`"
     if task_id:
         title += f": `{task_id}` ({condition})"
+    # Judged again with the current rule, like the checks; the status says only how it ended.
+    verdict = acceptance.judge(run, record.final_state)
     lines = [
         title,
         "",
         f"- Request: {_request(run)}",
-        f"- Model: {run.model or 'none'} · status `{run.status}` · {len(run.model_calls)} model "
+        f"- Model: {run.model or 'none'} · status `{run.status}` · outcome "
+        f"`{acceptance.outcome(run, verdict)}` · {len(run.model_calls)} model "
         f"calls · {len(run.stages)} tool calls · ${run.spent_usd or 0:.4f} · "
         f"{(finished - run.created_at).total_seconds():.1f} s",
         f"- Record: [{path.name}]({link.as_posix()})",
@@ -158,7 +161,6 @@ def markdown(path: Path, tasks: TaskSet | None = None, link_from: Path | None = 
     if run.model_response:
         lines += ["**Answer:**", "", *(f"> {line}" for line in run.model_response.splitlines())]
         lines.append("")
-    verdict = acceptance.judge(run, record.final_state)
     lines += [f"**Run message:** {_cell(run.message)}", ""]
     if verdict is not None:
         lines += [f"**Acceptance line:** {verdict.line}", ""]

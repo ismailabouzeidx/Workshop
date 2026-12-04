@@ -13,9 +13,15 @@ includes Python and the CPU physics runtime.
    Workshop stores its app data under `~/Library/Application Support/Workshop`.
    Save projects wherever you want to keep them.
 
-Robot simulation and the viewport run locally. On Mac, the viewport uses MuJoCo's
-classic renderer and draws basic materials, lights, and scene geometry. CPU policy-training checks use at
-most 20 iterations and 64 environments. Longer training jobs and the
+Robot simulation and the viewport run locally. The viewport uses MuJoCo's
+classic renderer and draws basic materials, lights, and scene geometry.
+
+On a Mac with PyTorch MPS available, Workshop automatically runs PPO policy updates
+on the Apple GPU through Metal. MuJoCo steps training physics and evaluates the
+checkpoint on the CPU, so large batches can take longer than on Linux CUDA. The
+Training panel shows both devices. With MPS unavailable, the CPU-only check is
+limited to 20 iterations and 64 environments.
+
 CUDA-dependent robot camera tools run on the Linux CUDA setup. Blender scene
 authoring and import require the Linux sandbox. Existing Workshop projects and
 their validated scenes can be opened on either platform.
@@ -29,11 +35,13 @@ checkout, run these commands.
 ```sh
 python3 packaging/build_macos.py
 build/macos/Workshop.app/Contents/MacOS/Workshop --self-test --desktop
+build/macos/Workshop.app/Contents/MacOS/Workshop --self-test --training metal
 ```
 
 The build writes `dist/Workshop-…-macOS-arm64.zip` and a SHA-256 checksum. The
 desktop self-test opens a real Go2 project, steps CPU physics, and renders that
-state through the native viewport.
+state through the native viewport. The Metal self-test verifies that a short Go2
+PPO job updates its policy weights on MPS and evaluates the saved checkpoint.
 
 ## Run from a checkout
 

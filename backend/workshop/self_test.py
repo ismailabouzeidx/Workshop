@@ -43,6 +43,13 @@ def main():
         "--desktop", action="store_true", help="open a Qt project and step CPU physics"
     )
     parser.add_argument("--physics", action="store_true", help="step CPU physics without a window")
+    parser.add_argument(
+        "--training",
+        nargs="?",
+        const="auto",
+        choices=("auto", "metal"),
+        help="run a short Go2 PPO job and verify its checkpoint; 'metal' requires an Apple GPU",
+    )
     args = parser.parse_args()
     for name in MODULES:
         importlib.import_module(name)
@@ -65,6 +72,8 @@ def main():
         check_desktop()
     if args.physics:
         check_physics()
+    if args.training:
+        check_training(require_metal=args.training == "metal")
     return 0
 
 
@@ -149,6 +158,78 @@ def check_desktop():
             workspace.close()
             workspace.welcome.close()
             faulthandler.cancel_dump_traceback_later()
+
+
+def check_training(*, require_metal=False):
+    """Run the normal learning service and verify the checkpoint's device and weight update."""
+    import tempfile
+    import time
+    from pathlib import Path
+    from uuid import uuid4
+
+    import torch
+
+    from .contracts import Command
+    from .projects import create_project
+    from .session import SimulationSession
+    from .training.models import TrainingRequest
+    from .training.service import TrainingService, policy_device_for
+
+    device = policy_device_for("cpu")
+    if require_metal and device != "mps":
+        raise RuntimeError("Metal training self-test requires a visible Apple GPU (PyTorch MPS).")
+
+    with tempfile.TemporaryDirectory(prefix="workshop-training-test-") as folder:
+        root = Path(folder)
+        project = create_project(root, "Go2 training test", "go2_check")
+        session = SimulationSession("cpu", scene=project.document.scene, assets=project.assets())
+        service = TrainingService(root / "runs")
+        try:
+            snapshot = session.submit(Command.PREPARE).result(timeout=180)
+            job = service.start(
+                TrainingRequest(
+                    iterations=10,
+                    num_envs=32,
+                    rollout_steps=8,
+                    spec={
+                        "extends": "walk",
+                        "evaluation": {"environments": 2, "seconds": 1, "warmup_seconds": 0},
+                    },
+                ),
+                snapshot,
+                "go2_1",
+                uuid4(),
+            )
+            deadline = time.monotonic() + 480
+            while job.active and time.monotonic() < deadline:
+                time.sleep(0.5)
+                job = service.get(job.id)
+            directory = Path(job.directory)
+            if job.status != "succeeded" or not job.evaluation or not job.checkpoint:
+                log = directory / "worker.log"
+                if log.is_file():
+                    print("\n".join(log.read_text(errors="replace").splitlines()[-60:]))
+                raise RuntimeError(f"Go2 training self-test ended in {job.status}: {job.message}")
+
+            locations = set()
+
+            def record_location(storage, location):
+                locations.add(location.split(":", 1)[0])
+                return storage  # Read the tensors on CPU for comparison.
+
+            before = torch.load(directory / "initial.pt", map_location="cpu", weights_only=True)
+            after = torch.load(job.checkpoint, map_location=record_location, weights_only=True)
+            weights_changed = any(
+                name.endswith(".weight")
+                and not torch.equal(weight, before["actor_state_dict"][name])
+                for name, weight in after["actor_state_dict"].items()
+            )
+            if job.learning_device != device or device not in locations or not weights_changed:
+                raise RuntimeError(f"The Go2 policy did not update its weights on {device}.")
+            print(f"Go2 PPO self-test passed on {device}, including held-out CPU evaluation.")
+        finally:
+            service.close()
+            session.close()
 
 
 if __name__ == "__main__":

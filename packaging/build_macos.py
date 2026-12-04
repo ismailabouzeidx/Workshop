@@ -84,7 +84,7 @@ def main():
     )  # fmt: skip
     run("codesign", "--force", "--sign", "-", app)
     run("codesign", "--verify", "--strict", app)
-    run(executable, "--self-test")
+    run(executable, "--self-test", "--training")
 
     DIST.mkdir(exist_ok=True)
     output = DIST / f"Workshop-{app_version}-macOS-arm64.zip"

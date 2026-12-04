@@ -26,7 +26,7 @@ from ..contracts import Command
 from ..training import bodies
 from ..training.models import JobRequest, TrainingRequest
 from ..training.report import report, variety
-from ..training.service import busy_message, cpu_limit
+from ..training.service import busy_message, cpu_limit, policy_device_for
 from . import approval, memory
 from .memory import RecallRuns
 from .models import AskUser, DiscoverRequest, SimulateRequest, Stage, ToolDiscovery, TrainingWait
@@ -991,7 +991,7 @@ class LanguageTools:
             if name == "start_training":
                 request = TrainingRequest.model_validate(arguments)
                 # Before the approval question: the person never approves a job the CPU refuses.
-                if problem := cpu_limit(request, snapshot.device):
+                if problem := cpu_limit(request, policy_device_for(snapshot.device)):
                     raise ValueError(problem)
                 self.affordable(request)
                 # Asked again after a dropped connection, a request must not ask the person

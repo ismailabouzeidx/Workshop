@@ -7,9 +7,10 @@ scored as `evidence` compares what the agent told the person with the measuremen
 the answer, and only that.
 
 Each check is scored as one of: `scene` (the world is what was asked), `outcome` (the physical
-or file result happened), `evidence` (the answer matches the measurements) or `delivery` (the
-input, such as a reference image, reached the model). A task passes on its required checks; the
-scores are reported separately so one kind of failure does not hide another.
+or file result happened), `evidence` (the answer matches the measurements), `delivery` (the
+input, such as a reference image, reached the model) or `policy` (a trained policy's own
+physical result, apart from whether the training workflow ran). A task passes on its required
+checks; the scores are reported separately so one kind of failure does not hide another.
 """
 
 from pathlib import Path
@@ -30,7 +31,7 @@ class _Check(BaseModel):
     required: bool = True
     # The robot a robot check is about; None is the task's robot.
     robot: str | None = None
-    score: Literal["scene", "outcome", "evidence", "delivery"] = "outcome"
+    score: Literal["scene", "outcome", "evidence", "delivery", "policy"] = "outcome"
 
 
 class SettledBeforeMove(_Check):
@@ -217,7 +218,7 @@ class AnswerMentions(_Check):
 
     kind: Literal["answer_mentions"]
     patterns: tuple[str, ...] = Field(min_length=1)
-    score: Literal["scene", "outcome", "evidence", "delivery"] = "evidence"
+    score: Literal["scene", "outcome", "evidence", "delivery", "policy"] = "evidence"
 
 
 class ReferenceDelivered(_Check):
@@ -225,7 +226,7 @@ class ReferenceDelivered(_Check):
     request (the loop refuses a reference for a model that cannot see images)."""
 
     kind: Literal["reference_delivered"]
-    score: Literal["scene", "outcome", "evidence", "delivery"] = "delivery"
+    score: Literal["scene", "outcome", "evidence", "delivery", "policy"] = "delivery"
 
 
 class ExportReadable(_Check):
@@ -235,6 +236,10 @@ class ExportReadable(_Check):
     kind: Literal["export_readable"]
     format: Literal["lerobot", "coco"]
     min_frames: int = Field(default=1, ge=1)
+    # COCO: every one of these labels must be a category in the export.
+    labels: tuple[str, ...] = ()
+    # LeRobot: every frame's timestamp must be later than the one before.
+    timestamps_increase: bool = False
 
 
 Check = Annotated[
@@ -342,6 +347,9 @@ class Task(BaseModel):
     fixture: tuple[FixtureCall, ...] = ()
     # A scene reference image (path from the repository root) attached to the request.
     reference: str | None = None
+    # A .blend or .glb (path from the repository root) imported before the request, as a person
+    # imports one in the editor's Environments tab; the agent validates and loads it.
+    import_scene: str | None = None
     # Claim IDs from eval/workbench/claims.md that this task tests.
     claims: tuple[str, ...] = ()
     reference_plan: ScriptedPlan | None = None

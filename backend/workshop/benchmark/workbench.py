@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import os
 import subprocess
 from pathlib import Path
 from uuid import uuid4
@@ -27,7 +28,7 @@ PLAN_MODEL = "workshop-plan"
 # three-quarter view of the robot, and a person's eye from a corner.
 VIEWS = ("overview", "close", "corner")
 # Values a plan step can name with "$": the scene identity, and the recording a step started.
-IDENTITY = ("scene_version", "episode", "scene_id", "recording_id")
+IDENTITY = ("scene_version", "episode", "scene_id", "recording_id", "job_id")
 
 
 def _identity(found: dict, data) -> None:
@@ -37,6 +38,13 @@ def _identity(found: dict, data) -> None:
     for key in IDENTITY:
         if key in data and isinstance(data[key], (int, str)):
             found[key] = data[key]
+    # list_environments: the newest environment job is the one a case imported.
+    jobs = data.get("jobs")
+    if isinstance(jobs, list) and jobs and isinstance(jobs[-1], dict) and jobs[-1].get("id"):
+        found["job_id"] = jobs[-1]["id"]
+    # A training job reports itself with its own `id` beside its run and progress.
+    if "id" in data and "agent_run_id" in data and "iteration" in data:
+        found["job_id"] = data["id"]
     recording = data.get("recording")
     if isinstance(recording, dict) and recording.get("id"):
         found["recording_id"] = recording["id"]
@@ -142,6 +150,125 @@ def apply_fixture(runtime, calls) -> None:
             _payload(await_result)
 
     asyncio.run(_with_host(runtime, work))
+
+
+def import_scene(runtime, path: Path, timeout: float = 1800):
+    """Import a .blend or .glb as a person does from the editor's Environments tab, and wait
+    for the job to finish; the agent then validates and loads it with its own tools."""
+    import time
+
+    job = runtime.environments.import_file(path)
+    deadline = time.monotonic() + timeout
+    while (job := runtime.environments.get(job.id)).status not in ("ready", "failed", "cancelled"):
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"The import of {path.name} did not finish in {timeout:.0f} s.")
+        time.sleep(1)
+    if job.status != "ready":
+        raise RuntimeError(f"The import of {path.name} ended {job.status}: {job.message}")
+    return job
+
+
+# Command-line agents run headless on the user's own plan, connected the editor's way.
+CLIENTS = ("codex", "claude-code")
+REFERENCE_NOTE = (
+    "\nThe user attached a scene reference. Before staging, call look with "
+    "include_reference=true and views=[]. Compare the finished scene with critique.\n"
+)
+
+
+def run_client(key, model, project, runtime, prompt, reference, timeout, artifacts):
+    """Serve the project over Workshop's loopback MCP server and let Codex or Claude Code work on
+    `prompt` headless, as the editor launches one (desktop/mcp_hosting.py): Workshop's notes and
+    the MCP registration in the agent's folder, the prompt and reference on the hosted run.
+    Returns the path of the hosted run's record."""
+    import time
+
+    from ..agents import mcp_clients
+    from ..agents.mcp_server import LoopbackServer
+
+    server = LoopbackServer(runtime)
+    started = time.time()
+    server.start()
+    try:
+        server.host.prompt = prompt
+        server.host.reference = reference
+        folder = project.file.parent / ".workshop" / "agent"
+        notes = mcp_clients.project_notes(
+            key,
+            project.file.parent.name,
+            project.file.parent,
+            runtime.environment.observe(),
+            runtime.environments.available(),
+        )
+        mcp_clients.write_context(folder, server.url, notes + (REFERENCE_NOTE if reference else ""))
+        argv = mcp_clients.command(key, folder, server.url, prompt)
+        if key == "codex":
+            # Headless: `codex exec` in the same folder with the same server for the run.
+            argv = [argv[0], "exec", "--json", "--skip-git-repo-check", "-m", model, *argv[1:]]
+        else:
+            argv = [
+                argv[0],
+                "-p",
+                *argv[1:],
+                "--model",
+                model,
+                "--strict-mcp-config",
+                "--output-format",
+                "json",
+            ]
+        env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        try:
+            # Standard input closed: `codex exec` otherwise waits to read more prompt from it.
+            result = subprocess.run(
+                argv,
+                cwd=folder,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+                stdin=subprocess.DEVNULL,
+            )
+            output, code = result.stdout, result.returncode
+        except subprocess.TimeoutExpired as error:
+            output, code = (error.stdout or b"").decode(errors="replace"), "timeout"
+        if artifacts is not None:
+            artifacts.mkdir(parents=True, exist_ok=True)
+            (artifacts / "client.out").write_text(output or "", encoding="utf-8")
+            # The client's own final answer: the hosted run's record holds the tool calls only.
+            (artifacts / "answer.txt").write_text(client_answer(key, output), encoding="utf-8")
+            (artifacts / "client.json").write_text(
+                json.dumps({"client": key, "model": model, "exit": code}, indent=1),
+                encoding="utf-8",
+            )
+    finally:
+        server.stop()
+    records = sorted(
+        (p for p in runtime.records.glob("*.json") if p.stat().st_mtime >= started),
+        key=lambda p: p.stat().st_mtime,
+    )
+    if not records:
+        raise RuntimeError(f"{key} ended without a run record (exit {code}).")
+    return records[-1]
+
+
+def client_answer(key: str, output: str) -> str:
+    """The final message a client printed: Codex's last agent message in its JSON events, or
+    Claude Code's `result`."""
+    if key == "claude-code":
+        try:
+            return json.loads(output).get("result") or ""
+        except (TypeError, ValueError):
+            return ""
+    answer = ""
+    for line in (output or "").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        item = event.get("item") or {}
+        if item.get("type") == "agent_message" and item.get("text"):
+            answer = item["text"]
+    return answer
 
 
 def attach_reference(project, path: Path):

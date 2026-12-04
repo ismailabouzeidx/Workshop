@@ -695,8 +695,12 @@ def _pick_placed(check: PickPlaced, task: Task, record: RunRecord) -> CheckResul
     )
 
 
-def _answer_mentions(check: AnswerMentions, task: Task, record: RunRecord) -> CheckResult:
+def _answer_mentions(check: AnswerMentions, task: Task, record: RunRecord, artifacts=None):
     answer = record.run.model_response or ""
+    saved = artifacts / "answer.txt" if artifacts else None
+    if not answer and saved is not None and saved.is_file():
+        # A client on its own plan (Codex, Claude Code) answers in its own output, not the run.
+        answer = saved.read_text(encoding="utf-8")
     missing = [p for p in check.patterns if not re.search(p, answer, re.IGNORECASE)]
     return _verdict(
         check,
@@ -731,6 +735,18 @@ def _export_readable(check: ExportReadable, task: Task, record: RunRecord, artif
     if readers.get("error"):
         return _failed(check, f"The {check.format} reader failed: {readers['error'][:200]}")
     frames = readers.get("frames", 0)
+    missing = [label for label in check.labels if label not in readers.get("categories", [])]
+    out_of_order = check.timestamps_increase and not readers.get("monotonic", False)
+    if missing or out_of_order:
+        return _failed(
+            check,
+            f"{check.format} export opened, but "
+            + (f"lacks the label(s) {', '.join(missing)}" if missing else "")
+            + (" and " if missing and out_of_order else "")
+            + ("its timestamps do not increase" if out_of_order else "")
+            + ".",
+            frames=frames,
+        )
     return _verdict(
         check,
         frames >= check.min_frames,
@@ -761,6 +777,8 @@ def judge(
             results.append(_poses_unchanged(check, task, record, artifacts))
         elif isinstance(check, ExportReadable):
             results.append(_export_readable(check, task, record, artifacts))
+        elif isinstance(check, AnswerMentions):
+            results.append(_answer_mentions(check, task, record, artifacts))
         else:
             judge_one = {
                 SettledBeforeMove: _settled,
@@ -778,7 +796,6 @@ def judge(
                 Called: _called,
                 Gap: _gap,
                 PickPlaced: _pick_placed,
-                AnswerMentions: _answer_mentions,
                 ReferenceDelivered: _reference_delivered,
             }[type(check)]
             results.append(judge_one(check, task, record))

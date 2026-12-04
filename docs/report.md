@@ -685,7 +685,7 @@ by 0.029 after the move had reported success.
 ## Reproduce
 
 Clone the repository and follow the
-[README](../README.md#build-and-run-from-a-fresh-checkout). Then do these commands:
+[source setup guide](getting-started.md#build-and-run-from-a-fresh-checkout). Run these commands:
 
 ```bash
 scripts/reproduce.sh          # approximately 1 minute; no GPU and no model calls

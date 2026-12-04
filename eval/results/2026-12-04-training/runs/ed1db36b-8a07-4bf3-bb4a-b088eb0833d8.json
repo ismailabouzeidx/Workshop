@@ -1,0 +1,5035 @@
+{
+  "version": 1,
+  "run": {
+    "id": "ed1db36b-8a07-4bf3-bb4a-b088eb0833d8",
+    "created_at": "2026-12-04T09:25:18.379521Z",
+    "profile": "language",
+    "request": {
+      "scene_id": "0f5dbc25-4c32-47d3-bd3f-e11712101cb1",
+      "scene_version": 0,
+      "episode": 0,
+      "entity_id": "go2_1",
+      "prompt": "Check that the whole training loop works for the Go2 on this machine: train it to walk with 10 iterations and 32 environments, then report how the trained policy did on its test episodes compared with the untrained one.",
+      "training_hours": 3.0,
+      "budget_usd": 0.1
+    },
+    "current_identity": {
+      "scene_id": "0f5dbc25-4c32-47d3-bd3f-e11712101cb1",
+      "scene_version": 0,
+      "episode": 0,
+      "entity_id": "go2_1"
+    },
+    "model": "deepseek/deepseek-v4.1-flash-1017",
+    "model_response": "The training loop works end to end on this machine, but the 10-iteration policy does not walk — as expected for a loop check, the task gate did not pass.\n\n**Job** `1f0accf1-89ef-4eaf-bea4-8cba17d4a7f4` — Workshop-Go2-Walk-v1, PPO, 10 iterations × 32 envs, seed 42, CPU. Status `succeeded`, 10/10 iterations in 0.41 min at 2.48 s/iteration. Checkpoints and evaluation were produced, so the whole chain (validate → train → checkpoint → evaluate → report) ran.\n\n**Trained vs untrained policy on the 8 test episodes (20 s each, 0 failed/terminated):**\n\n| Requirement | Untrained (start) | After 10 iters | Pass |\n|---|---|---|---|\n| Survival ≥ 0.875 | 1.0 | 1.0 | yes |\n| Velocity error < 0.2 m/s | 0.500 | 0.499 | no |\n| Forward distance > 6 m | −0.031 m | 0.009 m | no |\n| Foot most in the air < 0.8 | 0.0 | 0.0 | yes |\n| Foot least in the air > 0.1 | 0.0 | 0.0 | no |\n| Swing time ≥ 0.1 s | 0.0616 s | 0.0658 s | no |\n| Body height ≥ 0.23 m | 0.247 m | 0.255 m | yes |\n\nMeasured forward velocity went from −0.00014 m/s to 0.00054 m/s against the 0.5 m/s command — essentially no progress.\n\n**What the frames show:** across all 24 frames (the 20 s sweep and the middle second at ~12 fps) the Go2 stands in a fixed stance with all four feet planted; it neither advances nor lifts a foot. That matches the numbers: feet-in-swing 0.0, swing time ~0.066 s, forward distance ~1 cm. No spinning, sliding or hopping — just standing.\n\n**Evidence the loop is actually learning:** mean reward rose monotonically 0.827 → 1.30 → 1.56 → 2.09 → 2.29 over the 10 iterations, with `track_linear_velocity` 0.0137 → 0.333 and `upright` 0.0216 → 0.221, and episode length 0.386 s → 1.03 s. Gradients and reward terms are flowing; 10 iterations is simply far too few to learn a gait (mjlab's Go2 walk recipe needs hundreds to ~1500).\n\nIf you want an actual walking policy, say so and I'll run a full-length job (e.g. 1500 iterations, 256+ envs) — the last report's 2.48 s/iteration sizes that attempt.\n\nAssumptions:\n- Used the built-in `walk` task (the Go2's forward-walk task) rather than a custom spec.\n- Kept the scene as-is (flat ground, Go2 at origin) since you asked for a loop check, not a staged world.\n- Left seed (42), rollout_steps (24), learning rate (0.001) and minibatch size at defaults.",
+    "question": null,
+    "backend": "mjlab",
+    "device": "cpu",
+    "timestep": 0.004166666666666667,
+    "capabilities": {
+      "entity_id": "go2_1",
+      "tools": [
+        "observe",
+        "move_joints",
+        "cancel_action"
+      ],
+      "joints": [
+        {
+          "name": "FL_hip_joint",
+          "lower": -1.0472,
+          "upper": 1.0472
+        },
+        {
+          "name": "FL_thigh_joint",
+          "lower": -1.5708,
+          "upper": 3.4907
+        },
+        {
+          "name": "FL_calf_joint",
+          "lower": -2.7227,
+          "upper": -0.83776
+        },
+        {
+          "name": "FR_hip_joint",
+          "lower": -1.0472,
+          "upper": 1.0472
+        },
+        {
+          "name": "FR_thigh_joint",
+          "lower": -1.5708,
+          "upper": 3.4907
+        },
+        {
+          "name": "FR_calf_joint",
+          "lower": -2.7227,
+          "upper": -0.83776
+        },
+        {
+          "name": "RL_hip_joint",
+          "lower": -1.0472,
+          "upper": 1.0472
+        },
+        {
+          "name": "RL_thigh_joint",
+          "lower": -0.5236,
+          "upper": 4.5379
+        },
+        {
+          "name": "RL_calf_joint",
+          "lower": -2.7227,
+          "upper": -0.83776
+        },
+        {
+          "name": "RR_hip_joint",
+          "lower": -1.0472,
+          "upper": 1.0472
+        },
+        {
+          "name": "RR_thigh_joint",
+          "lower": -0.5236,
+          "upper": 4.5379
+        },
+        {
+          "name": "RR_calf_joint",
+          "lower": -2.7227,
+          "upper": -0.83776
+        }
+      ]
+    },
+    "status": "completed",
+    "stages": [
+      {
+        "key": "tool-1",
+        "title": "discover_tools",
+        "status": "succeeded",
+        "message": "13 tools · 12 joint limits",
+        "observation": null,
+        "action": null,
+        "arguments": {
+          "group": "core"
+        },
+        "result": {
+          "entity_id": "go2_1",
+          "scene_id": "0f5dbc25-4c32-47d3-bd3f-e11712101cb1",
+          "scene_version": 0,
+          "episode": 0,
+          "units": "meters; Z-up; quaternion wxyz; joints rad and rad/s",
+          "capabilities": {
+            "entity_id": "go2_1",
+            "tools": [
+              "observe",
+              "move_joints",
+              "cancel_action"
+            ],
+            "joints": [
+              {
+                "name": "FL_hip_joint",
+                "lower": -1.0472,
+                "upper": 1.0472
+              },
+              {
+                "name": "FL_thigh_joint",
+                "lower": -1.5708,
+                "upper": 3.4907
+              },
+              {
+                "name": "FL_calf_joint",
+                "lower": -2.7227,
+                "upper": -0.83776
+              },
+              {
+                "name": "FR_hip_joint",
+                "lower": -1.0472,
+                "upper": 1.0472
+              },
+              {
+                "name": "FR_thigh_joint",
+                "lower": -1.5708,
+                "upper": 3.4907
+              },
+              {
+                "name": "FR_calf_joint",
+                "lower": -2.7227,
+                "upper": -0.83776
+              },
+              {
+                "name": "RL_hip_joint",
+                "lower": -1.0472,
+                "upper": 1.0472
+              },
+              {
+                "name": "RL_thigh_joint",
+                "lower": -0.5236,
+                "upper": 4.5379
+              },
+              {
+                "name": "RL_calf_joint",
+                "lower": -2.7227,
+                "upper": -0.83776
+              },
+              {
+                "name": "RR_hip_joint",
+                "lower": -1.0472,
+                "upper": 1.0472
+              },
+              {
+                "name": "RR_thigh_joint",
+                "lower": -0.5236,
+                "upper": 4.5379
+              },
+              {
+                "name": "RR_calf_joint",
+                "lower": -2.7227,
+                "upper": -0.83776
+              }
+            ]
+          },
+          "tools": [
+            {
+              "name": "observe",
+              "description": "Read the latest immutable snapshot. Takes no arguments: call with {}.",
+              "input_schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            {
+              "name": "move_joints",
+              "description": "Submit absolute joint targets through the shared executor and backend controller. Motor limits remain enforced during physical execution.",
+              "input_schema": {
+                "$defs": {
+                  "JointTarget": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "name": {
+                        "maxLength": 128,
+                        "minLength": 1,
+                        "title": "Name",
+                        "type": "string"
+                      },
+                      "position": {
+                        "title": "Position",
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "position"
+                    ],
+                    "title": "JointTarget",
+                    "type": "object"
+                  }
+                },
+                "additionalProperties": false,
+                "properties": {
+                  "entity_id": {
+                    "maxLength": 128,
+                    "minLength": 1,
+                    "title": "Entity Id",
+                    "type": "string"
+                  },
+                  "scene_id": {
+                    "format": "uuid",
+                    "title": "Scene Id",
+                    "type": "string"
+                  },
+                  "scene_version": {
+                    "minimum": 0,
+                    "title": "Scene Version",
+                    "type": "integer"
+                  },
+                  "episode": {
+                    "minimum": 0,
+                    "title": "Episode",
+                    "type": "integer"
+                  },
+                  "expected_step": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "Expected Step"
+                  },
+                  "targets": {
+                    "items": {
+                      "$ref": "#/$defs/JointTarget"
+                    },
+                    "maxItems": 32,
+                    "minItems": 1,
+                    "title": "Targets",
+                    "type": "array"
+                  },
+                  "straight_path": {
+                    "default": false,
+                    "description": "Synchronize all axes to one joint-space line.",
+                    "title": "Straight Path",
+                    "type": "boolean"
+                  },
+                  "minimum_duration": {
+                    "default": 1,
+                    "maximum": 10,
+                    "minimum": 0.1,
+                    "title": "Minimum Duration",
+                    "type": "number"
+                  },
+                  "timeout": {
+                    "default": 5,
+                    "maximum": 30,
+                    "minimum": 0.5,
+                    "title": "Timeout",
+                    "type": "number"
+                  },
+                  "tolerance": {
+                    "default": 0.03,
+                    "description": "Accepted position error per joint, in joint units. Keep the default unless the user asks for a precision: a joint carrying load settles slightly short of its target. The result reports every joint's measured position either way.",
+                    "maximum": 0.1,
+                    "minimum": 0.005,
+                    "title": "Tolerance",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "entity_id",
+                  "scene_id",
+                  "scene_version",
+                  "episode",
+                  "targets"
+                ],
+                "title": "MoveJoints",
+                "type": "object"
+              }
+            },
+            {
+              "name": "cancel_action",
+              "description": "Cancel a movement by action ID and hold its last reference target.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "action_id": {
+                    "format": "uuid",
+                    "title": "Action Id",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "action_id"
+                ],
+                "title": "CancelAction",
+                "type": "object"
+              }
+            },
+            {
+              "name": "discover_tools",
+              "description": "Discover implemented tools and world identity. {} loads core tools. Use group='objects', 'world', 'robots', 'cameras', 'datasets', 'training' or 'assets'. core: observe, simulate, move_joints and cancel_action for the selected robot, and training jobs. objects: add a box or ball, move, list or remove objects, and simulate. world: terrain, objects, catalog models, structures, surfaces, lights, sky, looks and checks. robots: list, spawn and select robots. cameras: RGB-D cameras. datasets: record and export LeRobot or COCO. training: tasks and configuration checks. assets: the asset catalog, and environments authored in Blender.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "group": {
+                    "default": "core",
+                    "enum": [
+                      "core",
+                      "objects",
+                      "world",
+                      "robots",
+                      "cameras",
+                      "datasets",
+                      "training",
+                      "assets"
+                    ],
+                    "title": "Group",
+                    "type": "string"
+                  }
+                },
+                "title": "DiscoverRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "ask_user",
+              "description": "Ask the person one short question when the task leaves out something only they can decide (where, which, how many, how big) and the scene does not answer it, e.g. 'add a camera' without saying where. Offer up to four concrete options. Waits for the answer, which the person may also type themselves.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "question": {
+                    "description": "One short question the person can answer.",
+                    "maxLength": 400,
+                    "minLength": 1,
+                    "title": "Question",
+                    "type": "string"
+                  },
+                  "options": {
+                    "default": [],
+                    "description": "Up to four concrete answers offered as buttons; the person may type another.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 4,
+                    "title": "Options",
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "question"
+                ],
+                "title": "AskUser",
+                "type": "object"
+              }
+            },
+            {
+              "name": "simulate",
+              "description": "Run the existing simulation for 0.1–5 seconds, pause, and return real state.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "seconds": {
+                    "maximum": 5,
+                    "minimum": 0.1,
+                    "title": "Seconds",
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "seconds"
+                ],
+                "title": "SimulateRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "recall_runs",
+              "description": "Find what earlier runs in this project measured, newest first: each run's request, status, movements with their measured results, acceptance verdict and cost. Use it when the person refers to an earlier run ('last time', 'again', 'the joint that stopped short').",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "query": {
+                    "anyOf": [
+                      {
+                        "maxLength": 200,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Words to find in earlier requests or joint names, e.g. 'calf' or 'camera'. Leave it out for the latest runs.",
+                    "title": "Query"
+                  },
+                  "joint": {
+                    "anyOf": [
+                      {
+                        "maxLength": 64,
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Only runs that moved this joint, e.g. 'RR_calf_joint'.",
+                    "title": "Joint"
+                  },
+                  "limit": {
+                    "default": 5,
+                    "description": "How many runs to return.",
+                    "maximum": 10,
+                    "minimum": 1,
+                    "title": "Limit",
+                    "type": "integer"
+                  }
+                },
+                "title": "RecallRuns",
+                "type": "object"
+              }
+            },
+            {
+              "name": "start_training",
+              "description": "Start mjlab / RSL-RL PPO for the selected robot on a built-in task or a custom task spec. Defaults to the selected robot's baseline, 1500 iterations, 256 environments and seed 42. Returns a job ID immediately; saves checkpoints and evaluates the task's own measures from rest. On the CPU a job is limited to 20 iterations and 64 environments: a check of the loop that learns no policy.",
+              "input_schema": {
+                "$defs": {
+                  "TerrainDefinition": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "default": "flat",
+                        "enum": [
+                          "flat",
+                          "stairs",
+                          "rough",
+                          "hurdles"
+                        ],
+                        "title": "Kind",
+                        "type": "string"
+                      },
+                      "seed": {
+                        "default": 42,
+                        "maximum": 2147483647,
+                        "minimum": 0,
+                        "title": "Seed",
+                        "type": "integer"
+                      },
+                      "size": {
+                        "default": 8,
+                        "maximum": 20,
+                        "minimum": 4,
+                        "title": "Size",
+                        "type": "number"
+                      },
+                      "step_height": {
+                        "default": 0.08,
+                        "maximum": 0.25,
+                        "minimum": 0.01,
+                        "title": "Step Height",
+                        "type": "number"
+                      },
+                      "step_width": {
+                        "default": 0.35,
+                        "maximum": 1,
+                        "minimum": 0.2,
+                        "title": "Step Width",
+                        "type": "number"
+                      },
+                      "roughness": {
+                        "default": 0.03,
+                        "maximum": 0.15,
+                        "minimum": 0,
+                        "title": "Roughness",
+                        "type": "number"
+                      },
+                      "hurdle_height": {
+                        "default": 0.12,
+                        "description": "Height of the hurdle bars, in meters. A Go2 steps over 0.12 m bars; to make a robot jump, set them taller than it can step over.",
+                        "maximum": 0.4,
+                        "minimum": 0.02,
+                        "title": "Hurdle Height",
+                        "type": "number"
+                      },
+                      "levels": {
+                        "default": 1,
+                        "description": "Patches in a row of rising difficulty, up to this terrain's own settings. Set by training: a task with a terrain curriculum trains on at least 10. Leave it at 1.",
+                        "maximum": 20,
+                        "minimum": 1,
+                        "title": "Levels",
+                        "type": "integer"
+                      },
+                      "patches": {
+                        "default": 1,
+                        "description": "Training only: patches of this terrain side by side, robots spread evenly across them, each patch drawn from the *_range settings. 1 trains on one patch at this terrain's own settings.",
+                        "maximum": 32,
+                        "minimum": 1,
+                        "title": "Patches",
+                        "type": "integer"
+                      },
+                      "step_height_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] stair rise in meters the patches draw from; with levels, rising from low to high. Evaluation uses step_height.",
+                        "title": "Step Height Range"
+                      },
+                      "step_width_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] tread depth in meters; harder patches are narrower. Evaluation uses step_width.",
+                        "title": "Step Width Range"
+                      },
+                      "roughness_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] bump height in meters for rough patches. Evaluation uses roughness.",
+                        "title": "Roughness Range"
+                      },
+                      "hurdle_height_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] bar height in meters for hurdle patches. Evaluation uses hurdle_height.",
+                        "title": "Hurdle Height Range"
+                      }
+                    },
+                    "title": "TerrainDefinition",
+                    "type": "object"
+                  }
+                },
+                "additionalProperties": false,
+                "properties": {
+                  "iterations": {
+                    "default": 1500,
+                    "maximum": 10000,
+                    "minimum": 10,
+                    "title": "Iterations",
+                    "type": "integer"
+                  },
+                  "num_envs": {
+                    "default": 256,
+                    "description": "Environments trained side by side. Legged robots fit 512-1024 on a 6 GB GPU; an arm uses far less, and manipulation learns from many more samples (mjlab's lift-cube recipe uses 4096).",
+                    "maximum": 4096,
+                    "minimum": 32,
+                    "title": "Num Envs",
+                    "type": "integer"
+                  },
+                  "seed": {
+                    "default": 42,
+                    "maximum": 2147483647,
+                    "minimum": 0,
+                    "title": "Seed",
+                    "type": "integer"
+                  },
+                  "task": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "A built-in task from list_training_tasks. Omit for the selected robot's baseline: walk, biped-walk, joint-pose or stabilize for source actuators.",
+                    "title": "Task"
+                  },
+                  "spec": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "A custom task instead of task: a spec document, usually {'extends': '<built-in task>', ...changes} as a JSON merge patch.",
+                    "title": "Spec"
+                  },
+                  "environment": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TerrainDefinition"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "world_variants": {
+                    "default": 1,
+                    "description": "Generated worlds only: train across this many of the world's training variants at once, robots spread evenly over them; each must be validated. 1 trains in the loaded variant; evaluation stays on the held-out one.",
+                    "maximum": 8,
+                    "minimum": 1,
+                    "title": "World Variants",
+                    "type": "integer"
+                  },
+                  "algorithm": {
+                    "const": "ppo",
+                    "default": "ppo",
+                    "title": "Algorithm",
+                    "type": "string"
+                  },
+                  "rollout_steps": {
+                    "default": 24,
+                    "maximum": 64,
+                    "minimum": 8,
+                    "title": "Rollout Steps",
+                    "type": "integer"
+                  },
+                  "minibatch_size": {
+                    "anyOf": [
+                      {
+                        "maximum": 32768,
+                        "minimum": 64,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "Minibatch Size"
+                  },
+                  "learning_rate": {
+                    "default": 0.001,
+                    "exclusiveMinimum": 0,
+                    "maximum": 0.01,
+                    "title": "Learning Rate",
+                    "type": "number"
+                  },
+                  "continue_from": {
+                    "anyOf": [
+                      {
+                        "format": "uuid",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "A finished job of this robot whose policy this one starts from, instead of from scratch: after changing rewards, terminations, events or curricula. Its observations and actions must be the same.",
+                    "title": "Continue From"
+                  }
+                },
+                "title": "TrainingRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "wait_for_training",
+              "description": "Wait until a job finishes, or for `minutes`, then return its report: each requirement as measured and as the policy measured at the start, how failed test episodes ended and which terminations ended them, and learning curves (total and per-term reward, episode length, the share of episodes each termination ended, curriculum levels, metrics) at five points. Waiting does not count against the run's time; it ends early if the training budget runs out or the person stops.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "job_id": {
+                    "format": "uuid",
+                    "title": "Job Id",
+                    "type": "string"
+                  },
+                  "minutes": {
+                    "anyOf": [
+                      {
+                        "exclusiveMinimum": 0,
+                        "maximum": 600,
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Return after this long with a progress report, to judge early whether it is learning; omit to wait until the job finishes.",
+                    "title": "Minutes"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "title": "TrainingWait",
+                "type": "object"
+              }
+            },
+            {
+              "name": "training_report",
+              "description": "A job's report now, as wait_for_training returns it: progress and learning curves while it trains, and its evaluation once finished. Use it for earlier attempts.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "job_id": {
+                    "format": "uuid",
+                    "title": "Job Id",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "title": "JobRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "training_status",
+              "description": "Read a job by job_id: actual iteration, TensorBoard metrics, checkpoint and measured evaluation. Use a real UUID from start_training or list_training_runs; never guess one. Never infer task success from training status alone.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "job_id": {
+                    "format": "uuid",
+                    "title": "Job Id",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "title": "JobRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "list_training_runs",
+              "description": "List this robot's saved training jobs: actual UUIDs, status and evaluation. Call this first to inspect an existing run. Takes exactly {}. observe cannot find job IDs.",
+              "input_schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            {
+              "name": "cancel_training",
+              "description": "Cancel this robot's training job by job_id; retain logs and checkpoints.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "job_id": {
+                    "format": "uuid",
+                    "title": "Job Id",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "title": "JobRequest",
+                "type": "object"
+              }
+            }
+          ],
+          "movement_adapter": "Waits for measured completion, then pauses physics. Returns a snapshot; the trace retains completion measurements.",
+          "groups": [
+            "core",
+            "world",
+            "objects",
+            "robots",
+            "cameras",
+            "datasets",
+            "training",
+            "assets"
+          ],
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.0,
+            "left_usd": 0.1
+          }
+        },
+        "started_at": "2026-12-04T09:25:27.154290Z",
+        "finished_at": "2026-12-04T09:25:27.167192Z"
+      },
+      {
+        "key": "tool-2",
+        "title": "observe",
+        "status": "succeeded",
+        "message": "Step 0 · 0.000 s",
+        "observation": {
+          "step": 0,
+          "time": 0.0,
+          "contacts": 0,
+          "robot": {
+            "id": "go2_1",
+            "position": [
+              0.0,
+              0.0,
+              0.550000011920929
+            ],
+            "quaternion": [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ],
+            "velocity": [
+              0.0,
+              0.0,
+              0.0
+            ],
+            "joints": [
+              {
+                "name": "FL_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "FL_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "FL_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              }
+            ],
+            "targets": [
+              {
+                "name": "FL_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "FL_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "FL_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "FR_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "RL_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_hip_joint",
+                "position": 0.0,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_thigh_joint",
+                "position": 0.8999999761581421,
+                "velocity": 0.0
+              },
+              {
+                "name": "RR_calf_joint",
+                "position": -1.7999999523162842,
+                "velocity": 0.0
+              }
+            ],
+            "bodies": [
+              {
+                "name": "base",
+                "position": [
+                  0.0,
+                  0.0,
+                  0.550000011920929
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "FL_hip",
+                "position": [
+                  0.19339999556541443,
+                  0.04650000110268593,
+                  0.550000011920929
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "FL_thigh",
+                "position": [
+                  0.19339999556541443,
+                  0.1420000046491623,
+                  0.550000011920929
+                ],
+                "quaternion": [
+                  0.9004471302032471,
+                  0.0,
+                  0.4349655210971832,
+                  0.0
+                ]
+              },
+              {
+                "name": "FL_calf",
+                "position": [
+                  0.026551365852355957,
+                  0.1420000046491623,
+                  0.41759705543518066
+                ],
+                "quaternion": [
+                  0.9004471302032471,
+                  0.0,
+                  -0.434965580701828,
+                  0.0
+                ]
+              },
+              {
+                "name": "FR_hip",
+                "position": [
+                  0.19339999556541443,
+                  -0.04650000110268593,
+                  0.550000011920929
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "FR_thigh",
+                "position": [
+                  0.19339999556541443,
+                  -0.1420000046491623,
+                  0.550000011920929
+                ],
+                "quaternion": [
+                  0.9004471302032471,
+                  0.0,
+                  0.4349655210971832,
+                  0.0
+                ]
+              },
+              {
+                "name": "FR_calf",
+                "position": [
+                  0.026551365852355957,
+                  -0.1420000046491623,
+                  0.41759705543518066
+                ],
+                "quaternion": [
+                  0.9004471302032471,
+                  0.0,
+                  -0.434965580701828,
+                  0.0
+                ]
+              },
+              {
+                "name": "RL_hip",
+                "position": [
+                  -0.19339999556541443,
+                  0.04650000110268593,
+                  0.550000011920929
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "RL_thigh",
+                "position": [
+                  -0.19339999556541443,
+                  0.1420000046491623,
+                  0.550000011920929
+                ],
+                "quaternion": [
+                  0.9004471302032471,
+                  0.0,
+                  0.4349655210971832,
+                  0.0
+                ]
+              },
+              {
+                "name": "RL_calf",
+                "position": [
+                  -0.3602486252784729,
+                  0.1420000046491623,
+                  0.41759705543518066
+                ],
+                "quaternion": [
+                  0.9004471302032471,
+                  0.0,
+                  -0.434965580701828,
+                  0.0
+                ]
+              },
+              {
+                "name": "RR_hip",
+                "position": [
+                  -0.19339999556541443,
+                  -0.04650000110268593,
+                  0.550000011920929
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ]
+              },
+              {
+                "name": "RR_thigh",
+                "position": [
+                  -0.19339999556541443,
+                  -0.1420000046491623,
+                  0.550000011920929
+                ],
+                "quaternion": [
+                  0.9004471302032471,
+                  0.0,
+                  0.4349655210971832,
+                  0.0
+                ]
+              },
+              {
+                "name": "RR_calf",
+                "position": [
+                  -0.3602486252784729,
+                  -0.1420000046491623,
+                  0.41759705543518066
+                ],
+                "quaternion": [
+                  0.9004471302032471,
+                  0.0,
+                  -0.434965580701828,
+                  0.0
+                ]
+              }
+            ]
+          }
+        },
+        "action": null,
+        "arguments": {},
+        "result": {
+          "scene_version": 0,
+          "revision": 3,
+          "status": "paused",
+          "ready": true,
+          "preparation": null,
+          "time": 0.0,
+          "steps": 0,
+          "episode": 0,
+          "timestep": 0.004166666666666667,
+          "backend": "mjlab",
+          "device": "cpu",
+          "error": null,
+          "contacts": 0,
+          "recording_dataset": null,
+          "action": null,
+          "scene": {
+            "id": "0f5dbc25-4c32-47d3-bd3f-e11712101cb1",
+            "version": 0,
+            "next_robot": 2,
+            "entities": [
+              {
+                "id": "ground",
+                "name": "Ground",
+                "label": "ground",
+                "shape": "plane",
+                "size": [
+                  20.0,
+                  20.0,
+                  0.0
+                ],
+                "position": [
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#444444",
+                "mass": 0.0,
+                "asset_id": null,
+                "initial_joints": [],
+                "controller": "passive",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              },
+              {
+                "id": "go2_1",
+                "name": "Unitree Go2 · 1",
+                "label": "robot",
+                "shape": "robot",
+                "size": [
+                  0.7535877565349274,
+                  0.3837414514098779,
+                  0.39028287473170553
+                ],
+                "position": [
+                  0.0,
+                  0.0,
+                  0.55
+                ],
+                "quaternion": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "tilt": [
+                  1.0,
+                  0.0,
+                  0.0,
+                  0.0
+                ],
+                "color": "#e0e1e4",
+                "mass": 15.206408000000003,
+                "asset_id": "unitree_go2",
+                "initial_joints": [
+                  {
+                    "name": "FL_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FL_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FL_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FR_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FR_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "FR_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RL_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RL_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RL_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RR_hip_joint",
+                    "position": 0.0,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RR_thigh_joint",
+                    "position": 0.9,
+                    "velocity": 0.0
+                  },
+                  {
+                    "name": "RR_calf_joint",
+                    "position": -1.8,
+                    "velocity": 0.0
+                  }
+                ],
+                "controller": "home_hold",
+                "friction": null,
+                "source": null,
+                "credit": null,
+                "recipe": null
+              }
+            ],
+            "terrain": {
+              "kind": "flat",
+              "seed": 42,
+              "size": 8.0,
+              "step_height": 0.08,
+              "step_width": 0.35,
+              "roughness": 0.03,
+              "hurdle_height": 0.12,
+              "levels": 1,
+              "patches": 1,
+              "step_height_range": null,
+              "step_width_range": null,
+              "roughness_range": null,
+              "hurdle_height_range": null
+            },
+            "cameras": [],
+            "source_environment": null,
+            "look": null
+          },
+          "entities": [
+            {
+              "id": "ground",
+              "position": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "quaternion": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "velocity": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "joints": [],
+              "targets": [],
+              "bodies": []
+            },
+            {
+              "id": "go2_1",
+              "position": [
+                0.0,
+                0.0,
+                0.550000011920929
+              ],
+              "quaternion": [
+                1.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "velocity": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "joints": [
+                {
+                  "name": "FL_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FL_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FL_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                }
+              ],
+              "targets": [
+                {
+                  "name": "FL_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FL_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FL_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "FR_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RL_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_hip_joint",
+                  "position": 0.0,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_thigh_joint",
+                  "position": 0.8999999761581421,
+                  "velocity": 0.0
+                },
+                {
+                  "name": "RR_calf_joint",
+                  "position": -1.7999999523162842,
+                  "velocity": 0.0
+                }
+              ],
+              "bodies": [
+                {
+                  "name": "base",
+                  "position": [
+                    0.0,
+                    0.0,
+                    0.550000011920929
+                  ],
+                  "quaternion": [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "FL_hip",
+                  "position": [
+                    0.19339999556541443,
+                    0.04650000110268593,
+                    0.550000011920929
+                  ],
+                  "quaternion": [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "FL_thigh",
+                  "position": [
+                    0.19339999556541443,
+                    0.1420000046491623,
+                    0.550000011920929
+                  ],
+                  "quaternion": [
+                    0.9004471302032471,
+                    0.0,
+                    0.4349655210971832,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "FL_calf",
+                  "position": [
+                    0.026551365852355957,
+                    0.1420000046491623,
+                    0.41759705543518066
+                  ],
+                  "quaternion": [
+                    0.9004471302032471,
+                    0.0,
+                    -0.434965580701828,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "FR_hip",
+                  "position": [
+                    0.19339999556541443,
+                    -0.04650000110268593,
+                    0.550000011920929
+                  ],
+                  "quaternion": [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "FR_thigh",
+                  "position": [
+                    0.19339999556541443,
+                    -0.1420000046491623,
+                    0.550000011920929
+                  ],
+                  "quaternion": [
+                    0.9004471302032471,
+                    0.0,
+                    0.4349655210971832,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "FR_calf",
+                  "position": [
+                    0.026551365852355957,
+                    -0.1420000046491623,
+                    0.41759705543518066
+                  ],
+                  "quaternion": [
+                    0.9004471302032471,
+                    0.0,
+                    -0.434965580701828,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "RL_hip",
+                  "position": [
+                    -0.19339999556541443,
+                    0.04650000110268593,
+                    0.550000011920929
+                  ],
+                  "quaternion": [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "RL_thigh",
+                  "position": [
+                    -0.19339999556541443,
+                    0.1420000046491623,
+                    0.550000011920929
+                  ],
+                  "quaternion": [
+                    0.9004471302032471,
+                    0.0,
+                    0.4349655210971832,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "RL_calf",
+                  "position": [
+                    -0.3602486252784729,
+                    0.1420000046491623,
+                    0.41759705543518066
+                  ],
+                  "quaternion": [
+                    0.9004471302032471,
+                    0.0,
+                    -0.434965580701828,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "RR_hip",
+                  "position": [
+                    -0.19339999556541443,
+                    -0.04650000110268593,
+                    0.550000011920929
+                  ],
+                  "quaternion": [
+                    1.0,
+                    0.0,
+                    0.0,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "RR_thigh",
+                  "position": [
+                    -0.19339999556541443,
+                    -0.1420000046491623,
+                    0.550000011920929
+                  ],
+                  "quaternion": [
+                    0.9004471302032471,
+                    0.0,
+                    0.4349655210971832,
+                    0.0
+                  ]
+                },
+                {
+                  "name": "RR_calf",
+                  "position": [
+                    -0.3602486252784729,
+                    -0.1420000046491623,
+                    0.41759705543518066
+                  ],
+                  "quaternion": [
+                    0.9004471302032471,
+                    0.0,
+                    -0.434965580701828,
+                    0.0
+                  ]
+                }
+              ]
+            }
+          ],
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.0002,
+            "left_usd": 0.0998
+          }
+        },
+        "started_at": "2026-12-04T09:25:31.108684Z",
+        "finished_at": "2026-12-04T09:25:31.129509Z"
+      },
+      {
+        "key": "tool-3",
+        "title": "discover_tools",
+        "status": "succeeded",
+        "message": "14 tools · 12 joint limits",
+        "observation": null,
+        "action": null,
+        "arguments": {
+          "group": "training"
+        },
+        "result": {
+          "entity_id": "go2_1",
+          "scene_id": "0f5dbc25-4c32-47d3-bd3f-e11712101cb1",
+          "scene_version": 0,
+          "episode": 0,
+          "units": "meters; Z-up; quaternion wxyz; joints rad and rad/s",
+          "capabilities": {
+            "entity_id": "go2_1",
+            "tools": [
+              "observe",
+              "move_joints",
+              "cancel_action"
+            ],
+            "joints": [
+              {
+                "name": "FL_hip_joint",
+                "lower": -1.0472,
+                "upper": 1.0472
+              },
+              {
+                "name": "FL_thigh_joint",
+                "lower": -1.5708,
+                "upper": 3.4907
+              },
+              {
+                "name": "FL_calf_joint",
+                "lower": -2.7227,
+                "upper": -0.83776
+              },
+              {
+                "name": "FR_hip_joint",
+                "lower": -1.0472,
+                "upper": 1.0472
+              },
+              {
+                "name": "FR_thigh_joint",
+                "lower": -1.5708,
+                "upper": 3.4907
+              },
+              {
+                "name": "FR_calf_joint",
+                "lower": -2.7227,
+                "upper": -0.83776
+              },
+              {
+                "name": "RL_hip_joint",
+                "lower": -1.0472,
+                "upper": 1.0472
+              },
+              {
+                "name": "RL_thigh_joint",
+                "lower": -0.5236,
+                "upper": 4.5379
+              },
+              {
+                "name": "RL_calf_joint",
+                "lower": -2.7227,
+                "upper": -0.83776
+              },
+              {
+                "name": "RR_hip_joint",
+                "lower": -1.0472,
+                "upper": 1.0472
+              },
+              {
+                "name": "RR_thigh_joint",
+                "lower": -0.5236,
+                "upper": 4.5379
+              },
+              {
+                "name": "RR_calf_joint",
+                "lower": -2.7227,
+                "upper": -0.83776
+              }
+            ]
+          },
+          "tools": [
+            {
+              "name": "observe",
+              "description": "Read the latest immutable snapshot. Takes no arguments: call with {}.",
+              "input_schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            {
+              "name": "discover_tools",
+              "description": "Discover implemented tools and world identity. {} loads core tools. Use group='objects', 'world', 'robots', 'cameras', 'datasets', 'training' or 'assets'. core: observe, simulate, move_joints and cancel_action for the selected robot, and training jobs. objects: add a box or ball, move, list or remove objects, and simulate. world: terrain, objects, catalog models, structures, surfaces, lights, sky, looks and checks. robots: list, spawn and select robots. cameras: RGB-D cameras. datasets: record and export LeRobot or COCO. training: tasks and configuration checks. assets: the asset catalog, and environments authored in Blender.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "group": {
+                    "default": "core",
+                    "enum": [
+                      "core",
+                      "objects",
+                      "world",
+                      "robots",
+                      "cameras",
+                      "datasets",
+                      "training",
+                      "assets"
+                    ],
+                    "title": "Group",
+                    "type": "string"
+                  }
+                },
+                "title": "DiscoverRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "ask_user",
+              "description": "Ask the person one short question when the task leaves out something only they can decide (where, which, how many, how big) and the scene does not answer it, e.g. 'add a camera' without saying where. Offer up to four concrete options. Waits for the answer, which the person may also type themselves.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "question": {
+                    "description": "One short question the person can answer.",
+                    "maxLength": 400,
+                    "minLength": 1,
+                    "title": "Question",
+                    "type": "string"
+                  },
+                  "options": {
+                    "default": [],
+                    "description": "Up to four concrete answers offered as buttons; the person may type another.",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 4,
+                    "title": "Options",
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "question"
+                ],
+                "title": "AskUser",
+                "type": "object"
+              }
+            },
+            {
+              "name": "list_training_tasks",
+              "description": "List the built-in tasks with the robots and worlds each suits and what passing requires, trainable robots, algorithms, and how to write a custom task spec.",
+              "input_schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            {
+              "name": "describe_training_task",
+              "description": "Return one built-in task's complete spec: control, sensors, commands, observations, rewards, terminations, events and evaluation, with the exact names a custom spec that extends it can change.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "task": {
+                    "description": "A built-in task ID from list_training_tasks.",
+                    "title": "Task",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "task"
+                ],
+                "title": "TaskQuery",
+                "type": "object"
+              }
+            },
+            {
+              "name": "list_training_terms",
+              "description": "Search mjlab's reward, observation, termination, event, metric and curriculum functions by kind and words; returns their parameters and descriptions, and the expression language for anything no term covers.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "anyOf": [
+                      {
+                        "enum": [
+                          "reward",
+                          "observation",
+                          "termination",
+                          "event",
+                          "metric",
+                          "curriculum"
+                        ],
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "Kind"
+                  },
+                  "query": {
+                    "default": "",
+                    "description": "Words in the term's name or description.",
+                    "maxLength": 64,
+                    "title": "Query",
+                    "type": "string"
+                  },
+                  "limit": {
+                    "default": 20,
+                    "maximum": 60,
+                    "minimum": 1,
+                    "title": "Limit",
+                    "type": "integer"
+                  }
+                },
+                "title": "TermQuery",
+                "type": "object"
+              }
+            },
+            {
+              "name": "validate_training",
+              "description": "Validate training arguments and the task spec without starting a job. Returns the task, selected robot, copied environment, excluded entities, rollout batch and optimizer mini-batches.",
+              "input_schema": {
+                "$defs": {
+                  "TerrainDefinition": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "default": "flat",
+                        "enum": [
+                          "flat",
+                          "stairs",
+                          "rough",
+                          "hurdles"
+                        ],
+                        "title": "Kind",
+                        "type": "string"
+                      },
+                      "seed": {
+                        "default": 42,
+                        "maximum": 2147483647,
+                        "minimum": 0,
+                        "title": "Seed",
+                        "type": "integer"
+                      },
+                      "size": {
+                        "default": 8,
+                        "maximum": 20,
+                        "minimum": 4,
+                        "title": "Size",
+                        "type": "number"
+                      },
+                      "step_height": {
+                        "default": 0.08,
+                        "maximum": 0.25,
+                        "minimum": 0.01,
+                        "title": "Step Height",
+                        "type": "number"
+                      },
+                      "step_width": {
+                        "default": 0.35,
+                        "maximum": 1,
+                        "minimum": 0.2,
+                        "title": "Step Width",
+                        "type": "number"
+                      },
+                      "roughness": {
+                        "default": 0.03,
+                        "maximum": 0.15,
+                        "minimum": 0,
+                        "title": "Roughness",
+                        "type": "number"
+                      },
+                      "hurdle_height": {
+                        "default": 0.12,
+                        "description": "Height of the hurdle bars, in meters. A Go2 steps over 0.12 m bars; to make a robot jump, set them taller than it can step over.",
+                        "maximum": 0.4,
+                        "minimum": 0.02,
+                        "title": "Hurdle Height",
+                        "type": "number"
+                      },
+                      "levels": {
+                        "default": 1,
+                        "description": "Patches in a row of rising difficulty, up to this terrain's own settings. Set by training: a task with a terrain curriculum trains on at least 10. Leave it at 1.",
+                        "maximum": 20,
+                        "minimum": 1,
+                        "title": "Levels",
+                        "type": "integer"
+                      },
+                      "patches": {
+                        "default": 1,
+                        "description": "Training only: patches of this terrain side by side, robots spread evenly across them, each patch drawn from the *_range settings. 1 trains on one patch at this terrain's own settings.",
+                        "maximum": 32,
+                        "minimum": 1,
+                        "title": "Patches",
+                        "type": "integer"
+                      },
+                      "step_height_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] stair rise in meters the patches draw from; with levels, rising from low to high. Evaluation uses step_height.",
+                        "title": "Step Height Range"
+                      },
+                      "step_width_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] tread depth in meters; harder patches are narrower. Evaluation uses step_width.",
+                        "title": "Step Width Range"
+                      },
+                      "roughness_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] bump height in meters for rough patches. Evaluation uses roughness.",
+                        "title": "Roughness Range"
+                      },
+                      "hurdle_height_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] bar height in meters for hurdle patches. Evaluation uses hurdle_height.",
+                        "title": "Hurdle Height Range"
+                      }
+                    },
+                    "title": "TerrainDefinition",
+                    "type": "object"
+                  }
+                },
+                "additionalProperties": false,
+                "properties": {
+                  "iterations": {
+                    "default": 1500,
+                    "maximum": 10000,
+                    "minimum": 10,
+                    "title": "Iterations",
+                    "type": "integer"
+                  },
+                  "num_envs": {
+                    "default": 256,
+                    "description": "Environments trained side by side. Legged robots fit 512-1024 on a 6 GB GPU; an arm uses far less, and manipulation learns from many more samples (mjlab's lift-cube recipe uses 4096).",
+                    "maximum": 4096,
+                    "minimum": 32,
+                    "title": "Num Envs",
+                    "type": "integer"
+                  },
+                  "seed": {
+                    "default": 42,
+                    "maximum": 2147483647,
+                    "minimum": 0,
+                    "title": "Seed",
+                    "type": "integer"
+                  },
+                  "task": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "A built-in task from list_training_tasks. Omit for the selected robot's baseline: walk, biped-walk, joint-pose or stabilize for source actuators.",
+                    "title": "Task"
+                  },
+                  "spec": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "A custom task instead of task: a spec document, usually {'extends': '<built-in task>', ...changes} as a JSON merge patch.",
+                    "title": "Spec"
+                  },
+                  "environment": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TerrainDefinition"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "world_variants": {
+                    "default": 1,
+                    "description": "Generated worlds only: train across this many of the world's training variants at once, robots spread evenly over them; each must be validated. 1 trains in the loaded variant; evaluation stays on the held-out one.",
+                    "maximum": 8,
+                    "minimum": 1,
+                    "title": "World Variants",
+                    "type": "integer"
+                  },
+                  "algorithm": {
+                    "const": "ppo",
+                    "default": "ppo",
+                    "title": "Algorithm",
+                    "type": "string"
+                  },
+                  "rollout_steps": {
+                    "default": 24,
+                    "maximum": 64,
+                    "minimum": 8,
+                    "title": "Rollout Steps",
+                    "type": "integer"
+                  },
+                  "minibatch_size": {
+                    "anyOf": [
+                      {
+                        "maximum": 32768,
+                        "minimum": 64,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "Minibatch Size"
+                  },
+                  "learning_rate": {
+                    "default": 0.001,
+                    "exclusiveMinimum": 0,
+                    "maximum": 0.01,
+                    "title": "Learning Rate",
+                    "type": "number"
+                  },
+                  "continue_from": {
+                    "anyOf": [
+                      {
+                        "format": "uuid",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "A finished job of this robot whose policy this one starts from, instead of from scratch: after changing rewards, terminations, events or curricula. Its observations and actions must be the same.",
+                    "title": "Continue From"
+                  }
+                },
+                "title": "TrainingRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "preflight_training",
+              "description": "Build the task on four environments for one simulated second, holding the robot's default pose, and report every term's range and any problem: values that are not finite, terminations that end every episode at rest. Takes about 20 seconds.",
+              "input_schema": {
+                "$defs": {
+                  "TerrainDefinition": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "default": "flat",
+                        "enum": [
+                          "flat",
+                          "stairs",
+                          "rough",
+                          "hurdles"
+                        ],
+                        "title": "Kind",
+                        "type": "string"
+                      },
+                      "seed": {
+                        "default": 42,
+                        "maximum": 2147483647,
+                        "minimum": 0,
+                        "title": "Seed",
+                        "type": "integer"
+                      },
+                      "size": {
+                        "default": 8,
+                        "maximum": 20,
+                        "minimum": 4,
+                        "title": "Size",
+                        "type": "number"
+                      },
+                      "step_height": {
+                        "default": 0.08,
+                        "maximum": 0.25,
+                        "minimum": 0.01,
+                        "title": "Step Height",
+                        "type": "number"
+                      },
+                      "step_width": {
+                        "default": 0.35,
+                        "maximum": 1,
+                        "minimum": 0.2,
+                        "title": "Step Width",
+                        "type": "number"
+                      },
+                      "roughness": {
+                        "default": 0.03,
+                        "maximum": 0.15,
+                        "minimum": 0,
+                        "title": "Roughness",
+                        "type": "number"
+                      },
+                      "hurdle_height": {
+                        "default": 0.12,
+                        "description": "Height of the hurdle bars, in meters. A Go2 steps over 0.12 m bars; to make a robot jump, set them taller than it can step over.",
+                        "maximum": 0.4,
+                        "minimum": 0.02,
+                        "title": "Hurdle Height",
+                        "type": "number"
+                      },
+                      "levels": {
+                        "default": 1,
+                        "description": "Patches in a row of rising difficulty, up to this terrain's own settings. Set by training: a task with a terrain curriculum trains on at least 10. Leave it at 1.",
+                        "maximum": 20,
+                        "minimum": 1,
+                        "title": "Levels",
+                        "type": "integer"
+                      },
+                      "patches": {
+                        "default": 1,
+                        "description": "Training only: patches of this terrain side by side, robots spread evenly across them, each patch drawn from the *_range settings. 1 trains on one patch at this terrain's own settings.",
+                        "maximum": 32,
+                        "minimum": 1,
+                        "title": "Patches",
+                        "type": "integer"
+                      },
+                      "step_height_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] stair rise in meters the patches draw from; with levels, rising from low to high. Evaluation uses step_height.",
+                        "title": "Step Height Range"
+                      },
+                      "step_width_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] tread depth in meters; harder patches are narrower. Evaluation uses step_width.",
+                        "title": "Step Width Range"
+                      },
+                      "roughness_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] bump height in meters for rough patches. Evaluation uses roughness.",
+                        "title": "Roughness Range"
+                      },
+                      "hurdle_height_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] bar height in meters for hurdle patches. Evaluation uses hurdle_height.",
+                        "title": "Hurdle Height Range"
+                      }
+                    },
+                    "title": "TerrainDefinition",
+                    "type": "object"
+                  }
+                },
+                "additionalProperties": false,
+                "properties": {
+                  "iterations": {
+                    "default": 1500,
+                    "maximum": 10000,
+                    "minimum": 10,
+                    "title": "Iterations",
+                    "type": "integer"
+                  },
+                  "num_envs": {
+                    "default": 256,
+                    "description": "Environments trained side by side. Legged robots fit 512-1024 on a 6 GB GPU; an arm uses far less, and manipulation learns from many more samples (mjlab's lift-cube recipe uses 4096).",
+                    "maximum": 4096,
+                    "minimum": 32,
+                    "title": "Num Envs",
+                    "type": "integer"
+                  },
+                  "seed": {
+                    "default": 42,
+                    "maximum": 2147483647,
+                    "minimum": 0,
+                    "title": "Seed",
+                    "type": "integer"
+                  },
+                  "task": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "A built-in task from list_training_tasks. Omit for the selected robot's baseline: walk, biped-walk, joint-pose or stabilize for source actuators.",
+                    "title": "Task"
+                  },
+                  "spec": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "A custom task instead of task: a spec document, usually {'extends': '<built-in task>', ...changes} as a JSON merge patch.",
+                    "title": "Spec"
+                  },
+                  "environment": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TerrainDefinition"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "world_variants": {
+                    "default": 1,
+                    "description": "Generated worlds only: train across this many of the world's training variants at once, robots spread evenly over them; each must be validated. 1 trains in the loaded variant; evaluation stays on the held-out one.",
+                    "maximum": 8,
+                    "minimum": 1,
+                    "title": "World Variants",
+                    "type": "integer"
+                  },
+                  "algorithm": {
+                    "const": "ppo",
+                    "default": "ppo",
+                    "title": "Algorithm",
+                    "type": "string"
+                  },
+                  "rollout_steps": {
+                    "default": 24,
+                    "maximum": 64,
+                    "minimum": 8,
+                    "title": "Rollout Steps",
+                    "type": "integer"
+                  },
+                  "minibatch_size": {
+                    "anyOf": [
+                      {
+                        "maximum": 32768,
+                        "minimum": 64,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "Minibatch Size"
+                  },
+                  "learning_rate": {
+                    "default": 0.001,
+                    "exclusiveMinimum": 0,
+                    "maximum": 0.01,
+                    "title": "Learning Rate",
+                    "type": "number"
+                  },
+                  "continue_from": {
+                    "anyOf": [
+                      {
+                        "format": "uuid",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "A finished job of this robot whose policy this one starts from, instead of from scratch: after changing rewards, terminations, events or curricula. Its observations and actions must be the same.",
+                    "title": "Continue From"
+                  }
+                },
+                "title": "TrainingRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "start_training",
+              "description": "Start mjlab / RSL-RL PPO for the selected robot on a built-in task or a custom task spec. Defaults to the selected robot's baseline, 1500 iterations, 256 environments and seed 42. Returns a job ID immediately; saves checkpoints and evaluates the task's own measures from rest. On the CPU a job is limited to 20 iterations and 64 environments: a check of the loop that learns no policy.",
+              "input_schema": {
+                "$defs": {
+                  "TerrainDefinition": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "kind": {
+                        "default": "flat",
+                        "enum": [
+                          "flat",
+                          "stairs",
+                          "rough",
+                          "hurdles"
+                        ],
+                        "title": "Kind",
+                        "type": "string"
+                      },
+                      "seed": {
+                        "default": 42,
+                        "maximum": 2147483647,
+                        "minimum": 0,
+                        "title": "Seed",
+                        "type": "integer"
+                      },
+                      "size": {
+                        "default": 8,
+                        "maximum": 20,
+                        "minimum": 4,
+                        "title": "Size",
+                        "type": "number"
+                      },
+                      "step_height": {
+                        "default": 0.08,
+                        "maximum": 0.25,
+                        "minimum": 0.01,
+                        "title": "Step Height",
+                        "type": "number"
+                      },
+                      "step_width": {
+                        "default": 0.35,
+                        "maximum": 1,
+                        "minimum": 0.2,
+                        "title": "Step Width",
+                        "type": "number"
+                      },
+                      "roughness": {
+                        "default": 0.03,
+                        "maximum": 0.15,
+                        "minimum": 0,
+                        "title": "Roughness",
+                        "type": "number"
+                      },
+                      "hurdle_height": {
+                        "default": 0.12,
+                        "description": "Height of the hurdle bars, in meters. A Go2 steps over 0.12 m bars; to make a robot jump, set them taller than it can step over.",
+                        "maximum": 0.4,
+                        "minimum": 0.02,
+                        "title": "Hurdle Height",
+                        "type": "number"
+                      },
+                      "levels": {
+                        "default": 1,
+                        "description": "Patches in a row of rising difficulty, up to this terrain's own settings. Set by training: a task with a terrain curriculum trains on at least 10. Leave it at 1.",
+                        "maximum": 20,
+                        "minimum": 1,
+                        "title": "Levels",
+                        "type": "integer"
+                      },
+                      "patches": {
+                        "default": 1,
+                        "description": "Training only: patches of this terrain side by side, robots spread evenly across them, each patch drawn from the *_range settings. 1 trains on one patch at this terrain's own settings.",
+                        "maximum": 32,
+                        "minimum": 1,
+                        "title": "Patches",
+                        "type": "integer"
+                      },
+                      "step_height_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] stair rise in meters the patches draw from; with levels, rising from low to high. Evaluation uses step_height.",
+                        "title": "Step Height Range"
+                      },
+                      "step_width_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] tread depth in meters; harder patches are narrower. Evaluation uses step_width.",
+                        "title": "Step Width Range"
+                      },
+                      "roughness_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] bump height in meters for rough patches. Evaluation uses roughness.",
+                        "title": "Roughness Range"
+                      },
+                      "hurdle_height_range": {
+                        "anyOf": [
+                          {
+                            "maxItems": 2,
+                            "minItems": 2,
+                            "prefixItems": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "number"
+                              }
+                            ],
+                            "type": "array"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "default": null,
+                        "description": "Training only: [low, high] bar height in meters for hurdle patches. Evaluation uses hurdle_height.",
+                        "title": "Hurdle Height Range"
+                      }
+                    },
+                    "title": "TerrainDefinition",
+                    "type": "object"
+                  }
+                },
+                "additionalProperties": false,
+                "properties": {
+                  "iterations": {
+                    "default": 1500,
+                    "maximum": 10000,
+                    "minimum": 10,
+                    "title": "Iterations",
+                    "type": "integer"
+                  },
+                  "num_envs": {
+                    "default": 256,
+                    "description": "Environments trained side by side. Legged robots fit 512-1024 on a 6 GB GPU; an arm uses far less, and manipulation learns from many more samples (mjlab's lift-cube recipe uses 4096).",
+                    "maximum": 4096,
+                    "minimum": 32,
+                    "title": "Num Envs",
+                    "type": "integer"
+                  },
+                  "seed": {
+                    "default": 42,
+                    "maximum": 2147483647,
+                    "minimum": 0,
+                    "title": "Seed",
+                    "type": "integer"
+                  },
+                  "task": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "A built-in task from list_training_tasks. Omit for the selected robot's baseline: walk, biped-walk, joint-pose or stabilize for source actuators.",
+                    "title": "Task"
+                  },
+                  "spec": {
+                    "anyOf": [
+                      {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "A custom task instead of task: a spec document, usually {'extends': '<built-in task>', ...changes} as a JSON merge patch.",
+                    "title": "Spec"
+                  },
+                  "environment": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/$defs/TerrainDefinition"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "world_variants": {
+                    "default": 1,
+                    "description": "Generated worlds only: train across this many of the world's training variants at once, robots spread evenly over them; each must be validated. 1 trains in the loaded variant; evaluation stays on the held-out one.",
+                    "maximum": 8,
+                    "minimum": 1,
+                    "title": "World Variants",
+                    "type": "integer"
+                  },
+                  "algorithm": {
+                    "const": "ppo",
+                    "default": "ppo",
+                    "title": "Algorithm",
+                    "type": "string"
+                  },
+                  "rollout_steps": {
+                    "default": 24,
+                    "maximum": 64,
+                    "minimum": 8,
+                    "title": "Rollout Steps",
+                    "type": "integer"
+                  },
+                  "minibatch_size": {
+                    "anyOf": [
+                      {
+                        "maximum": 32768,
+                        "minimum": 64,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "title": "Minibatch Size"
+                  },
+                  "learning_rate": {
+                    "default": 0.001,
+                    "exclusiveMinimum": 0,
+                    "maximum": 0.01,
+                    "title": "Learning Rate",
+                    "type": "number"
+                  },
+                  "continue_from": {
+                    "anyOf": [
+                      {
+                        "format": "uuid",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "A finished job of this robot whose policy this one starts from, instead of from scratch: after changing rewards, terminations, events or curricula. Its observations and actions must be the same.",
+                    "title": "Continue From"
+                  }
+                },
+                "title": "TrainingRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "wait_for_training",
+              "description": "Wait until a job finishes, or for `minutes`, then return its report: each requirement as measured and as the policy measured at the start, how failed test episodes ended and which terminations ended them, and learning curves (total and per-term reward, episode length, the share of episodes each termination ended, curriculum levels, metrics) at five points. Waiting does not count against the run's time; it ends early if the training budget runs out or the person stops.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "job_id": {
+                    "format": "uuid",
+                    "title": "Job Id",
+                    "type": "string"
+                  },
+                  "minutes": {
+                    "anyOf": [
+                      {
+                        "exclusiveMinimum": 0,
+                        "maximum": 600,
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Return after this long with a progress report, to judge early whether it is learning; omit to wait until the job finishes.",
+                    "title": "Minutes"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "title": "TrainingWait",
+                "type": "object"
+              }
+            },
+            {
+              "name": "training_report",
+              "description": "A job's report now, as wait_for_training returns it: progress and learning curves while it trains, and its evaluation once finished. Use it for earlier attempts.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "job_id": {
+                    "format": "uuid",
+                    "title": "Job Id",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "title": "JobRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "training_status",
+              "description": "Read a job by job_id: actual iteration, TensorBoard metrics, checkpoint and measured evaluation. Use a real UUID from start_training or list_training_runs; never guess one. Never infer task success from training status alone.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "job_id": {
+                    "format": "uuid",
+                    "title": "Job Id",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "title": "JobRequest",
+                "type": "object"
+              }
+            },
+            {
+              "name": "list_training_runs",
+              "description": "List this robot's saved training jobs: actual UUIDs, status and evaluation. Call this first to inspect an existing run. Takes exactly {}. observe cannot find job IDs.",
+              "input_schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              }
+            },
+            {
+              "name": "cancel_training",
+              "description": "Cancel this robot's training job by job_id; retain logs and checkpoints.",
+              "input_schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "job_id": {
+                    "format": "uuid",
+                    "title": "Job Id",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "job_id"
+                ],
+                "title": "JobRequest",
+                "type": "object"
+              }
+            }
+          ],
+          "movement_adapter": "Waits for measured completion, then pauses physics. Returns a snapshot; the trace retains completion measurements.",
+          "groups": [
+            "core",
+            "world",
+            "objects",
+            "robots",
+            "cameras",
+            "datasets",
+            "training",
+            "assets"
+          ],
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.0002,
+            "left_usd": 0.0998
+          }
+        },
+        "started_at": "2026-12-04T09:25:31.108803Z",
+        "finished_at": "2026-12-04T09:25:31.127293Z"
+      },
+      {
+        "key": "tool-4",
+        "title": "list_training_tasks",
+        "status": "succeeded",
+        "message": "",
+        "observation": null,
+        "action": null,
+        "arguments": {},
+        "result": {
+          "selected_robot": {
+            "asset_id": "unitree_go2",
+            "kinds": [
+              "quadruped"
+            ],
+            "world": "flat",
+            "tasks_here": [
+              "jump",
+              "push-ball",
+              "stand-up",
+              "turn",
+              "walk"
+            ]
+          },
+          "robots": {
+            "unitree_go2": [
+              "quadruped"
+            ],
+            "unitree_go1": [
+              "quadruped"
+            ],
+            "menagerie_g1_feadf76d42f8": [
+              "biped"
+            ]
+          },
+          "tasks": [
+            {
+              "task": "biped-walk",
+              "title": "Walk on two legs",
+              "description": "Track a forward velocity command on flat ground with a two-legged robot, using its own feet and standing height.",
+              "robots": [
+                "biped"
+              ],
+              "worlds": [
+                "flat",
+                "generated"
+              ],
+              "rewards": [
+                "action_rate_l2",
+                "air_time",
+                "angular_momentum",
+                "body_ang_vel",
+                "dof_pos_limits",
+                "foot_clearance",
+                "foot_slip",
+                "foot_swing_height",
+                "gait_balance",
+                "planted_foot",
+                "pose",
+                "soft_landing",
+                "track_angular_velocity",
+                "track_linear_velocity",
+                "upright"
+              ],
+              "passes_when": [
+                "survival ≥ 0.875",
+                "Velocity error < 0.2 m/s",
+                "Forward distance > 6 m",
+                "Foot most in the air < 0.8",
+                "Foot least in the air > 0.1",
+                "Swing time ≥ 0.1 s",
+                "Body height ≥ {crouch_height} m"
+              ]
+            },
+            {
+              "task": "hurdles",
+              "title": "Clear hurdles",
+              "description": "Walk forward at 0.5 m/s over rings of hurdle bars, reading them with a height scan. Training starts on low bars and mjlab's terrain curriculum moves robots that get through to taller ones; evaluation uses the terrain's own hurdle height. As in mjlab's rough-terrain recipe, only the body and upper legs touching down end an episode: a shin brushing a bar is no fall.",
+              "robots": [
+                "quadruped"
+              ],
+              "worlds": [
+                "hurdles"
+              ],
+              "rewards": [
+                "action_rate_l2",
+                "air_time",
+                "angular_momentum",
+                "body_ang_vel",
+                "dof_pos_limits",
+                "foot_clearance",
+                "foot_slip",
+                "foot_swing_height",
+                "gait_balance",
+                "planted_foot",
+                "pose",
+                "soft_landing",
+                "track_angular_velocity",
+                "track_linear_velocity",
+                "upright"
+              ],
+              "passes_when": [
+                "survival ≥ 0.875",
+                "Cleared every hurdle ≥ 0.875",
+                "Forward distance > 6 m",
+                "Foot most in the air < 0.8",
+                "Foot least in the air > 0.1",
+                "Swing time ≥ 0.1 s",
+                "Body clearance ≥ {crouch_height} m"
+              ]
+            },
+            {
+              "task": "joint-pose",
+              "title": "Reach and hold a joint pose",
+              "description": "Recover the home pose from a perturbed start on a fixed-base mechanism. For a specific joint angle, replace the pose reward and the error measure with expressions using the joint name and target in radians (meters for slide joints).",
+              "robots": [
+                "fixed-base",
+                "arm"
+              ],
+              "worlds": [
+                "flat",
+                "generated"
+              ],
+              "rewards": [
+                "pose",
+                "smooth"
+              ],
+              "passes_when": [
+                "Mean absolute joint error ≤ 0.05",
+                "survival ≥ 1"
+              ]
+            },
+            {
+              "task": "jump",
+              "title": "Jump in place",
+              "description": "Jump straight up with all four feet leaving the ground and land upright, staying on the spot.",
+              "robots": [
+                "quadruped"
+              ],
+              "worlds": [
+                "flat"
+              ],
+              "rewards": [
+                "action_rate_l2",
+                "dof_pos_limits",
+                "soft_landing",
+                "upright",
+                "flight",
+                "push_off",
+                "stay",
+                "symmetric"
+              ],
+              "passes_when": [
+                "survival ≥ 0.875",
+                "Jumped with all feet off the ground ≥ 0.875",
+                "Highest rise ≥ 0.1 m",
+                "Drift speed < 0.3 m/s"
+              ]
+            },
+            {
+              "task": "place",
+              "title": "Pick up an object and put it at a target",
+              "description": "An arm reaches the object named item, grasps it between its fingers, lifts it and holds it at the target, wherever on the surface in front of it the object starts: the floor, or the table or counter the arm is bolted to, from whose top heights then count (after mjlab's lift-cube task, with grasp shaping: both fingers on the item with it between them, and lifting it while so held). Grasping takes many samples: train on 4096 environments, or 2048 when a container of many convex pieces fills the GPU's memory (the failed job says so); the Panda's grip shows by about iteration 400 and lifting follows. To carry something else, give objects.item a catalog model (shape mesh) small enough for the gripper's opening, add others such as a bowl (a mesh object heavy enough to stay put), point the place command's target just above the container, and make the evaluation measure what was asked, such as the item resting inside the container at the end.",
+              "robots": [
+                "arm"
+              ],
+              "worlds": [
+                "flat",
+                "generated"
+              ],
+              "rewards": [
+                "lift",
+                "lift_precise",
+                "action_rate_l2",
+                "joint_pos_limits",
+                "joint_vel_hinge",
+                "hand_on_ground",
+                "grip",
+                "lifted",
+                "pressed"
+              ],
+              "passes_when": [
+                "Object held at the target ≥ 0.75"
+              ]
+            },
+            {
+              "task": "push-ball",
+              "title": "Push a ball forward",
+              "description": "Walk forward at 0.5 m/s dribbling a football, keeping it just ahead of the chest.",
+              "robots": [
+                "quadruped"
+              ],
+              "worlds": [
+                "flat"
+              ],
+              "rewards": [
+                "action_rate_l2",
+                "air_time",
+                "angular_momentum",
+                "body_ang_vel",
+                "dof_pos_limits",
+                "foot_clearance",
+                "foot_slip",
+                "foot_swing_height",
+                "gait_balance",
+                "planted_foot",
+                "pose",
+                "soft_landing",
+                "track_angular_velocity",
+                "track_linear_velocity",
+                "upright",
+                "ball_forward",
+                "ball_ahead",
+                "ball_under"
+              ],
+              "passes_when": [
+                "survival ≥ 0.875",
+                "Ball pushed forward > 4 m",
+                "Ball distance from the body < 1 m",
+                "Ball ahead of the body ≥ 0.35 m",
+                "Swing time ≥ 0.1 s"
+              ]
+            },
+            {
+              "task": "stabilize",
+              "title": "Steady the robot with its own actuators",
+              "description": "Reduce the measured linear motion of the robot's links. Each policy output drives one original actuator in MJCF order. Zero action uses the source starting control. Extend this baseline to specify a task and its pass criteria.",
+              "robots": [
+                "source-actuated"
+              ],
+              "worlds": [
+                "flat",
+                "generated"
+              ],
+              "rewards": [
+                "steady",
+                "smooth"
+              ],
+              "passes_when": [
+                "RMS link velocity component ≤ 0.05 m/s",
+                "survival ≥ 1"
+              ]
+            },
+            {
+              "task": "stairs",
+              "title": "Climb stairs",
+              "description": "Walk forward at 0.5 m/s up a flight of stairs onto its top platform, reading the steps ahead with a height scan.",
+              "robots": [
+                "quadruped"
+              ],
+              "worlds": [
+                "stairs"
+              ],
+              "rewards": [
+                "action_rate_l2",
+                "air_time",
+                "angular_momentum",
+                "body_ang_vel",
+                "dof_pos_limits",
+                "foot_clearance",
+                "foot_slip",
+                "foot_swing_height",
+                "gait_balance",
+                "planted_foot",
+                "pose",
+                "soft_landing",
+                "track_angular_velocity",
+                "track_linear_velocity",
+                "upright"
+              ],
+              "passes_when": [
+                "survival ≥ 0.875",
+                "Reached the top platform ≥ 0.875",
+                "Ascent ≥ 2 steps",
+                "Forward distance > 2 m"
+              ]
+            },
+            {
+              "task": "stand-up",
+              "title": "Stand up after a fall",
+              "description": "Roll over from lying on the side or back, get up on four feet and stand at the home pose.",
+              "robots": [
+                "quadruped"
+              ],
+              "worlds": [
+                "flat"
+              ],
+              "rewards": [
+                "action_rate_l2",
+                "dof_pos_limits",
+                "upright",
+                "height",
+                "home_pose"
+              ],
+              "passes_when": [
+                "Standing at the end ≥ 0.875",
+                "Final body height ≥ 0.22 m"
+              ]
+            },
+            {
+              "task": "turn",
+              "title": "Turn in place",
+              "description": "Turn on the spot at 1 rad/s, stepping rather than sliding, without drifting forward or sideways.",
+              "robots": [
+                "quadruped"
+              ],
+              "worlds": [
+                "flat"
+              ],
+              "rewards": [
+                "action_rate_l2",
+                "air_time",
+                "angular_momentum",
+                "body_ang_vel",
+                "dof_pos_limits",
+                "foot_clearance",
+                "foot_slip",
+                "foot_swing_height",
+                "gait_balance",
+                "planted_foot",
+                "pose",
+                "soft_landing",
+                "track_angular_velocity",
+                "track_linear_velocity",
+                "upright"
+              ],
+              "passes_when": [
+                "survival ≥ 0.875",
+                "Turn-rate error < 0.25 rad/s",
+                "Drift speed < 0.2 m/s",
+                "Foot most in the air < 0.8",
+                "Foot least in the air > 0.1",
+                "Swing time ≥ 0.1 s",
+                "Body height ≥ {crouch_height} m"
+              ]
+            },
+            {
+              "task": "walk",
+              "title": "Walk forward",
+              "description": "Walk forward at 0.5 m/s on flat ground, as mjlab's Go1 velocity task tuned for Workshop's quadrupeds: track the command, stay upright and lift the feet.",
+              "robots": [
+                "quadruped"
+              ],
+              "worlds": [
+                "flat"
+              ],
+              "rewards": [
+                "action_rate_l2",
+                "air_time",
+                "angular_momentum",
+                "body_ang_vel",
+                "dof_pos_limits",
+                "foot_clearance",
+                "foot_slip",
+                "foot_swing_height",
+                "gait_balance",
+                "planted_foot",
+                "pose",
+                "soft_landing",
+                "track_angular_velocity",
+                "track_linear_velocity",
+                "upright"
+              ],
+              "passes_when": [
+                "survival ≥ 0.875",
+                "Velocity error < 0.2 m/s",
+                "Forward distance > 6 m",
+                "Foot most in the air < 0.8",
+                "Foot least in the air > 0.1",
+                "Swing time ≥ 0.1 s",
+                "Body height ≥ {crouch_height} m"
+              ]
+            },
+            {
+              "task": "walk-terrain",
+              "title": "Walk forward over terrain",
+              "description": "Walk forward at 0.5 m/s over rough ground or a generated world, reading the terrain ahead with a height scan.",
+              "robots": [
+                "quadruped"
+              ],
+              "worlds": [
+                "rough",
+                "generated"
+              ],
+              "rewards": [
+                "action_rate_l2",
+                "air_time",
+                "angular_momentum",
+                "body_ang_vel",
+                "dof_pos_limits",
+                "foot_clearance",
+                "foot_slip",
+                "foot_swing_height",
+                "gait_balance",
+                "planted_foot",
+                "pose",
+                "soft_landing",
+                "track_angular_velocity",
+                "track_linear_velocity",
+                "upright"
+              ],
+              "passes_when": [
+                "survival ≥ 0.875",
+                "Velocity error < 0.2 m/s",
+                "Forward distance > 6 m",
+                "Foot most in the air < 0.8",
+                "Foot least in the air > 0.1",
+                "Swing time ≥ 0.1 s",
+                "Body clearance ≥ {crouch_height} m",
+                "Time on the terrain ≥ 0.5"
+              ]
+            }
+          ],
+          "algorithms": [
+            "ppo"
+          ],
+          "training_sensors": {
+            "lidar": {
+              "type": "lidar",
+              "mount": {
+                "link": "{base}"
+              },
+              "beams": 360,
+              "max_distance": 10
+            },
+            "mujoco": {
+              "type": "mujoco",
+              "sensor_type": "gyro",
+              "mount": {
+                "link": "{base}"
+              }
+            },
+            "sensor_types": [
+              "touch",
+              "accelerometer",
+              "velocimeter",
+              "gyro",
+              "force",
+              "torque",
+              "magnetometer",
+              "camprojection",
+              "rangefinder",
+              "jointpos",
+              "jointvel",
+              "tendonpos",
+              "tendonvel",
+              "actuatorpos",
+              "actuatorvel",
+              "actuatorfrc",
+              "jointactuatorfrc",
+              "tendonactuatorfrc",
+              "ballquat",
+              "ballangvel",
+              "jointlimitpos",
+              "jointlimitvel",
+              "jointlimitfrc",
+              "tendonlimitpos",
+              "tendonlimitvel",
+              "tendonlimitfrc",
+              "framepos",
+              "framequat",
+              "framexaxis",
+              "frameyaxis",
+              "framezaxis",
+              "framelinvel",
+              "frameangvel",
+              "framelinacc",
+              "frameangacc",
+              "subtreecom",
+              "subtreelinvel",
+              "subtreeangmom",
+              "insidesite",
+              "distance",
+              "normal",
+              "fromto",
+              "contact",
+              "e_potential",
+              "e_kinetic",
+              "clock",
+              "tactile"
+            ],
+            "mount": "Use a link from list_robots.body_names, optional local position (m) and quaternion (wxyz). Native attributes can also name robot sites, joints, actuators or other MJCF targets.",
+            "observations": "Add an expression to actor and critic terms using distance.<name> for LiDAR or sensor.<name> for a MuJoCo sensor."
+          },
+          "custom_tasks": "Pass spec instead of task: {'extends': '<task>', ...changes} patches a built-in task as a JSON merge patch (null removes an entry). describe_training_task shows a task's exact names; list_training_terms finds mjlab terms. Rewards, observations, terminations and evaluation measures may instead be {'expression': ...}; every spec states requirements for passing. Bind a saved movable prop by ID with scene_objects: {'item': '<prop ID>'}. For a place command set scene_target: {'entity': '<static fixture ID>', 'offset': [x, y, z]} in fixture-local meters.",
+          "configuration_schema": {
+            "$defs": {
+              "TerrainDefinition": {
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {
+                    "default": "flat",
+                    "enum": [
+                      "flat",
+                      "stairs",
+                      "rough",
+                      "hurdles"
+                    ],
+                    "title": "Kind",
+                    "type": "string"
+                  },
+                  "seed": {
+                    "default": 42,
+                    "maximum": 2147483647,
+                    "minimum": 0,
+                    "title": "Seed",
+                    "type": "integer"
+                  },
+                  "size": {
+                    "default": 8,
+                    "maximum": 20,
+                    "minimum": 4,
+                    "title": "Size",
+                    "type": "number"
+                  },
+                  "step_height": {
+                    "default": 0.08,
+                    "maximum": 0.25,
+                    "minimum": 0.01,
+                    "title": "Step Height",
+                    "type": "number"
+                  },
+                  "step_width": {
+                    "default": 0.35,
+                    "maximum": 1,
+                    "minimum": 0.2,
+                    "title": "Step Width",
+                    "type": "number"
+                  },
+                  "roughness": {
+                    "default": 0.03,
+                    "maximum": 0.15,
+                    "minimum": 0,
+                    "title": "Roughness",
+                    "type": "number"
+                  },
+                  "hurdle_height": {
+                    "default": 0.12,
+                    "description": "Height of the hurdle bars, in meters. A Go2 steps over 0.12 m bars; to make a robot jump, set them taller than it can step over.",
+                    "maximum": 0.4,
+                    "minimum": 0.02,
+                    "title": "Hurdle Height",
+                    "type": "number"
+                  },
+                  "levels": {
+                    "default": 1,
+                    "description": "Patches in a row of rising difficulty, up to this terrain's own settings. Set by training: a task with a terrain curriculum trains on at least 10. Leave it at 1.",
+                    "maximum": 20,
+                    "minimum": 1,
+                    "title": "Levels",
+                    "type": "integer"
+                  },
+                  "patches": {
+                    "default": 1,
+                    "description": "Training only: patches of this terrain side by side, robots spread evenly across them, each patch drawn from the *_range settings. 1 trains on one patch at this terrain's own settings.",
+                    "maximum": 32,
+                    "minimum": 1,
+                    "title": "Patches",
+                    "type": "integer"
+                  },
+                  "step_height_range": {
+                    "anyOf": [
+                      {
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Training only: [low, high] stair rise in meters the patches draw from; with levels, rising from low to high. Evaluation uses step_height.",
+                    "title": "Step Height Range"
+                  },
+                  "step_width_range": {
+                    "anyOf": [
+                      {
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Training only: [low, high] tread depth in meters; harder patches are narrower. Evaluation uses step_width.",
+                    "title": "Step Width Range"
+                  },
+                  "roughness_range": {
+                    "anyOf": [
+                      {
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Training only: [low, high] bump height in meters for rough patches. Evaluation uses roughness.",
+                    "title": "Roughness Range"
+                  },
+                  "hurdle_height_range": {
+                    "anyOf": [
+                      {
+                        "maxItems": 2,
+                        "minItems": 2,
+                        "prefixItems": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "number"
+                          }
+                        ],
+                        "type": "array"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null,
+                    "description": "Training only: [low, high] bar height in meters for hurdle patches. Evaluation uses hurdle_height.",
+                    "title": "Hurdle Height Range"
+                  }
+                },
+                "title": "TerrainDefinition",
+                "type": "object"
+              }
+            },
+            "additionalProperties": false,
+            "properties": {
+              "iterations": {
+                "default": 1500,
+                "maximum": 10000,
+                "minimum": 10,
+                "title": "Iterations",
+                "type": "integer"
+              },
+              "num_envs": {
+                "default": 256,
+                "description": "Environments trained side by side. Legged robots fit 512-1024 on a 6 GB GPU; an arm uses far less, and manipulation learns from many more samples (mjlab's lift-cube recipe uses 4096).",
+                "maximum": 4096,
+                "minimum": 32,
+                "title": "Num Envs",
+                "type": "integer"
+              },
+              "seed": {
+                "default": 42,
+                "maximum": 2147483647,
+                "minimum": 0,
+                "title": "Seed",
+                "type": "integer"
+              },
+              "task": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "A built-in task from list_training_tasks. Omit for the selected robot's baseline: walk, biped-walk, joint-pose or stabilize for source actuators.",
+                "title": "Task"
+              },
+              "spec": {
+                "anyOf": [
+                  {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "A custom task instead of task: a spec document, usually {'extends': '<built-in task>', ...changes} as a JSON merge patch.",
+                "title": "Spec"
+              },
+              "environment": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/TerrainDefinition"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null
+              },
+              "world_variants": {
+                "default": 1,
+                "description": "Generated worlds only: train across this many of the world's training variants at once, robots spread evenly over them; each must be validated. 1 trains in the loaded variant; evaluation stays on the held-out one.",
+                "maximum": 8,
+                "minimum": 1,
+                "title": "World Variants",
+                "type": "integer"
+              },
+              "algorithm": {
+                "const": "ppo",
+                "default": "ppo",
+                "title": "Algorithm",
+                "type": "string"
+              },
+              "rollout_steps": {
+                "default": 24,
+                "maximum": 64,
+                "minimum": 8,
+                "title": "Rollout Steps",
+                "type": "integer"
+              },
+              "minibatch_size": {
+                "anyOf": [
+                  {
+                    "maximum": 32768,
+                    "minimum": 64,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "Minibatch Size"
+              },
+              "learning_rate": {
+                "default": 0.001,
+                "exclusiveMinimum": 0,
+                "maximum": 0.01,
+                "title": "Learning Rate",
+                "type": "number"
+              },
+              "continue_from": {
+                "anyOf": [
+                  {
+                    "format": "uuid",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "A finished job of this robot whose policy this one starts from, instead of from scratch: after changing rewards, terminations, events or curricula. Its observations and actions must be the same.",
+                "title": "Continue From"
+              }
+            },
+            "title": "TrainingRequest",
+            "type": "object"
+          },
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.0005,
+            "left_usd": 0.0995
+          }
+        },
+        "started_at": "2026-12-04T09:25:35.671636Z",
+        "finished_at": "2026-12-04T09:25:36.860481Z"
+      },
+      {
+        "key": "tool-5",
+        "title": "validate_training",
+        "status": "succeeded",
+        "message": "",
+        "observation": null,
+        "action": null,
+        "arguments": {
+          "task": "walk",
+          "world_variants": 1
+        },
+        "result": {
+          "valid": true,
+          "asset_id": "unitree_go2",
+          "robot_start": [
+            0.0,
+            0.0,
+            0.3
+          ],
+          "task": {
+            "task": "walk",
+            "title": "Walk forward",
+            "description": "Walk forward at 0.5 m/s on flat ground, as mjlab's Go1 velocity task tuned for Workshop's quadrupeds: track the command, stay upright and lift the feet.",
+            "robots": [
+              "quadruped"
+            ],
+            "worlds": [
+              "flat"
+            ],
+            "rewards": [
+              "action_rate_l2",
+              "air_time",
+              "angular_momentum",
+              "body_ang_vel",
+              "dof_pos_limits",
+              "foot_clearance",
+              "foot_slip",
+              "foot_swing_height",
+              "gait_balance",
+              "planted_foot",
+              "pose",
+              "soft_landing",
+              "track_angular_velocity",
+              "track_linear_velocity",
+              "upright"
+            ],
+            "passes_when": [
+              "survival ≥ 0.875",
+              "Velocity error < 0.2 m/s",
+              "Forward distance > 6 m",
+              "Foot most in the air < 0.8",
+              "Foot least in the air > 0.1",
+              "Swing time ≥ 0.1 s",
+              "Body height ≥ 0.23 m"
+            ]
+          },
+          "environment": {
+            "kind": "flat",
+            "seed": 42,
+            "size": 8.0,
+            "step_height": 0.08,
+            "step_width": 0.35,
+            "roughness": 0.03,
+            "hurdle_height": 0.12,
+            "levels": 1,
+            "patches": 1,
+            "step_height_range": null,
+            "step_width_range": null,
+            "roughness_range": null,
+            "hurdle_height_range": null
+          },
+          "static_objects": [
+            "ground"
+          ],
+          "excluded_entities": [],
+          "scene_objects": {},
+          "algorithm": "ppo",
+          "rollout_batch": 6144,
+          "mini_batches": 4,
+          "minibatch_size": 1536,
+          "configuration": {
+            "iterations": 1500,
+            "num_envs": 256,
+            "seed": 42,
+            "task": "walk",
+            "spec": null,
+            "environment": null,
+            "world_variants": 1,
+            "algorithm": "ppo",
+            "rollout_steps": 24,
+            "minibatch_size": null,
+            "learning_rate": 0.001,
+            "continue_from": null
+          },
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.0007,
+            "left_usd": 0.0993
+          }
+        },
+        "started_at": "2026-12-04T09:25:40.341721Z",
+        "finished_at": "2026-12-04T09:25:44.363903Z"
+      },
+      {
+        "key": "tool-6",
+        "title": "start_training",
+        "status": "succeeded",
+        "message": "starting · iteration 0/10",
+        "observation": null,
+        "action": null,
+        "arguments": {
+          "iterations": 10,
+          "num_envs": 32,
+          "task": "walk"
+        },
+        "result": {
+          "id": "1f0accf1-89ef-4eaf-bea4-8cba17d4a7f4",
+          "created_at": "2026-12-04T09:25:47.693187Z",
+          "task": "Workshop-Go2-Walk-v1",
+          "asset_id": "unitree_go2",
+          "entity_id": "go2_1",
+          "agent_run_id": "ed1db36b-8a07-4bf3-bb4a-b088eb0833d8",
+          "scene_id": "0f5dbc25-4c32-47d3-bd3f-e11712101cb1",
+          "scene_version": 0,
+          "episode": 0,
+          "request": {
+            "iterations": 10,
+            "num_envs": 32,
+            "seed": 42,
+            "task": "walk",
+            "spec": null,
+            "environment": null,
+            "world_variants": 1,
+            "algorithm": "ppo",
+            "rollout_steps": 24,
+            "minibatch_size": null,
+            "learning_rate": 0.001,
+            "continue_from": null
+          },
+          "spec_sha256": "8db8698632c199926c216252df8a537ff8bf010f90e5b311816ab91b53d05343",
+          "excluded_entities": [],
+          "device": "cpu",
+          "status": "starting",
+          "iteration": 0,
+          "metrics": {},
+          "directory": "/tmp/workshop-benchmark-2ma7el_a/train-loop-check-agent-70f8f7c2/.workshop/training/1f0accf1-89ef-4eaf-bea4-8cba17d4a7f4",
+          "checkpoint": null,
+          "evaluation": null,
+          "baseline": null,
+          "versions": {},
+          "checkpoint_sha256": null,
+          "start_checkpoint": null,
+          "start_checkpoint_sha256": null,
+          "video": null,
+          "message": "Preparing mjlab training.",
+          "training_scene": {
+            "objects": 2,
+            "terrain": "flat",
+            "cameras": []
+          },
+          "evaluation_scene": null,
+          "spec_id": "walk",
+          "variety": {
+            "events": {
+              "reset_base": {
+                "term": "mdp.reset_root_state_uniform",
+                "mode": "reset",
+                "params": {
+                  "pose_range": {
+                    "x": [
+                      -0.5,
+                      0.5
+                    ],
+                    "y": [
+                      -0.5,
+                      0.5
+                    ],
+                    "yaw": [
+                      -3.14,
+                      3.14
+                    ],
+                    "z": [
+                      0.01,
+                      0.05
+                    ]
+                  },
+                  "velocity_range": {}
+                }
+              },
+              "reset_robot_joints": {
+                "term": "mdp.reset_joints_by_offset",
+                "mode": "reset",
+                "params": {
+                  "asset_cfg": {
+                    "entity": "robot",
+                    "joints": [
+                      ".*"
+                    ]
+                  },
+                  "position_range": [
+                    0.0,
+                    0.0
+                  ],
+                  "velocity_range": [
+                    0.0,
+                    0.0
+                  ]
+                }
+              }
+            }
+          },
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.0007,
+            "left_usd": 0.0993
+          }
+        },
+        "started_at": "2026-12-04T09:25:47.542033Z",
+        "finished_at": "2026-12-04T09:25:47.699672Z"
+      },
+      {
+        "key": "tool-7",
+        "title": "wait_for_training",
+        "status": "succeeded",
+        "message": "succeeded · iteration 10/10 · did not pass",
+        "observation": null,
+        "action": null,
+        "arguments": {
+          "job_id": "1f0accf1-89ef-4eaf-bea4-8cba17d4a7f4"
+        },
+        "result": {
+          "job_id": "1f0accf1-89ef-4eaf-bea4-8cba17d4a7f4",
+          "status": "succeeded",
+          "message": "Training finished. Task gate did not pass. Inspect evaluation.",
+          "task": "walk",
+          "title": "Walk forward",
+          "progress": {
+            "iteration": 10,
+            "iterations": 10,
+            "minutes": 0.413,
+            "seconds_per_iteration": 2.48
+          },
+          "variety": {
+            "events": {
+              "reset_base": {
+                "term": "mdp.reset_root_state_uniform",
+                "mode": "reset",
+                "params": {
+                  "pose_range": {
+                    "x": [
+                      -0.5,
+                      0.5
+                    ],
+                    "y": [
+                      -0.5,
+                      0.5
+                    ],
+                    "yaw": [
+                      -3.14,
+                      3.14
+                    ],
+                    "z": [
+                      0.01,
+                      0.05
+                    ]
+                  },
+                  "velocity_range": {}
+                }
+              },
+              "reset_robot_joints": {
+                "term": "mdp.reset_joints_by_offset",
+                "mode": "reset",
+                "params": {
+                  "asset_cfg": {
+                    "entity": "robot",
+                    "joints": [
+                      ".*"
+                    ]
+                  },
+                  "position_range": [
+                    0.0,
+                    0.0
+                  ],
+                  "velocity_range": [
+                    0.0,
+                    0.0
+                  ]
+                }
+              }
+            }
+          },
+          "passed": false,
+          "requirements": [
+            {
+              "requirement": "Survival ≥ 0.875",
+              "measured": 1.0,
+              "at_start": 1.0,
+              "passed": true
+            },
+            {
+              "requirement": "Velocity error < 0.2 m/s",
+              "measured": 0.499,
+              "at_start": 0.5,
+              "passed": false
+            },
+            {
+              "requirement": "Forward distance > 6 m",
+              "measured": 0.00898,
+              "at_start": -0.0305,
+              "passed": false
+            },
+            {
+              "requirement": "Foot most in the air < 0.8",
+              "measured": 0.0,
+              "at_start": 0.0,
+              "passed": true
+            },
+            {
+              "requirement": "Foot least in the air > 0.1",
+              "measured": 0.0,
+              "at_start": 0.0,
+              "passed": false
+            },
+            {
+              "requirement": "Swing time ≥ 0.1 s",
+              "measured": 0.0658,
+              "at_start": 0.0616,
+              "passed": false
+            },
+            {
+              "requirement": "Body height ≥ 0.23 m",
+              "measured": 0.255,
+              "at_start": 0.247,
+              "passed": true
+            }
+          ],
+          "measures": {
+            "Forward velocity (m/s)": {
+              "measured": 0.000536,
+              "at_start": -0.000141
+            },
+            "Velocity error (m/s)": {
+              "measured": 0.499,
+              "at_start": 0.5
+            },
+            "Forward distance (m)": {
+              "measured": 0.00898,
+              "at_start": -0.0305
+            },
+            "Feet in swing": {
+              "measured": 0.0,
+              "at_start": 0.0
+            },
+            "Foot most in the air": {
+              "measured": 0.0,
+              "at_start": 0.0
+            },
+            "Foot least in the air": {
+              "measured": 0.0,
+              "at_start": 0.0
+            },
+            "Swing time (s)": {
+              "measured": 0.0658,
+              "at_start": 0.0616
+            },
+            "Body height (m)": {
+              "measured": 0.255,
+              "at_start": 0.247
+            }
+          },
+          "test_episodes": {
+            "episodes": 8,
+            "seconds": 20.0,
+            "failed": 0,
+            "ended_by": []
+          },
+          "learning": {
+            "iterations": [
+              0,
+              2,
+              4,
+              7,
+              9
+            ],
+            "mean_reward": [
+              0.827,
+              1.3,
+              1.56,
+              2.09,
+              2.29
+            ],
+            "exploration_noise": [
+              1.0,
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ],
+            "metrics": {
+              "air_time_mean": [
+                0.0507,
+                0.0445,
+                0.0325,
+                0.0344,
+                0.0308
+              ],
+              "slip_velocity_mean": [
+                0.238,
+                0.217,
+                0.224,
+                0.229,
+                0.241
+              ],
+              "peak_height_mean": [
+                0.0361,
+                0.032,
+                0.0244,
+                0.0232,
+                0.0223
+              ],
+              "landing_force_mean": [
+                33.6,
+                31.9,
+                33.5,
+                29.6,
+                31.2
+              ],
+              "mean_action_acc": [
+                1.85,
+                1.95,
+                1.96,
+                1.93,
+                2.01
+              ],
+              "twist/error_vel_xy": [
+                0.0357,
+                0.0613,
+                0.12,
+                0.229,
+                0.285
+              ],
+              "twist/error_vel_yaw": [
+                0.0133,
+                0.0273,
+                0.0637,
+                0.123,
+                0.162
+              ]
+            },
+            "rewards": {
+              "action_rate_l2": [
+                -0.0106,
+                -0.0198,
+                -0.0438,
+                -0.0785,
+                -0.116
+              ],
+              "air_time": [
+                0.00595,
+                0.00632,
+                0.00738,
+                0.00825,
+                0.011
+              ],
+              "angular_momentum": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "body_ang_vel": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "dof_pos_limits": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "foot_clearance": [
+                -0.00144,
+                -0.00258,
+                -0.0059,
+                -0.0112,
+                -0.0152
+              ],
+              "foot_slip": [
+                -0.000629,
+                -0.00132,
+                -0.00319,
+                -0.00622,
+                -0.00866
+              ],
+              "foot_swing_height": [
+                -0.000569,
+                -0.000741,
+                -0.00186,
+                -0.00322,
+                -0.00352
+              ],
+              "gait_balance": [
+                -0.00324,
+                -0.00524,
+                -0.0114,
+                -0.0192,
+                -0.0229
+              ],
+              "planted_foot": [
+                0.0,
+                -0.000117,
+                -0.000524,
+                -0.0105,
+                -0.0363
+              ],
+              "pose": [
+                0.0109,
+                0.0192,
+                0.0421,
+                0.0785,
+                0.11
+              ],
+              "soft_landing": [
+                -3.86e-6,
+                -4.53e-6,
+                -7.92e-6,
+                -8.98e-6,
+                -0.0000146
+              ],
+              "track_angular_velocity": [
+                0.0126,
+                0.0208,
+                0.0429,
+                0.0794,
+                0.104
+              ],
+              "track_linear_velocity": [
+                0.0137,
+                0.0307,
+                0.0991,
+                0.185,
+                0.333
+              ],
+              "upright": [
+                0.0216,
+                0.0386,
+                0.0858,
+                0.16,
+                0.221
+              ]
+            },
+            "terminations": {
+              "body_too_low": [
+                0.706,
+                0.893,
+                1.0,
+                1.0,
+                0.0
+              ],
+              "fell_over": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "nonfoot_contact": [
+                0.177,
+                0.107,
+                0.0,
+                0.0,
+                0.0
+              ],
+              "time_out": [
+                0.118,
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ],
+              "unstable_physics": [
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0
+              ]
+            },
+            "episode_seconds": [
+              0.386,
+              0.628,
+              0.732,
+              0.946,
+              1.03
+            ]
+          },
+          "budget": {
+            "limit_usd": 0.1,
+            "spent_usd": 0.0012,
+            "left_usd": 0.0988
+          },
+          "rollout": "Frames of the test rollout follow as images."
+        },
+        "started_at": "2026-12-04T09:25:50.956789Z",
+        "finished_at": "2026-12-04T09:27:41.884408Z"
+      }
+    ],
+    "message": "7 tool calls · 1 training attempt: none passed its evaluation. Follow the Training tab.",
+    "spent_usd": 0.006037,
+    "model_calls": [
+      {
+        "role": "agent",
+        "started_at": "2026-12-04T09:25:19.041351Z",
+        "finished_at": "2026-12-04T09:25:27.147137Z",
+        "input_tokens": 6656,
+        "output_tokens": 54,
+        "cached_tokens": 6144,
+        "reasoning_tokens": 1,
+        "cost_usd": 0.000027184,
+        "tool_calls": [
+          "discover_tools"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-04T09:25:27.172311Z",
+        "finished_at": "2026-12-04T09:25:31.099580Z",
+        "input_tokens": 14100,
+        "output_tokens": 64,
+        "cached_tokens": 6144,
+        "reasoning_tokens": 12,
+        "cost_usd": 0.000178064,
+        "tool_calls": [
+          "observe",
+          "discover_tools"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-04T09:25:31.132462Z",
+        "finished_at": "2026-12-04T09:25:35.665166Z",
+        "input_tokens": 26569,
+        "output_tokens": 85,
+        "cached_tokens": 12032,
+        "reasoning_tokens": 60,
+        "cost_usd": 0.000319772,
+        "tool_calls": [
+          "list_training_tasks"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-04T09:25:36.866004Z",
+        "finished_at": "2026-12-04T09:25:40.335724Z",
+        "input_tokens": 31479,
+        "output_tokens": 146,
+        "cached_tokens": 26624,
+        "reasoning_tokens": 87,
+        "cost_usd": 0.000152924,
+        "tool_calls": [
+          "validate_training"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-04T09:25:44.371148Z",
+        "finished_at": "2026-12-04T09:25:47.536572Z",
+        "input_tokens": 32202,
+        "output_tokens": 121,
+        "cached_tokens": 31488,
+        "reasoning_tokens": 47,
+        "cost_usd": 0.000069968,
+        "tool_calls": [
+          "start_training"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-04T09:25:47.704949Z",
+        "finished_at": "2026-12-04T09:25:50.949625Z",
+        "input_tokens": 27504,
+        "output_tokens": 68,
+        "cached_tokens": 6656,
+        "reasoning_tokens": 1,
+        "cost_usd": 0.000437216,
+        "tool_calls": [
+          "wait_for_training"
+        ],
+        "finish_reason": "tool_calls",
+        "retry": false,
+        "error": null
+      },
+      {
+        "role": "agent",
+        "started_at": "2026-12-04T09:27:41.888936Z",
+        "finished_at": "2026-12-04T09:27:50.654553Z",
+        "input_tokens": 36486,
+        "output_tokens": 986,
+        "cached_tokens": 0,
+        "reasoning_tokens": 248,
+        "cost_usd": 0.0048516,
+        "tool_calls": [],
+        "finish_reason": "stop",
+        "retry": false,
+        "error": null
+      }
+    ],
+    "context": [],
+    "finished_at": "2026-12-04T09:27:50.662847Z",
+    "working_seconds": 41.574,
+    "acceptance": null,
+    "outcome": "unchecked"
+  },
+  "final_state": {
+    "revision": 3,
+    "status": "paused",
+    "ready": true,
+    "preparation": null,
+    "time": 0.0,
+    "steps": 0,
+    "episode": 0,
+    "timestep": 0.004166666666666667,
+    "backend": "mjlab",
+    "device": "cpu",
+    "error": null,
+    "contacts": 0,
+    "recording_dataset": null,
+    "action": null,
+    "scene": {
+      "id": "0f5dbc25-4c32-47d3-bd3f-e11712101cb1",
+      "version": 0,
+      "next_robot": 2,
+      "entities": [
+        {
+          "id": "ground",
+          "name": "Ground",
+          "label": "ground",
+          "shape": "plane",
+          "size": [
+            20.0,
+            20.0,
+            0.0
+          ],
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "quaternion": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "tilt": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "color": "#444444",
+          "mass": 0.0,
+          "asset_id": null,
+          "initial_joints": [],
+          "controller": "passive",
+          "mesh": null,
+          "friction": null,
+          "source": null,
+          "credit": null,
+          "recipe": null
+        },
+        {
+          "id": "go2_1",
+          "name": "Unitree Go2 · 1",
+          "label": "robot",
+          "shape": "robot",
+          "size": [
+            0.7535877565349274,
+            0.3837414514098779,
+            0.39028287473170553
+          ],
+          "position": [
+            0.0,
+            0.0,
+            0.55
+          ],
+          "quaternion": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "tilt": [
+            1.0,
+            0.0,
+            0.0,
+            0.0
+          ],
+          "color": "#e0e1e4",
+          "mass": 15.206408000000003,
+          "asset_id": "unitree_go2",
+          "initial_joints": [
+            {
+              "name": "FL_hip_joint",
+              "position": 0.0,
+              "velocity": 0.0
+            },
+            {
+              "name": "FL_thigh_joint",
+              "position": 0.9,
+              "velocity": 0.0
+            },
+            {
+              "name": "FL_calf_joint",
+              "position": -1.8,
+              "velocity": 0.0
+            },
+            {
+              "name": "FR_hip_joint",
+              "position": 0.0,
+              "velocity": 0.0
+            },
+            {
+              "name": "FR_thigh_joint",
+              "position": 0.9,
+              "velocity": 0.0
+            },
+            {
+              "name": "FR_calf_joint",
+              "position": -1.8,
+              "velocity": 0.0
+            },
+            {
+              "name": "RL_hip_joint",
+              "position": 0.0,
+              "velocity": 0.0
+            },
+            {
+              "name": "RL_thigh_joint",
+              "position": 0.9,
+              "velocity": 0.0
+            },
+            {
+              "name": "RL_calf_joint",
+              "position": -1.8,
+              "velocity": 0.0
+            },
+            {
+              "name": "RR_hip_joint",
+              "position": 0.0,
+              "velocity": 0.0
+            },
+            {
+              "name": "RR_thigh_joint",
+              "position": 0.9,
+              "velocity": 0.0
+            },
+            {
+              "name": "RR_calf_joint",
+              "position": -1.8,
+              "velocity": 0.0
+            }
+          ],
+          "controller": "home_hold",
+          "mesh": null,
+          "friction": null,
+          "source": null,
+          "credit": null,
+          "recipe": null
+        }
+      ],
+      "terrain": {
+        "kind": "flat",
+        "seed": 42,
+        "size": 8.0,
+        "step_height": 0.08,
+        "step_width": 0.35,
+        "roughness": 0.03,
+        "hurdle_height": 0.12,
+        "levels": 1,
+        "patches": 1,
+        "step_height_range": null,
+        "step_width_range": null,
+        "roughness_range": null,
+        "hurdle_height_range": null
+      },
+      "cameras": [],
+      "source_environment": null,
+      "look": null
+    },
+    "entities": [
+      {
+        "id": "ground",
+        "position": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "quaternion": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "joints": [],
+        "targets": [],
+        "bodies": []
+      },
+      {
+        "id": "go2_1",
+        "position": [
+          0.0,
+          0.0,
+          0.550000011920929
+        ],
+        "quaternion": [
+          1.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "velocity": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "joints": [
+          {
+            "name": "FL_hip_joint",
+            "position": 0.0,
+            "velocity": 0.0
+          },
+          {
+            "name": "FL_thigh_joint",
+            "position": 0.8999999761581421,
+            "velocity": 0.0
+          },
+          {
+            "name": "FL_calf_joint",
+            "position": -1.7999999523162842,
+            "velocity": 0.0
+          },
+          {
+            "name": "FR_hip_joint",
+            "position": 0.0,
+            "velocity": 0.0
+          },
+          {
+            "name": "FR_thigh_joint",
+            "position": 0.8999999761581421,
+            "velocity": 0.0
+          },
+          {
+            "name": "FR_calf_joint",
+            "position": -1.7999999523162842,
+            "velocity": 0.0
+          },
+          {
+            "name": "RL_hip_joint",
+            "position": 0.0,
+            "velocity": 0.0
+          },
+          {
+            "name": "RL_thigh_joint",
+            "position": 0.8999999761581421,
+            "velocity": 0.0
+          },
+          {
+            "name": "RL_calf_joint",
+            "position": -1.7999999523162842,
+            "velocity": 0.0
+          },
+          {
+            "name": "RR_hip_joint",
+            "position": 0.0,
+            "velocity": 0.0
+          },
+          {
+            "name": "RR_thigh_joint",
+            "position": 0.8999999761581421,
+            "velocity": 0.0
+          },
+          {
+            "name": "RR_calf_joint",
+            "position": -1.7999999523162842,
+            "velocity": 0.0
+          }
+        ],
+        "targets": [
+          {
+            "name": "FL_hip_joint",
+            "position": 0.0,
+            "velocity": 0.0
+          },
+          {
+            "name": "FL_thigh_joint",
+            "position": 0.8999999761581421,
+            "velocity": 0.0
+          },
+          {
+            "name": "FL_calf_joint",
+            "position": -1.7999999523162842,
+            "velocity": 0.0
+          },
+          {
+            "name": "FR_hip_joint",
+            "position": 0.0,
+            "velocity": 0.0
+          },
+          {
+            "name": "FR_thigh_joint",
+            "position": 0.8999999761581421,
+            "velocity": 0.0
+          },
+          {
+            "name": "FR_calf_joint",
+            "position": -1.7999999523162842,
+            "velocity": 0.0
+          },
+          {
+            "name": "RL_hip_joint",
+            "position": 0.0,
+            "velocity": 0.0
+          },
+          {
+            "name": "RL_thigh_joint",
+            "position": 0.8999999761581421,
+            "velocity": 0.0
+          },
+          {
+            "name": "RL_calf_joint",
+            "position": -1.7999999523162842,
+            "velocity": 0.0
+          },
+          {
+            "name": "RR_hip_joint",
+            "position": 0.0,
+            "velocity": 0.0
+          },
+          {
+            "name": "RR_thigh_joint",
+            "position": 0.8999999761581421,
+            "velocity": 0.0
+          },
+          {
+            "name": "RR_calf_joint",
+            "position": -1.7999999523162842,
+            "velocity": 0.0
+          }
+        ],
+        "bodies": [
+          {
+            "name": "base",
+            "position": [
+              0.0,
+              0.0,
+              0.550000011920929
+            ],
+            "quaternion": [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "name": "FL_hip",
+            "position": [
+              0.19339999556541443,
+              0.04650000110268593,
+              0.550000011920929
+            ],
+            "quaternion": [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "name": "FL_thigh",
+            "position": [
+              0.19339999556541443,
+              0.1420000046491623,
+              0.550000011920929
+            ],
+            "quaternion": [
+              0.9004471302032471,
+              0.0,
+              0.4349655210971832,
+              0.0
+            ]
+          },
+          {
+            "name": "FL_calf",
+            "position": [
+              0.026551365852355957,
+              0.1420000046491623,
+              0.41759705543518066
+            ],
+            "quaternion": [
+              0.9004471302032471,
+              0.0,
+              -0.434965580701828,
+              0.0
+            ]
+          },
+          {
+            "name": "FR_hip",
+            "position": [
+              0.19339999556541443,
+              -0.04650000110268593,
+              0.550000011920929
+            ],
+            "quaternion": [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "name": "FR_thigh",
+            "position": [
+              0.19339999556541443,
+              -0.1420000046491623,
+              0.550000011920929
+            ],
+            "quaternion": [
+              0.9004471302032471,
+              0.0,
+              0.4349655210971832,
+              0.0
+            ]
+          },
+          {
+            "name": "FR_calf",
+            "position": [
+              0.026551365852355957,
+              -0.1420000046491623,
+              0.41759705543518066
+            ],
+            "quaternion": [
+              0.9004471302032471,
+              0.0,
+              -0.434965580701828,
+              0.0
+            ]
+          },
+          {
+            "name": "RL_hip",
+            "position": [
+              -0.19339999556541443,
+              0.04650000110268593,
+              0.550000011920929
+            ],
+            "quaternion": [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "name": "RL_thigh",
+            "position": [
+              -0.19339999556541443,
+              0.1420000046491623,
+              0.550000011920929
+            ],
+            "quaternion": [
+              0.9004471302032471,
+              0.0,
+              0.4349655210971832,
+              0.0
+            ]
+          },
+          {
+            "name": "RL_calf",
+            "position": [
+              -0.3602486252784729,
+              0.1420000046491623,
+              0.41759705543518066
+            ],
+            "quaternion": [
+              0.9004471302032471,
+              0.0,
+              -0.434965580701828,
+              0.0
+            ]
+          },
+          {
+            "name": "RR_hip",
+            "position": [
+              -0.19339999556541443,
+              -0.04650000110268593,
+              0.550000011920929
+            ],
+            "quaternion": [
+              1.0,
+              0.0,
+              0.0,
+              0.0
+            ]
+          },
+          {
+            "name": "RR_thigh",
+            "position": [
+              -0.19339999556541443,
+              -0.1420000046491623,
+              0.550000011920929
+            ],
+            "quaternion": [
+              0.9004471302032471,
+              0.0,
+              0.4349655210971832,
+              0.0
+            ]
+          },
+          {
+            "name": "RR_calf",
+            "position": [
+              -0.3602486252784729,
+              -0.1420000046491623,
+              0.41759705543518066
+            ],
+            "quaternion": [
+              0.9004471302032471,
+              0.0,
+              -0.434965580701828,
+              0.0
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

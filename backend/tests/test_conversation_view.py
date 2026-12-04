@@ -58,3 +58,33 @@ def test_a_token_wider_than_the_panel_breaks_instead_of_widening_the_page(qt_app
     view.show_turns((turn,), None, lambda text: (text, ()))
     qt_app.processEvents()
     assert view.document().idealWidth() <= view.viewport().width()
+
+
+def test_a_failed_turn_says_why_in_a_red_card(qt_app):
+    from workshop.desktop.conversation_view import FAILURE, _summary
+
+    card = _summary("Stopped after 5 rejected tool calls without progress.", "failed")
+    assert FAILURE in card and "color:#f87171" in card
+    assert "Failed" in card and "Stopped after 5 rejected tool calls" in card
+
+
+def test_bubbles_cards_and_tables_are_painted_rounded_not_square(qt_app):
+    from PySide6.QtCore import Qt
+    from workshop.desktop.conversation import Turn
+    from workshop.desktop.conversation_view import ConversationView
+
+    table = "| class | share |\n|---|---|\n| cube | 0.14% |\n| robot | 6.6% |"
+    turn = Turn(
+        id=uuid4(),
+        prompt="Label the scene",
+        response=f"Labels:\n\n{table}",
+        status="failed",
+        summary="Stopped after 5 rejected tool calls without progress.",
+    )
+    view = ConversationView()
+    view.show_turns((turn,), None, lambda text: (text, ()))
+    # The message bubble, the reply's table and the failure card; Qt draws none of them.
+    assert len(view._panels) == 3
+    for frame, _, _ in view._panels:
+        assert frame.format().background().style() == Qt.BrushStyle.NoBrush
+        assert frame.format().border() == 0

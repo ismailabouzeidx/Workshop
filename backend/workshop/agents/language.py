@@ -925,8 +925,11 @@ class LanguageTools:
     def count_rejection(self, reason):
         self.rejections += 1
         if self.rejections >= MAX_REJECTIONS:
+            # Shown to the person as the failure's reason; the refusal itself was written for
+            # the model, so it is quoted as such.
             raise RuntimeError(
-                f"Stopped after {self.rejections} rejected tool calls without progress. {reason}"
+                f"Stopped after {self.rejections} rejected tool calls without progress. "
+                f"The last refusal: {reason}"
             )
         return f"Rejected: {reason} Nothing changed."
 

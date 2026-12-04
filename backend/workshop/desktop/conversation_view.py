@@ -1,13 +1,32 @@
 """Native Markdown presentation of the project conversation."""
 
 import html
+from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QTextDocument
+from PySide6.QtCore import QRectF, Qt, QUrl, Signal
+from PySide6.QtGui import (
+    QColor,
+    QDesktopServices,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QTextDocument,
+    QTextFrameFormat,
+    QTextTable,
+)
 from PySide6.QtWidgets import QFrame, QTextBrowser
 
 from ..agents.acceptance import ACCEPTED, REVIEW, status_text
 from .conversation import activity_summary, dataset_links
+
+# Rich text draws its tables square and has no border-radius, so these backgrounds come
+# off the tables after each render and are painted rounded behind the text (_round).
+BUBBLE = "#18181b"  # the person's message
+CARD = "#141416"  # what a run produced, such as a dataset
+FAILURE = "#2a1416"  # a run that failed, with why
+TABLE = "#0f0f11"  # a reply's own Markdown table, its grid replaced by row lines
+RULE = "#26262b"
+RADIUS = 12
 
 
 class ConversationView(QTextBrowser):
@@ -28,6 +47,7 @@ class ConversationView(QTextBrowser):
         self._key = None
         self._past_turns = self._past_current = None
         self._past = ""
+        self._panels = []
 
     def _follow(self, url):
         relative = self._folders.get(url.toString())
@@ -50,12 +70,15 @@ class ConversationView(QTextBrowser):
             if self.dataset_root:
                 preview = (self.dataset_root / link.relative_path / "preview.png").resolve()
                 if preview.is_relative_to(self.dataset_root.resolve()) and preview.is_file():
+                    # Through loadResource, which rounds the picture's corners.
+                    rounded = QUrl.fromLocalFile(str(preview))
+                    rounded.setScheme("preview")
                     thumbnail = (
-                        f"<td><img src='{html.escape(preview.as_uri())}' "
+                        f"<td><img src='{html.escape(rounded.toString())}' "
                         "alt='First recorded frame'></td>"
                     )
             rows.append(
-                "<table bgcolor='#202124' cellspacing='0' cellpadding='8'><tr>"
+                f"<table bgcolor='{CARD}' cellspacing='0' cellpadding='10'><tr>"
                 f"{thumbnail}<td><b>{html.escape(link.dataset)}</b> · {label}<br>"
                 f"{link.episodes} {episodes} · {link.frames:,} frames<br>"
                 f"<a href='{key}'>Open dataset ↗</a></td></tr></table>"
@@ -114,7 +137,72 @@ class ConversationView(QTextBrowser):
             "pre { white-space:pre-wrap; } a { color:#a1a1aa; text-decoration:none; }"
             "</style></head><body>" + "".join(rows) + "</body></html>"
         )
+        self._round()
         scrollbar.setValue(scrollbar.maximum() if follow else position)
+
+    def _round(self):
+        """Take the tables' square backgrounds off and keep them to paint rounded; a reply's
+        own Markdown table loses its grid for row lines on a rounded panel."""
+        self._panels = []
+        frames = list(self.document().rootFrame().childFrames())
+        while frames:
+            frame = frames.pop()
+            frames.extend(frame.childFrames())
+            if not isinstance(frame, QTextTable):
+                continue
+            form = frame.format()
+            if form.background().style() == Qt.BrushStyle.NoBrush:
+                color = QColor(TABLE)
+                form.setBorder(0)
+                form.setBorderCollapse(True)
+                form.setCellSpacing(0)
+                form.setCellPadding(7)
+                _rule(frame)
+            else:
+                color = form.background().color()
+                form.clearBackground()
+            frame.setFormat(form)
+            self._panels.append((frame, color, form.cellPadding()))
+
+    def loadResource(self, kind, name):
+        """A dataset's preview with rounded corners, to sit inside its rounded card."""
+        if name.scheme() != "preview":
+            return super().loadResource(kind, name)
+        path = Path(name.path()).resolve()
+        root = self.dataset_root.resolve() if self.dataset_root else None
+        picture = QImage()
+        if root and path.name == "preview.png" and path.is_relative_to(root):
+            picture.load(str(path))
+        if picture.isNull():
+            return picture
+        rounded = QImage(picture.size(), QImage.Format.Format_ARGB32_Premultiplied)
+        rounded.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(rounded)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        outline = QPainterPath()
+        outline.addRoundedRect(QRectF(picture.rect()), RADIUS - 4, RADIUS - 4)
+        painter.setClipPath(outline)
+        painter.drawImage(0, 0, picture)
+        painter.end()
+        return rounded
+
+    def paintEvent(self, event):
+        if self._panels:
+            painter = QPainter(self.viewport())
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.translate(
+                -self.horizontalScrollBar().value(), -self.verticalScrollBar().value()
+            )
+            layout = self.document().documentLayout()
+            for frame, color, padding in self._panels:
+                # A table's bounding rect has its full size but starts at its first cell's
+                # text, inside the cell padding; with no border or spacing, step back out.
+                box = layout.frameBoundingRect(frame).translated(-padding, -padding)
+                painter.setBrush(color)
+                painter.drawRoundedRect(box, RADIUS, RADIUS)
+            painter.end()
+        super().paintEvent(event)
 
     @staticmethod
     def _turn(
@@ -138,8 +226,8 @@ class ConversationView(QTextBrowser):
             else ""
         )
         return (
-            "<table width='100%' cellspacing='0' cellpadding='12'><tr>"
-            "<td bgcolor='#1e1e1e'><span style='color:#a1a1aa;font-size:11px'>You</span>"
+            f"<table width='100%' bgcolor='{BUBBLE}' cellspacing='0' cellpadding='14'><tr>"
+            "<td><span style='color:#a1a1aa;font-size:11px'>You</span>"
             f"<p>{html.escape(prompt).replace(chr(10), '<br>')}{attachment}</p></td></tr></table>"
             "<p style='color:#a1a1aa;font-size:11px;margin-top:26px'>Workshop</p>"
             + _thinking(thinking)
@@ -159,6 +247,18 @@ class ConversationView(QTextBrowser):
         )
 
 
+def _rule(table):
+    """A line under every row but the last, in place of a Markdown table's grid."""
+    for row in range(table.rows() - 1):
+        for column in range(table.columns()):
+            cell = table.cellAt(row, column)
+            form = cell.format().toTableCellFormat()
+            form.setBottomBorder(1)
+            form.setBottomBorderBrush(QColor(RULE))
+            form.setBottomBorderStyle(QTextFrameFormat.BorderStyle.BorderStyle_Solid)
+            cell.setFormat(form)
+
+
 def _thinking(thinking, shown=600):
     """The reasoning a reply streams before its words, dimmed, its latest part only."""
     if not thinking.strip():
@@ -173,8 +273,16 @@ def _thinking(thinking, shown=600):
 
 def _summary(summary, status):
     """The run's summary line, its status after a separator rather than after the summary's
-    own full stop ("7 tool calls · completed"); its acceptance verdict, when it moved a robot,
-    on a line of its own so a result that needs checking is not read as done."""
+    own full stop ("7 tool calls · completed"); a failure as a red card that says why, and an
+    acceptance verdict, when the run moved a robot, on a line of its own so a result that
+    needs checking is not read as done."""
+    if status == "failed":
+        return (
+            f"<table width='100%' bgcolor='{FAILURE}' cellspacing='0' cellpadding='12'><tr><td>"
+            "<span style='color:#f87171;font-weight:600'>Failed</span><br>"
+            f"<span style='color:#fecaca'>{html.escape(summary.strip())}</span>"
+            "</td></tr></table>"
+        )
     for marker, color in ((REVIEW, "#e5b567"), (ACCEPTED, "#8fc99a")):
         head, found, verdict = summary.partition(marker)
         if found:

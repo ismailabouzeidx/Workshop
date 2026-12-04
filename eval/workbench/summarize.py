@@ -45,16 +45,22 @@ def first_failure(record: RunRecord, checks: list) -> tuple[str, str, str]:
 
 
 def recovered(record: RunRecord) -> str:
-    """Whether a step that failed was followed by the same tool succeeding."""
+    """Whether a step that failed was followed by the same tool succeeding. Only called for
+    runs whose task failed, so a retry that worked is at most a partial recovery."""
     stages = record.run.stages
     bad = [i for i, s in enumerate(stages) if s.status in ("rejected", "failed")]
     if not bad:
         return "no failed step"
-    later = any(
-        any(t.title == stages[i].title and t.status == "succeeded" for t in stages[i + 1 :])
-        for i in bad
+    retried = sorted(
+        {
+            stages[i].title
+            for i in bad
+            if any(t.title == stages[i].title and t.status == "succeeded" for t in stages[i + 1 :])
+        }
     )
-    return "yes" if later else "no"
+    if retried:
+        return f"partly: {', '.join(retried)} worked on retry; the task still failed"
+    return "no"
 
 
 def main(out: Path, batches: list[Path]) -> None:
@@ -101,9 +107,9 @@ def main(out: Path, batches: list[Path]) -> None:
     lines += [f"Batches: {', '.join(f'`{b.name}`' for b in batches)}.", ""]
     lines += [
         "| Configuration | Passed (95% CI) | Scene | Motion | Data | Training | Approvals |"
-        " Scene score | Outcome score | Evidence score | Delivery | Median time | Retries |"
-        " Cost | Cost per success |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        " Scene score | Outcome score | Evidence score | Delivery | Policy | Median time |"
+        " Retries | Cost | Cost per success |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for name, rows in groups.items():
         passed = sum(r["success"] for r in rows)
@@ -142,9 +148,13 @@ def main(out: Path, batches: list[Path]) -> None:
         )
     if superseded:
         lines += ["", "Superseded by a later batch (not counted twice):", ""]
+        replaced = defaultdict(list)
+        for name, task, old, new in superseded:
+            replaced[(name, old, new)].append(task)
         lines += [
-            f"- {name}, `{task}`: `{old}` replaced by `{new}`"
-            for name, task, old, new in superseded
+            f"- {name}: {len(cases)} case(s) from `{old}` replaced by `{new}`"
+            + (f" ({', '.join(f'`{t}`' for t in sorted(cases))})" if len(cases) <= 4 else "")
+            for (name, old, new), cases in replaced.items()
         ]
     lines += ["", "## Failure log", ""]
     if not failures:

@@ -69,7 +69,7 @@ training-setup trace needed no GPU and is done ([traces, section 5](docs/traces.
 | Human approval | Done (`8e0bab0`) | C10 |
 | Training and policy evaluation | Strong, single-seed | C5 |
 | Experiment memory | Done 3 Dec: `recall_runs` searches the saved runs and returns what they measured; the memory on/off test: 17/18 with memory, 0/18 without, over two batches ([results](eval/results/README.md#experiment-memory-rerun-on-the-fixed-code-2026-12-04)). The rerun found F32 and a second path of F31, fixed and tested, not rerun | Proposal promise, C3 |
-| **Agent evaluation suite + baseline** | 42 tasks: development 3, held-out v1 8, v2 11, v3 7, paraphrases 10, memory 3. Rules and scripted baselines, 2 models, memory on and off. | **C4, C5, C8, C11** |
+| **Agent evaluation suite + baseline** | 46 tasks: development 4, held-out v1 8, v2 11, v3 7, paraphrases 10, memory 3, training 3. Rules and scripted baselines, 2 models, memory on and off. | **C4, C5, C8, C11** |
 | Failure Matrix, threat model | Done ([failure-matrix.md](docs/failure-matrix.md), [threat-model.md](docs/threat-model.md)) | C9, C10 |
 | CI, report, reproduction | CI done. Report done; `scripts/reproduce.sh` compares its numbers with the records. A rerun on another machine is not done. | C12 bonus, C13 |
 
@@ -91,7 +91,7 @@ Code: `backend/workshop/agents/models.py` (`Stage`, `AgentRun`), `agents/runtime
 
 Start from `../../workshop/eval/prompts_v0.json`; it targets the Gymnasium/Hopper plan, so port it to Workshop's tools.
 
-- [x] Write 15–25 tasks, each with a **deterministic checker** on the final snapshot / project file: (42 in `eval/tasks.json`: 3 development, 8 held-out v1, 11 v2, 7 v3, 10 paraphrases, 3 memory)
+- [x] Write 15–25 tasks, each with a **deterministic checker** on the final snapshot / project file: (46 in `eval/tasks.json`: 4 development, 8 held-out v1, 11 v2, 7 v3, 10 paraphrases, 3 memory, 3 training)
   - [x] Direct tool tasks (spawn, move joints, observe) (`1f8eb54`)
   - [x] Scene tasks (e.g. add a camera that sees the robot): `held-box-in-front`, `v2-ball-and-box`, `v2-camera-right`.
   - [x] 1–2 short training tasks with a reduced budget: `v2-fix-training-setup` and `v2-validate-training` examine the setup on the CPU. A training run needs a GPU.
@@ -224,4 +224,4 @@ Suggested split:
 - [x] MCP server (stdio and loopback HTTP) for outside agents
 - [x] Sandboxed Blender world generation and multi-source asset catalogs
 - [x] LeRobot / COCO dataset export
-- [x] 818 tests (CPU run with Qt, 2026-12-04: 714 passed, 104 skipped for GPU, Blender or network), ruff lint, CI, pinned physics dependencies, AppImage release
+- [x] 851 tests (CPU run with Qt, 2026-12-04: 743 passed, 108 skipped for GPU, Blender or network), ruff lint, CI, pinned physics dependencies, AppImage release

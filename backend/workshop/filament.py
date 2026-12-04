@@ -1,19 +1,21 @@
-"""MuJoCo's Filament renderer, the one renderer Workshop draws with.
+"""Workshop's MuJoCo frame rendering and scene decorations.
 
 The editor's view, live training, replays, the agent's looks and videos all come from here, so
-they look alike. Frames are drawn through MuJoCo Studio's own scene object, which reads the
+they look alike. Linux frames use MuJoCo Studio's own scene object, which reads the
 model's lights, materials and `filament.*` settings and draws MuJoCo's decorations, so a frame
 looks as MuJoCo Studio would draw it. Filament objects belong to the thread that made them and
-must be closed there.
+must be closed there. Windows uses MuJoCo's classic OpenGL renderer.
 """
 
-import os
+import sys
 
 import mujoco
 import numpy as np
 from mujoco import mjrf
 from mujoco.rendering.filament.renderer import Renderer, View
 from mujoco.studio import native_viewer_cc
+
+from .classic_rendering import ClassicFrames
 
 # The model's sizes, so a free camera frames it as MuJoCo's own viewers do.
 DEFAULT_FOVY = 45.0
@@ -33,19 +35,13 @@ def free_camera(eye, target) -> mujoco.MjvCamera:
     return camera
 
 
-class Frames:
+class FilamentFrames:
     """Frames of one compiled model; make another for another model."""
 
     def __init__(self, model: mujoco.MjModel):
         self.model = model
-        software = os.name == "nt" and os.environ.get("WORKSHOP_SOFTWARE_RENDERING") == "1"
-        api = (
-            mjrf.GraphicsApi.GRAPHICS_API_VULKAN
-            if software
-            else mjrf.GraphicsApi.GRAPHICS_API_OPENGL
-        )
         self._context = mjrf.Context(
-            mjrf.ContextConfig(graphics_api=api, software_rendering=software)
+            mjrf.ContextConfig(graphics_api=mjrf.GraphicsApi.GRAPHICS_API_OPENGL)
         )
         self._renderer = Renderer(self._context)
         self._scene = native_viewer_cc.ModelScene(
@@ -129,6 +125,9 @@ class Frames:
         self._renderer = None
         self._context = None
         self._pixels = None
+
+
+Frames = ClassicFrames if sys.platform == "win32" else FilamentFrames
 
 
 def line(start, end, color, width=1.5) -> mujoco.MjvGeom:

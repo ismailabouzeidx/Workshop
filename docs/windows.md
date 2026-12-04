@@ -2,7 +2,8 @@
 
 The preview targets Windows 11 x64. Install Microsoft's Visual Studio Build Tools
 with **Desktop development with C++** and a Windows SDK so Warp can compile CPU
-physics kernels. Download `workshop-windows-x64` from the Windows Actions run,
+physics kernels. Use a local desktop session with an OpenGL-capable driver.
+Download `workshop-windows-x64` from the Windows Actions run,
 extract both ZIP layers, and open `Workshop.cmd`. Workshop includes its own Python
 and stores application data under `%LOCALAPPDATA%\Workshop`.
 
@@ -27,7 +28,7 @@ Workshop.cmd --self-test --physics --desktop
 Workshop.cmd --self-test --training --device cuda:0
 ```
 
-The Windows preview supports the native editor and interactive physics. The
+The Windows preview uses MuJoCo's classic OpenGL renderer. The
 Blender authoring sandbox requires Linux. Collision-checked arm routes require
 OMPL's Python bindings, which are unavailable in the pinned PyPI release on
 Windows. Git is needed to download additional Menagerie robots.

@@ -153,7 +153,45 @@ def test_terminal_hooks_save_each_prompt_and_final_reply_even_if_the_prompt_repe
         assert turn.client == "Claude Code" and not turn.active
 
 
-def test_unsupported_hidden_unknown_and_stale_calls_are_error_results(world):
+def test_claude_hook_turns_save_replies_and_share_playback(world, tmp_path):
+    from workshop.agents.mcp_server import ToolHost, keep_turn
+    from workshop.desktop.conversation import Conversation
+    from workshop.projects import create_project
+
+    project = create_project(tmp_path, "Hook chat")
+    transcript_path = project.file.parent / ".workshop" / "conversation.json"
+    runtime = AgentRuntime(SessionEnvironment(world))
+    host = ToolHost(runtime, client="Claude Code", on_turn=lambda run: keep_turn(project, run))
+
+    async def steps(client):
+        async def call(name, arguments):
+            result = await client.call_tool(name, arguments)
+            assert not result.is_error, result.content
+            return result.structured_content
+
+        await call("tell_user", {"request": "Control playback", "new_turn": True})
+        assert (await call("set_playback", {"playing": True}))["status"] == "running"
+        keep_turn(project, runtime.snapshot())
+        assert not transcript_path.exists()
+        await call("tell_user", {"message": "Playing.", "end_turn": True})
+        assert world.snapshot().status == "running"
+        assert not runtime.hosted
+
+        await call("tell_user", {"request": "Control playback", "new_turn": True})
+        assert (await call("observe", {}))["status"] == "running"
+        assert (await call("set_playback", {"playing": False}))["status"] == "paused"
+        await call("tell_user", {"message": "Paused.", "end_turn": True})
+
+    drive(runtime, steps, host=host)
+    keep_turn(project, runtime.snapshot())
+    transcript = Conversation(transcript_path).data
+    assert [turn.prompt for turn in transcript.turns] == ["Control playback"] * 2
+    assert [turn.response for turn in transcript.turns] == ["Playing.", "Paused."]
+    assert all(turn.client == "Claude Code" for turn in transcript.turns)
+    assert "Simulation paused." in transcript.turns[-1].summary
+
+
+def test_missing_camera_hidden_unknown_and_stale_calls_are_error_results(world):
     runtime = AgentRuntime(SessionEnvironment(world))
 
     async def steps(client):
@@ -167,8 +205,8 @@ def test_unsupported_hidden_unknown_and_stale_calls_are_error_results(world):
             )
         ]
 
-    unsupported, hidden, unknown, stale = drive(runtime, steps)
-    assert unsupported.is_error and "unsupported" in unsupported.content[0].text
+    missing_camera, hidden, unknown, stale = drive(runtime, steps)
+    assert missing_camera.is_error and "No scene camera named" in missing_camera.content[0].text
     assert hidden.is_error and "own user" in hidden.content[0].text
     assert unknown.is_error and "no tool named nope" in unknown.content[0].text
     assert stale.is_error

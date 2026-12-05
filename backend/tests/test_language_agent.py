@@ -322,6 +322,28 @@ def test_undiscovered_tool_is_rejected_with_its_group(world):
         runtime.close()
 
 
+def test_a_chat_can_pause_the_simulation_playing_from_the_last_turn(world):
+    model = ToolModel(
+        responses=[
+            call("discover_tools"),
+            call("set_playback", {"playing": True}),
+            AIMessage(content="The simulation is running."),
+            call("discover_tools"),
+            call("set_playback", {"playing": False}),
+            AIMessage(content="Paused."),
+        ]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        for prompt, status in (("Press Play", "running"), ("Now pause", "paused")):
+            runtime.start(language_request(world, prompt))
+            wait_for(lambda: not runtime.working)
+            assert runtime.snapshot().status == "completed", runtime.snapshot().message
+            assert world.snapshot().status == status
+    finally:
+        runtime.close()
+
+
 def test_unadvertised_model_calls_never_execute(world):
     class ObserveOnly(SessionEnvironment):
         def capabilities(self, entity_id):

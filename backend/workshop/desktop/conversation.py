@@ -72,16 +72,55 @@ def call_trail(stages, shown=10):
     return " · ".join((["…"] if len(names) > shown else []) + names[-shown:])
 
 
+def with_mcp_outcome(record, summary):
+    """Show recent physical results and errors even when the client supplies no notes."""
+    if not getattr(record, "client", None):
+        return summary
+    updates = []
+    for stage in getattr(record, "stages", ()):
+        result = stage.result if isinstance(getattr(stage, "result", None), dict) else {}
+        if stage.status in ("rejected", "failed"):
+            updates.append(f"{stage.title} {stage.status} · {stage.message[:240]}")
+        elif stage.status == "succeeded" and stage.title == "capture_camera":
+            visible = result.get("metadata", {}).get("visible", ())
+            boxes = [obj for obj in visible if "bbox" in obj]
+            if boxes:
+                examples = ", ".join(f"{box['id']} {box['bbox']}" for box in boxes[:3])
+                updates.append(f"{len(boxes)} bounding boxes · {examples}")
+            elif not result.get("segmentation_path"):
+                updates.append("Enable camera segmentation to get bounding boxes.")
+        elif stage.status == "succeeded" and stage.title == "set_playback":
+            updates.append(f"Simulation {result.get('status', 'updated')}.")
+        elif stage.status == "succeeded" and stage.title in ("export_dataset", "dataset_status"):
+            export = result.get("export") or {}
+            if export.get("status") == "failed":
+                updates.append(f"Dataset export failed · {str(export.get('error') or '')[:240]}")
+        elif stage.status == "succeeded":
+            changed, removed = result.get("changed"), result.get("removed")
+            if isinstance(changed, list) and changed:
+                ids = [
+                    str(item["id"])
+                    for item in changed[:5]
+                    if isinstance(item, dict) and "id" in item
+                ]
+                if ids:
+                    updates.append("Scene updated · " + ", ".join(ids))
+            if isinstance(removed, list) and removed:
+                updates.append("Scene removed · " + ", ".join(str(item) for item in removed[:5]))
+    return " · ".join([summary, *list(dict.fromkeys(updates))[-3:]])
+
+
 def activity_summary(record):
     if record.question:
         return "Waiting for your answer…"
-    if not record.active:
-        return record.message
     client = getattr(record, "client", None)
+    if not record.active:
+        return with_mcp_outcome(record, record.message)
     if client:
         if getattr(record, "live_reply", ""):
             return "Writing…"
-        return call_trail(record.stages) or f"{client} is connected"
+        trail = call_trail(record.stages) or f"{client} is connected"
+        return with_mcp_outcome(record, trail)
     active = next((s.title for s in record.stages if s.status == "running"), "")
     if active == "export_dataset":
         return "Preparing dataset export…"
@@ -244,7 +283,7 @@ class Conversation:
             prompt=record.request.prompt if getattr(record, "prompt_known", True) else "",
             response=(record.model_response or "")[:8000],
             status=record.status,
-            summary=record.message[:2000],
+            summary=with_mcp_outcome(record, record.message)[:2000],
             outcome=measured(record),
             result=getattr(record, "outcome", None),
             reference=getattr(record.request, "reference", None),

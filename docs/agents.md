@@ -183,14 +183,12 @@ claude mcp add --transport http workshop http://127.0.0.1:PORT/mcp
 ```
 
 Register it once: the switch and the port are remembered, so the editor listens again at
-its next launch. While an agent is connected, the Agent panel shows its calls as a run of
-stages, says who is connected ("Claude Code is connected"), and keeps your own prompt and
-the playback controls waiting, as it does while the built-in agent works; the project marks
-itself modified as the scene changes, so Save works as usual. The agent holds the scene from
-its handshake or first call until it disconnects or has made no call for two minutes; its
-next call opens a new run. One agent connects at a time, requests from any other host or
-origin are refused, and turning the switch off, or closing the project, disconnects the
-agent and closes the port.
+its next launch. The Agent panel shows the connected agent’s name, tool calls and
+relayed messages. Between calls, you can press **Play** or **Pause** in the editor.
+The agent can use `set_playback` to operate the same control. Playback continues across
+chat turns until someone pauses it. The project marks scene edits for saving as usual.
+One MCP client holds the scene at a time. It releases its run when it finishes a turn,
+disconnects or makes no call for two minutes. Turning off sharing closes the port.
 
 Scenes are built in a live Blender scene that stays open for the agent's run:
 `edit_blender_scene` runs a small piece of Blender Python against it in seconds, and
@@ -207,6 +205,13 @@ that moment, what this computer can do, and the method the built-in agent follow
 same words. The same method is the MCP server's instructions, so an agent registered by hand
 gets it too. The agent runs on its own plan, signed in on your computer; Workshop never sees
 that login.
+
+When you open Claude Code from Workshop, your terminal prompts and final replies
+appear in the project chat automatically. Other MCP clients can relay messages with
+`tell_user`. For a follow-up, a Workshop-launched terminal can read
+`.workshop/agent/recent-conversation.json`, which the editor refreshes after each
+finished turn. The saved transcript in `.workshop/conversation.json` keeps the
+original wording. Expand **Thinking** on a reply to inspect its recorded trace.
 
 ### Headless, over stdio
 

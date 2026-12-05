@@ -85,6 +85,11 @@ class SimulateRequest(BaseModel):
     seconds: float = Field(ge=0.1, le=5, allow_inf_nan=False)
 
 
+class PlaybackRequest(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    playing: bool
+
+
 class DiscoverRequest(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     group: Literal[

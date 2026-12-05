@@ -306,7 +306,7 @@ class ToolHost:
         self.tools.discovered = True
 
     def _ready(self):
-        """The world prepared and paused, as a run requires."""
+        """Wait for the shared world to be prepared without changing its playback."""
         environment = self.runtime.environment
         snapshot = environment.observe()
         if not snapshot.ready and snapshot.preparation is None:
@@ -321,8 +321,6 @@ class ToolHost:
             if time.monotonic() > deadline:
                 raise TimeoutError("The world did not become ready in time.")
             time.sleep(0.1)
-        if snapshot.status != "paused":
-            snapshot = environment.submit(Command.PAUSE).result(timeout=10)
         return snapshot
 
     def end(self, how: str = "disconnected") -> None:

@@ -49,6 +49,8 @@ def test_connected_agent_drives_the_open_scene_while_the_prompt_waits(
                 )
                 # Stay connected until the editor has been looked at.
                 await asyncio.to_thread(done.wait, 30)
+                results["playing"] = await client.call_tool("observe", {})
+                results["paused"] = await client.call_tool("set_playback", {"playing": False})
                 # The person asks for something else: a new turn, opened within this call.
                 results["next"] = await client.call_tool(
                     "tell_user", {"request": "That is all for now", "message": "Done."}
@@ -86,7 +88,7 @@ def test_connected_agent_drives_the_open_scene_while_the_prompt_waits(
         wait_for(lambda: panel.summary.text().startswith("Claude Code is connected"))
         assert not panel.prompt.isEnabled() and not panel.run_button.isEnabled()
         assert panel.model_button.isEnabled()  # The switch stays reachable.
-        assert not editor.actions["play"].isEnabled() and not editor.actions["spawn"].isEnabled()
+        assert not editor.actions["spawn"].isEnabled()
         wait_for(lambda: "spawn" in results, timeout=30)
         assert not results["spawn"].is_error, results["spawn"].content[0].text
         assert not results["told"].is_error, results["told"].content[0].text
@@ -108,6 +110,9 @@ def test_connected_agent_drives_the_open_scene_while_the_prompt_waits(
         # The scene changed under the project: the title shows it and closing asks to save.
         wait_for(lambda: editor.project_dirty and editor.isWindowModified())
         assert sum(e.shape == "robot" for e in editor.snapshot.scene.entities) == 2
+        wait_for(lambda: editor.actions["play"].isEnabled())
+        editor.actions["play"].trigger()
+        wait_for(lambda: editor.snapshot.status == "running")
         dialog._refresh_share()
         assert dialog.share_status.text().startswith("Claude Code is connected")
 
@@ -115,6 +120,9 @@ def test_connected_agent_drives_the_open_scene_while_the_prompt_waits(
         agent.join(10)
         wait_for(lambda: not panel.runtime.hosted)
         wait_for(lambda: panel.prompt.isEnabled())
+        assert results["playing"].structured_content["status"] == "running"
+        assert results["paused"].structured_content["status"] == "paused"
+        assert editor.snapshot.status == "paused"
         assert not results["next"].is_error, results["next"].content[0].text
         record = panel.runtime.snapshot()
         assert record.status == "completed"
@@ -129,8 +137,9 @@ def test_connected_agent_drives_the_open_scene_while_the_prompt_waits(
             "Claude Code",
             "Spawning it now.",
         )
-        assert first.summary == (
-            "Claude Code moved on to the next request after 2 tool calls: observe, spawn_robot."
+        assert first.summary.startswith(
+            "Claude Code moved on to the next request after 4 tool calls: "
+            "observe, spawn_robot, set_playback."
         )
         assert (last.prompt, last.response) == ("That is all for now", "Done.")
         dialog.share.setChecked(False)

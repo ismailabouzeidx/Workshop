@@ -111,6 +111,7 @@ class AgentRuntime:
         self._waiting = 0
         self._wait_began = 0.0
         self._started = time.monotonic()
+        self.keep_playing = False
         # Where questions go when no Agent panel shows them: an MCP server over stdio puts
         # them to the connected agent's own user. None asks in the panel.
         self.relay_question = None
@@ -212,7 +213,7 @@ class AgentRuntime:
             return self._run
 
     def release(self, status: RunStatus = "completed", message: str = "") -> AgentRun | None:
-        """End a hosted run: stop its own movement, pause the world and close its record."""
+        """End a hosted run, clean up its owned movement and close its record."""
         with self._lifecycle:
             record = self.snapshot()
             if record is None or not record.active or self.working:
@@ -285,7 +286,9 @@ class AgentRuntime:
             raise ValueError("Another agent is connected to this runtime.")
         snapshot = self.environment.observe()
         self._validate_identity(snapshot, request)
-        if not snapshot.ready or snapshot.status != "paused":
+        language = isinstance(request, LanguageRequest)
+        active_playback = language and snapshot.status == "running"
+        if not snapshot.ready or (snapshot.status != "paused" and not active_playback):
             raise ValueError("Prepare and pause the environment before starting a task.")
         if snapshot.action is not None and snapshot.action.active:
             raise ValueError("Finish or cancel the current movement first.")
@@ -298,7 +301,6 @@ class AgentRuntime:
             )
         ):
             raise ValueError("This robot does not support the Go2 joint-check profile.")
-        language = isinstance(request, LanguageRequest)
         self._connection = (
             self.connection or ModelConnection.from_environment() if language else None
         )
@@ -324,6 +326,7 @@ class AgentRuntime:
         self._budget = request.budget_usd if language else None
         self._spent = 0.0
         self._cycle_marks = []
+        self.keep_playing = active_playback
         # Each run's working time starts when it opens; the language loop restarts it
         # once its graph is built.
         self._started = time.monotonic()
@@ -871,7 +874,7 @@ class AgentRuntime:
                         self._stage(
                             stage.key, action=stopped.action, observation=self._evidence(stopped)
                         )
-            if snapshot.status == "running":
+            if snapshot.status == "running" and not self.keep_playing:
                 self.environment.submit(Command.PAUSE).result(timeout=1)
         except Exception as error:
             return f"Cleanup: {error}"

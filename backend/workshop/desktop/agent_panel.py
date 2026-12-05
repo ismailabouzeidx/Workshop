@@ -130,7 +130,7 @@ class AgentPanel(QFrame):
         self._snapshot = session.snapshot()
         self._blocked = False
         self._record = None
-        self._working = False
+        self._working = (False, False)
         self._start_error = ""
         self._shown_training = set()
         self._shown_captures = set()
@@ -599,18 +599,31 @@ class AgentPanel(QFrame):
         # A connected outside agent owns the scene like a running task does.
         return self.runtime.working or self.runtime.hosted or self.environment_panel.busy
 
+    @property
+    def shared_playback_available(self):
+        record = self.runtime.snapshot()
+        return (
+            record is not None
+            and self.runtime.hosted
+            and not (self.runtime.working or self.environment_panel.busy)
+            and not (record.question or any(s.status == "running" for s in record.stages))
+        )
+
     def _controls(self):
         working = self.working
         action = self._snapshot.action
+        language = self.mode.currentIndex() == 0
         available = (
             not working
             and not self._blocked
-            and (self.robot.count() > 0 or self.mode.currentIndex() == 0)
+            and (self.robot.count() > 0 or language)
             and self._snapshot.ready
-            and self._snapshot.status == "paused"
+            and (
+                self._snapshot.status == "paused"
+                or (language and self._snapshot.status == "running")
+            )
             and not (action and action.active)
         )
-        language = self.mode.currentIndex() == 0
         self.run_button.setEnabled(
             available and (not language or bool(self.prompt.toPlainText().strip()))
         )
@@ -639,7 +652,7 @@ class AgentPanel(QFrame):
                 else "Prepare the scene to start a task."
                 if not self._snapshot.ready
                 else "Pause the simulation to start a task."
-                if self._snapshot.status != "paused"
+                if not language and self._snapshot.status != "paused"
                 else "Select a robot for the reference check."
                 if not language and not self.robot.count()
                 else "Ready when you are."
@@ -770,8 +783,9 @@ class AgentPanel(QFrame):
 
     def refresh(self):
         working = self.working
-        if working != self._working:
-            self._working = working
+        controls = (working, self.shared_playback_available)
+        if controls != self._working:
+            self._working = controls
             self.activity_changed.emit()
         record = self.runtime.snapshot()
         self._show_question(record.question if record is not None else None)

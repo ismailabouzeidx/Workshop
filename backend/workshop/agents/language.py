@@ -30,7 +30,15 @@ from ..training.report import report, variety
 from ..training.service import busy_message, cpu_limit, policy_device_for
 from . import approval, memory
 from .memory import RecallRuns
-from .models import AskUser, DiscoverRequest, SimulateRequest, Stage, ToolDiscovery, TrainingWait
+from .models import (
+    AskUser,
+    DiscoverRequest,
+    PlaybackRequest,
+    SimulateRequest,
+    Stage,
+    ToolDiscovery,
+    TrainingWait,
+)
 from .runtime import EnvironmentChanged, RunCancelled, describe_error
 from .tools import (
     ALL_TOOL_CONTRACTS,
@@ -701,6 +709,7 @@ class LanguageTools:
         return {
             "discover_tools",
             "simulate",
+            "set_playback",
             "ask_user",
             *(("recall_runs",) if self.runtime.memory else ()),
             *caps.tools,
@@ -759,8 +768,6 @@ class LanguageTools:
                 return ()
             if not self.runtime.environments.available()[0]:
                 return tuple(t for t in contracts if t.name not in BLENDER_TOOLS)
-        if self.group == "cameras" and not snapshot.device.startswith("cuda:"):
-            return tuple(t for t in contracts if t.name != "capture_camera")
         if self.group == "training":
             entity = next(
                 (e for e in snapshot.scene.entities if e.id == self.runtime.selected_id), None
@@ -1073,10 +1080,17 @@ class LanguageTools:
             return result
         if name == "observe":
             EmptyRequest.model_validate(arguments)
+        elif name == "set_playback":
+            request = PlaybackRequest.model_validate(arguments)
+            if request.playing and snapshot.action and snapshot.action.active:
+                raise ValueError("Finish or cancel the active movement first.")
+            snapshot = self.runtime._submit(Command.PLAY if request.playing else Command.PAUSE)
+            self.runtime.keep_playing = request.playing
         elif name == "simulate":
             request = SimulateRequest.model_validate(arguments)
             if snapshot.action and snapshot.action.active:
                 raise ValueError("Finish or cancel the active movement first.")
+            self.runtime.keep_playing = False
             start = self.runtime._submit(Command.PLAY)
             self.runtime._wait(lambda s: s.time >= start.time + request.seconds)
             snapshot = self.runtime._submit(Command.PAUSE)
@@ -1093,6 +1107,7 @@ class LanguageTools:
             if request.entity_id != self.runtime.selected_id:
                 raise ValueError("This run can move only its selected robot.")
             accepted = self.runtime._submit(request)
+            self.runtime.keep_playing = False
             self.runtime._owned_action = accepted.action.id
             self.runtime._stage(key, action=accepted.action)
             self.runtime._submit(Command.PLAY)

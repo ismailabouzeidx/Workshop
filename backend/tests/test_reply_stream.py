@@ -152,3 +152,46 @@ def test_a_streaming_reply_rewrites_only_its_own_turn(world, qt_app):
     assert len(layouts) == 1 and shown.count("Hello.") == 1
     assert "Placing the table first." in shown and shown.count("Place a table") == 1
     runtime.release("completed", "Done.")
+
+
+def test_opening_an_earlier_trace_keeps_the_live_dataset_link(world, qt_app, tmp_path, monkeypatch):
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+    from workshop.agents.models import Stage
+    from workshop.desktop.conversation import Turn
+    from workshop.desktop.conversation_view import ConversationView
+
+    runtime = AgentRuntime(SessionEnvironment(world))
+    runtime.host(language_request(world, prompt="Export the take"), client="Test")
+    try:
+        folder = tmp_path / "take" / "exports" / "lerobot-0123456789"
+        folder.mkdir(parents=True)
+        (folder / "workshop.json").touch()
+        args = {"dataset": "take", "format": "lerobot"}
+        export = {**args, "status": "ready", "path": str(folder), "frames": 12, "episodes": 1}
+        stage = Stage(
+            key="export",
+            title="export_dataset",
+            status="succeeded",
+            arguments=args,
+            result={"export": export},
+        )
+        live = runtime.snapshot().model_copy(update={"stages": (stage,)})
+        earlier = Turn(
+            id=uuid4(),
+            prompt="Hi",
+            response="Hello",
+            status="completed",
+            summary="",
+            thinking="Checked the scene.",
+        )
+        view = ConversationView()
+        view.dataset_root = tmp_path
+        view.show_turns((earlier,), live, lambda s: (s, ()))
+        view.anchorClicked.emit(QUrl(f"thinking:{earlier.id}"))
+        opened = []
+        monkeypatch.setattr(QDesktopServices, "openUrl", opened.append)
+        view.anchorClicked.emit(QUrl(f"dataset:{live.id}-0"))
+        assert opened == [QUrl.fromLocalFile(str(folder))]
+    finally:
+        runtime.release("completed", "Done.")

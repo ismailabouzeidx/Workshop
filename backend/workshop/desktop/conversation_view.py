@@ -134,7 +134,6 @@ class ConversationView(QTextBrowser):
         follow = toggled is None and scrollbar.value() >= scrollbar.maximum() - 24
         position = scrollbar.value()
         current = record.id if record is not None else None
-        live = self._live_turn(record, split_assumptions)
         if (
             turns != self._past_turns
             or current != self._past_current
@@ -164,6 +163,7 @@ class ConversationView(QTextBrowser):
             cursor.movePosition(QTextCursor.MoveOperation.End)
             cursor.insertBlock()
             self._live_start, self._live = cursor.position(), ""
+        live = self._live_turn(record, split_assumptions)
         if live != self._live:
             # A streaming reply changes only the live turn at the end: replace just that,
             # so the turns above keep their layout and the page does not flicker.

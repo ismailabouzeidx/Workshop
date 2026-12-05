@@ -250,6 +250,33 @@ Each decision with the evidence for it, and the observation that would change it
 
 **Would change it:** Tasks where the person's time costs more than the model.
 
+#### Held-out sets frozen before their first run
+
+**Why:** The team writes the tasks and knows the system. A task written after a run, or changed
+after one, measures what the team expected, not what Workshop does.
+
+**Evidence:** Each set was committed before its first run: the commit times of v1, v2, v3, the
+paraphrases, the memory tasks and the CPU training tasks are 13 s to 15 h before their earliest
+run record. v2 found two harness defects that no development task had found (F24, F25), and v3
+retested their fixes on new cases. The paraphrases, written after the rules, show how much a
+design gains from known wording: rules 6/30, agent 26/30.
+
+**Would change it:** A set that a model or a fix had seen before its run, for example a v1 task
+used again after the fixes F14–F22. That set then shows earlier performance, not a fresh result.
+
+#### Every grader must reject a known wrong result
+
+**Why:** A check that never fails proves nothing. In the Workbench, each case has a scripted
+reference that must pass and a scripted negative control, such as a packet beside the tray or a
+hip short of its target, that the check must reject.
+
+**Evidence:** 14 of 14 negative controls were caught, each by the check it targets. The controls
+found a real Workshop defect: the scripted pick around a wall placed the packet 7 of 13 times
+(F35). They also found two grader defects that rejected correct scenes (`52b104c`, `24bc274`).
+
+**Would change it:** A wrong result that a control does not cover and a grader passes, for
+example visual quality, which no grader measures yet.
+
 ## 9. How it is evaluated
 
 ```mermaid

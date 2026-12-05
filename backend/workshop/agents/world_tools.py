@@ -315,6 +315,34 @@ def invoke_extension(runtime, name, arguments):
             "selected_entity_id": runtime.selected_id,
             "snapshot": compact_snapshot(snapshot),
         }
+    if name == "walk_go2":
+        from ..walking import StopWalk, WalkGo2, WalkRequest
+
+        motion = WalkRequest.model_validate(arguments).motion
+        command = WalkGo2(
+            entity_id=runtime.selected_id,
+            scene_id=snapshot.scene.id,
+            scene_version=snapshot.scene.version,
+            episode=snapshot.episode,
+            motion=motion,
+        )
+        started = runtime._submit(command)
+        runtime.keep_playing = False
+        try:
+            result = runtime._wait(
+                lambda state: (
+                    state.walk is None
+                    or state.walk.id != started.walk.id
+                    or state.walk.status != "walking"
+                ),
+                timeout=240,
+            ).walk
+        except Exception:
+            runtime.environment.submit(StopWalk(walk_id=started.walk.id)).result(timeout=5)
+            raise
+        if result is None or result.id != started.walk.id:
+            raise ValueError("The walk was interrupted by a change to the scene.")
+        return result.model_dump(mode="json")
     if name == "capture_camera":
         request = CaptureRequest.model_validate(arguments)
         if not any(camera.id == request.camera_id for camera in snapshot.scene.cameras):

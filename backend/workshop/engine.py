@@ -201,6 +201,11 @@ class MjlabEngine:
                 reset_position_control(self.scene[definition.id])
         self.sim.forward()
 
+    def start_walk(self, request, step):
+        from .walking import Go2Walker
+
+        return Go2Walker(self.scene[request.entity_id], request, step)
+
     def start_joint_action(self, entity_id, joint_names) -> None:
         from .controller import enable_position_control
 

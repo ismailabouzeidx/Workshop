@@ -15,6 +15,7 @@ from ..actions import CancelAction, JointTarget, MoveJoints
 from ..collection.models import CollectionCommand, CollectionReport
 from ..contracts import CameraFrame, Command, Operation, SceneEdit, SpawnRobot
 from ..scene import Snapshot
+from ..walking import WalkGo2
 from . import acceptance
 from .environment import Environment
 from .models import (
@@ -736,9 +737,9 @@ class AgentRuntime:
                 return future.result(timeout=0.05)
             except FutureTimeout:
                 if time.monotonic() >= deadline:
-                    if not future.cancel() and isinstance(operation, CollectionCommand):
-                        # A cold sensor compile or final writer flush may take longer.
-                        # Return the receipt for a recording the owner already accepted.
+                    if not future.cancel() and isinstance(operation, (CollectionCommand, WalkGo2)):
+                        # A cold sensor, writer flush or policy load may take longer.
+                        # Capture the receipt so cancellation targets the accepted operation.
                         continue
                     raise TimeoutError("Environment command did not finish within 10 seconds.")
 

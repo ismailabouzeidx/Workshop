@@ -39,6 +39,7 @@ from .execution import ActionRunner
 from .locations import data_root
 from .robots import check_camera_mount, robot_asset, robot_definition
 from .scene import COPY, EntityDefinition, SceneDefinition, Snapshot, TerrainDefinition, drop_scene
+from .walking import StopWalk, WalkGo2
 
 # Separated spawn bays avoid the primitive drop test and one another.
 SPAWN_BAYS = ((-1.25, 1.5, 0.55), (1.25, 1.5, 0.55), (-1.25, 3.5, 0.55), (1.25, 3.5, 0.55))
@@ -99,7 +100,15 @@ class SimulationSession:
                 type(operation).model_validate(operation.model_dump())
                 if isinstance(
                     operation,
-                    (*SCENE_EDITS, *COLLECTION_COMMANDS, CaptureCamera, MoveJoints, CancelAction),
+                    (
+                        *SCENE_EDITS,
+                        *COLLECTION_COMMANDS,
+                        CaptureCamera,
+                        WalkGo2,
+                        StopWalk,
+                        MoveJoints,
+                        CancelAction,
+                    ),
                 )
                 else Command(operation)
             )
@@ -290,6 +299,8 @@ class SimulationSession:
         running = False
         faulted = False
         actions = ActionRunner(log=self._action_log)
+        walker = None
+        walk_status = None
         steps = 0
         dt = self._snapshot.timestep
         deadline = time.monotonic()
@@ -301,6 +312,7 @@ class SimulationSession:
                 ready=engine is not None,
                 preparation=None,
                 action=actions.record,
+                walk=walker.status if walker else walk_status,
                 error=error,
                 steps=steps,
                 time=steps * dt,
@@ -311,8 +323,23 @@ class SimulationSession:
 
         recorder = self._recorder
 
+        def end_walk(reason=None):
+            nonlocal walker, walk_status, running
+            if walker is not None:
+                if reason:
+                    walker.stop("interrupted", reason)
+                walk_status = walker.status
+                walker = None
+                running = False
+
         def step():
             nonlocal steps
+            if walker is not None:
+                walker.update((steps - walker.status.start_step) * dt)
+                if walker.status.status != "walking":
+                    end_walk()
+                    publish()
+                    return
             actions.before_step(engine, steps + 1, dt)
             robot = recorder.request.robot_id if recorder.writer else None
             image = state = None
@@ -381,7 +408,8 @@ class SimulationSession:
                         command = _InternalCommand.TICK
                     if command == _InternalCommand.CLOSE:
                         actions.finish("cancelled", steps, "Simulation closed.")
-                        self._publish(action=actions.record)
+                        end_walk("Simulation closed.")
+                        self._publish(action=actions.record, walk=walk_status)
                         break
                     if future is not None and not future.set_running_or_notify_cancel():
                         continue
@@ -431,7 +459,49 @@ class SimulationSession:
                                 ValueError("Reset after a physics fault before continuing.")
                             )
                         continue
+                    if isinstance(command, StopWalk):
+                        if walker is not None and walker.status.id == command.walk_id:
+                            end_walk("Walk cancelled.")
+                            publish()
+                        future.set_result(self._snapshot)
+                        continue
+                    if isinstance(command, WalkGo2):
+                        try:
+                            scene = self._snapshot.scene
+                            if (command.scene_id, command.scene_version, command.episode) != (
+                                scene.id,
+                                scene.version,
+                                self._snapshot.episode,
+                            ):
+                                raise ValueError(
+                                    "Scene or episode changed. Observe before walking."
+                                )
+                            robot = next(
+                                (e for e in scene.entities if e.id == command.entity_id), None
+                            )
+                            if (
+                                not robot
+                                or robot.asset_id != "unitree_go2"
+                                or robot.controller != "home_hold"
+                            ):
+                                raise ValueError(
+                                    "Select the Unitree Go2 for the default walking policy."
+                                )
+                            if engine is None or running or actions.active:
+                                raise ValueError("Walking requires a prepared, paused, idle scene.")
+                            walker = engine.start_walk(command, steps)
+                            running = True
+                            deadline = time.monotonic() + dt
+                            future.set_result(publish("running"))
+                        except Exception as error:
+                            future.set_exception(error)
+                        continue
                     if isinstance(command, (MoveJoints, CancelAction)):
+                        if walker is not None:
+                            future.set_exception(
+                                ValueError("Pause walking before commanding the joints.")
+                            )
+                            continue
                         try:
                             if engine is None:
                                 raise ActionRejected(
@@ -503,7 +573,9 @@ class SimulationSession:
                             del old_engine
                             gc.collect()
                         steps = 0
+                        walk_status = None
                         snapshot = self._publish(
+                            walk=None,
                             scene=candidate,
                             entities=states,
                             contacts=contacts,
@@ -523,8 +595,11 @@ class SimulationSession:
                         running = True
                         deadline = time.monotonic() + dt
                     elif command == Command.PAUSE:
+                        end_walk("Playback paused.")
                         running = False
                     elif command == Command.RESET:
+                        end_walk("Simulation reset.")
+                        walk_status = None
                         running = False
                         actions.finish("cancelled", steps, "Simulation reset.")
                         steps = 0
@@ -547,6 +622,11 @@ class SimulationSession:
                             future.set_result(snapshot)
                 except Exception as error:
                     running = False
+                    if walker is not None:
+                        walk_status = walker.status.model_copy(
+                            update={"status": "failed", "message": str(error)}
+                        )
+                        walker = None
                     recorder.interrupt(str(error), steps)
                     actions.finish("failed", self._snapshot.steps, str(error))
                     if engine:
@@ -557,6 +637,7 @@ class SimulationSession:
                     snapshot = self._publish(
                         status="error",
                         recording_dataset=None,
+                        walk=walk_status,
                         ready=False,
                         preparation=None,
                         error=str(error),

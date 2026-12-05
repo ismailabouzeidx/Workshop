@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .actions import ActionExecution
+from .walking import WalkStatus
 
 Vector3 = tuple[float, float, float]
 Quaternion = tuple[float, float, float, float]
@@ -658,6 +659,7 @@ class Snapshot(BaseModel):
     contacts: int = 0
     recording_dataset: str | None = None
     action: ActionExecution | None = None
+    walk: WalkStatus | None = None
     scene: SceneDefinition
     entities: tuple[EntityState, ...]
 

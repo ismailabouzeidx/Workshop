@@ -13,9 +13,18 @@ Availability also depends on the selected entity, backend, and device.
 | Core | `observe`, `move_joints`, `cancel_action`, `simulate`, `discover_tools` | Read physical state, execute bounded named joint goals, stop an owned movement, advance a bounded physics interval, discover schemas. |
 | Objects | `add_object`, `update_object`, `remove_object`, `list_objects`, `simulate` | Simple object edits: add a box or sphere, move, list or remove objects, then let the robot settle. The same tools as in World, without the scenery tools: with `observe`, `discover_tools` and `ask_user` its 8 tool definitions are about 1,500 tokens, against about 17,700 for World's 22 (JSON as sent, 4 characters a token). Removing an object the scene held before the request still asks the person. |
 | World | `create_environment`, `add_object`, `update_object`, `remove_object`, `place_model`, `arrange_model`, `add_structure`, `set_surface`, `add_light`, `set_sky`, `set_atmosphere`, `add_hills`, `look`, `critique`, `check_world`, `list_objects` | Configure flat, stairs, rough or hurdles terrain; add boxes and spheres; compose worlds from catalog models, structures (rooms, stairs, ramps, spiral ramps), PBR surfaces, lights, an HDRI sky and atmosphere, and rolling hills (one exact heightfield) beyond a flat middle; look at them with the person's renderer; check their physics; list every object with its label, source, pose, size, mass and material (also saved as JSON). Every object carries a label, the class camera segmentation names. See [worlds](#worlds-composed-in-mujoco). |
-| Robots | `list_robots`, `search_robots`, `download_robot`, `spawn_robot`, `select_robot` | Inspect installed models; search Menagerie metadata; wait for a person's selection and install the chosen compatible model; spawn through the existing owner; select an instance or `world`. |
+| Robots | `list_robots`, `search_robots`, `download_robot`, `spawn_robot`, `select_robot`, `walk_go2` | Inspect installed models; search Menagerie metadata; wait for a person's selection and install the chosen compatible model; spawn through the existing owner; select an instance or `world`. |
 | Cameras | `add_camera`, `list_cameras`, `capture_camera`, `remove_camera` | Define world/body cameras and save calibrated RGB-D captures from mjlab. A camera placed inside its robot's own body is refused, with that body's extents; image-capable models are shown each capture; the editor draws every scene camera where it looks. |
 | Training | `list_training_tasks`, `describe_training_task`, `list_training_terms`, `validate_training`, `preflight_training`, `start_training`, `training_status`, `list_training_runs`, `cancel_training` | Discover tasks and mjlab terms; write, validate and preflight custom task specs; run and inspect independent learning jobs. |
+
+A selected Unitree Go2 can walk under the bundled flat-ground policy in the live scene.
+For example, call `walk_go2` with `{"motion":{"kind":"velocity","forward_m_s":0.5,"yaw_rad_s":0.3,"seconds":2}}`.
+Forward and left speeds are in the robot's frame. Positive yaw turns left in radians per second.
+For a clear segment, use `{"motion":{"kind":"waypoint","x":2.8,"y":-1.65,"speed_m_s":0.65}}`.
+The controller updates its velocity command from measured position and heading, then pauses
+within 0.18 m of the point. Supply waypoints around furniture. The result includes the final
+pose and any fall or stalled approach. Start the robot-camera recording before walking to
+sample the same simulation steps. [Policy source and license](../assets/policies/go2-flat/README.md)
 
 Every group also has `ask_user`. When a request leaves out something that changes
 the result, such as where a camera goes, which robot, how big a room is or how long to

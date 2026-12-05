@@ -42,6 +42,7 @@ from ..training.service import TrainingService
 from .camera_panel import CameraPanel
 from .conversation import Conversation
 from .conversation_view import ConversationView
+from .enter_sends import EnterSends
 from .environment_panel import EnvironmentPanel
 from .icons import icon
 from .mcp_hosting import McpHosting
@@ -247,6 +248,17 @@ class AgentPanel(QFrame):
         )
         self.budget.valueChanged.connect(self.preferences.save_budget_usd)
         context.addWidget(self.budget)
+        self.thinking = QToolButton()
+        self.thinking.setObjectName("composerToggle")
+        self.thinking.setText("Thinking")
+        self.thinking.setCheckable(True)
+        self.thinking.setChecked(self.preferences.show_thinking())
+        self.thinking.setAccessibleName("Show the model's thinking")
+        self.thinking.setToolTip(
+            "Show the model's reasoning above each answer, as it streams and afterwards."
+        )
+        self.thinking.toggled.connect(self._show_thinking)
+        context.addWidget(self.thinking)
         context.addStretch()
         submission = QHBoxLayout()
         submission.addStretch()
@@ -255,9 +267,10 @@ class AgentPanel(QFrame):
         self.run_button.setObjectName("sendButton")
         self.run_button.setShortcut("Ctrl+Return")
         self.run_button.setFixedSize(30, 30)
-        self.run_button.setToolTip("Send message")
+        self.run_button.setToolTip("Send message (Enter; Shift+Enter for a new line)")
         self.run_button.setAccessibleName("Run agent task")
         self.run_button.clicked.connect(self._start)
+        EnterSends(self.prompt, self.run_button)
         self.stop_button = QPushButton(icon("stop", "#e4e4e7"), "")
         self.stop_button.setFixedSize(30, 30)
         self.stop_button.setToolTip("Stop task")
@@ -303,6 +316,7 @@ class AgentPanel(QFrame):
         # The model's final answer, and the choices it made that nobody specified.
         self.reply = ConversationView()
         self.reply.dataset_root = session.dataset_root
+        self.reply.show_thinking = self.thinking.isChecked()
         self.reply.activity_requested.connect(lambda: self._show_details(0))
         self.reply.hide()
         self.task_layout.insertWidget(2, self.reply, 1)
@@ -463,6 +477,11 @@ class AgentPanel(QFrame):
     def _use_starter(self, prompt):
         self.prompt.setPlainText(prompt)
         self.prompt.setFocus()
+
+    def _show_thinking(self, on):
+        self.preferences.save_show_thinking(on)
+        self.reply.show_thinking = on
+        self._presentation()
 
     def _presentation(self):
         language = self.mode.currentIndex() == 0
@@ -671,6 +690,7 @@ class AgentPanel(QFrame):
             # The user's own command-line agent takes the message, in a terminal beside
             # the scene; its calls come back through the hosted run.
             try:
+                self.runtime.conversation = self.conversation.context()
                 self.hosting.launch(
                     connection.provider, self.prompt.toPlainText().strip(), reference=reference
                 )
@@ -772,15 +792,13 @@ class AgentPanel(QFrame):
             self.activity_changed.emit()
         record = self.runtime.snapshot()
         self._show_question(record.question if record is not None else None)
+        # An outside agent moving on to a new request replaces its run within one call,
+        # between two refreshes; the ended run's turn is kept all the same.
+        for ended in self.runtime.ended():
+            self._keep_turn(ended)
         if record is not None and record != self._record:
             self._record = record
-            if (
-                record.profile == "language"
-                and not record.active
-                and record.id not in self._saved_turns
-            ):
-                self.conversation.complete(record)
-                self._saved_turns.add(record.id)
+            self._keep_turn(record)
             if not record.active and self.runtime.record_error:
                 # Shown where a failed conversation save is shown.
                 self.conversation.error = self.runtime.record_error
@@ -886,6 +904,16 @@ class AgentPanel(QFrame):
             self.export.setEnabled(not working)
         self._controls()
 
+    def _keep_turn(self, record):
+        """Save a finished language run's turn in the project conversation, once."""
+        if (
+            record.profile == "language"
+            and not record.active
+            and record.id not in self._saved_turns
+        ):
+            self.conversation.complete(record)
+            self._saved_turns.add(record.id)
+
     def _export(self):
         if self._record is None or self.runtime.working:
             return
@@ -905,13 +933,8 @@ class AgentPanel(QFrame):
         self.hosting.stop(remember=False)
         self.runtime.close()
         record = self.runtime.snapshot()
-        if (
-            record
-            and record.profile == "language"
-            and not record.active
-            and record.id not in self._saved_turns
-        ):
-            self.conversation.complete(record)
+        for ended in (*self.runtime.ended(), *((record,) if record else ())):
+            self._keep_turn(ended)
         try:
             self.conversation.data.draft_reference = self.reference.store(
                 self.runtime.environments.assets

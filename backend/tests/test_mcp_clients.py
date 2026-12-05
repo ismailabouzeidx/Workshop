@@ -78,6 +78,8 @@ def test_command_lines_put_the_prompt_where_each_agent_reads_it(tmp_path, monkey
         "Build a kitchen",
         "--allowedTools",
         "mcp__workshop",
+        "--settings",
+        str(folder / "claude-hooks.json"),
         "--mcp-config",
         str(folder / "mcp.json"),
     ]
@@ -85,6 +87,8 @@ def test_command_lines_put_the_prompt_where_each_agent_reads_it(tmp_path, monkey
         "/fake/bin/claude",
         "--allowedTools",
         "mcp__workshop",
+        "--settings",
+        str(folder / "claude-hooks.json"),
         "--mcp-config",
         str(folder / "mcp.json"),
     ]

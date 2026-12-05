@@ -86,6 +86,10 @@ The editor accepts input while meshes load. Play becomes available when
 preparation finishes. The project remains paused at time zero. Warp keeps
 compiled kernels in its machine-local cache for later openings.
 
+Workshop runs one editor per user. Launching it again, from the application menu
+or with `./workshop`, brings the open window forward instead of starting a second
+editor, and `./workshop path/to/project` opens that project in it.
+
 To choose a starting scene, open **Workspace → Create project** or press
 **Ctrl+Shift+N** and enter a name and parent location. **Physics playground** includes a ground plane, drop cube, and sphere;
 **Empty scene** includes the ground plane. The default **Go2 agent workflow**

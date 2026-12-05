@@ -45,6 +45,14 @@ NAVIGATION_HINT = "MMB orbit · Shift+MMB pan · Wheel zoom · F frame"
 IMAGE_WIDTH = 1920
 
 
+def restore_geometry(window, geometry) -> None:
+    """Put the window back where it was, but never in fullscreen: saveGeometry keeps that
+    state, and a window once closed in fullscreen would reopen every project covering the
+    screen without its title bar. It returns at its normal size, maximized if it was."""
+    window.restoreGeometry(geometry)
+    window.setWindowState(window.windowState() & ~Qt.WindowState.WindowFullScreen)
+
+
 class WorkshopWindow(QMainWindow):
     project_requested = Signal(str)
     project_closed = Signal()
@@ -110,7 +118,7 @@ class WorkshopWindow(QMainWindow):
         if remember_layout:
             geometry = self._settings.value("geometry")
             if geometry is not None:
-                self.restoreGeometry(geometry)
+                restore_geometry(self, geometry)
         self.set_workspace_mode("agent")
         if not (self.snapshot.scene.look and self.snapshot.scene.look.opening_view):
             self.view.frame_selection()

@@ -646,6 +646,37 @@ def test_openrouter_sdk_tool_roundtrip_and_failure(world, monkeypatch, status):
                     }
                 ],
             )
+        finish = "tool_calls" if len(requests) == 1 else "stop"
+        usage = {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20}
+        if body.get("stream"):
+            # As OpenRouter streams the reply: its delta, the finish, then usage with cost.
+            delta = {"role": "assistant", "content": message["content"] or ""}
+            if message.get("tool_calls"):
+                delta["tool_calls"] = [{"index": 0, **message["tool_calls"][0]}]
+            chunks = (
+                {"choices": [{"index": 0, "delta": delta, "finish_reason": None}]},
+                {"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]},
+                {"choices": [], "usage": {**usage, "cost": 0.0001}},
+            )
+            events = "".join(
+                "data: "
+                + json.dumps(
+                    {
+                        "id": "fixture-response",
+                        "object": "chat.completion.chunk",
+                        "created": 1,
+                        "model": "test/model",
+                        **chunk,
+                    }
+                )
+                + "\n\n"
+                for chunk in chunks
+            )
+            return httpx.Response(
+                200,
+                headers={"content-type": "text/event-stream"},
+                content=events + "data: [DONE]\n\n",
+            )
         return httpx.Response(
             200,
             json={
@@ -654,14 +685,8 @@ def test_openrouter_sdk_tool_roundtrip_and_failure(world, monkeypatch, status):
                 "system_fingerprint": None,
                 "created": 1,
                 "model": "test/model",
-                "choices": [
-                    {
-                        "index": 0,
-                        "message": message,
-                        "finish_reason": "tool_calls" if len(requests) == 1 else "stop",
-                    }
-                ],
-                "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20},
+                "choices": [{"index": 0, "message": message, "finish_reason": finish}],
+                "usage": usage,
             },
         )
 
@@ -694,6 +719,10 @@ def test_openrouter_sdk_tool_roundtrip_and_failure(world, monkeypatch, status):
             assert record.status == "completed", record.message
             assert len(requests) == 2
             assert any(m["role"] == "tool" for m in requests[1]["messages"])
+            # Replies stream for the Agent panel, and each still reports what it cost.
+            assert all(r["stream"] for r in requests)
+            assert record.model_response == "Tools inspected."
+            assert record.spent_usd == pytest.approx(0.0002)
         elif status == 500:
             # The provider's own error, through the real SDK, is sent again, then explained.
             assert record.status == "failed"

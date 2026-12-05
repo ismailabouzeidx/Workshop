@@ -11,6 +11,7 @@ from workshop.agents.language import LanguageTools
 from workshop.agents.mcp_server import (
     HIDDEN,
     build_server,
+    keep_turn,
     open_or_create,
     saving,
     tool_definitions,
@@ -42,7 +43,10 @@ def drive(runtime, steps, **options):
 
 def test_every_contract_is_a_tool_with_its_schema_rules_and_hints():
     tools = {tool.name: tool for tool in tool_definitions()}
-    assert set(tools) == {c.name for c in ALL_TOOL_CONTRACTS} - HIDDEN
+    assert set(tools) == {c.name for c in ALL_TOOL_CONTRACTS} - HIDDEN | {"tell_user"}
+    # Claude Code lists this one in full from the start instead of behind its tool search.
+    assert tools["tell_user"].meta == {"anthropic/alwaysLoad": True}
+    assert tools["tell_user"].annotations.read_only_hint is True
     spawn = tools["spawn_robot"]
     assert spawn.input_schema["required"] == ["scene_version", "asset_id"]
     assert "Rules:" in spawn.description
@@ -82,6 +86,71 @@ def test_calls_run_through_the_runtime_and_leave_a_record(world):
     assert record.status == "completed" and "disconnected" in record.message
     assert record.current_identity.entity_id == robot["id"]
     assert world.snapshot().status == "paused" and closed == [True]
+
+
+def test_the_agent_shows_the_person_its_request_and_progress(world):
+    runtime = AgentRuntime(SessionEnvironment(world))
+    with pytest.raises(ValueError, match="No outside agent"):
+        runtime.relay(message="Nobody is connected.")
+
+    async def steps(client):
+        opened = runtime.snapshot()
+        told = await client.call_tool(
+            "tell_user",
+            {"request": "Add a Go2 by the door", "message": "Looking at the scene first."},
+        )
+        relayed = runtime.snapshot()
+        await client.call_tool("observe", {})
+        await client.call_tool("tell_user", {"message": "The scene has one robot."})
+        await client.call_tool("tell_user", {"request": "Add a Go2 by the door"})
+        first = runtime.snapshot()
+        await client.call_tool(
+            "tell_user", {"request": "Now light it for evening", "message": "Lights next."}
+        )
+        empty = await client.call_tool("tell_user", {})
+        return opened, told, relayed, first, runtime.snapshot(), empty
+
+    opened, told, relayed, first, second, empty = drive(runtime, steps, client="Claude Code")
+    # Before the agent says what it was asked, the run only notes that it connected.
+    assert opened.client == "Claude Code" and not opened.prompt_known
+    assert opened.request.prompt == "Claude Code connected over MCP."
+    assert not told.is_error and told.structured_content == {"shown": True}
+    assert relayed.id == opened.id and relayed.prompt_known
+    assert relayed.request.prompt == "Add a Go2 by the door"
+    # The same request again is the same turn; notes gather in its reply; no stage records them.
+    assert first.id == opened.id and [s.title for s in first.stages] == ["observe"]
+    assert first.model_response == "Looking at the scene first.\n\nThe scene has one robot."
+    # A different request closes that turn and opens the next with the person's words.
+    assert second.id != first.id and second.request.prompt == "Now light it for evening"
+    assert second.prompt_known and second.model_response == "Lights next." and not second.stages
+    ended = next(run for run in runtime.ended() if run.id == first.id)
+    assert ended.status == "completed"
+    assert ended.message == "Claude Code moved on to the next request after 1 tool call: observe."
+    assert empty.is_error and "request, message or both" in empty.content[0].text
+    assert runtime.snapshot().id == second.id and not runtime.snapshot().active
+
+
+def test_terminal_hooks_save_each_prompt_and_final_reply_even_if_the_prompt_repeats(world):
+    runtime = AgentRuntime(SessionEnvironment(world))
+    prompt = "Build a reading café"
+    reply = "The café is ready.\n\nThe Go2 is by the entrance."
+
+    async def steps(client):
+        for _ in range(2):
+            for args in (
+                {"request": prompt, "new_turn": True},
+                {"message": "Checking the scene."},
+                {"message": reply, "end_turn": True},
+            ):
+                result = await client.call_tool("tell_user", args)
+                assert not result.is_error, result.content[0].text
+
+    drive(runtime, steps, client="Claude Code")
+    turns = (*runtime.ended(), runtime.snapshot())
+    assert len(turns) == 2 and turns[0].id != turns[1].id
+    for turn in turns:
+        assert (turn.request.prompt, turn.model_response) == (prompt, reply)
+        assert turn.client == "Claude Code" and not turn.active
 
 
 def test_unsupported_hidden_unknown_and_stale_calls_are_error_results(world):
@@ -167,6 +236,30 @@ def test_the_stdio_server_saves_its_project_after_each_call_that_changes_the_sce
 def load_scene(project):
     scene = json.loads(project.file.read_text())["scene"]
     return scene["id"], scene["version"]
+
+
+def test_the_stdio_server_keeps_a_finished_run_in_the_project_conversation(world, tmp_path):
+    """No Agent panel saves the turn over stdio, so the server does: the editor then opens
+    the project on what the outside agent did."""
+    from workshop.desktop.conversation import Conversation
+
+    project = open_or_create(tmp_path / "demo")
+    file = project.file.parent / ".workshop" / "conversation.json"
+    runtime = AgentRuntime(SessionEnvironment(world))
+
+    async def steps(client):
+        result = await client.call_tool("observe", {})
+        keep_turn(project, runtime.snapshot())  # Still running: nothing to keep yet.
+        return result
+
+    assert not drive(runtime, steps).is_error
+    assert not file.exists()
+    keep_turn(project, runtime.snapshot())
+    keep_turn(project, runtime.snapshot())  # The same run is kept once.
+    (turn,) = Conversation(file).data.turns
+    assert turn.prompt == "" and turn.client == "MCP client"
+    assert turn.status == "completed"
+    assert turn.summary.endswith("after 1 tool call: observe.")
 
 
 def test_open_or_create_makes_a_project_folder(tmp_path):

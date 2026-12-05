@@ -2,6 +2,7 @@
 
 import threading
 import time
+from collections import deque
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -33,6 +34,15 @@ from .provider import ModelConnection
 JOINT = "FR_hip_joint"
 # How long a question waits for the person before the agent continues with assumptions.
 ANSWER_SECONDS = 1800
+# The tail of a streaming reply and of its reasoning a run keeps for the Agent panel; the
+# answer itself is kept whole in model_response once the reply is done.
+LIVE_CHARACTERS = 8000
+# The tail of a whole run's reasoning its record keeps.
+THINKING_CHARACTERS = 20000
+# An outside agent's notes kept in its run's reply: the latest, as much as a saved turn holds.
+NOTES_CHARACTERS = 8000
+# Ended runs kept for a view that polls `snapshot` and may miss one replaced by the next.
+ENDED_RUNS = 8
 
 
 class RunCancelled(Exception):
@@ -88,6 +98,7 @@ class AgentRuntime:
         self._user_cancel = threading.Event()
         self._thread: threading.Thread | None = None
         self._run: AgentRun | None = None
+        self._ended: deque[AgentRun] = deque(maxlen=ENDED_RUNS)
         self._owned_action = None
         self._owned_training = None
         self._owned_environment = None
@@ -138,6 +149,12 @@ class AgentRuntime:
         with self._lock:
             return self._run
 
+    def ended(self) -> tuple[AgentRun, ...]:
+        """The last few runs that ended before the current one opened, oldest first: an
+        outside agent moving on to a new request replaces its run within one call."""
+        with self._lock:
+            return tuple(self._ended)
+
     @property
     def working(self) -> bool:
         return self._thread is not None and self._thread.is_alive()
@@ -160,16 +177,39 @@ class AgentRuntime:
         self._thread.start()
         return record
 
-    def host(self, request: LanguageRequest, *, client: str) -> AgentRun:
+    def host(self, request: LanguageRequest, *, client: str, prompt_known=True) -> AgentRun:
         """Open a run whose tools another agent drives, through LanguageTools.
 
         No worker thread and no model of its own: the connected agent (over MCP) decides
         each call, and the run's record of stages shows what it did. `release` ends it.
+        Without `prompt_known` the request's prompt only says the agent connected, until
+        `relay` gives the person's own words.
         """
         with self._lifecycle:
             if self._closed:
                 raise ValueError("Agent runtime is closed.")
-            return self._open(request, hosted_by=client)
+            return self._open(request, hosted_by=client, prompt_known=prompt_known)
+
+    def relay(self, request: str = "", message: str = "", *, final=False) -> AgentRun:
+        """What an outside agent tells the person in its open run: the request it works on,
+        in their words, and a note on its work, added to the run's reply."""
+        with self._lock:
+            run = self._run
+            if run is None or not run.active or run.client is None:
+                raise ValueError("No outside agent's run is open.")
+            update = {}
+            if request:
+                update["request"] = type(run.request).model_validate(
+                    {**run.request.model_dump(), "prompt": request}
+                )
+                update["prompt_known"] = True
+            if message:
+                notes = message if final else f"{run.model_response or ''}\n\n{message}".strip()
+                while len(notes) > NOTES_CHARACTERS and "\n\n" in notes:
+                    notes = notes.split("\n\n", 1)[1]
+                update["model_response"] = notes[-NOTES_CHARACTERS:]
+            self._run = run.model_copy(update=update)
+            return self._run
 
     def release(self, status: RunStatus = "completed", message: str = "") -> AgentRun | None:
         """End a hosted run: stop its own movement, pause the world and close its record."""
@@ -207,6 +247,8 @@ class AgentRuntime:
                     "stages": stages,
                     "finished_at": now,
                     "working_seconds": round(working, 3),
+                    "live_reply": "",
+                    "live_thinking": "",
                     "acceptance": verdict,
                     # Shown beside the status, which says only how the run ended (F3).
                     "outcome": acceptance.outcome(ended, verdict),
@@ -233,7 +275,9 @@ class AgentRuntime:
         except OSError as error:
             self.record_error = f"Could not save the run record: {error}"
 
-    def _open(self, request: RunRequest | LanguageRequest, *, hosted_by=None) -> AgentRun:
+    def _open(
+        self, request: RunRequest | LanguageRequest, *, hosted_by=None, prompt_known=True
+    ) -> AgentRun:
         request = type(request).model_validate(request.model_dump())
         if self.working:
             raise ValueError("A task is already running.")
@@ -295,6 +339,8 @@ class AgentRuntime:
         )
         self._last_observation = snapshot
         with self._lock:
+            if self._run is not None:
+                self._ended.append(self._run)
             self._run = AgentRun(
                 request=request,
                 current_identity=self._identity,
@@ -308,6 +354,8 @@ class AgentRuntime:
                         "stages": (),
                         "model": hosted_by or self._connection.model or "Injected test model",
                         "context": tuple(self.conversation),
+                        "client": hosted_by,
+                        "prompt_known": prompt_known,
                     }
                     if language
                     else {}
@@ -443,6 +491,34 @@ class AgentRuntime:
         if worker is not None:
             worker.join(timeout=2)
         self.close_session()
+
+    def reply_started(self) -> None:
+        """A model reply begins: the last one's streamed words give way to it, and its
+        reasoning will follow the run's earlier reasoning after a blank line."""
+        with self._lock:
+            if self._run is not None and self._run.active:
+                thinking = self._run.thinking
+                if thinking and not thinking.endswith("\n\n"):
+                    thinking += "\n\n"
+                self._run = self._run.model_copy(
+                    update={"live_reply": "", "live_thinking": "", "thinking": thinking}
+                )
+
+    def reply_streamed(self, text: str = "", thinking: str = "") -> None:
+        """Add the newest words of the reply being written, and of its reasoning, for the
+        Agent panel to show as they arrive."""
+        if not (text or thinking):
+            return
+        with self._lock:
+            if self._run is None or not self._run.active:
+                return
+            self._run = self._run.model_copy(
+                update={
+                    "live_reply": (self._run.live_reply + text)[-LIVE_CHARACTERS:],
+                    "live_thinking": (self._run.live_thinking + thinking)[-LIVE_CHARACTERS:],
+                    "thinking": (self._run.thinking + thinking)[-THINKING_CHARACTERS:],
+                }
+            )
 
     def charge(self, message, *, started=None, role="agent", retry=False, error=None) -> float:
         """Add a model reply's reported cost (OpenRouter's usage.cost) to this run's spend,

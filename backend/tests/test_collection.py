@@ -133,6 +133,9 @@ ds = LeRobotDataset('workshop/reach', root=vla)
 assert len(ds) == 8 and ds.meta.total_episodes == 2
 assert ds.meta.info['codebase_version'] == 'v3.0' and ds.fps == 30
 assert ds[7]['observation.images.top'].shape == (3, 64, 96)
+# The camera is an MP4, as in LeRobot's own datasets, and no emptied staging folder stays.
+assert ds.meta.features['observation.images.top']['dtype'] == 'video'
+assert any((vla/'videos').rglob('*.mp4')) and not (vla/'images').exists()
 assert ds[7]['task'] == 'Move the front hip'
 rows = [json.loads(line) for line in (folder/'steps.jsonl').read_text().splitlines()]
 np.testing.assert_allclose(ds[7]['action'], rows[24]['action'], rtol=1e-6)

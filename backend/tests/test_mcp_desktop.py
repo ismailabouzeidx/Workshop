@@ -40,12 +40,19 @@ def test_connected_agent_drives_the_open_scene_while_the_prompt_waits(
             # The handshake protocol, as Claude Code speaks it: a session the client ends.
             async with Client(url, client_info=agent, mode="legacy") as client:
                 results["observe"] = await client.call_tool("observe", {})
+                results["told"] = await client.call_tool(
+                    "tell_user", {"request": "Add a second Go2", "message": "Spawning it now."}
+                )
                 version = results["observe"].structured_content["scene_version"]
                 results["spawn"] = await client.call_tool(
                     "spawn_robot", {"scene_version": version, "asset_id": "unitree_go2"}
                 )
                 # Stay connected until the editor has been looked at.
                 await asyncio.to_thread(done.wait, 30)
+                # The person asks for something else: a new turn, opened within this call.
+                results["next"] = await client.call_tool(
+                    "tell_user", {"request": "That is all for now", "message": "Done."}
+                )
 
         asyncio.run(go())
 
@@ -82,6 +89,12 @@ def test_connected_agent_drives_the_open_scene_while_the_prompt_waits(
         assert not editor.actions["play"].isEnabled() and not editor.actions["spawn"].isEnabled()
         wait_for(lambda: "spawn" in results, timeout=30)
         assert not results["spawn"].is_error, results["spawn"].content[0].text
+        assert not results["told"].is_error, results["told"].content[0].text
+        # The conversation shows the request the agent relayed and its note, under its name.
+        wait_for(lambda: "spawn_robot" in panel.reply.toPlainText())
+        shown = panel.reply.toPlainText()
+        assert "Add a second Go2" in shown and "Spawning it now." in shown
+        assert "Claude Code" in shown and "connected over MCP" not in shown
         wait_for(
             lambda: (
                 panel.execution.topLevelItemCount() == 2
@@ -99,14 +112,24 @@ def test_connected_agent_drives_the_open_scene_while_the_prompt_waits(
         agent.join(10)
         wait_for(lambda: not panel.runtime.hosted)
         wait_for(lambda: panel.prompt.isEnabled())
+        assert not results["next"].is_error, results["next"].content[0].text
         record = panel.runtime.snapshot()
         assert record.status == "completed"
-        assert record.message == (
-            "Claude Code disconnected after 2 tool calls: observe, spawn_robot."
-        )
-        # It moved nothing, so nothing measured its result; "Completed" alone would read as done.
+        assert record.message == "Claude Code disconnected without calling a tool."
         assert record.outcome == "unchecked"
         assert panel.summary.text().startswith("Completed · not checked · Claude Code disconnected")
+        # Each relayed request is its own saved turn, though the next replaced it at once.
+        wait_for(lambda: len(panel.conversation.data.turns) == 2)
+        first, last = panel.conversation.data.turns
+        assert (first.prompt, first.client, first.response) == (
+            "Add a second Go2",
+            "Claude Code",
+            "Spawning it now.",
+        )
+        assert first.summary == (
+            "Claude Code moved on to the next request after 2 tool calls: observe, spawn_robot."
+        )
+        assert (last.prompt, last.response) == ("That is all for now", "Done.")
         dialog.share.setChecked(False)
         assert not panel.hosting.enabled and not panel.preferences.mcp_hosting()
         assert not dialog.command.isVisible() and dialog.share_status.text().startswith("Off")
@@ -184,6 +207,8 @@ def test_sending_to_claude_code_opens_it_beside_the_scene_with_the_project_serve
             "Spawn a second Go2 next to the first.",
             "--allowedTools",
             "mcp__workshop",
+            "--settings",
+            str(folder / "claude-hooks.json"),
             "--mcp-config",
             str(folder / "mcp.json"),
         ]
@@ -192,11 +217,20 @@ def test_sending_to_claude_code_opens_it_beside_the_scene_with_the_project_serve
         assert "place_model" in notes and "two quiet minutes" in notes
         registered = json.loads((folder / "mcp.json").read_text())
         assert registered["mcpServers"]["workshop"]["url"] == panel.hosting.url
+        hooks = json.loads((folder / "claude-hooks.json").read_text())["hooks"]
+        assert hooks["UserPromptSubmit"][0]["hooks"][0]["input"] == {
+            "request": "${prompt}",
+            "new_turn": True,
+        }
+        assert hooks["Stop"][0]["hooks"][0]["input"] == {
+            "message": "${last_assistant_message}",
+            "end_turn": True,
+        }
         # The dialog's own button opens the agent without a message.
         dialog._open_agent()
         assert panel.hosting.server.host.prompt is None
         assert opened[-1][1][-2:] == ["--mcp-config", str(folder / "mcp.json")]
-        assert "/fake/bin/claude" == opened[-1][1][2] and len(opened[-1][1]) == 7
+        assert "/fake/bin/claude" == opened[-1][1][2] and len(opened[-1][1]) == 9
         dialog.close()
     finally:
         editor.close()

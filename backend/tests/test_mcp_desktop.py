@@ -128,7 +128,11 @@ def test_connected_agent_drives_the_open_scene_while_the_prompt_waits(
         assert record.status == "completed"
         assert record.message == "Claude Code disconnected without calling a tool."
         assert record.outcome == "unchecked"
-        assert panel.summary.text().startswith("Completed · not checked · Claude Code disconnected")
+        wait_for(
+            lambda: panel.summary.text().startswith(
+                "Completed · not checked · Claude Code disconnected"
+            )
+        )
         # Each relayed request is its own saved turn, though the next replaced it at once.
         wait_for(lambda: len(panel.conversation.data.turns) == 2)
         first, last = panel.conversation.data.turns

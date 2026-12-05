@@ -5,7 +5,6 @@ import tempfile
 from pathlib import Path
 
 from ..agents import mcp_clients
-from ..agents.mcp_server import LoopbackServer
 
 
 class McpHosting:
@@ -53,6 +52,8 @@ class McpHosting:
         """Listen on the remembered loopback port, or a free one, and remember the choice."""
         if self.enabled:
             return
+        from ..agents.mcp_server import LoopbackServer
+
         server = LoopbackServer(
             self.runtime,
             port=self.preferences.mcp_port(),
@@ -106,7 +107,7 @@ class McpHosting:
                 "\nThe user attached a scene reference. Before staging, call look with "
                 "include_reference=true and views=[]. Compare the finished scene with critique.\n"
             )
-        mcp_clients.write_context(folder, self.url, notes)
+        mcp_clients.write_context(folder, self.url, notes, conversation=self.runtime.conversation)
         argv = mcp_clients.command(key, folder, self.url, prompt)
         line = mcp_clients.terminal_command(argv, folder)
         start = self.starter or QProcess.startDetached

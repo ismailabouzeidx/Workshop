@@ -233,6 +233,11 @@ class AgentRun(BaseModel):
     # All the reasoning the model streamed during the run, a blank line between its
     # replies; kept with the record (its tail) so the turn can show its thinking later.
     thinking: str = ""
+    # An outside agent's run (over MCP): who drives it, and whether request.prompt is the
+    # person's own words yet. Its run opens with a note that it connected until the editor
+    # sent the message or the agent relays the request it works on (tell_user).
+    client: str | None = None
+    prompt_known: bool = True
     question: PendingQuestion | None = None
     backend: str
     device: str

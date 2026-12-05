@@ -2,7 +2,9 @@
 
 Every contract is listed as a tool except the two that only make sense inside the
 built-in language loop: discover_tools, whose grouping a complete tool list replaces,
-and ask_user, since the connected agent has its own user. Each call runs through the
+and ask_user, since the connected agent has its own user. One tool is MCP's own: tell_user
+shows the person, in the Agent panel, the request the agent works on and its progress, as
+the built-in agent's reply does. Each call runs through the
 same LanguageTools dispatch as the built-in agent: the same validation, the same typed
 commands into the one simulation session, and the same run record of stages. Pictures a
 tool produces (the world's looks, camera captures, training frames) come back as image
@@ -24,6 +26,8 @@ import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..contracts import Command
 from .language import READ_ONLY, LanguageTools
@@ -69,7 +73,10 @@ OPEN_WORLD = frozenset(
 )
 INSTRUCTIONS = (
     "Workshop simulates robots (MuJoCo through mjlab) and builds worlds in the simulation "
-    "from real catalog models, structures, surfaces, lights and skies. These "
+    "from real catalog models, structures, surfaces, lights and skies. The person watches "
+    "the scene and your calls in Workshop's Agent panel: call tell_user with their request, "
+    "verbatim, when you take one on, then with a sentence as each stage of the work begins "
+    "and with the outcome at the end. These "
     "tools are its own agent's contracts, run through the same validation and the same "
     "simulation session as its built-in agent, one call at a time. Call observe first: "
     "results carry scene_version, episode and entity IDs, and world edits need the current "
@@ -100,13 +107,62 @@ IDLE_SECONDS = 120
 # (Claude Code after 300 s), which cut short Blender builds, training waits and the calls
 # queued behind them.
 PROGRESS_SECONDS = 30
+# Offered only over MCP: the built-in agent's own reply is its account of the work, while a
+# connected agent's replies stay in its own chat, which the Agent panel cannot see.
+TELL_USER = "tell_user"
+
+
+class TellUser(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    request: str = Field(
+        default="",
+        max_length=4000,
+        description="The person's request you are taking on, verbatim, once when you start "
+        "on it. A different request opens a new turn in the panel.",
+    )
+    message: str = Field(
+        default="",
+        max_length=8000,
+        description="A sentence or two of Markdown on what you are doing now, found or "
+        "finished, e.g. 'Searching the catalog for the kitchen furniture.'",
+    )
+    new_turn: bool = False
+    end_turn: bool = False
+
+    @model_validator(mode="after")
+    def something_to_show(self):
+        if not (self.request.strip() or self.message.strip() or self.end_turn):
+            raise ValueError("tell_user needs request, message or both.")
+        return self
+
+
+def tell_user_definition():
+    import mcp.types as types
+
+    title = "Show the person what you are doing"
+    return types.Tool(
+        name=TELL_USER,
+        title=title,
+        description="Workshop's Agent panel, where the person watches the scene, lists your "
+        "calls; this puts the request you work on and your progress beside them. Call it with "
+        "request (their words, verbatim) when you take a request on, then with a one- or "
+        "two-sentence message as each stage of the work begins (finding assets, building, "
+        "checking, training) and with the outcome when you finish. It changes nothing in "
+        "the scene and does not replace your replies in your own chat.",
+        input_schema=TellUser.model_json_schema(),
+        annotations=types.ToolAnnotations(title=title, read_only_hint=True),
+        # Claude Code defers most of a server's tools behind its tool search; this one is
+        # listed in full from the start, so its model knows to call it before anything else.
+        _meta={"anthropic/alwaysLoad": True},
+    )
 
 
 def tool_definitions():
-    """Every exposed contract as an MCP tool, with its schema, rules and hints."""
+    """Every exposed contract as an MCP tool, with its schema, rules and hints, and
+    tell_user."""
     import mcp.types as types
 
-    tools = []
+    tools = [tell_user_definition()]
     for contract in ALL_TOOL_CONTRACTS:
         if contract.name in HIDDEN:
             continue
@@ -193,6 +249,7 @@ class ToolHost:
         client: str = "MCP client",
         on_close=None,
         on_call=None,
+        on_turn=None,
         training_hours=None,
     ):
         # An AgentRuntime, or a zero-argument callable that builds one once serving has
@@ -203,6 +260,7 @@ class ToolHost:
         self.on_close = on_close
         # Run after every call, in a worker thread (the stdio server saves its project).
         self.on_call = on_call
+        self.on_turn = on_turn
         # The GPU time the hosted run's training attempts may take; the request's default
         # when the editor's preference is not known.
         self.training_hours = training_hours
@@ -228,6 +286,8 @@ class ToolHost:
     def begin(self) -> None:
         if self.runtime is None:
             self.runtime = self._source()
+        if self.runtime.working:
+            raise ValueError("Workshop is already working on a request.")
         snapshot = self._ready()
         robot = next((e.id for e in snapshot.scene.entities if e.shape == "robot"), "world")
         request = LanguageRequest(
@@ -235,11 +295,11 @@ class ToolHost:
             scene_version=snapshot.scene.version,
             episode=snapshot.episode,
             entity_id=robot,
-            prompt=self.prompt or f"{self.client} drives the tools over MCP.",
+            prompt=self.prompt or f"{self.client} connected over MCP.",
             reference=self.reference,
             **({"training_hours": self.training_hours} if self.training_hours else {}),
         )
-        self.runtime.host(request, client=self.client)
+        self.runtime.host(request, client=self.client, prompt_known=self.prompt is not None)
         self.prompt = None
         self.reference = None
         self.tools = LanguageTools(self.runtime)
@@ -266,12 +326,24 @@ class ToolHost:
         return snapshot
 
     def end(self, how: str = "disconnected") -> None:
+        self._close_run(how)
+        if self.on_close is not None:
+            self.on_close()
+
+    def next_turn(self, prompt: str) -> None:
+        """The person asked the connected agent for something new: close this request's
+        run and open the next with their words, so each request is its own turn."""
+        self._close_run("moved on to the next request")
+        self.prompt = prompt
+        self.begin()
+
+    def _close_run(self, how: str) -> None:
         if self.runtime is not None and self.tools is not None:
             self.tools = None
             record = self.runtime.snapshot()
             stages = record.stages if record is not None else ()
             called = list(dict.fromkeys(s.title for s in stages))
-            self.runtime.release(
+            ended = self.runtime.release(
                 "completed",
                 f"{self.client} {how}"
                 + (
@@ -281,8 +353,8 @@ class ToolHost:
                     else " without calling a tool."
                 ),
             )
-        if self.on_close is not None:
-            self.on_close()
+            if ended is not None and not ended.active and self.on_turn is not None:
+                self.on_turn(ended)
 
     async def attach(self, context) -> str | None:
         """Open the run for the client behind `context`, once, and let it hold the run while
@@ -299,7 +371,7 @@ class ToolHost:
         if self._holder == holder:
             await self._opened.wait()
             return self._open_error
-        if self._holder is not None:
+        if self._holder is not None and (self.tools is not None or not self._opened.is_set()):
             return (
                 f"{self.client} is connected to this project already; Workshop hosts one "
                 "agent at a time. Call again once it has disconnected or gone quiet."
@@ -354,8 +426,15 @@ class ToolHost:
                 content=[types.TextContent(type="text", text=text)], is_error=True
             )
 
-        if self.tools is None:
-            return failure("The session is not open.")
+        if name == TELL_USER:
+            try:
+                told = await self.tell(arguments or {})
+            except Exception as error:
+                return failure(describe_error(error))
+            return types.CallToolResult(
+                content=[types.TextContent(type="text", text=json.dumps(told))],
+                structured_content=told,
+            )
         if name == "ask_user":
             return failure("ask_user is not offered over MCP: ask your own user, then act.")
         if name == "discover_tools":
@@ -365,6 +444,11 @@ class ToolHost:
         # Calls run one at a time, as the built-in agent's do; the group selection
         # below is shared state, so lookups wait their turn too.
         async with self._serial:
+            if self.tools is None:
+                try:
+                    await asyncio.to_thread(self.begin)
+                except Exception as error:
+                    return failure(describe_error(error))
             self.tools.group = GROUP_OF.get(name, "core")
             if context is not None:
                 loop = asyncio.get_running_loop()
@@ -383,6 +467,35 @@ class ToolHost:
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=text), *pictures],
             structured_content=result if isinstance(result, dict) else None,
+        )
+
+    async def tell(self, arguments) -> dict:
+        """Show the person what the connected agent says (tell_user): the request it works
+        on, in their words, and a note on its work. A different request, once this run has
+        done something, closes it and opens the next; a note never waits for a call."""
+        told = TellUser.model_validate(arguments)
+        words = told.request.strip()
+        if self.tools is None or told.end_turn or (words and self._moved_on(words, told.new_turn)):
+            async with self._serial:
+                if self.tools is None:
+                    self.prompt = words or None
+                    await asyncio.to_thread(self.begin)
+                if words and self._moved_on(words, told.new_turn):
+                    await asyncio.to_thread(self.next_turn, words)
+                self.runtime.relay(request=words, message=told.message.strip(), final=told.end_turn)
+                if told.end_turn:
+                    await asyncio.to_thread(self._close_run, "finished the request")
+        else:
+            self.runtime.relay(request=words, message=told.message.strip())
+        self._last_call = time.monotonic()
+        return {"shown": True}
+
+    def _moved_on(self, words: str, new_turn: bool = False) -> bool:
+        record = self.runtime.snapshot()
+        return (
+            record.prompt_known
+            and (new_turn or words != record.request.prompt)
+            and bool(record.stages or record.model_response)
         )
 
     def _pictures(self):
@@ -649,18 +762,19 @@ def saving(project, session):
 
 
 def keep_turn(project, record) -> None:
-    """Add a finished run to `project`'s conversation, as the editor's Agent panel does for
-    the runs it hosts, so the editor opens the project on what the agent did. Over stdio
-    no Agent panel is open to do it."""
-    from ..desktop.conversation import Conversation
-
+    """Write a headless MCP turn to the same project history the desktop opens."""
     if record is None or record.active or record.profile != "language":
         return
-    conversation = Conversation(project.file.parent / ".workshop" / "conversation.json")
-    if not conversation.error:
-        conversation.complete(record)
-    if conversation.error:
-        print(conversation.error, file=sys.stderr)
+    try:
+        from ..desktop.conversation import Conversation
+
+        conversation = Conversation(project.file.parent / ".workshop" / "conversation.json")
+        if not conversation.error:
+            conversation.complete(record)
+        if conversation.error:
+            print(conversation.error, file=sys.stderr)
+    except (ImportError, OSError, ValueError) as error:
+        print(f"Could not save the MCP conversation: {error}", file=sys.stderr)
 
 
 def claim_stdout():
@@ -768,13 +882,14 @@ def main(argv=None) -> int:
         except Exception as error:
             print(f"Could not save the project: {error}", file=sys.stderr)
         if runtime is not None:
-            keep_turn(project, runtime.snapshot())
             runtime.close()
         if session is not None:
             session.close()
 
     keep = saving(project, lambda: state.get("session"))
-    host = ToolHost(build, on_close=close, on_call=keep)
+    host = ToolHost(
+        build, on_close=close, on_call=keep, on_turn=lambda record: keep_turn(project, record)
+    )
     if args.reference:
         from ..assets import reference_jpeg
         from ..scene import SceneReference

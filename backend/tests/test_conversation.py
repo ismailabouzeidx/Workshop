@@ -3,17 +3,55 @@
 from types import SimpleNamespace
 from uuid import uuid4
 
-from workshop.desktop.conversation import Conversation
+from workshop.desktop.conversation import Conversation, activity_summary, call_trail
 
 
-def record(prompt="Make a world", response="Created the world.", status="completed"):
+def record(prompt="Make a world", response="Created the world.", status="completed", **more):
     return SimpleNamespace(
         id=uuid4(),
         request=SimpleNamespace(prompt=prompt),
         model_response=response,
         status=status,
         message="Policy ended.",
+        **more,
     )
+
+
+def test_an_outside_agents_turns_name_it_and_never_invent_a_request(tmp_path):
+    conversation = Conversation(tmp_path / "conversation.json")
+    conversation.complete(
+        record(
+            prompt="Claude Code connected over MCP.",
+            response="",
+            client="Claude Code",
+            prompt_known=False,
+        )
+    )
+    relayed = record(prompt="Add a kitchen", response="Built it.", client="Claude Code")
+    conversation.complete(SimpleNamespace(**vars(relayed), prompt_known=True))
+    quiet, relayed = Conversation(tmp_path / "conversation.json").data.turns
+    assert (quiet.prompt, quiet.client) == ("", "Claude Code")
+    assert (relayed.prompt, relayed.client) == ("Add a kitchen", "Claude Code")
+    asked, answered, *rest = conversation.context()
+    assert asked == {"role": "user", "content": "(Claude Code worked in this project.)"}
+    assert answered["content"].startswith("Claude Code, over MCP: ")
+    assert rest[0] == {"role": "user", "content": "Add a kitchen"}
+
+
+def test_a_connected_agents_calls_show_as_a_trail_while_it_works():
+    def stage(title, status="succeeded"):
+        return SimpleNamespace(title=title, status=status)
+
+    stages = (stage("observe"), stage("search_assets"), stage("search_assets"))
+    assert call_trail(stages) == "observe · search_assets ×2"
+    assert call_trail((*stages, stage("fetch_asset", "running"))).endswith("fetch_asset…")
+    many = tuple(stage(f"tool_{i}") for i in range(12))
+    assert call_trail(many, shown=3) == "… · tool_9 · tool_10 · tool_11"
+    live = record(status="running", question=None, stages=(), client="Codex")
+    live.active = True
+    assert activity_summary(live) == "Codex is connected"
+    live.stages = stages
+    assert activity_summary(live) == "observe · search_assets ×2"
 
 
 def test_project_conversation_reopens_and_updates_without_duplicate_turns(tmp_path):

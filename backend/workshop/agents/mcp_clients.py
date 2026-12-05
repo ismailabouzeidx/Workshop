@@ -61,7 +61,8 @@ TERMINALS = (
 GUIDE_NOTES = (
     "The notes below are the method Workshop's own agent follows, in its words. Where they "
     "mention discover_tools or tool groups, every tool is already listed for you; where they "
-    "say ask_user, ask your own user; a rejected call comes back as an error result that "
+    "say ask_user, ask your own user; what they would have you reply, say in your own chat "
+    "and in brief through tell_user; a rejected call comes back as an error result that "
     "changed nothing. Lookups (observe, browse_assets, search_assets, fetch_asset, list_* and "
     "the like) may run side by side; everything else runs one call at a time. You see every "
     "look, capture and training frame yourself, so judge them as the notes ask of an "
@@ -99,11 +100,14 @@ def project_notes(key: str, name: str, folder, snapshot, blender) -> str:
         "",
         f'This folder is where {label} runs for the Workshop project "{name}" ({folder}). The '
         "editor is open beside this terminal: the user watches the scene, every tool call shows "
-        "in its Agent panel, and the user's own prompt waits while you hold the scene. After "
-        "two quiet minutes the scene is handed back; your next call opens a new run.",
+        "in its Agent panel, with the request and progress you share through tell_user, and the "
+        "user's own prompt waits while you hold the scene. After two quiet minutes the scene "
+        "is handed back; your next call opens a new run.",
         "",
         f"Work through the `{SERVER}` MCP tools only; nothing here is a code project to edit. "
         "Call observe first: the scene below may have changed since this was written.",
+        "The file recent-conversation.json contains past turns from this project. Read it "
+        "when a follow-up refers to earlier chat. Check the live scene for current measurements.",
         "",
         f"Scene when this was written: version {snapshot.scene.version}, episode "
         f"{snapshot.episode}, physics on {snapshot.device}.",
@@ -126,15 +130,47 @@ def project_notes(key: str, name: str, folder, snapshot, blender) -> str:
     return "\n".join(lines)
 
 
-def write_context(folder: Path, url: str, notes: str) -> Path:
+def write_context(folder: Path, url: str, notes: str, *, conversation=()) -> Path:
     """The agent's folder: its instructions under both names, so either agent finds them, and
     the MCP registration Claude Code loads for the run."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     for client in CLIENTS.values():
         (folder / client.context_file).write_text(notes, encoding="utf-8")
+    (folder / "recent-conversation.json").write_text(
+        json.dumps(list(conversation), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
     (folder / "mcp.json").write_text(
         json.dumps({"mcpServers": {SERVER: {"type": "http", "url": url}}}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    hooks = {
+        "UserPromptSubmit": {"request": "${prompt}", "new_turn": True},
+        "Stop": {"message": "${last_assistant_message}", "end_turn": True},
+        "StopFailure": {"message": "${last_assistant_message}", "end_turn": True},
+    }
+    (folder / "claude-hooks.json").write_text(
+        json.dumps(
+            {
+                "hooks": {
+                    event: [
+                        {
+                            "hooks": [
+                                {
+                                    "type": "mcp_tool",
+                                    "server": SERVER,
+                                    "tool": "tell_user",
+                                    "input": arguments,
+                                }
+                            ]
+                        }
+                    ]
+                    for event, arguments in hooks.items()
+                }
+            },
+            indent=2,
+        )
+        + "\n",
         encoding="utf-8",
     )
     return folder
@@ -144,6 +180,7 @@ def command(key: str, folder: Path, url: str, prompt: str = "") -> list[str]:
     """The agent's own command line: its folder, Workshop's server for this run, and the
     user's first message when there is one."""
     client = CLIENTS[key]
+    folder = Path(folder)
     executable = find(key)
     if executable is None:
         raise ValueError(
@@ -158,7 +195,14 @@ def command(key: str, folder: Path, url: str, prompt: str = "") -> list[str]:
     # from the editor does not stop for approval at every call.
     argv = [executable, prompt] if prompt else [executable]
     allowed = ["--allowedTools", f"mcp__{SERVER}"]
-    return [*argv, *allowed, "--mcp-config", str(Path(folder) / "mcp.json")]
+    return [
+        *argv,
+        *allowed,
+        "--settings",
+        str(folder / "claude-hooks.json"),
+        "--mcp-config",
+        str(folder / "mcp.json"),
+    ]
 
 
 def terminal_command(argv: list[str], folder: Path, *, platform=None, environ=None) -> list[str]:

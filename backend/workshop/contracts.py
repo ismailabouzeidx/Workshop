@@ -21,6 +21,7 @@ from .scene import (
     TerrainDefinition,
     Vector3,
 )
+from .walking import Go2Walker, StopWalk, WalkGo2
 
 
 class Command(StrEnum):
@@ -159,6 +160,8 @@ Operation = (
     | SceneEdit
     | CaptureCamera
     | MoveJoints
+    | WalkGo2
+    | StopWalk
     | CancelAction
     | StartRecording
     | StopRecording
@@ -187,6 +190,8 @@ class PhysicsEngine(Protocol):
     def read_camera(self, camera_id: str) -> dict: ...
 
     def reset(self) -> None: ...
+
+    def start_walk(self, request: WalkGo2, step: int) -> Go2Walker: ...
 
     def start_joint_action(self, entity_id: str, joint_names: tuple[str, ...]) -> None: ...
 

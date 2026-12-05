@@ -366,6 +366,8 @@ RGB-D cameras can be created/captured using the cameras group; a text-only model
 see their pixels. An image-capable model is shown each capture: confirm the camera sees what
 the user asked for, and move it if needed. Discover datasets to start_recording, perform
 the demonstration with the usual motion tools, then stop_recording with its measured outcome.
+For Go2 walking, attach a forward segmentation camera to its base, start a vision-only episode,
+then call walk_go2 with a clear waypoint or bounded body velocity before stopping and exporting.
 For labeled vision data record a segmentation camera. Export saved episodes with export_dataset
 and read dataset_status for the local directory.
 If the task needs an unavailable capability, explain that limitation and stop.
@@ -757,6 +759,11 @@ class LanguageTools:
                 "simulate",
             }
             caps = self.runtime.environment.capabilities(self.runtime.selected_id)
+            if any(
+                e.id == self.runtime.selected_id and e.asset_id == "unitree_go2"
+                for e in snapshot.scene.entities
+            ):
+                names.add("walk_go2")
             if "move_joints" in caps.tools:
                 names.add("move_joints")
             return (*contracts, *(tool for tool in ALL_TOOL_CONTRACTS if tool.name in names))
@@ -833,6 +840,8 @@ class LanguageTools:
                 # The edit raised in the scene; the model reads the error and fixes it.
                 error = (result["error"] or "").strip().splitlines()
                 status, changes = "failed", {"message": (error[-1] if error else "Edit failed")}
+            elif name == "walk_go2" and result["status"] not in ("completed", "reached"):
+                status, changes = "failed", {"message": result["message"]}
             self.runtime._stage(key, status=status, result=result, **changes)
             return result
         except Exception as error:

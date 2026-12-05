@@ -45,6 +45,7 @@ from ..training.models import (
     TrainingJob,
     TrainingRequest,
 )
+from ..walking import WalkRequest
 from ..worlds.furnishing import Furnish
 from ..worlds.interiors import StageInterior
 from ..worlds.tools import (
@@ -551,6 +552,17 @@ OBJECT_CONTRACTS = tuple(
     if c.name in ("add_object", "update_object", "remove_object", "list_objects")
 )
 ROBOT_CONTRACTS = (
+    ToolContract(
+        "walk_go2",
+        "Steer the selected Go2 with its default walking policy",
+        "Run the bundled flat-ground policy in the live scene while the recorder samples. "
+        "Use motion={kind:'waypoint',x:...,y:...,speed_m_s:0.5} for an unobstructed world XY "
+        "target; leave clearance from walls. Or use kind='velocity' with forward_m_s, left_m_s, "
+        "yaw_rad_s (positive turns left) and seconds. Pauses and reports the measured pose.",
+        WalkRequest,
+        ("Go2 only. Start paused. Use successive waypoints for a clear route around furniture.",),
+        None,
+    ),
     ToolContract(
         "plan_arm_motion",
         "Plan a gripper pose",

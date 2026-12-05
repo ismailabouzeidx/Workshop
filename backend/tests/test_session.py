@@ -398,3 +398,52 @@ def test_http_robot_operations_use_the_same_validated_scene_boundary():
         )
         assert removed.status_code == 200
         assert len(removed.json()["scene"]["entities"]) == 3
+
+
+def test_cancel_only_the_requested_go2_walk_and_preserve_playback():
+    from uuid import uuid4
+
+    from workshop.walking import StopWalk, WalkGo2, WalkStatus
+
+    class Walker:
+        def __init__(self, request, step):
+            self.status = WalkStatus(
+                entity_id=request.entity_id, start_step=step, start_xy=(0, 0), xy=(0, 0), yaw=0
+            )
+
+        def update(self, elapsed):
+            self.status = self.status.model_copy(update={"elapsed": elapsed})
+
+        def stop(self, state, reason):
+            self.status = self.status.model_copy(update={"status": state, "message": reason})
+
+    class WalkingEngine(TestEngine):
+        def start_walk(self, request, step):
+            return Walker(request, step)
+
+    session = SimulationSession(engine_factory=WalkingEngine)
+    try:
+        initial = control(session, SpawnRobot(asset_id="unitree_go2", scene_version=0))
+        robot = next(e for e in initial.scene.entities if e.asset_id == "unitree_go2")
+        command = WalkGo2(
+            scene_id=initial.scene.id,
+            scene_version=initial.scene.version,
+            episode=initial.episode,
+            entity_id=robot.id,
+            motion={"kind": "velocity", "forward_m_s": 0.5, "seconds": 10},
+        )
+        started = control(session, command)
+        assert started.status == "running" and started.walk.status == "walking"
+        assert control(session, StopWalk(walk_id=uuid4())).status == "running"
+        paused = control(session, "pause")
+        assert paused.status == "paused" and paused.walk.status == "interrupted"
+        following = control(session, command)
+        assert following.walk.id != started.walk.id
+        assert control(session, StopWalk(walk_id=started.walk.id)).status == "running"
+        assert control(session, StopWalk(walk_id=following.walk.id)).status == "paused"
+        reset = control(session, "reset")
+        assert reset.walk is None
+        with pytest.raises(ValueError, match="episode changed"):
+            control(session, command)
+    finally:
+        session.close()

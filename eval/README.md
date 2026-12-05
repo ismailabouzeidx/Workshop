@@ -186,6 +186,21 @@ and asks for something only that run can say: repeat its move, move its joint to
 spawn the same kind of robot. Each ran once with a correct scripted solution before the commit, and
 passed. They run under `agent` and `agent-no-memory`, with the same model, budget and history.
 
+## Benchmark Workbench
+
+The tasks above test joint moves, small scene edits, cameras and training setups on the CPU. The
+Workbench in [`workbench/`](workbench/) tests the other claims of the README on a GPU: scene
+building, Blender import, terrain, pick-and-place, camera capture, LeRobot and COCO export, and
+full training. It has 16 core cases and 4 held-out cases, frozen before any model run.
+
+- [claims.md](workbench/claims.md): each README claim and the case that tests it.
+- [cases.json](workbench/cases.json): the cases and their checks.
+- Each case has a scripted reference that must pass and a scripted negative control that its
+  checks must reject.
+- [Report, rounds 1 and 2](results/2026-12-05-workbench-report/README.md) and
+  [round 1](results/2026-12-04-workbench-report/README.md).
+- `summarize.py` makes the results table from saved batches; `compare.py` makes the picture sheets.
+
 ## Changes to tasks
 
 - After the first batch, `hip-precision-0.005` gained a required `reaches` check at the standard

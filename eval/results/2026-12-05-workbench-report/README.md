@@ -1,6 +1,22 @@
 # Benchmark Workbench: rounds 1 and 2
 
-Workshop at `main` `a542f70`, one RTX 4080 Laptop GPU (physics on `cuda:0`), 4–5 December 2026.
+One RTX 4080 Laptop GPU (physics on `cuda:0`), 4–5 December 2026. Each batch ran on the commit
+below; its `metadata.json` also keeps the SHA-256 of the archived source.
+
+| Batch | Commit |
+|---|---|
+| `2026-12-04-workbench-controls` | `f219d14` with uncommitted changes |
+| `2026-12-04-workbench-deepseek-direct` | `7ffb58b` |
+| `2026-12-04-workbench-haiku-direct` | `7ffb58b` |
+| `2026-12-04-workbench-heldout-deepseek-direct` | `404a605` |
+| `2026-12-04-workbench-heldout-haiku-direct` | `6f1e089` |
+| `2026-12-04-workbench-round2-controls` | `1a18c35` |
+| `2026-12-05-workbench-codex-sol-core` | `1cba0e9` |
+| `2026-12-05-workbench-codex-sol-heldout` | `41e3b9f` |
+| `2026-12-05-workbench-codex-sol-rerun` | `9918447` |
+| `2026-12-05-workbench-m6-reliability` | `a4ba75b` |
+| `2026-12-05-workbench-round2-deepseek-direct` | `81edded` |
+| `2026-12-05-workbench-round2-haiku-direct` | `81edded` |
 Three model setups ran 20 cases each: 16 core cases and 4 held out (frozen before any model run
 and never used in development). The first-round report is
 [2026-12-04-workbench-report](../2026-12-04-workbench-report/README.md).

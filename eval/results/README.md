@@ -594,3 +594,31 @@ batch [`2026-12-04-training`](2026-12-04-training-report.md), $0.14 in all:
 - A development task (`dev-train-loop-cpu`, one run, not committed as a batch) checked the new
   check on a real run before these tasks were written.
 
+# GPU batches (2026-12-04)
+
+An RTX 4080 Laptop GPU ran these batches, with physics on `cuda:0`.
+
+| Batch | What it measures | Result |
+|---|---|---|
+| `2026-12-04-567c897-device-cpu-held_out*` and `-cuda-held_out*` | The rules baseline and the scripted check on held-out v1, v2 and v3, once on the CPU and once on the GPU, on commit `567c897` | The same verdict for each of the 28 task pairs: v1 rules 6/8, v2 8/11, v3 7/7; scripted 1/1 in each set |
+| `2026-12-04-gpu-walk-seeds` | The Go2 `walk` trained from scratch with seeds 1, 2 and 3 (1,500 iterations, 256 environments) | 3/3 passed the gate: 8/8 survived, 0.482–0.486 m/s, 7.3–7.4 minutes of training each ([summary](2026-12-04-gpu-walk-seeds/summary.json)) |
+| `2026-12-04-gpu-v3` and `-gpu-v3-rerun` | The agent (DeepSeek V4.1 Flash) on held-out v3 | 5/7 as run; the 2 failures were HTTP 403 from the account's OpenRouter spending limit. Both passed when run again |
+| `2026-12-04-gpu-training` | The agent on the three training tasks | 2/3 as judged. `train-walk-plain` fails a check that was written for the CPU limit, where the policy must not walk; on the GPU the full job trained and its policy passed the task gate |
+
+# Benchmark Workbench (2026-12-04 and 2026-12-05)
+
+20 cases on a GPU that test scene building, Blender import, pick-and-place, data export and full
+training. Full results, failures and limits are in the
+[Workbench report](2026-12-05-workbench-report/README.md).
+
+| Configuration | Passed (95% CI) |
+|---|---|
+| Scripted reference | 19/20 |
+| Scripted negative control | 14/14 caught |
+| Workshop agent, DeepSeek V4.1 Flash | 20/20 (84–100%) |
+| Workshop agent, Claude Haiku 5.5 | 19/20 (76–99%) |
+| Codex (GPT-6.1 Sol) over MCP | 19/20 (76–99%) |
+
+Each case ran once. Pick-and-place around a wall succeeded 7 of 13 times, also for the scripted
+reference (Failure Matrix F35, [reliability batch](2026-12-05-workbench-m6-reliability/)).
+

@@ -115,13 +115,14 @@ class AgentPanel(QFrame):
         )
         self.preferences = ModelPreferences()
         self.runtime.connection = self.preferences.load()
+        self.conversation = Conversation(
+            root.parent / "conversation.json" if training_root is not None else None
+        )
         self.hosting = McpHosting(
             self.runtime,
             self.preferences,
+            self.conversation,
             context_root=root.parent / "agent" if training_root is not None else None,
-        )
-        self.conversation = Conversation(
-            root.parent / "conversation.json" if training_root is not None else None
         )
         # Every finished run is kept with the project, beside its conversation.
         self.runtime.records = root.parent / "runs" if training_root is not None else None
@@ -673,7 +674,6 @@ class AgentPanel(QFrame):
             # The user's own command-line agent takes the message, in a terminal beside
             # the scene; its calls come back through the hosted run.
             try:
-                self.runtime.conversation = self.conversation.context()
                 self.hosting.launch(
                     connection.provider, self.prompt.toPlainText().strip(), reference=reference
                 )
@@ -896,6 +896,10 @@ class AgentPanel(QFrame):
         ):
             self.conversation.complete(record)
             self._saved_turns.add(record.id)
+            try:
+                self.hosting.refresh_conversation()
+            except OSError as error:
+                self.conversation.error = f"Could not update the terminal conversation: {error}"
 
     def _export(self):
         if self._record is None or self.runtime.working:

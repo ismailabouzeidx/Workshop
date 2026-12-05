@@ -16,9 +16,11 @@ class McpHosting:
     once with the shown command keeps working.
     """
 
-    def __init__(self, runtime, preferences, *, context_root=None, starter=None):
+    def __init__(self, runtime, preferences, conversation, *, context_root=None, starter=None):
         self.runtime = runtime
         self.preferences = preferences
+        self.conversation = conversation
+        self._launched_folder = None
         # Where a launched agent starts and reads its notes: the project's .workshop/agent.
         self.context_root = Path(context_root) if context_root is not None else None
         # Opens the terminal; QProcess.startDetached unless a test looks instead.
@@ -85,6 +87,11 @@ class McpHosting:
             except (OSError, RuntimeError, TimeoutError):
                 pass
 
+    def refresh_conversation(self):
+        """Keep an already-open terminal in sync when either client finishes a turn."""
+        if self._launched_folder is not None:
+            mcp_clients.write_conversation(self._launched_folder, self.conversation.context())
+
     def launch(self, key, prompt="", *, reference=None):
         """Open Claude Code or Codex in a terminal beside the scene: this project is served
         to it for that run, and its notes (the project, the scene now, the method) wait in
@@ -93,7 +100,11 @@ class McpHosting:
 
         self.start()
         self.server.host.prompt = prompt[:4000] or None
-        folder = self.context_root or Path(tempfile.mkdtemp(prefix="workshop-agent-"))
+        folder = (
+            self.context_root
+            or self._launched_folder
+            or Path(tempfile.mkdtemp(prefix="workshop-agent-"))
+        )
         project = self.context_root.parent.parent if self.context_root else folder
         name = project.name if self.context_root else "Untitled scene"
         snapshot = self.runtime.environment.observe()
@@ -107,7 +118,7 @@ class McpHosting:
                 "\nThe user attached a scene reference. Before staging, call look with "
                 "include_reference=true and views=[]. Compare the finished scene with critique.\n"
             )
-        mcp_clients.write_context(folder, self.url, notes, conversation=self.runtime.conversation)
+        mcp_clients.write_context(folder, self.url, notes, conversation=self.conversation.context())
         argv = mcp_clients.command(key, folder, self.url, prompt)
         line = mcp_clients.terminal_command(argv, folder)
         start = self.starter or QProcess.startDetached
@@ -120,4 +131,5 @@ class McpHosting:
         if not (started[0] if isinstance(started, tuple) else started):
             self.server.host.reference = None
             raise RuntimeError(f"Could not open a terminal: {shlex.join(line)}")
+        self._launched_folder = folder
         return argv

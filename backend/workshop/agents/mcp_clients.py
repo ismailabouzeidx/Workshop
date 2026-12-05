@@ -106,8 +106,10 @@ def project_notes(key: str, name: str, folder, snapshot, blender) -> str:
         "",
         f"Work through the `{SERVER}` MCP tools only; nothing here is a code project to edit. "
         "Call observe first: the scene below may have changed since this was written.",
-        "The file recent-conversation.json contains past turns from this project. Read it "
-        "when a follow-up refers to earlier chat. Check the live scene for current measurements.",
+        "Read recent-conversation.json when a follow-up refers to earlier chat. Workshop "
+        "refreshes it after each finished turn in this project, including turns from the editor. "
+        "For exact wording in a saved project, consult the prompt and response in the matching "
+        "turn of ../conversation.json. Check the live scene for current measurements.",
         "",
         f"Scene when this was written: version {snapshot.scene.version}, episode "
         f"{snapshot.episode}, physics on {snapshot.device}.",
@@ -130,6 +132,16 @@ def project_notes(key: str, name: str, folder, snapshot, blender) -> str:
     return "\n".join(lines)
 
 
+def write_conversation(folder: Path, conversation) -> None:
+    # The terminal can read this between any two editor turns.
+    target = folder / "recent-conversation.json"
+    temporary = target.with_suffix(".tmp")
+    temporary.write_text(
+        json.dumps(list(conversation), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    temporary.replace(target)
+
+
 def write_context(folder: Path, url: str, notes: str, *, conversation=()) -> Path:
     """The agent's folder: its instructions under both names, so either agent finds them, and
     the MCP registration Claude Code loads for the run."""
@@ -137,9 +149,7 @@ def write_context(folder: Path, url: str, notes: str, *, conversation=()) -> Pat
     folder.mkdir(parents=True, exist_ok=True)
     for client in CLIENTS.values():
         (folder / client.context_file).write_text(notes, encoding="utf-8")
-    (folder / "recent-conversation.json").write_text(
-        json.dumps(list(conversation), ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    write_conversation(folder, conversation)
     (folder / "mcp.json").write_text(
         json.dumps({"mcpServers": {SERVER: {"type": "http", "url": url}}}, indent=2) + "\n",
         encoding="utf-8",

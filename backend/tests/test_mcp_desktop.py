@@ -151,8 +151,10 @@ def test_sending_to_claude_code_opens_it_beside_the_scene_with_the_project_serve
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QMessageBox
+    from test_conversation import record
     from test_session import TestEngine
     from workshop.agents import mcp_clients
+    from workshop.desktop.conversation import Conversation
     from workshop.desktop.model_connection import ModelConnectionDialog
     from workshop.desktop.window import WorkshopWindow
     from workshop.projects import create_project
@@ -163,6 +165,8 @@ def test_sending_to_claude_code_opens_it_beside_the_scene_with_the_project_serve
     monkeypatch.delenv("TERMINAL", raising=False)
     project = create_project(tmp_path, "Shared scene", "go2_check")
     session = SimulationSession(scene=project.document.scene, engine_factory=TestEngine)
+    saved = Conversation(project.file.parent / ".workshop" / "conversation.json")
+    saved.complete(record(prompt="Name the bench", response="Call it Meridian."))
     editor = WorkshopWindow(session, project=project, remember_layout=False)
     monkeypatch.setattr(QMessageBox, "question", lambda *a: QMessageBox.StandardButton.Discard)
     panel = editor.agent
@@ -201,6 +205,8 @@ def test_sending_to_claude_code_opens_it_beside_the_scene_with_the_project_serve
         assert panel.hosting.enabled and panel.prompt.toPlainText() == ""
         assert panel.hosting.server.host.prompt == "Spawn a second Go2 next to the first."
         folder = project.file.parent / ".workshop" / "agent"
+        context = folder / "recent-conversation.json"
+        assert json.loads(context.read_text()) == list(saved.context())
         program, args, cwd = opened[-1]
         assert program == "/fake/bin/gnome-terminal" and cwd == str(folder)
         assert args == [
@@ -229,8 +235,21 @@ def test_sending_to_claude_code_opens_it_beside_the_scene_with_the_project_serve
             "message": "${last_assistant_message}",
             "end_turn": True,
         }
-        # The dialog's own button opens the agent without a message.
+        # A finished terminal turn reaches the project and an already-open terminal.
+        reply = record(
+            prompt="Where is the bench?", response="By the window.", client="Claude Code"
+        )
+        reply.profile, reply.active = "language", False
+        panel._keep_turn(reply)
+        expected = list(panel.conversation.context())
+        assert expected[-2]["content"] == "Where is the bench?"
+        assert "By the window." in expected[-1]["content"]
+        assert json.loads(context.read_text()) == expected
+        # Open without Send after a saved turn. Neither this file nor runtime state is the source.
+        context.unlink()
+        panel.runtime.conversation = ()
         dialog._open_agent()
+        assert json.loads(context.read_text()) == expected
         assert panel.hosting.server.host.prompt is None
         assert opened[-1][1][-2:] == ["--mcp-config", str(folder / "mcp.json")]
         assert "/fake/bin/claude" == opened[-1][1][2] and len(opened[-1][1]) == 9

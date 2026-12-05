@@ -67,13 +67,13 @@ New Blender imports preserve authored names across packed render surfaces. For o
 
 ### MCP scenes and training
 
-The three local examples live under [artifacts/chat-workspace-checks](../artifacts/chat-workspace-checks/). Each contains a portable project, its prompt, the MCP call log, a scene image and a native viewport capture. Training jobs store checkpoints, evaluations and replay videos under each project's `.workshop/training/` directory.
+The three local examples were kept under `artifacts/chat-workspace-checks/` on the development machine. That folder is not in the repository, so the project names and replays below are not links. Each contains a portable project, its prompt, the MCP call log, a scene image and a native viewport capture. Training jobs store checkpoints, evaluations and replay videos under each project's `.workshop/training/` directory.
 
 | Project | Robot and task | Evaluation |
 | --- | --- | --- |
-| [Course](../artifacts/chat-workspace-checks/Course/project.workshop) | Go2 walks a lane with a ramp and three blocks | Passed all walking criteria. 8/8 survived and averaged 10.24 m in 20 s. [Replay of run 50da315b-5916-45d2-b791-ae963fdf07ad](../artifacts/chat-workspace-checks/Course/.workshop/training/50da315b-5916-45d2-b791-ae963fdf07ad/evaluation.mp4) |
-| [Lounge](../artifacts/chat-workspace-checks/Lounge/project.workshop) | Go2 walks past a seating area with two matching chairs | Passed all walking criteria. 8/8 survived and averaged 9.80 m in 20 s. [Replay of run e4d15940-5801-4bd8-854d-698f52fff8db](../artifacts/chat-workspace-checks/Lounge/.workshop/training/e4d15940-5801-4bd8-854d-698f52fff8db/evaluation.mp4). |
-| [Bench](../artifacts/chat-workspace-checks/Bench/project.workshop) | Panda reaches a cube on a textured workbench | 8/8 within 5 cm, up from 0/8 before training. Mean final distance fell from 49.1 cm to 1.85 cm. [Replay of run 5591be19-bf74-49e8-8bd1-73c881169065](../artifacts/chat-workspace-checks/Bench/.workshop/training/5591be19-bf74-49e8-8bd1-73c881169065/evaluation.mp4) |
+| Course | Go2 walks a lane with a ramp and three blocks | Passed all walking criteria. 8/8 survived and averaged 10.24 m in 20 s. Replay of run 50da315b-5916-45d2-b791-ae963fdf07ad |
+| Lounge | Go2 walks past a seating area with two matching chairs | Passed all walking criteria. 8/8 survived and averaged 9.80 m in 20 s. Replay of run e4d15940-5801-4bd8-854d-698f52fff8db. |
+| Bench | Panda reaches a cube on a textured workbench | 8/8 within 5 cm, up from 0/8 before training. Mean final distance fell from 49.1 cm to 1.85 cm. Replay of run 5591be19-bf74-49e8-8bd1-73c881169065 |
 
 All three scenes passed `check_world` after stepping physics. The lounge needed a table moved and an overlapping notebook removed. The first 10-iteration PPO runs explored the full training and replay path. Both Go2 policies stayed upright and made less than 1 cm of forward progress. The initial Panda placement policy missed its target by 30 cm. The reaching run used its own criterion fixed before training, 400 PPO iterations, 512 environments and seed 42.
 
@@ -92,9 +92,9 @@ The two walking policies began with 1,500 PPO iterations and 256 environments. T
 
 | Scene | What to inspect |
 | --- | --- |
-| [Window Library](<../artifacts/scene-gallery/Window Library/project.workshop>) | Two seats share a notebook and cup. A reading lamp sits beside a chair. Reference shelves and lending shelves have different stocking patterns. Returned books have their own table. |
-| [Radio Room](<../artifacts/scene-gallery/Radio Room/project.workshop>) | Follow a receiver from the intake shelf to the technician's stool. The screwdriver and wrench lie flat. The vise bears on the bench while its handle hangs over the edge. |
-| [Orchard Coffee](<../artifacts/scene-gallery/Orchard Coffee/project.workshop>) | A freestanding menu identifies the ordering point. The seating groups leave Go2 a route past the terrace. The café uses the general placement tools and a public-facing service counter. |
+| Window Library | Two seats share a notebook and cup. A reading lamp sits beside a chair. Reference shelves and lending shelves have different stocking patterns. Returned books have their own table. |
+| Radio Room | Follow a receiver from the intake shelf to the technician's stool. The screwdriver and wrench lie flat. The vise bears on the bench while its handle hangs over the edge. |
+| Orchard Coffee | A freestanding menu identifies the ordering point. The seating groups leave Go2 a route past the terrace. The café uses the general placement tools and a public-facing service counter. |
 
 Each project contains editable geometry, three Workshop camera views, the MCP edits and its physics report. The café also includes its Go2 walking-task preflight.
 
@@ -111,13 +111,13 @@ Attach a photo or sketch with **Reference…** beside the chat composer. With an
 
 ![Panda above the two open trays after transferring a biscuit from the belt](images/workshop-sorting-bench.jpg)
 
-The gripper lifted the middle packet 12.9 cm. After release and withdrawal, the packet rested inside the shortbread tray, 4.4 mm from its center in plan. This was one scripted contact-driven rollout. [Open the project](<../artifacts/workcells/Biscuit Sorting Bench/project.workshop>) · [Watch the transfer](<../artifacts/workcells/Biscuit Sorting Bench/transfer.mp4>) · [Inspect the measured poses](<../artifacts/workcells/Biscuit Sorting Bench/transfer.json>)
+The gripper lifted the middle packet 12.9 cm. After release and withdrawal, the packet rested inside the shortbread tray, 4.4 mm from its center in plan. This was one scripted contact-driven rollout. The project files are on the development machine and are not in the repository.
 
-In a separate run, Workshop chat received the sorting reference and an empty project. It built its own bench, installed a Panda, and placed five movable biscuit packets on the belt. The arm reached the requested pick point and both tray destinations within 1 cm in the kinematic check. The project passed the physics check. Chat reached its call limit while polishing the saved scene. Workshop now reserves the last call for the reply. [See the generated bench](<../artifacts/workcells/Photo to Sorting Bench/Generated bench.jpg>) · [Open the generated project](<../artifacts/workcells/Photo to Sorting Bench/project.workshop>)
+In a separate run, Workshop chat received the sorting reference and an empty project. It built its own bench, installed a Panda, and placed five movable biscuit packets on the belt. The arm reached the requested pick point and both tray destinations within 1 cm in the kinematic check. The project passed the physics check. Chat reached its call limit while polishing the saved scene. Workshop now reserves the last call for the reply. The project files are on the development machine and are not in the repository.
 
 ### A pottery studio from a text prompt
 
-The first pass put a mug on the wheel but placed nine wooden cutting boards on a rack as glaze samples and used a 34 cm floral vase as a brush pot. Two automatic revision attempts failed to correct the scene. The final studio was edited through MCP. The rack now sits beside the wheel and holds nine individually selectable ceramic samples with exposed clay and three glaze finishes. A small brush crock and graduated beaker sit on the bench within reach of the stool. The saved studio passed its physics check. [Open the revised studio](<../artifacts/workcells/Potters Glazing Studio/project.workshop>) · [Inspect the original chat output](<../artifacts/workcells/Pottery First Pass/project.workshop>)
+The first pass put a mug on the wheel but placed nine wooden cutting boards on a rack as glaze samples and used a 34 cm floral vase as a brush pot. Two automatic revision attempts failed to correct the scene. The final studio was edited through MCP. The rack now sits beside the wheel and holds nine individually selectable ceramic samples with exposed clay and three glaze finishes. A small brush crock and graduated beaker sit on the bench within reach of the stool. The saved studio passed its physics check. The project files are on the development machine and are not in the repository.
 
 ![Original and revised studio in Workshop. The bench is shown above the detail of each drying rack.](images/workshop-glaze-comparison.jpg)
 
@@ -158,4 +158,4 @@ The revised gallery contains 134 projects across 35 briefs, with 830 movable tas
 On the development laptop with cached assets, the median was 4.19 seconds to build,
 reopen, check and render a project. The six activity rooms took 10.0–12.5 seconds each
 for three 1280 × 832 views and the route check. Five more rooms passed under seed 7.
-[Local revised gallery](../artifacts/indoor-revision/index.html)
+The revised gallery (`artifacts/indoor-revision/index.html`) is on the development machine and is not in the repository.

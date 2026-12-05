@@ -69,6 +69,13 @@ def test_the_agent_panel_shows_the_reasoning_then_the_words_as_they_arrive(world
     runtime.reply_streamed("Placing the table", "The table goes under the arm.")
     view = ConversationView()
     view.show_turns((), runtime.snapshot(), lambda text: (text, ()))
+    from PySide6.QtCore import QUrl
+
+    assert "▸ Thinking" in view.toPlainText()
+    assert (
+        "Placing the table" in view.toPlainText() and "goes under the arm" not in view.toPlainText()
+    )
+    view.anchorClicked.emit(QUrl(f"thinking:{runtime.snapshot().id}"))
     shown = view.toPlainText()
     assert shown.index("The table goes under the arm.") < shown.index("Placing the table")
     assert "Writing…" in shown  # Words are arriving, so the model is past its reasoning.
@@ -93,7 +100,8 @@ def test_a_model_a_tool_calls_does_not_speak_for_the_agent(world):
     assert runtime.snapshot().live_reply == ""
 
 
-def test_thinking_stays_with_its_turn_and_shows_only_when_switched_on(world, qt_app):
+def test_saved_thinking_expands_only_for_the_clicked_reply(world, qt_app):
+    from PySide6.QtCore import QUrl
     from workshop.desktop.conversation import Conversation
     from workshop.desktop.conversation_view import ConversationView
 
@@ -113,10 +121,15 @@ def test_thinking_stays_with_its_turn_and_shows_only_when_switched_on(world, qt_
     (turn,) = conversation.data.turns
     assert turn.thinking == record.thinking
     view = ConversationView()
-    view.show_turns((turn,), None, lambda text: (text, ()))
-    assert "Check the cube." in view.toPlainText()
-    view.show_thinking = False
-    view.show_turns((turn,), None, lambda text: (text, ()))
+    other = turn.model_copy(update={"id": uuid4(), "thinking": "A different trace."})
+    view.show_turns((turn, other), None, lambda text: (text, ()))
+    assert "Check the cube." not in view.toPlainText()
+    link = QUrl(f"thinking:{turn.id}")
+    view.anchorClicked.emit(link)
+    assert (
+        "Check the cube." in view.toPlainText() and "A different trace." not in view.toPlainText()
+    )
+    view.anchorClicked.emit(link)
     assert "Check the cube." not in view.toPlainText()
 
 

@@ -185,8 +185,6 @@ QPushButton#taskStarter { background: transparent; color: #a1a1aa; border: 0; }
 QPushButton#taskStarter:hover { background: #121214; }
 
 QPushButton#composerModel { padding: 4px 6px; color: #a1a1aa; text-align: left; }
-QToolButton#composerToggle { padding: 4px 9px; color: #71717a; }
-QToolButton#composerToggle:checked { background: #1f1f23; color: #e4e4e7; }
 QPushButton#sendButton { background: #4169eb; border: 0; border-radius: 8px; padding: 0; }
 QPushButton#sendButton:hover { background: #557bf2; }
 QPushButton#sendButton:disabled { background: #38383d; }

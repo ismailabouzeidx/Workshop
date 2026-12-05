@@ -17,7 +17,7 @@ def test_connected_agent_drives_the_open_scene_while_the_prompt_waits(
 ):
     from mcp import Client
     from mcp.types import Implementation
-    from PySide6.QtCore import Qt
+    from PySide6.QtCore import Qt, QUrl
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import QApplication, QMessageBox
     from test_session import TestEngine
@@ -91,6 +91,9 @@ def test_connected_agent_drives_the_open_scene_while_the_prompt_waits(
         assert not results["spawn"].is_error, results["spawn"].content[0].text
         assert not results["told"].is_error, results["told"].content[0].text
         # The conversation shows the request the agent relayed and its note, under its name.
+        wait_for(lambda: "▸ Thinking" in panel.reply.toPlainText())
+        assert "spawn_robot" not in panel.reply.toPlainText()
+        panel.reply.anchorClicked.emit(QUrl(f"thinking:{panel.runtime.snapshot().id}"))
         wait_for(lambda: "spawn_robot" in panel.reply.toPlainText())
         shown = panel.reply.toPlainText()
         assert "Add a second Go2" in shown and "Spawning it now." in shown

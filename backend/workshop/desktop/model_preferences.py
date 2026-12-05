@@ -77,16 +77,6 @@ class ModelPreferences:
     def save_budget_usd(self, value):
         self.settings.setValue("agent/budget_usd", float(value))
 
-    def show_thinking(self):
-        """Whether the conversation shows the model's reasoning above each answer."""
-        return str(self.settings.value("agent/show_thinking", True)).lower() not in (
-            "false",
-            "0",
-        )
-
-    def save_show_thinking(self, on):
-        self.settings.setValue("agent/show_thinking", bool(on))
-
     def mcp_hosting(self):
         """Whether the editor serves its agent tools to outside agents over local HTTP."""
         return bool(self.settings.value("agent/mcp_hosting", False, type=bool))

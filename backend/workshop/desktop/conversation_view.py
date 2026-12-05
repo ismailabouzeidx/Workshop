@@ -1,7 +1,10 @@
 """Native Markdown presentation of the project conversation."""
 
 import html
+import re
+from itertools import groupby
 from pathlib import Path
+from uuid import UUID
 
 from PySide6.QtCore import QRectF, Qt, QUrl, Signal
 from PySide6.QtGui import (
@@ -19,7 +22,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QFrame, QTextBrowser
 
 from ..agents.acceptance import ACCEPTED, REVIEW, status_text
-from .conversation import activity_summary, dataset_links
+from .conversation import THINKING_KEPT, Conversation, TurnTrace, activity_summary, dataset_links
 
 # Rich text draws its tables square and has no border-radius, so these backgrounds come
 # off the tables after each render and are painted rounded behind the text (_round).
@@ -36,14 +39,12 @@ PAGE = (
     "p { margin-top:8px; margin-bottom:12px; } pre { white-space:pre-wrap; } "
     "a { color:#a1a1aa; text-decoration:none; }"
 )
-# The latest part of a turn's reasoning shown, when thinking is on.
-THINKING_SHOWN = 6000
 
 
 class ConversationView(QTextBrowser):
     activity_requested = Signal()
 
-    def __init__(self):
+    def __init__(self, conversation=None):
         super().__init__()
         self.setObjectName("conversation")
         self.setAccessibleName("Project conversation")
@@ -55,16 +56,39 @@ class ConversationView(QTextBrowser):
         self._folders = {}
         self.anchorClicked.connect(self._follow)
         self.assumed = ()
-        # Each turn's reasoning, while it streams and afterwards; the Agent panel's Thinking
-        # switch sets it.
-        self.show_thinking = True
+        self.conversation = conversation if conversation is not None else Conversation(None)
+        self._expanded = set()
+        self._split_assumptions = None
         self.document().setDefaultStyleSheet(PAGE)
         self._key = None
-        self._past_turns = self._past_current = self._past_thinking = None
+        self._past_turns = self._past_current = None
         self._live_start, self._live = 0, ""
         self._panels = []
 
     def _follow(self, url):
+        if url.scheme() == "thinking":
+            if self._key is None:
+                return
+            try:
+                turn_id = UUID(url.path())
+            except ValueError:
+                return
+            turns, record = self._key
+            if not (record and turn_id == record.id) and not any(t.id == turn_id for t in turns):
+                return
+            cursor = self.textCursor()
+            focused = cursor.hasSelection() and cursor.charFormat().anchorHref() == url.toString()
+            start, end = cursor.selectionStart(), cursor.selectionEnd()
+            self._expanded.symmetric_difference_update((turn_id,))
+            self.show_turns(turns, record, self._split_assumptions, toggled=turn_id)
+            if focused:
+                # Qt loses the focused link when its document changes. Keep Enter and Tab
+                # working from the same disclosure after a keyboard activation.
+                cursor = QTextCursor(self.document())
+                cursor.setPosition(start)
+                cursor.setPosition(end, QTextCursor.MoveMode.KeepAnchor)
+                self.setTextCursor(cursor)
+            return
         relative = self._folders.get(url.toString())
         if relative and self.dataset_root:
             root = self.dataset_root.resolve()
@@ -100,24 +124,25 @@ class ConversationView(QTextBrowser):
             )
         return "".join(rows)
 
-    def show_turns(self, turns, record, split_assumptions):
-        key = (turns, record, self.show_thinking)
-        if key == self._key:
+    def show_turns(self, turns, record, split_assumptions, *, toggled=None):
+        key = (turns, record)
+        if toggled is None and key == self._key:
             return
         self._key = key
+        self._split_assumptions = split_assumptions
         scrollbar = self.verticalScrollBar()
-        follow = scrollbar.value() >= scrollbar.maximum() - 24
+        follow = toggled is None and scrollbar.value() >= scrollbar.maximum() - 24
         position = scrollbar.value()
         current = record.id if record is not None else None
         live = self._live_turn(record, split_assumptions)
         if (
             turns != self._past_turns
             or current != self._past_current
-            or self.show_thinking != self._past_thinking
+            or (toggled is not None and toggled != current)
         ):
             # The finished turns changed: lay the whole page out again.
             self._past_turns, self._past_current = turns, current
-            self._past_thinking = self.show_thinking
+            self._expanded.intersection_update({current, *(t.id for t in turns)})
             self._folders.clear()
             self.setHtml(
                 "".join(
@@ -126,7 +151,7 @@ class ConversationView(QTextBrowser):
                         turn.response,
                         status_text(turn.status, turn.result),
                         turn.summary,
-                        thinking=turn.thinking if self.show_thinking else "",
+                        trace_html=self._saved_trace(turn),
                         dataset_html=self._datasets(turn.id, turn.datasets),
                         reference=turn.reference,
                         agent=getattr(turn, "client", None) or "Workshop",
@@ -153,6 +178,13 @@ class ConversationView(QTextBrowser):
         self._round()
         scrollbar.setValue(scrollbar.maximum() if follow else position)
 
+    def _saved_trace(self, turn):
+        expanded = turn.id in self._expanded
+        if not expanded and not self.conversation.has_trace(turn):
+            return ""
+        trace = self.conversation.trace(turn) if expanded else None
+        return _trace(turn.id, expanded, trace=trace)
+
     def _live_turn(self, record, split_assumptions):
         """The run in progress, or the last one, as its turn: while it works, the reply as
         the model writes it."""
@@ -162,13 +194,29 @@ class ConversationView(QTextBrowser):
         response, self.assumed = split_assumptions(record.model_response or "")
         if record.active and not record.model_response:
             response = record.live_reply
+        expanded = record.id in self._expanded
+        summary = activity_summary(record)
+        if record.active and not record.question and not record.live_reply:
+            if record.client or summary == "Thinking…":
+                summary = None
         return self._turn(
             record.request.prompt if getattr(record, "prompt_known", True) else "",
             response,
             status_text(record.status, record.outcome),
-            activity_summary(record),
+            summary,
             activity=True,
-            thinking=record.thinking if self.show_thinking else "",
+            trace_html=(
+                _trace(
+                    record.id,
+                    expanded,
+                    trace=TurnTrace.model_validate(record, from_attributes=True)
+                    if expanded
+                    else None,
+                    active=record.active,
+                )
+                if expanded or record.active or record.thinking or record.stages
+                else ""
+            ),
             assumptions=self.assumed,
             dataset_html=self._datasets(record.id, dataset_links(record)),
             reference=record.request.reference,
@@ -250,7 +298,7 @@ class ConversationView(QTextBrowser):
         *,
         activity=False,
         reference=None,
-        thinking="",
+        trace_html="",
         assumptions=(),
         agent="Workshop",
         dataset_html="",
@@ -270,10 +318,13 @@ class ConversationView(QTextBrowser):
             if prompt
             else ""
         )
+        if summary and summary.startswith(f"{agent} "):
+            # The MCP summary also lists tool names. The expandable trace owns that list.
+            summary = re.sub(r"(after \d+ tool calls?): \w+(?:, \w+)*\.", r"\1.", summary, count=1)
         return (
             bubble
             + f"<p style='color:#a1a1aa;font-size:11px;margin-top:26px'>{html.escape(agent)}</p>"
-            + _thinking(thinking)
+            + trace_html
             + prose
             # Part of the answer, so above what the run produced and how it ended.
             + (
@@ -284,7 +335,7 @@ class ConversationView(QTextBrowser):
                 else ""
             )
             + dataset_html
-            + _summary(summary, status)
+            + (_summary(summary, status) if summary is not None else "")
             + ("<p><a href='activity:latest'>View activity ↗</a></p>" if activity else "")
             + "<p>&nbsp;</p>"
         )
@@ -302,16 +353,32 @@ def _rule(table):
             cell.setFormat(form)
 
 
-def _thinking(thinking, shown=THINKING_SHOWN):
-    """A turn's reasoning, dimmed above its answer, its latest part only."""
-    if not thinking.strip():
-        return ""
-    tail = thinking if len(thinking) <= shown else "…" + thinking[-shown:]
-    return (
-        "<p style='color:#71717a;font-size:12px'><i>"
-        + html.escape(tail.strip()).replace(chr(10), "<br>")
-        + "</i></p>"
+def _trace(turn_id, expanded, *, trace=None, active=False):
+    arrow = "▾" if expanded else "▸"
+    action = "Collapse" if expanded else "Expand"
+    heading = (
+        f"<p><a href='thinking:{turn_id}' title='{action} this reply’s trace'>"
+        f"{arrow} Thinking</a></p>"
     )
+    if not expanded:
+        return heading
+    details = []
+    if trace.thinking.strip():
+        notes = trace.thinking.strip()
+        if len(notes) > THINKING_KEPT:
+            notes = "…" + notes[-THINKING_KEPT:]
+        details.append(html.escape(notes).replace("\n", "<br>"))
+    for stage, repeats in groupby(trace.stages):
+        count = sum(1 for _ in repeats)
+        title = html.escape(stage.title) + (f" ×{count}" if count > 1 else "")
+        line = f"<b>{title}</b> · {html.escape(stage.status.capitalize())}"
+        message = stage.message or stage.result_message
+        if message:
+            line += " — " + html.escape(message[:300])
+        details.append(line)
+    if not details:
+        details.append("Waiting for activity…" if active else "No activity was recorded.")
+    return heading + "<p style='color:#a1a1aa;margin-left:12px'>" + "<br>".join(details) + "</p>"
 
 
 def _summary(summary, status):

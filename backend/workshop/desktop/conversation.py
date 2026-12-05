@@ -8,10 +8,10 @@ import re
 from pathlib import Path
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasPath, BaseModel, ConfigDict, Field, field_validator
 
 from ..agents.acceptance import status_text
-from ..agents.models import Outcome
+from ..agents.models import Outcome, StageStatus
 from ..collection.models import DatasetName, Format
 from ..scene import SceneReference
 
@@ -126,6 +126,29 @@ def measured(record) -> str:
     return " ".join(parts[:7])[:2000]
 
 
+class TraceStep(BaseModel):
+    title: str
+    status: StageStatus
+    message: str = ""
+    result_message: str = Field(default="", validation_alias=AliasPath("result", "message"))
+
+    @field_validator("result_message", mode="before")
+    @classmethod
+    def text_result(cls, value):
+        return value[:300] if isinstance(value, str) else ""
+
+
+class TurnTrace(BaseModel):
+    """Read just the chat fields from a run, leaving its scene and tool payloads on disk."""
+
+    thinking: str = ""
+    stages: tuple[TraceStep, ...] = ()
+
+
+class _ArchivedTrace(BaseModel):
+    run: TurnTrace
+
+
 class Turn(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     id: UUID
@@ -160,6 +183,7 @@ class Conversation:
     def __init__(self, file: Path | None):
         self.file = file
         self.data = Transcript()
+        self._traces: dict[UUID, TurnTrace] = {}
         self.error = ""
         if file and file.exists():
             try:
@@ -168,6 +192,26 @@ class Conversation:
                 self.data = Transcript.model_validate_json(file.read_text(encoding="utf-8"))
             except (OSError, ValueError) as error:
                 self.error = f"Could not read conversation: {error}"
+
+    def has_trace(self, turn):
+        trace = self._traces.get(turn.id)
+        if turn.thinking or (trace and (trace.stages or trace.thinking)):
+            return True
+        return self.file is not None and (self.file.parent / "runs" / f"{turn.id}.json").is_file()
+
+    def trace(self, turn):
+        """Open the matching run only when the reader expands this turn."""
+        if turn.id not in self._traces:
+            trace = TurnTrace(thinking=turn.thinking)
+            if self.file is not None:
+                file = self.file.parent / "runs" / f"{turn.id}.json"
+                try:
+                    saved = _ArchivedTrace.model_validate_json(file.read_bytes()).run
+                    trace = TurnTrace(thinking=saved.thinking or turn.thinking, stages=saved.stages)
+                except (OSError, ValueError):
+                    pass
+            self._traces[turn.id] = trace
+        return self._traces[turn.id]
 
     def context(self):
         return tuple(
@@ -209,6 +253,11 @@ class Conversation:
             client=client[:120] if client else None,
         )
         self.data.turns = (*tuple(t for t in self.data.turns if t.id != turn.id), turn)[-40:]
+        self._traces[turn.id] = TurnTrace.model_validate(record, from_attributes=True)
+        if len(self._traces) > len(self.data.turns):
+            self._traces = {
+                t.id: self._traces[t.id] for t in self.data.turns if t.id in self._traces
+            }
         self.save()
 
     def save(self, draft=None):

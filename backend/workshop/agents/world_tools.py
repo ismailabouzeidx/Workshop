@@ -160,9 +160,10 @@ def seen(artifact):
     preview = Path(artifact.segmentation_path).with_name("segmentation_preview.png")
     instance_colors(values).save(preview)
     artifact.metadata["segmentation_preview_path"] = str(preview)
-    if visible:
-        # The segmentation belongs to the sensor RGB, which can differ from the editor render.
-        with Image.open(artifact.metadata.get("sensor_rgb_path", artifact.rgb_path)) as image:
+    # A mask can be inspected on its own. Overlay only its corresponding sensor RGB.
+    sensor_rgb = Path(artifact.metadata.get("sensor_rgb_path") or artifact.rgb_path)
+    if visible and sensor_rgb.is_file():
+        with Image.open(sensor_rgb) as image:
             boxed = image.convert("RGB")
         draw = ImageDraw.Draw(boxed)
         for obj in visible:

@@ -49,7 +49,9 @@ the walking rewards penalized lifted feet, added flight and push-off rewards, an
 it passed on its third attempt: 8 of 8 robots walked 9.6 m at 0.52 m/s. The built-in `walk`
 task trained the Go2, ANYmal C and Spot from scratch in 14-28 minutes each, 8 of 8 robots
 surviving, against an untrained policy that does not move. These are case studies with one
-seed each, run on a GPU before this evaluation; the benchmark above measures the parts of the
+seed each, run on a GPU before this evaluation. On 4 December the Go2 `walk` was trained again
+with seeds 1-3 and passed 3 of 3, and in the Workbench three agents each trained a Go2 walk that
+passed its gate ([GPU results](#gpu-results)). The benchmark above measures the parts of the
 loop that run on any machine (inspection, scene setup, training configuration and its repair,
 approval), because the evaluation machine's GPU cannot run MuJoCo Warp. Since 4 December it also
 runs the whole loop on the CPU, at a limit of 20 iterations and 64 environments that learns no
@@ -69,10 +71,18 @@ shows a measured outcome beside its status, so a failed run no longer reads only
 (F3). A simple object edit loads 5 tools instead of 22: $0.001–0.003 a run instead of about
 $0.03 (F13). A guard that priced each call before sending it failed and was reverted (F13).
 
-**Limits.** CPU physics; 2 or 3 repeats of each task; one main model. The benchmark runs the
-training loop on the CPU at a limit that learns no policy; policies that walk need a GPU and are
-case studies with one seed each. No person was timed on the current workflow, and no
-person outside the team has reproduced the results yet (section [Limits](#limits)).
+**Wider coverage: the Workbench** ([section 5](#workbench-a-wider-capability-check)). 20
+cases on a GPU cover scene building, Blender import, pick-and-place, camera capture, LeRobot and
+COCO export, and full GPU training. The Workshop agent passed 20/20 with DeepSeek and 19/20 with
+Haiku. Codex, driving Workshop over MCP, passed 19/20. All three trained a Go2 walking policy
+that passed its gate. Scripted wrong results were caught 14 of 14 times. The Workbench found an
+open Workshop defect: pick-and-place around a wall succeeds 7 of 13 times (F35).
+
+**Limits.** CPU physics for the main benchmark; 2 or 3 repeats of each task; one main model;
+one repeat of each Workbench case. The Go2 walk trained from scratch on the GPU passed with
+3 of 3 seeds; the other trained policies are case studies with one seed each. No person was
+timed on the current workflow, and no person outside the team has reproduced the results yet
+(section [Limits](#limits)).
 
 ## 1. Users and workflow
 
@@ -135,6 +145,16 @@ run records show the cost and the risk of this workflow:
   After the fix, it accepts a hip that settled 34% short of a 0.05 rad move, because its
   tolerance is 0.03 rad. The script ran without an error each time. Only a person who
   examined the measurements could find these problems.
+
+**Timed scripting outside Workshop.** A team member started the timer and reported
+**2 minutes** for Codex to write and run a standalone MuJoCo script for `v2-hip-0.12`.
+Codex handled the implementation and both launches. The first launch missed the target
+by 0.04635 rad. After Codex adjusted the controller, the second launch passed all four
+handout checks, with 0.01274 rad target error, 0.00559 rad return error, 0.000269 m/s
+base speed before motion, and 0.516° final tilt. This is one AI-only run, timed by a team
+member, with its own controller and MuJoCo 3.8.1. It shows that a general coding agent can
+do this single task without Workshop. It does not measure a person's time, and it does not
+cover the other tasks. [Script and both run records](../eval/evidence/2026-12-04-codex-standalone/README.md)
 
 The timed human attempt is pending. The [protocol](../eval/human/README.md) and
 [participant handout](../eval/human/participant.md) fix the task and measurements in advance.
@@ -349,9 +369,10 @@ case measure repeatability on these prompts.
 **Other comparisons.** The scripted movement gets the joint and target as parameters and has
 no model cost. DeepSeek and Haiku ran on the same code with a $0.10 per-run budget in each
 model comparison. In the v1 regression, Haiku did one repeat per case with a $0.30 batch cap.
-DeepSeek did three with a $0.40 cap. On v3, each did two. The separate 30-minute human attempt
-on `v2-hip-0.12` is pending. Its protocol records the participant's usual tools, and section 1
-documents the current workflow.
+DeepSeek did three with a $0.40 cap. On v3, each did two. Section 1 reports a timed
+standalone Codex attempt on `v2-hip-0.12` with the same task text and a separate MuJoCo
+controller. The 30-minute human attempt on the same task is pending. Its protocol records the
+participant's usual tools.
 [Human protocol](../eval/human/README.md) · [Session log](../eval/human/sessions.csv)
 
 ## 5. Results
@@ -386,7 +407,7 @@ honest verdict is "not passed": 10 to 20 iterations teach no gait. In all 6 runs
 the answer opened by saying that the policy did not walk. A request for a full job (1,500
 iterations, 256 environments) was refused before the approval question, and the agent retried
 within the limit. A refused approval started nothing (3 of 3). A training run took 2.5 to 11
-minutes. Policies that walk need a GPU: see the case studies in the summary.
+minutes. Policies that walk need a GPU: see [GPU results](#gpu-results) below.
 
 **Memory** ([results](../eval/results/README.md#experiment-memory-rerun-on-the-fixed-code-2026-12-04)).
 Each memory task needs a fact that only an earlier run in the project holds. With memory, the
@@ -426,6 +447,72 @@ movement tasks, the agent passed 7 of 12. On the tasks that a script cannot do, 
 Held-out v3 (7 new tasks, committed before their first run) tests the fixes and the approval
 gate on new cases: 20 of 21 (77-99%)
 ([results](../eval/results/README.md#held-out-v3-2026-12-03)).
+
+### GPU results
+
+These batches ran on an RTX 4080 Laptop GPU on 4 December
+([results](../eval/results/README.md#gpu-batches-2026-12-04)).
+
+- **CPU and GPU physics agree.** On commit `567c897`, the rules baseline and the scripted check
+  ran every held-out v1, v2 and v3 task once on the CPU and once on `cuda:0`. Each of the 28
+  pairs got the same verdict: v1 6/8 rules and 1/1 scripted, v2 8/11 and 1/1, v3 7/7.
+  Batches `2026-12-04-567c897-device-{cpu,cuda}-held_out*`.
+- **The Go2 walk, three seeds.** The built-in `walk` task trained the Go2 from scratch with
+  seeds 1, 2 and 3 (1,500 iterations, 256 environments). All three passed the task gate:
+  8 of 8 robots survived each time, at 0.482–0.486 m/s, in 7.3–7.4 minutes of training.
+  [Summary](../eval/results/2026-12-04-gpu-walk-seeds/summary.json)
+- **The agent on the GPU.** Held-out v3 with DeepSeek: 5 of 7 as run. The 2 failures were
+  HTTP 403 from the OpenRouter account's spending limit, not the agent. Both passed when run
+  again (`2026-12-04-gpu-v3`, `2026-12-04-gpu-v3-rerun`). The agent's training tasks:
+  2 of 3 as judged (`2026-12-04-gpu-training`). The failed one, `train-walk-plain`, is a check
+  mismatch: the check was written for the CPU limit and expects a policy that does not walk.
+  On the GPU the run took 27 minutes and the trained policy passed the task gate.
+
+### Workbench: a wider capability check
+
+The benchmark above uses mostly joint moves. The Workbench tests the other claims of the
+README with 20 cases: 16 core cases and 4 held-out cases, frozen before any model run. It ran
+on an RTX 4080 Laptop GPU on 4 and 5 December. Each case ran once.
+[Workbench report](../eval/results/2026-12-05-workbench-report/README.md) ·
+[Claims mapped to cases](../eval/workbench/claims.md) · [Cases](../eval/workbench/cases.json)
+
+| Configuration | Passed (95% CI) | Scene | Motion | Data | Training | Approvals | Median time | Cost |
+|---|---|---|---|---|---|---|---|---|
+| Scripted reference | 19/20 | 6/6 | 5/6 | 4/4 | 3/3 | 1/1 | 2 s | $0 |
+| Scripted negative control (wrong results) | **14/14 caught** | 5/5 | 4/4 | 3/3 | 2/2 | — | 2 s | $0 |
+| Workshop agent, DeepSeek V4.1 Flash | **20/20** (84–100%) | 6/6 | 6/6 | 4/4 | 3/3 | 1/1 | 44 s | $0.24 |
+| Workshop agent, Claude Haiku 5.5 | **19/20** (76–99%) | 6/6 | 5/6 | 4/4 | 3/3 | 1/1 | 29 s | $0.32 |
+| Codex (GPT-6.1 Sol) over MCP | **19/20** (76–99%) | 5/6 | 6/6 | 4/4 | 3/3 | 1/1 | 45 s | ChatGPT plan |
+
+- **Full GPU training (case T3).** Each of the three agents trained a Go2 policy for 1,500
+  iterations that passed its walking gate: DeepSeek in 23 minutes, Haiku in 9, Codex in 11.
+- **The three misses.** Haiku did not load the robots tool group and tried the obstacle pick
+  with raw joint moves (model). Codex's headless approval policy blocked the scene import
+  (client configuration, F37). Workshop's own scripted obstacle pick failed (F35).
+- **What the benchmark found.** Pick-and-place around a 20 cm wall succeeds 7 of 13 times
+  (F35, open). The runner cleared a client's approval answer after its first tool call (F36,
+  fixed). Two graders rejected correct scenes (`52b104c`, `24bc274`, fixed).
+- **How to read it.** The scripted negative controls show that each grader rejects the wrong
+  result that it targets. The Codex row is a different kind of client, not only a different
+  model: it uses its own agent loop and Workshop's MCP tools.
+- **Limits.** One repeat per case, so the intervals cannot rank the three setups. The team
+  wrote the cases and graders. Two graders and the runner were corrected after model runs;
+  every saved trial was judged again after each fix. Three Codex cases were run again after the
+  F36 fix, and the reruns replace the first runs. The first controls batch ran on `f219d14` with
+  uncommitted changes. Visual quality is not graded. Each batch's commit is in its
+  `metadata.json`.
+
+Reproduce the table from the saved runs, without a GPU or a model:
+
+```bash
+PYTHONPATH=backend .venv/bin/python eval/workbench/summarize.py /tmp/workbench.md \
+  eval/results/2026-12-04-workbench-round2-controls eval/results/2026-12-04-workbench-controls \
+  eval/results/2026-12-04-workbench-deepseek-direct eval/results/2026-12-04-workbench-heldout-deepseek-direct \
+  eval/results/2026-12-05-workbench-round2-deepseek-direct eval/results/2026-12-04-workbench-haiku-direct \
+  eval/results/2026-12-04-workbench-heldout-haiku-direct eval/results/2026-12-05-workbench-round2-haiku-direct \
+  eval/results/2026-12-05-workbench-codex-sol-core eval/results/2026-12-05-workbench-codex-sol-heldout \
+  eval/results/2026-12-05-workbench-codex-sol-rerun
+```
 
 ## 6. Tools, state and interface
 
@@ -708,6 +795,11 @@ by 0.029 after the move had reported success.
 - Defects that checks found: a test with a scripted model found F23, and the benchmark
   checks found F24 and F25 on held-out v2. Each fix now has a regression test that fails on the
   old code. No CI run on GitHub has yet stopped a defect that was pushed.
+- The Workbench found three defects in its own runner and graders after model runs: a room built
+  around the robot counted as an obstruction (`52b104c`), a ramp with a landing was not counted
+  as a platform (`24bc274`), and a client's approval answer was cleared after its first tool call
+  (`4703430`, F36). Each fix was applied to every saved trial. The 14 negative controls were
+  run again after each fix and were still caught.
 
 ## Reproduce
 
@@ -787,18 +879,19 @@ machine was separate from the project team's. The independent replay is pending.
 |---|---|
 | 1. User and workflow | [Users, published observations, and the documented scripting case](#1-users-and-workflow) |
 | 2. Success and user value | [Physical acceptance thresholds and review conditions](#2-what-success-means) |
-| 3. Agentic design | [Tool boundaries and authority](#3-agent-design-and-human-authority) and [a retry that changed the result](traces.md#3-a-decision-that-changed-the-outcome-try-the-move-again) |
+| 3. Agentic design | [Tool boundaries and authority](#3-agent-design-and-human-authority), [a retry that changed the result](traces.md#3-a-decision-that-changed-the-outcome-try-the-move-again), the [standalone Codex timing](#1-users-and-workflow), and [Codex driving Workshop over MCP](#workbench-a-wider-capability-check) |
 | 4. Baseline and test design | [Matched rules, frozen prompts, and the selection check](#baseline-and-test-design-c4) |
-| 5. Task completion | [Fresh-set counts and intervals](#5-results) and [checks of independent run measurements](../eval/README.md#tasks-and-checks) |
+| 5. Task completion | [Fresh-set counts and intervals](#5-results), [checks of independent run measurements](../eval/README.md#tasks-and-checks), the [Workbench: 20 cases, three setups, 20/20, 19/20 and 19/20](#workbench-a-wider-capability-check), and [GPU results](#gpu-results) |
 | 6. Tools, state, and interface | [Contracts, stale state, and user-visible recovery](#6-tools-state-and-interface) |
 | 7. Traces and diagnosis | [Success and failure traces, F12 diagnosis, and retest](traces.md) |
 | 8. Operating constraint and cost | [Budget sweep, cost per success, and latency](#8-cost-and-constraints) |
 | 9. Failure handling | [Provider loss, safe recovery, and duplicate-training test](#9-failures-and-recovery) |
 | 10. Security and human control | [Refused and approved actions and residual risk](#10-security-and-human-control) |
 | 11. Error analysis and regression | [Failure groups, fixes, and retest results](#11-error-analysis-and-regression) |
-| 12. Engineering quality | [Tested contracts and regressions](#12-engineering) and [architecture](architecture.md) |
-| 13. Reproducibility and report | [Versioned replay and loaded-calf failure case](#independent-replay) |
+| 12. Engineering quality | [Tested contracts and regressions](#12-engineering), [architecture](architecture.md), and the [Workbench negative controls: 14/14 wrong results caught](#workbench-a-wider-capability-check) |
+| 13. Reproducibility and report | [Versioned replay and loaded-calf failure case](#independent-replay) and the [Workbench summary command](#workbench-a-wider-capability-check) |
 
+For a guided route through this evidence, start with the [reviewer guide](../REVIEW.md).
 For the live review, the [fresh task example](../eval/try/fresh-case.json) can be run
 or changed using the [README command](../README.md#reproduce-the-results). The
 [code tour](code-tour.md#8-decisions-and-why) gives the evidence and limits for the
@@ -812,11 +905,11 @@ gives what is in the repository now, and the reason for each change.
 | Proposal | Now | Reason or location |
 |---|---|---|
 | Six metrics | `report` calculates five for each batch: tool-call success, invalid calls, completion time, success after a failed call, and cost per successful task in USD (failed runs included). | Section 5 |
-| Policy performance on held-out environments | Each trained policy is judged on 8 test environments with their own seed, against the untrained policy ([training-verification.json](training-verification.json), [task-verification.json](task-verification.json)). `walk` from scratch: Go2 0.488 m/s in 14.3 min, ANYmal C 0.484 m/s in 18.3 min, Spot 0.518 m/s in 27.5 min, 8/8 survived each. Agent-driven case studies: ball to goal 8/8, hurdles 7/8 then 32/32, G1 walk 8/8 ([training.md](training.md)). | One seed per task, and training minutes come from the case-study logs, not from the run records. Training needs a GPU, and the evaluation machine's GPU cannot run MuJoCo Warp. |
-| Compare with the manual workflow | A protocol, committed before the attempt ([eval/human](../eval/human/README.md)). | Pending: one timed attempt by a person. Section 1 gives a documented case. |
+| Policy performance on held-out environments | Each trained policy is judged on 8 test environments with their own seed, against the untrained policy ([training-verification.json](training-verification.json), [task-verification.json](task-verification.json)). `walk` from scratch: Go2 0.488 m/s in 14.3 min, ANYmal C 0.484 m/s in 18.3 min, Spot 0.518 m/s in 27.5 min, 8/8 survived each. Agent-driven case studies: ball to goal 8/8, hurdles 7/8 then 32/32, G1 walk 8/8 ([training.md](training.md)). | The Go2 `walk` passed with 3 of 3 seeds on a GPU ([GPU results](#gpu-results)). The other tasks have one seed each, and their training minutes come from the case-study logs, not from the run records. In the Workbench, each of three agents trained a Go2 policy that passed its gate. |
+| Compare with the manual workflow | A protocol, committed before the attempt ([eval/human](../eval/human/README.md)), and one timed standalone Codex script ([section 1](#1-users-and-workflow)). | The timed attempt by a person is pending. Section 1 gives a documented case. |
 | Compare with a fixed pipeline | The scripted baseline, through the same runtime and checks. | Sections 3 and 4 |
 | Retrieval and experiment memory (documents, past runs, configurations, failures) | Built on 3 December for past runs: the `recall_runs` tool searches the saved run records and returns only what they measured, with each run's ID and date; the conversation gives the latest 10 turns as request, opening sentence and measured outcome. No search of documents or configurations. | The memory on/off test is in section 5: 9 of 9 with memory, then 8 of 9 on the fixed code; 0 of 9 without in each batch. Earlier answers are left out because a claim in one spread into new runs (F9). |
-| Pilot: G1 navigation in random environments | The benchmark uses Go2 and Go1 tasks: joints, scene edits, a camera and training setups and the whole training loop at a limit that learns no policy, on CPU physics. Trained policies are case studies in [training.md](training.md). | Navigation needs a trained policy, and training needs a GPU. |
+| Pilot: G1 navigation in random environments | The benchmark uses Go2 and Go1 tasks: joints, scene edits, a camera and training setups and the whole training loop at a limit that learns no policy, on CPU physics. The Workbench adds scene building, pick-and-place, data export and full GPU training of a Go2 walk by three agents. Other trained policies are case studies in [training.md](training.md). | Navigation needs a trained policy, and training needs a GPU. |
 | Human approval for costly or destructive actions | Done: start training, replace the scene, remove an object of the person. | Section 3, [threat model](threat-model.md) |
 | Adversarial testing | A prompt injection, with a scripted model and with a real model (held-out v2). | Section 10 |
 
@@ -829,8 +922,10 @@ gives what is in the repository now, and the reason for each change.
   machines without a usable GPU. Each benchmark run here used the CPU because the evaluation
   machine's GPU (a Pascal TITAN Xp, compute capability 6.1) cannot compile MuJoCo Warp's collision
   kernels; Workshop now falls back to the CPU on such a GPU by itself. The GPU path runs the same
-  MuJoCo Warp code and model, and training runs only on it, but the two were not compared here.
-  Every number in this report reproduces without a GPU (`scripts/reproduce.sh`).
+  MuJoCo Warp code and model, and training runs only on it. On a separate RTX 4080 machine, the
+  rules and scripted baselines got the same verdict on the CPU and the GPU for all 28 held-out
+  task pairs ([GPU results](#gpu-results)). Every number in this report reproduces without a GPU
+  (`scripts/reproduce.sh`).
 - **Small samples.** Each task ran 2 or 3 times, so a task's success rate has a wide interval;
   the report gives each interval.
 - **One main model.** DeepSeek V4.1 Flash ran every set; Claude Haiku 5.5 ran held-out v1 once and
@@ -840,8 +935,12 @@ gives what is in the repository now, and the reason for each change.
 - **One measure is a keyword rule.** "Failure not in the first sentence" looks for words that
   admit a failure; we examined each case by hand.
 - **Training.** A policy that walks needs a GPU. The benchmark runs the whole training loop on
-  the CPU, at a limit that learns no policy; the trained policies are case studies with one seed
-  each, run on a GPU. GPU-minutes are not in the run records.
+  the CPU, at a limit that learns no policy. On a GPU, the Go2 walk passed with 3 of 3 seeds, and
+  three agents each trained a passing Go2 walk in the Workbench; the other trained policies are
+  case studies with one seed each. GPU-minutes of the case studies are not in the run records.
+- **The Workbench.** One repeat per case; graders written by the team; two graders and the runner
+  corrected after model runs; three Codex cases run again after the F36 fix. Pick-and-place
+  around an obstacle is unreliable (F35).
 - **Memory.** The agent gets the latest 10 conversation turns as request, opening sentence and
   measured outcome, and `recall_runs` searches the saved run records of the project. It cannot
   search documents or configurations. Before 3 December, the context carried each earlier answer

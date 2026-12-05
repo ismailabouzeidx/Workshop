@@ -79,6 +79,8 @@ def activity_summary(record):
         return record.message
     client = getattr(record, "client", None)
     if client:
+        if getattr(record, "live_reply", ""):
+            return "Writing…"
         return call_trail(record.stages) or f"{client} is connected"
     active = next((s.title for s in record.stages if s.status == "running"), "")
     if active == "export_dataset":

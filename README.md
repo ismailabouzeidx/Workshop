@@ -16,6 +16,9 @@ experiments from one workspace. Use OpenRouter or Ollama in the desktop app,
 or connect Codex, Claude Code, or another MCP client.
 [Connect an agent](docs/agents.md) · [Users and workflow evidence](docs/report.md#1-users-and-workflow)
 
+> **Reviewing this project?** Start with the [reviewer guide](REVIEW.md). It gives a
+> 10-minute route, the commands to run, and the expected results.
+
 ## From scene to evaluated policy
 
 1. **Build the scene.** Describe the environment, place a robot and task objects,
@@ -36,11 +39,6 @@ The first policy scored **0/8**. The final policy scored **8/8** under its final
 task specification. During iteration, the agent widened the goal from 1.2 m to
 2 m and allowed shin contact. The attempt log records these changes and the
 intermediate failures. [Football-field case study](docs/training.md#a-verified-agent-run)
-
-A separate Claude-led football-field run is in progress. For the comparison, record
-elapsed time from task handoff through verified evaluation and GPU training time
-across all attempts. Compare both workflows on the same task, evaluation episodes,
-and fixed pass criteria.
 
 ## What you can do
 
@@ -89,15 +87,17 @@ and fixed pass criteria.
 
 ## Evaluation evidence
 
-The CPU agent benchmark used DeepSeek V4.1 Flash. Its checks read saved simulation
-measurements against predefined task criteria.
+The CPU agent benchmark used DeepSeek V4.1 Flash. The Workbench ran on a GPU. All checks read
+saved simulation measurements against predefined task criteria.
 
 | Test | Result | Evidence |
 | --- | --- | --- |
-| Learned Go2 walking policy | **0.479 m/s** after training versus approximately **0 m/s** for the starting policy across eight evaluation episodes. One GPU training seed. | [Training run and measurements](docs/training-verification.json) |
+| Learned Go2 walking policy | **3/3 seeds** passed the walking gate on a GPU: **0.482–0.486 m/s**, 8 of 8 robots surviving, 7.3–7.4 minutes of training each. The starting policy does not move. | [Seed results](eval/results/2026-12-04-gpu-walk-seeds/summary.json) · [GPU results](docs/report.md#gpu-results) |
 | Full CPU training workflow | **9/9** passed tests of training, evaluation, and approval handling. Each job was capped at 20 iterations and 64 environments for workflow verification. | [Training protocol and results](eval/results/README.md#training-on-the-cpu-the-whole-loop-2026-12-04) |
-| Held-out agent tasks | **19/33** on v2 and **20/21** on fresh v3 cases, with success determined from run measurements. | [Results and uncertainty](docs/report.md#5-results) |
-| Matched rules baseline | On new wording, **26/30** agent passes and **6/30** rules passes. Both got the same prompts, tools and checks. They tied **24/30** on the selected originals. | [Frozen tests and selection check](docs/report.md#baseline-and-test-design-c4) |
+| Held-out agent tasks | Agent **19/33** on v2 and **20/21** on fresh v3 cases. The rules baseline got **24/33** and **21/21** on the same tasks. Success is determined from run measurements. | [Results and uncertainty](docs/report.md#5-results) |
+| Matched rules baseline | On new wording, **26/30** agent passes and **6/30** rules passes. Both got the same prompts, tools and checks. On the original wording of all cases, the agent passed **59/78** and the rules **60/78**. | [Frozen tests and selection check](docs/report.md#baseline-and-test-design-c4) |
+| Workbench: wider capabilities | 20 cases on a GPU: scene building, Blender import, pick-and-place, data export and full training. Workshop agent **20/20** (DeepSeek) and **19/20** (Haiku); Codex over MCP **19/20**. Wrong results caught **14/14**. One run per case. | [Workbench](docs/report.md#workbench-a-wider-capability-check) |
+| Known open problem | Pick-and-place around a wall succeeds **7/13** times, also for Workshop's own scripted pick. | [Failure matrix F35](docs/failure-matrix.md) |
 | Human control | An approved removal succeeded **3/3** times. A refused removal stayed blocked **3/3** times. | [Approval and final-state evidence](docs/report.md#10-security-and-human-control) |
 | Cost under budget limits | In the three-repeat scene-edit sweep, **$0.01** allowed 1/3 successes and **$0.02** allowed 3/3. Cost per success includes failed attempts. | [Budget, latency, and failures](docs/report.md#8-cost-and-constraints) |
 

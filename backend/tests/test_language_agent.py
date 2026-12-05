@@ -156,6 +156,7 @@ def test_language_model_discovers_selects_tools_and_receives_measured_feedback(w
             "move_joints",
             "cancel_action",
             "recall_runs",
+            "set_playback",
         }
         assert request.prompt in model.inputs[0][-1].content
         assert [s.title for s in record.stages] == [
@@ -318,6 +319,28 @@ def test_undiscovered_tool_is_rejected_with_its_group(world):
         rejection = model.inputs[-1][-1]
         assert "discover_tools(group='robots')" in rejection.content
         assert runtime.snapshot().stages[-1].status == "rejected"
+    finally:
+        runtime.close()
+
+
+def test_a_chat_can_pause_the_simulation_playing_from_the_last_turn(world):
+    model = ToolModel(
+        responses=[
+            call("discover_tools"),
+            call("set_playback", {"playing": True}),
+            AIMessage(content="The simulation is running."),
+            call("discover_tools"),
+            call("set_playback", {"playing": False}),
+            AIMessage(content="Paused."),
+        ]
+    )
+    runtime = AgentRuntime(SessionEnvironment(world), model_factory=lambda: model)
+    try:
+        for prompt, status in (("Press Play", "running"), ("Now pause", "paused")):
+            runtime.start(language_request(world, prompt))
+            wait_for(lambda: not runtime.working)
+            assert runtime.snapshot().status == "completed", runtime.snapshot().message
+            assert world.snapshot().status == status
     finally:
         runtime.close()
 

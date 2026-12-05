@@ -82,6 +82,8 @@ def test_a_capture_says_what_is_visible_and_saves_a_colored_preview(tmp_path):
         ("ground", 0.5),
         ("ball", round(100 / 2400, 4)),
     ]
+    assert [v["bbox"] for v in artifact.metadata["visible"]] == [[0, 0, 30, 40], [40, 10, 10, 10]]
+    assert "bbox_preview_path" not in artifact.metadata
     preview = np.asarray(Image.open(artifact.metadata["segmentation_preview_path"]))
     assert preview.shape == (40, 60, 3) and preview[0, 59].tolist() == [0, 0, 0]
     assert preview[0, 0].tolist() != preview[15, 45].tolist()

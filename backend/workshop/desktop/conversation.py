@@ -8,10 +8,10 @@ import re
 from pathlib import Path
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AliasPath, BaseModel, ConfigDict, Field, field_validator
 
 from ..agents.acceptance import status_text
-from ..agents.models import Outcome
+from ..agents.models import Outcome, StageStatus
 from ..collection.models import DatasetName, Format
 from ..scene import SceneReference
 
@@ -72,16 +72,55 @@ def call_trail(stages, shown=10):
     return " · ".join((["…"] if len(names) > shown else []) + names[-shown:])
 
 
+def with_mcp_outcome(record, summary):
+    """Show recent physical results and errors even when the client supplies no notes."""
+    if not getattr(record, "client", None):
+        return summary
+    updates = []
+    for stage in getattr(record, "stages", ()):
+        result = stage.result if isinstance(getattr(stage, "result", None), dict) else {}
+        if stage.status in ("rejected", "failed"):
+            updates.append(f"{stage.title} {stage.status} · {stage.message[:240]}")
+        elif stage.status == "succeeded" and stage.title == "capture_camera":
+            visible = result.get("metadata", {}).get("visible", ())
+            boxes = [obj for obj in visible if "bbox" in obj]
+            if boxes:
+                examples = ", ".join(f"{box['id']} {box['bbox']}" for box in boxes[:3])
+                updates.append(f"{len(boxes)} bounding boxes · {examples}")
+            elif not result.get("segmentation_path"):
+                updates.append("Enable camera segmentation to get bounding boxes.")
+        elif stage.status == "succeeded" and stage.title == "set_playback":
+            updates.append(f"Simulation {result.get('status', 'updated')}.")
+        elif stage.status == "succeeded" and stage.title in ("export_dataset", "dataset_status"):
+            export = result.get("export") or {}
+            if export.get("status") == "failed":
+                updates.append(f"Dataset export failed · {str(export.get('error') or '')[:240]}")
+        elif stage.status == "succeeded":
+            changed, removed = result.get("changed"), result.get("removed")
+            if isinstance(changed, list) and changed:
+                ids = [
+                    str(item["id"])
+                    for item in changed[:5]
+                    if isinstance(item, dict) and "id" in item
+                ]
+                if ids:
+                    updates.append("Scene updated · " + ", ".join(ids))
+            if isinstance(removed, list) and removed:
+                updates.append("Scene removed · " + ", ".join(str(item) for item in removed[:5]))
+    return " · ".join([summary, *list(dict.fromkeys(updates))[-3:]])
+
+
 def activity_summary(record):
     if record.question:
         return "Waiting for your answer…"
-    if not record.active:
-        return record.message
     client = getattr(record, "client", None)
+    if not record.active:
+        return with_mcp_outcome(record, record.message)
     if client:
         if getattr(record, "live_reply", ""):
             return "Writing…"
-        return call_trail(record.stages) or f"{client} is connected"
+        trail = call_trail(record.stages) or f"{client} is connected"
+        return with_mcp_outcome(record, trail)
     active = next((s.title for s in record.stages if s.status == "running"), "")
     if active == "export_dataset":
         return "Preparing dataset export…"
@@ -126,6 +165,29 @@ def measured(record) -> str:
     return " ".join(parts[:7])[:2000]
 
 
+class TraceStep(BaseModel):
+    title: str
+    status: StageStatus
+    message: str = ""
+    result_message: str = Field(default="", validation_alias=AliasPath("result", "message"))
+
+    @field_validator("result_message", mode="before")
+    @classmethod
+    def text_result(cls, value):
+        return value[:300] if isinstance(value, str) else ""
+
+
+class TurnTrace(BaseModel):
+    """Read just the chat fields from a run, leaving its scene and tool payloads on disk."""
+
+    thinking: str = ""
+    stages: tuple[TraceStep, ...] = ()
+
+
+class _ArchivedTrace(BaseModel):
+    run: TurnTrace
+
+
 class Turn(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     id: UUID
@@ -160,6 +222,7 @@ class Conversation:
     def __init__(self, file: Path | None):
         self.file = file
         self.data = Transcript()
+        self._traces: dict[UUID, TurnTrace] = {}
         self.error = ""
         if file and file.exists():
             try:
@@ -168,6 +231,26 @@ class Conversation:
                 self.data = Transcript.model_validate_json(file.read_text(encoding="utf-8"))
             except (OSError, ValueError) as error:
                 self.error = f"Could not read conversation: {error}"
+
+    def has_trace(self, turn):
+        trace = self._traces.get(turn.id)
+        if turn.thinking or (trace and (trace.stages or trace.thinking)):
+            return True
+        return self.file is not None and (self.file.parent / "runs" / f"{turn.id}.json").is_file()
+
+    def trace(self, turn):
+        """Open the matching run only when the reader expands this turn."""
+        if turn.id not in self._traces:
+            trace = TurnTrace(thinking=turn.thinking)
+            if self.file is not None:
+                file = self.file.parent / "runs" / f"{turn.id}.json"
+                try:
+                    saved = _ArchivedTrace.model_validate_json(file.read_bytes()).run
+                    trace = TurnTrace(thinking=saved.thinking or turn.thinking, stages=saved.stages)
+                except (OSError, ValueError):
+                    pass
+            self._traces[turn.id] = trace
+        return self._traces[turn.id]
 
     def context(self):
         return tuple(
@@ -200,7 +283,7 @@ class Conversation:
             prompt=record.request.prompt if getattr(record, "prompt_known", True) else "",
             response=(record.model_response or "")[:8000],
             status=record.status,
-            summary=record.message[:2000],
+            summary=with_mcp_outcome(record, record.message)[:2000],
             outcome=measured(record),
             result=getattr(record, "outcome", None),
             reference=getattr(record.request, "reference", None),
@@ -209,6 +292,11 @@ class Conversation:
             client=client[:120] if client else None,
         )
         self.data.turns = (*tuple(t for t in self.data.turns if t.id != turn.id), turn)[-40:]
+        self._traces[turn.id] = TurnTrace.model_validate(record, from_attributes=True)
+        if len(self._traces) > len(self.data.turns):
+            self._traces = {
+                t.id: self._traces[t.id] for t in self.data.turns if t.id in self._traces
+            }
         self.save()
 
     def save(self, draft=None):

@@ -129,11 +129,11 @@ def filmed(runtime, snapshot, frame, artifact):
 
 def seen(artifact):
     """Which objects a capture's segmentation shows and how much of the picture each
-    fills, with a colored preview of it beside the capture's files."""
+    fills, with pixel boxes and previews beside the capture's files."""
     if not artifact.segmentation_path:
         return
     import numpy as np
-    from PIL import Image
+    from PIL import Image, ImageDraw
 
     from ..training.files import write_json
 
@@ -141,18 +141,39 @@ def seen(artifact):
         values = np.asarray(image)
     legend = {item["value"]: item for item in artifact.metadata.get("objects") or ()}
     counts = np.bincount(values.ravel(), minlength=len(legend) + 1)
-    artifact.metadata["visible"] = [
-        {"id": legend[value]["id"], "label": legend[value]["label"], "share": round(share, 4)}
-        for value, share in sorted(
-            ((v, c / values.size) for v, c in enumerate(counts) if v and c and v in legend),
-            key=lambda item: -item[1],
+    visible = []
+    present = (v for v in legend if 0 < v < len(counts) and counts[v])
+    for value in sorted(present, key=lambda v: -counts[v]):
+        left, top, right, bottom = Image.fromarray(values == value).getbbox()
+        obj = legend[value]
+        visible.append(
+            {
+                "id": obj["id"],
+                "label": obj["label"],
+                "share": round(float(counts[value] / values.size), 4),
+                "bbox": [left, top, right - left, bottom - top],
+            }
         )
-    ]
+    artifact.metadata["visible"] = visible
     from ..cameras import instance_colors
 
     preview = Path(artifact.segmentation_path).with_name("segmentation_preview.png")
     instance_colors(values).save(preview)
     artifact.metadata["segmentation_preview_path"] = str(preview)
+    # A mask can be inspected on its own. Overlay only its corresponding sensor RGB.
+    sensor_rgb = Path(artifact.metadata.get("sensor_rgb_path") or artifact.rgb_path)
+    if visible and sensor_rgb.is_file():
+        with Image.open(sensor_rgb) as image:
+            boxed = image.convert("RGB")
+        draw = ImageDraw.Draw(boxed)
+        for obj in visible:
+            left, top, width, height = obj["bbox"]
+            draw.rectangle(
+                (left, top, left + width - 1, top + height - 1), outline="#27ddff", width=2
+            )
+        preview = preview.with_name("bounding_boxes.png")
+        boxed.save(preview)
+        artifact.metadata["bbox_preview_path"] = str(preview)
     write_json(Path(artifact.metadata_path), artifact.model_dump(mode="json"))
 
 
@@ -296,6 +317,8 @@ def invoke_extension(runtime, name, arguments):
         }
     if name == "capture_camera":
         request = CaptureRequest.model_validate(arguments)
+        if not any(camera.id == request.camera_id for camera in snapshot.scene.cameras):
+            raise ValueError(f"No scene camera named {request.camera_id!r}. Call list_cameras.")
         frame = runtime._submit(
             CaptureCamera(
                 scene_version=snapshot.scene.version,

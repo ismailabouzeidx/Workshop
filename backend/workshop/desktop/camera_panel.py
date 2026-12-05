@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import QLabel, QTextEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QLabel, QTextEdit, QVBoxLayout, QWidget
 
 
 class CameraPanel(QWidget):
@@ -15,6 +15,10 @@ class CameraPanel(QWidget):
         self.summary = QLabel("Ask the agent to add a camera and capture its RGB-D observation.")
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
+        self.boxes = QCheckBox("Bounding boxes")
+        self.boxes.setEnabled(False)
+        self.boxes.toggled.connect(self._select_image)
+        layout.addWidget(self.boxes)
         self.image = QLabel()
         self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.image, 1)
@@ -22,6 +26,7 @@ class CameraPanel(QWidget):
         self.metadata.setReadOnly(True)
         layout.addWidget(self.metadata)
         self._pixmap = None
+        self._rgb, self._boxed = QPixmap(), QPixmap()
 
     def show_capture(self, result):
         path = Path(result["rgb_path"])
@@ -30,13 +35,22 @@ class CameraPanel(QWidget):
         pixmap = QPixmap(str(path))
         if pixmap.isNull():
             raise ValueError("Camera image could not be decoded.")
-        self._pixmap = pixmap
         m = result["metadata"]
+        self._rgb = pixmap
+        self._boxed = QPixmap(m["bbox_preview_path"]) if m.get("bbox_preview_path") else QPixmap()
+        self.boxes.setEnabled(not self._boxed.isNull())
+        box_count = sum("bbox" in obj for obj in m.get("visible", ()))
         self.summary.setText(
             f"{m['camera_id']} · Step {m['step']} · {m['time']:.3f} s · "
-            f"{m['width']} × {m['height']}"
+            f"{m['width']} × {m['height']}" + (f" · {box_count} boxes" if box_count else "")
         )
         self.metadata.setPlainText(json.dumps(result, indent=2))
+        self._select_image()
+
+    def _select_image(self):
+        self._pixmap = (
+            self._boxed if self.boxes.isChecked() and not self._boxed.isNull() else self._rgb
+        )
         self._scale()
 
     def _scale(self):

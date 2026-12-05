@@ -29,6 +29,12 @@ The built-in agent discovers the `datasets` group. The same tools are available 
 
 A session has one recorder. Start from either the editor or an agent and finish from either using the recording ID. An agent can call `add_camera`, `simulate`, `move_joints` or the arm planning tools as appropriate. With stdio, open the intended project. To drive the world currently visible in the editor, connect to its hosted MCP endpoint.
 
+For a single frame with boxes, add or select a camera with **segmentation enabled**,
+pause the scene, and call `capture_camera` with its camera ID. The capture works on
+CPU or CUDA. Each visible object's `bbox` is `[x, y, width, height]` in image pixels
+from the top-left. Open **Cameras → Bounding boxes** for the annotated sensor frame.
+The MCP result also includes the preview path and coordinates.
+
 ## Training formats
 
 **LeRobotDataset v3.0** includes RGB video in `observation.images.<camera_id>`, measured joint positions in `observation.state`, velocities in `observation.velocity`, absolute joint position references in `action`, and each episode’s task instruction. As in LeRobot’s own datasets, the camera is an MP4 under `videos/` (AV1, a keyframe every two frames for random access; about a tenth of the size of the PNGs, near-identical at 37 dB on a recorded take), beside the Parquet data, task and episode indices, statistics, and timestamps relative to the first sample. A camera with an odd width or height, which video cannot encode, is stored as lossless images inside the Parquet instead. Joint channel names and order are in `meta/info.json`. Training code can open the directory directly; LeRobot decodes the frames. [LeRobot dataset format](https://huggingface.co/docs/lerobot/lerobot-dataset-v3)

@@ -166,7 +166,8 @@ for ann in api.loadAnns(api.getAnnIds(imgIds=8)):
         session.close()
 
 
-def test_mcp_can_save_a_static_vision_episode_and_reopen_it(tmp_path):
+def test_mcp_can_save_a_static_vision_episode_and_reopen_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORKSHOP_DATA", str(tmp_path))
     session = SimulationSession(device="cpu", scene=drop_scene(), dataset_root=tmp_path)
     runtime = AgentRuntime(SessionEnvironment(session))
 
@@ -179,6 +180,25 @@ def test_mcp_can_save_a_static_vision_episode_and_reopen_it(tmp_path):
             },
         )
         assert not camera.is_error, camera.content
+        capture = await client.call_tool("capture_camera", {"camera_id": "top"})
+        assert not capture.is_error, capture.content
+        from PIL import Image
+
+        evidence = capture.structured_content
+        metadata = evidence["metadata"]
+        assert Path(metadata["bbox_preview_path"]).is_file()
+        assert metadata["visible"]
+        with Image.open(evidence["segmentation_path"]) as image:
+            segmentation = np.asarray(image)
+        ids = {obj["id"]: obj["value"] for obj in metadata["objects"]}
+        for obj in metadata["visible"]:
+            ys, xs = np.where(segmentation == ids[obj["id"]])
+            assert obj["bbox"] == [
+                xs.min(),
+                ys.min(),
+                xs.max() - xs.min() + 1,
+                ys.max() - ys.min() + 1,
+            ]
         started = await client.call_tool(
             "start_recording",
             {

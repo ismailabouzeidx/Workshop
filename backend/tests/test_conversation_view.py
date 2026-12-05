@@ -88,3 +88,67 @@ def test_bubbles_cards_and_tables_are_painted_rounded_not_square(qt_app):
     for frame, _, _ in view._panels:
         assert frame.format().background().style() == Qt.BrushStyle.NoBrush
         assert frame.format().border() == 0
+
+
+def test_clicking_thinking_reopens_a_project_tool_trace(qt_app, tmp_path):
+    import json
+    from pathlib import Path
+    from unittest.mock import patch
+
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from workshop.desktop.conversation import Conversation, Turn
+    from workshop.desktop.conversation_view import ConversationView
+
+    file = tmp_path / "conversation.json"
+    saved = Conversation(file)
+    turn = Turn(
+        id=uuid4(), prompt="Move the weight", response="Placed.", status="completed", summary=""
+    )
+    saved.data.turns = (turn,)
+    saved.save()
+    folder = tmp_path / "runs"
+    folder.mkdir()
+    archive = folder / f"{turn.id}.json"
+    archive.write_text(
+        json.dumps(
+            {
+                "run": {
+                    "stages": [
+                        {
+                            "title": "plan_arm_motion",
+                            "status": "succeeded",
+                            "result": {"message": "Route found"},
+                        },
+                        {"title": "pick_place", "status": "failed", "message": "No contact <5 mm"},
+                    ]
+                }
+            }
+        )
+    )
+    conversation = Conversation(file)
+    view = ConversationView(conversation)
+    view.resize(420, 520)
+    view.show()
+    with patch.object(Path, "read_bytes", autospec=True, side_effect=Path.read_bytes) as reads:
+        view.show_turns(conversation.data.turns, None, lambda text: (text, ()))
+        qt_app.processEvents()
+        assert "pick_place" not in view.toPlainText()
+        reads.assert_not_called()
+        for expanded in (True, False, True):
+            cursor = view.document().find("Thinking")
+            cursor.setPosition(cursor.selectionStart() + 3)
+            point = view.cursorRect(cursor).center()
+            assert view.anchorAt(point) == f"thinking:{turn.id}"
+            QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton, pos=point)
+            shown = view.toPlainText()
+            assert ("plan_arm_motion · Succeeded — Route found" in shown) == expanded
+            assert ("pick_place · Failed — No contact <5 mm" in shown) == expanded
+            assert "Placed." in shown
+        view.setTextCursor(view.document().find("▾ Thinking"))
+        QTest.keyClick(view, Qt.Key.Key_Return)
+        assert "pick_place" not in view.toPlainText()
+        QTest.keyClick(view, Qt.Key.Key_Return)
+        assert "pick_place" in view.toPlainText()
+        reads.assert_called_once_with(archive)
+    view.close()

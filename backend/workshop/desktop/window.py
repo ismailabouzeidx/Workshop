@@ -511,7 +511,10 @@ class WorkshopWindow(QMainWindow):
         if self.project is not None and not self.snapshot.ready:
             self.bridge.submit(Command.PREPARE)
         else:
-            self.bridge.submit(Command.PAUSE if self.snapshot.status == "running" else Command.PLAY)
+            command = Command.PAUSE if self.snapshot.status == "running" else Command.PLAY
+            if self.agent.runtime.hosted:
+                self.agent.runtime.keep_playing = command == Command.PLAY
+            self.bridge.submit(command)
 
     def _viewport_key(self, key: int) -> None:
         actions = {
@@ -636,7 +639,7 @@ class WorkshopWindow(QMainWindow):
         for key in ("play", "step", "reset"):
             self.actions[key].setEnabled(
                 not disabled
-                and not task_active
+                and (not task_active or (key == "play" and self.agent.shared_playback_available))
                 and (key != "step" or not running)
                 and (key != "reset" or not self.snapshot.recording_dataset)
             )

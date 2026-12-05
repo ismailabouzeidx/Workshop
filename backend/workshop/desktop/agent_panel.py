@@ -115,13 +115,14 @@ class AgentPanel(QFrame):
         )
         self.preferences = ModelPreferences()
         self.runtime.connection = self.preferences.load()
+        self.conversation = Conversation(
+            root.parent / "conversation.json" if training_root is not None else None
+        )
         self.hosting = McpHosting(
             self.runtime,
             self.preferences,
+            self.conversation,
             context_root=root.parent / "agent" if training_root is not None else None,
-        )
-        self.conversation = Conversation(
-            root.parent / "conversation.json" if training_root is not None else None
         )
         # Every finished run is kept with the project, beside its conversation.
         self.runtime.records = root.parent / "runs" if training_root is not None else None
@@ -129,7 +130,7 @@ class AgentPanel(QFrame):
         self._snapshot = session.snapshot()
         self._blocked = False
         self._record = None
-        self._working = False
+        self._working = (False, False)
         self._start_error = ""
         self._shown_training = set()
         self._shown_captures = set()
@@ -248,17 +249,6 @@ class AgentPanel(QFrame):
         )
         self.budget.valueChanged.connect(self.preferences.save_budget_usd)
         context.addWidget(self.budget)
-        self.thinking = QToolButton()
-        self.thinking.setObjectName("composerToggle")
-        self.thinking.setText("Thinking")
-        self.thinking.setCheckable(True)
-        self.thinking.setChecked(self.preferences.show_thinking())
-        self.thinking.setAccessibleName("Show the model's thinking")
-        self.thinking.setToolTip(
-            "Show the model's reasoning above each answer, as it streams and afterwards."
-        )
-        self.thinking.toggled.connect(self._show_thinking)
-        context.addWidget(self.thinking)
         context.addStretch()
         submission = QHBoxLayout()
         submission.addStretch()
@@ -314,9 +304,8 @@ class AgentPanel(QFrame):
         self.summary.setObjectName("runSummary")
         self.task_layout.addWidget(self.summary)
         # The model's final answer, and the choices it made that nobody specified.
-        self.reply = ConversationView()
+        self.reply = ConversationView(self.conversation)
         self.reply.dataset_root = session.dataset_root
-        self.reply.show_thinking = self.thinking.isChecked()
         self.reply.activity_requested.connect(lambda: self._show_details(0))
         self.reply.hide()
         self.task_layout.insertWidget(2, self.reply, 1)
@@ -478,11 +467,6 @@ class AgentPanel(QFrame):
         self.prompt.setPlainText(prompt)
         self.prompt.setFocus()
 
-    def _show_thinking(self, on):
-        self.preferences.save_show_thinking(on)
-        self.reply.show_thinking = on
-        self._presentation()
-
     def _presentation(self):
         language = self.mode.currentIndex() == 0
         has_conversation = bool(self.conversation.data.turns) or (
@@ -615,18 +599,31 @@ class AgentPanel(QFrame):
         # A connected outside agent owns the scene like a running task does.
         return self.runtime.working or self.runtime.hosted or self.environment_panel.busy
 
+    @property
+    def shared_playback_available(self):
+        record = self.runtime.snapshot()
+        return (
+            record is not None
+            and self.runtime.hosted
+            and not (self.runtime.working or self.environment_panel.busy)
+            and not (record.question or any(s.status == "running" for s in record.stages))
+        )
+
     def _controls(self):
         working = self.working
         action = self._snapshot.action
+        language = self.mode.currentIndex() == 0
         available = (
             not working
             and not self._blocked
-            and (self.robot.count() > 0 or self.mode.currentIndex() == 0)
+            and (self.robot.count() > 0 or language)
             and self._snapshot.ready
-            and self._snapshot.status == "paused"
+            and (
+                self._snapshot.status == "paused"
+                or (language and self._snapshot.status == "running")
+            )
             and not (action and action.active)
         )
-        language = self.mode.currentIndex() == 0
         self.run_button.setEnabled(
             available and (not language or bool(self.prompt.toPlainText().strip()))
         )
@@ -655,7 +652,7 @@ class AgentPanel(QFrame):
                 else "Prepare the scene to start a task."
                 if not self._snapshot.ready
                 else "Pause the simulation to start a task."
-                if self._snapshot.status != "paused"
+                if not language and self._snapshot.status != "paused"
                 else "Select a robot for the reference check."
                 if not language and not self.robot.count()
                 else "Ready when you are."
@@ -690,7 +687,6 @@ class AgentPanel(QFrame):
             # The user's own command-line agent takes the message, in a terminal beside
             # the scene; its calls come back through the hosted run.
             try:
-                self.runtime.conversation = self.conversation.context()
                 self.hosting.launch(
                     connection.provider, self.prompt.toPlainText().strip(), reference=reference
                 )
@@ -787,8 +783,9 @@ class AgentPanel(QFrame):
 
     def refresh(self):
         working = self.working
-        if working != self._working:
-            self._working = working
+        controls = (working, self.shared_playback_available)
+        if controls != self._working:
+            self._working = controls
             self.activity_changed.emit()
         record = self.runtime.snapshot()
         self._show_question(record.question if record is not None else None)
@@ -913,6 +910,10 @@ class AgentPanel(QFrame):
         ):
             self.conversation.complete(record)
             self._saved_turns.add(record.id)
+            try:
+                self.hosting.refresh_conversation()
+            except OSError as error:
+                self.conversation.error = f"Could not update the terminal conversation: {error}"
 
     def _export(self):
         if self._record is None or self.runtime.working:

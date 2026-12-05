@@ -67,6 +67,7 @@ from .models import (
     AskUser,
     CaptureRequest,
     DiscoverRequest,
+    PlaybackRequest,
     SelectRobotRequest,
     SimulateRequest,
     ToolDiscovery,
@@ -188,6 +189,14 @@ LANGUAGE_CONTRACTS = (
             "The harness coordinates Play/Pause through the existing owner.",
             "Requires discovery and a prepared, current episode with no active movement.",
         ),
+    ),
+    ToolContract(
+        name="set_playback",
+        title="Play or pause the shared simulation",
+        request_model=PlaybackRequest,
+        description="Set playing=true to Play or playing=false to Pause, like the desktop "
+        "controls. Returns the shared scene's current status. Use simulate for a timed interval.",
+        rules=("Finish or cancel a joint movement before starting playback.",),
     ),
     ToolContract(
         name="recall_runs",
@@ -635,8 +644,9 @@ CAMERA_CONTRACTS = (
         "Capture a physical RGB-D observation",
         "Capture a scene camera without advancing physics. Saves RGB PNG, metric float32 "
         "depth NPY, a 16-bit segmentation PNG of which scene object each pixel shows (with "
-        "every object's id and label, and what is visible and how much of the picture it "
-        "fills) and calibration/scene/step metadata; returns artifact paths.",
+        "every object's id and label), and calibration/scene/step metadata. With segmentation "
+        "enabled, metadata.visible contains a pixel bbox [x, y, width, height] for each visible "
+        "object and bbox_preview_path points to the annotated sensor image.",
         CaptureRequest,
         (
             "Requires a prepared, paused scene. No arbitrary paths; at most 128 captures "

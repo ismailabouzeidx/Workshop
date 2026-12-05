@@ -69,6 +69,13 @@ def test_the_agent_panel_shows_the_reasoning_then_the_words_as_they_arrive(world
     runtime.reply_streamed("Placing the table", "The table goes under the arm.")
     view = ConversationView()
     view.show_turns((), runtime.snapshot(), lambda text: (text, ()))
+    from PySide6.QtCore import QUrl
+
+    assert "▸ Thinking" in view.toPlainText()
+    assert (
+        "Placing the table" in view.toPlainText() and "goes under the arm" not in view.toPlainText()
+    )
+    view.anchorClicked.emit(QUrl(f"thinking:{runtime.snapshot().id}"))
     shown = view.toPlainText()
     assert shown.index("The table goes under the arm.") < shown.index("Placing the table")
     assert "Writing…" in shown  # Words are arriving, so the model is past its reasoning.
@@ -93,7 +100,8 @@ def test_a_model_a_tool_calls_does_not_speak_for_the_agent(world):
     assert runtime.snapshot().live_reply == ""
 
 
-def test_thinking_stays_with_its_turn_and_shows_only_when_switched_on(world, qt_app):
+def test_saved_thinking_expands_only_for_the_clicked_reply(world, qt_app):
+    from PySide6.QtCore import QUrl
     from workshop.desktop.conversation import Conversation
     from workshop.desktop.conversation_view import ConversationView
 
@@ -113,10 +121,15 @@ def test_thinking_stays_with_its_turn_and_shows_only_when_switched_on(world, qt_
     (turn,) = conversation.data.turns
     assert turn.thinking == record.thinking
     view = ConversationView()
-    view.show_turns((turn,), None, lambda text: (text, ()))
-    assert "Check the cube." in view.toPlainText()
-    view.show_thinking = False
-    view.show_turns((turn,), None, lambda text: (text, ()))
+    other = turn.model_copy(update={"id": uuid4(), "thinking": "A different trace."})
+    view.show_turns((turn, other), None, lambda text: (text, ()))
+    assert "Check the cube." not in view.toPlainText()
+    link = QUrl(f"thinking:{turn.id}")
+    view.anchorClicked.emit(link)
+    assert (
+        "Check the cube." in view.toPlainText() and "A different trace." not in view.toPlainText()
+    )
+    view.anchorClicked.emit(link)
     assert "Check the cube." not in view.toPlainText()
 
 
@@ -139,3 +152,46 @@ def test_a_streaming_reply_rewrites_only_its_own_turn(world, qt_app):
     assert len(layouts) == 1 and shown.count("Hello.") == 1
     assert "Placing the table first." in shown and shown.count("Place a table") == 1
     runtime.release("completed", "Done.")
+
+
+def test_opening_an_earlier_trace_keeps_the_live_dataset_link(world, qt_app, tmp_path, monkeypatch):
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+    from workshop.agents.models import Stage
+    from workshop.desktop.conversation import Turn
+    from workshop.desktop.conversation_view import ConversationView
+
+    runtime = AgentRuntime(SessionEnvironment(world))
+    runtime.host(language_request(world, prompt="Export the take"), client="Test")
+    try:
+        folder = tmp_path / "take" / "exports" / "lerobot-0123456789"
+        folder.mkdir(parents=True)
+        (folder / "workshop.json").touch()
+        args = {"dataset": "take", "format": "lerobot"}
+        export = {**args, "status": "ready", "path": str(folder), "frames": 12, "episodes": 1}
+        stage = Stage(
+            key="export",
+            title="export_dataset",
+            status="succeeded",
+            arguments=args,
+            result={"export": export},
+        )
+        live = runtime.snapshot().model_copy(update={"stages": (stage,)})
+        earlier = Turn(
+            id=uuid4(),
+            prompt="Hi",
+            response="Hello",
+            status="completed",
+            summary="",
+            thinking="Checked the scene.",
+        )
+        view = ConversationView()
+        view.dataset_root = tmp_path
+        view.show_turns((earlier,), live, lambda s: (s, ()))
+        view.anchorClicked.emit(QUrl(f"thinking:{earlier.id}"))
+        opened = []
+        monkeypatch.setattr(QDesktopServices, "openUrl", opened.append)
+        view.anchorClicked.emit(QUrl(f"dataset:{live.id}-0"))
+        assert opened == [QUrl.fromLocalFile(str(folder))]
+    finally:
+        runtime.release("completed", "Done.")

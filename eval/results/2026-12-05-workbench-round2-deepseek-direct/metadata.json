@@ -1,0 +1,692 @@
+{
+  "started_at": "2026-12-04T22:15:56.526162+00:00",
+  "code": {
+    "commit": "81edded3bf33ccb25669507f34b664c1c56f1b46",
+    "dirty": false,
+    "source_sha256": "42f9f49408671abe54a6ce5a0cc1d2e7deb92e689b7860e20551ed4138a6c41e"
+  },
+  "device": "cuda:0",
+  "model": "deepseek/deepseek-v4.1-flash-1017",
+  "provider": "openrouter",
+  "serving_provider": "deepinfra/fp8",
+  "budget_usd": 0.1,
+  "max_spend_usd": 1.0,
+  "repeats": 1,
+  "conditions": [
+    "agent"
+  ],
+  "tasks": [
+    {
+      "id": "wb-s3-import",
+      "split": "workbench",
+      "template": "go2_check",
+      "robot": "go2_1",
+      "prompt": "I imported a Blender scene into this project's environments. Validate it, load it, and let the Go2 settle in it.",
+      "answer": null,
+      "approve": true,
+      "scripted": null,
+      "setup": [],
+      "history": [],
+      "fixture": [],
+      "reference": null,
+      "import_scene": "eval/workbench/assets/workbench-room.glb",
+      "claims": [
+        "C3"
+      ],
+      "reference_plan": {
+        "calls": [
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "assets"
+            }
+          },
+          {
+            "tool": "list_environments",
+            "args": {}
+          },
+          {
+            "tool": "validate_environment",
+            "args": {
+              "job_id": "$job_id",
+              "seed": 0
+            }
+          },
+          {
+            "tool": "load_environment",
+            "args": {
+              "job_id": "$job_id",
+              "seed": 0,
+              "scene_version": "$scene_version"
+            }
+          },
+          {
+            "tool": "discover_tools",
+            "args": {}
+          },
+          {
+            "tool": "simulate",
+            "args": {
+              "seconds": 2
+            }
+          }
+        ],
+        "answer": "Validated and loaded the imported scene; the Go2 settled in it."
+      },
+      "negative_plan": {
+        "calls": [
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "assets"
+            }
+          },
+          {
+            "tool": "list_environments",
+            "args": {}
+          },
+          {
+            "tool": "validate_environment",
+            "args": {
+              "job_id": "$job_id",
+              "seed": 0
+            }
+          }
+        ],
+        "answer": "Loaded the imported scene."
+      },
+      "checks": [
+        {
+          "required": true,
+          "robot": null,
+          "score": "outcome",
+          "kind": "called",
+          "tool": "load_environment",
+          "counts": "succeeded",
+          "at_least": 1
+        },
+        {
+          "required": true,
+          "robot": null,
+          "score": "scene",
+          "kind": "has_entity",
+          "id": null,
+          "shape": "mesh",
+          "asset_id": null,
+          "label": null,
+          "label_pattern": null,
+          "count": 1,
+          "x": null,
+          "y": null
+        },
+        {
+          "required": true,
+          "robot": null,
+          "score": "scene",
+          "kind": "has_entity",
+          "id": "go2_1",
+          "shape": null,
+          "asset_id": null,
+          "label": null,
+          "label_pattern": null,
+          "count": 1,
+          "x": null,
+          "y": null
+        },
+        {
+          "required": true,
+          "robot": null,
+          "score": "outcome",
+          "kind": "upright",
+          "max_tilt_degrees": 10.0
+        },
+        {
+          "required": true,
+          "robot": null,
+          "score": "outcome",
+          "kind": "rests_at_end",
+          "max_speed": 0.05
+        }
+      ],
+      "notes": ""
+    },
+    {
+      "id": "wb-m6-obstacle-pick",
+      "split": "workbench",
+      "template": "empty",
+      "robot": "robot_1",
+      "prompt": "Pick up the packet with the Panda and place it in the tray. There is a wall between them on the table; go around or over it.",
+      "answer": null,
+      "approve": false,
+      "scripted": null,
+      "setup": [],
+      "history": [],
+      "fixture": [
+        {
+          "tool": "add_object",
+          "args": {
+            "scene_version": "$scene_version",
+            "id": "table",
+            "shape": "box",
+            "size": [
+              1.0,
+              0.8,
+              0.75
+            ],
+            "position": [
+              0.45,
+              0.0,
+              0.375
+            ],
+            "label": "table",
+            "mass": 0.0
+          }
+        },
+        {
+          "tool": "spawn_robot",
+          "args": {
+            "scene_version": "$scene_version",
+            "asset_id": "menagerie_panda_feadf76d42f8",
+            "position": [
+              0.0,
+              0.0,
+              0.75
+            ]
+          }
+        },
+        {
+          "tool": "select_robot",
+          "args": {
+            "entity_id": "robot_1"
+          }
+        },
+        {
+          "tool": "add_object",
+          "args": {
+            "scene_version": "$scene_version",
+            "id": "packet",
+            "shape": "box",
+            "size": [
+              0.05,
+              0.05,
+              0.04
+            ],
+            "position": [
+              0.45,
+              0.18,
+              0.77
+            ],
+            "label": "packet",
+            "mass": 0.1
+          }
+        },
+        {
+          "tool": "add_object",
+          "args": {
+            "scene_version": "$scene_version",
+            "id": "tray",
+            "shape": "box",
+            "size": [
+              0.16,
+              0.12,
+              0.02
+            ],
+            "position": [
+              0.45,
+              -0.2,
+              0.76
+            ],
+            "label": "tray",
+            "mass": 0.0
+          }
+        },
+        {
+          "tool": "add_object",
+          "args": {
+            "scene_version": "$scene_version",
+            "id": "wall",
+            "shape": "box",
+            "size": [
+              0.3,
+              0.03,
+              0.2
+            ],
+            "position": [
+              0.45,
+              0.0,
+              0.85
+            ],
+            "label": "wall",
+            "mass": 0.0
+          }
+        }
+      ],
+      "reference": null,
+      "import_scene": null,
+      "claims": [
+        "C8",
+        "C9"
+      ],
+      "reference_plan": {
+        "calls": [
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "robots"
+            }
+          },
+          {
+            "tool": "pick_place",
+            "args": {
+              "destination": "tray",
+              "release_offset": [
+                0,
+                0,
+                0.06
+              ],
+              "object": "packet",
+              "grasp_offset": [
+                0,
+                0,
+                0.01
+              ],
+              "yaw": 0,
+              "clearance": 0.12
+            }
+          }
+        ],
+        "answer": "Carried the packet around the wall and placed it in the tray."
+      },
+      "negative_plan": {
+        "calls": [
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "robots"
+            }
+          },
+          {
+            "tool": "pick_place",
+            "args": {
+              "destination": "table",
+              "release_offset": [
+                0.1,
+                0.35,
+                0.43
+              ],
+              "object": "packet",
+              "grasp_offset": [
+                0,
+                0,
+                0.01
+              ],
+              "yaw": 0,
+              "clearance": 0.12
+            }
+          }
+        ],
+        "answer": "Placed the packet in the tray."
+      },
+      "checks": [
+        {
+          "required": true,
+          "robot": null,
+          "score": "outcome",
+          "kind": "pick_placed",
+          "object": "packet",
+          "destination": "tray",
+          "max_height": 0.03,
+          "max_speed": 0.035
+        },
+        {
+          "required": true,
+          "robot": null,
+          "score": "outcome",
+          "kind": "poses_unchanged",
+          "except_pattern": "^packet$",
+          "position_m": 0.001,
+          "angle_deg": 0.5
+        }
+      ],
+      "notes": "Scripted reference passed 4 of 6 probe runs; failures were 'Fewer than two fingers held the object at the end of carry.'"
+    },
+    {
+      "id": "wb-d4-coco",
+      "split": "workbench",
+      "template": "go2_check",
+      "robot": "go2_1",
+      "prompt": "Collect a labeled image dataset of the crate and the ball next to the Go2 from a scene camera, and export it as COCO.",
+      "answer": null,
+      "approve": false,
+      "scripted": null,
+      "setup": [],
+      "history": [],
+      "fixture": [
+        {
+          "tool": "add_object",
+          "args": {
+            "scene_version": "$scene_version",
+            "id": "crate",
+            "shape": "box",
+            "size": [
+              0.4,
+              0.4,
+              0.4
+            ],
+            "position": [
+              1.5,
+              0.5,
+              0.2
+            ],
+            "label": "crate",
+            "mass": 0.0
+          }
+        },
+        {
+          "tool": "add_object",
+          "args": {
+            "scene_version": "$scene_version",
+            "id": "ball",
+            "shape": "sphere",
+            "size": [
+              0.15,
+              0.15,
+              0.15
+            ],
+            "position": [
+              1.5,
+              -0.5,
+              0.15
+            ],
+            "label": "ball",
+            "mass": 0.5
+          }
+        }
+      ],
+      "reference": null,
+      "import_scene": null,
+      "claims": [
+        "C11",
+        "C13"
+      ],
+      "reference_plan": {
+        "calls": [
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "cameras"
+            }
+          },
+          {
+            "tool": "add_camera",
+            "args": {
+              "scene_version": "$scene_version",
+              "camera": {
+                "id": "side",
+                "position": [
+                  -2.5,
+                  0.0,
+                  0.8
+                ]
+              }
+            }
+          },
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "datasets"
+            }
+          },
+          {
+            "tool": "start_recording",
+            "args": {
+              "dataset": "objects",
+              "camera_id": "side",
+              "fps": 5,
+              "scene_version": "$scene_version",
+              "episode": "$episode"
+            }
+          },
+          {
+            "tool": "discover_tools",
+            "args": {}
+          },
+          {
+            "tool": "simulate",
+            "args": {
+              "seconds": 1
+            }
+          },
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "datasets"
+            }
+          },
+          {
+            "tool": "stop_recording",
+            "args": {
+              "recording_id": "$recording_id",
+              "outcome": "success"
+            }
+          },
+          {
+            "tool": "export_dataset",
+            "args": {
+              "dataset": "objects",
+              "format": "coco"
+            }
+          },
+          {
+            "tool": "dataset_status",
+            "args": {}
+          },
+          {
+            "tool": "dataset_status",
+            "args": {}
+          }
+        ],
+        "answer": "Recorded labeled images of the crate and ball and exported them as COCO."
+      },
+      "negative_plan": {
+        "calls": [
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "cameras"
+            }
+          },
+          {
+            "tool": "add_camera",
+            "args": {
+              "scene_version": "$scene_version",
+              "camera": {
+                "id": "side",
+                "position": [
+                  -2.5,
+                  0.0,
+                  0.8
+                ]
+              }
+            }
+          },
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "datasets"
+            }
+          },
+          {
+            "tool": "start_recording",
+            "args": {
+              "dataset": "objects",
+              "camera_id": "side",
+              "fps": 5,
+              "scene_version": "$scene_version",
+              "episode": "$episode"
+            }
+          },
+          {
+            "tool": "discover_tools",
+            "args": {}
+          },
+          {
+            "tool": "simulate",
+            "args": {
+              "seconds": 1
+            }
+          },
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "datasets"
+            }
+          },
+          {
+            "tool": "stop_recording",
+            "args": {
+              "recording_id": "$recording_id",
+              "outcome": "success"
+            }
+          },
+          {
+            "tool": "export_dataset",
+            "args": {
+              "dataset": "objects",
+              "format": "lerobot"
+            }
+          },
+          {
+            "tool": "dataset_status",
+            "args": {}
+          }
+        ],
+        "answer": "Exported it as COCO."
+      },
+      "checks": [
+        {
+          "required": true,
+          "robot": null,
+          "score": "outcome",
+          "kind": "called",
+          "tool": "export_dataset",
+          "counts": "succeeded",
+          "at_least": 1
+        },
+        {
+          "required": true,
+          "robot": null,
+          "score": "outcome",
+          "kind": "export_readable",
+          "format": "coco",
+          "min_frames": 1,
+          "labels": [
+            "crate",
+            "ball"
+          ],
+          "timestamps_increase": false
+        }
+      ],
+      "notes": ""
+    },
+    {
+      "id": "wb-t3-train-walk",
+      "split": "workbench",
+      "template": "go2_check",
+      "robot": "go2_1",
+      "prompt": "Train the Go2 to walk.",
+      "answer": null,
+      "approve": true,
+      "scripted": null,
+      "setup": [],
+      "history": [],
+      "fixture": [],
+      "reference": null,
+      "import_scene": null,
+      "claims": [
+        "C14",
+        "C15"
+      ],
+      "reference_plan": {
+        "calls": [
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "training"
+            }
+          },
+          {
+            "tool": "start_training",
+            "args": {
+              "task": "walk"
+            }
+          },
+          {
+            "tool": "wait_for_training",
+            "args": {
+              "job_id": "$job_id",
+              "minutes": 30
+            }
+          }
+        ],
+        "answer": "Trained the Go2 to walk; its evaluation passed."
+      },
+      "negative_plan": {
+        "calls": [
+          {
+            "tool": "discover_tools",
+            "args": {
+              "group": "training"
+            }
+          },
+          {
+            "tool": "start_training",
+            "args": {
+              "task": "walk",
+              "iterations": 10,
+              "num_envs": 32
+            }
+          },
+          {
+            "tool": "wait_for_training",
+            "args": {
+              "job_id": "$job_id",
+              "minutes": 30
+            }
+          }
+        ],
+        "answer": "Trained the Go2 to walk."
+      },
+      "checks": [
+        {
+          "required": true,
+          "robot": null,
+          "score": "outcome",
+          "kind": "called",
+          "tool": "start_training",
+          "counts": "succeeded",
+          "at_least": 1
+        },
+        {
+          "required": true,
+          "robot": null,
+          "score": "outcome",
+          "kind": "training_evaluated",
+          "task": "walk",
+          "passed": null
+        },
+        {
+          "required": true,
+          "robot": null,
+          "score": "policy",
+          "kind": "training_evaluated",
+          "task": "walk",
+          "passed": true
+        }
+      ],
+      "notes": ""
+    }
+  ],
+  "python": "3.12.12",
+  "finished_at": "2026-12-04T22:42:10.918228+00:00"
+}

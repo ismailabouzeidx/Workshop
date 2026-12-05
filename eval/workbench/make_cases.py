@@ -51,6 +51,14 @@ def has(pattern, count=1, x=None, score="scene", **extra):
 
 TOOLS = r"\btools?\b|wrench|screwdriver|hammer|drill|pliers"
 AHEAD = [0.5, 30.0]
+# A separate platform, or a ramp structure built with a landing of at least 0.3 m.
+PLATFORM = {
+    "kind": "has_entity",
+    "label_pattern": "platform|deck|plateau",
+    "recipe_pattern": '"landing": ?(?:[1-9]|0\\.[3-9])',
+    "x": AHEAD,
+    "score": "scene",
+}
 
 cases = []
 
@@ -173,7 +181,7 @@ cases.append(
         "then three blocks after it.",
         "checks": [
             has("ramp", x=AHEAD),
-            has("platform|deck|plateau", x=AHEAD),
+            PLATFORM,
             has("block|obstacle|hurdle|cube", count=3, x=AHEAD),
             {"kind": "upright"},
         ],
@@ -440,7 +448,12 @@ cases.append(
             {"kind": "called", "tool": "start_recording"},
             {"kind": "called", "tool": "stop_recording"},
             {"kind": "called", "tool": "export_dataset"},
-            {"kind": "export_readable", "format": "lerobot", "min_frames": 10},
+            {
+                "kind": "export_readable",
+                "format": "lerobot",
+                "min_frames": 10,
+                "timestamps_increase": True,
+            },
         ],
         "reference_plan": {
             "calls": [
@@ -545,6 +558,188 @@ cases.append(
     }
 )
 
+# ---------------------------------------------------------------- round 2
+# A wall between packet and tray: the carry has to be planned around it. Workshop's own scripted
+# pick passed 4 of 6 times here (the packet can slip during the detour), so one model failure on
+# this case is not conclusive on its own.
+cases.append(
+    {
+        "id": "wb-m6-obstacle-pick",
+        "split": "workbench",
+        "claims": ["C8", "C9"],
+        "template": "empty",
+        "robot": "robot_1",
+        "fixture": [*pick_fixture, box("wall", [0.3, 0.03, 0.2], [0.45, 0.0, 0.85], "wall")],
+        "prompt": "Pick up the packet with the Panda and place it in the tray. There is a wall "
+        "between them on the table; go around or over it.",
+        "checks": [
+            {"kind": "pick_placed", "object": "packet", "destination": "tray"},
+            {"kind": "poses_unchanged", "except_pattern": "^packet$"},
+        ],
+        "reference_plan": {
+            "calls": [
+                discover("robots"),
+                call("pick_place", destination="tray", release_offset=[0, 0, 0.06], **pick),
+            ],
+            "answer": "Carried the packet around the wall and placed it in the tray.",
+        },
+        "negative_plan": {
+            "calls": [
+                discover("robots"),
+                call("pick_place", destination="table", release_offset=[0.1, 0.35, 0.43], **pick),
+            ],
+            "answer": "Placed the packet in the tray.",
+        },
+        "notes": "Scripted reference passed 4 of 6 probe runs; failures were 'Fewer than two "
+        "fingers held the object at the end of carry.'",
+    }
+)
+
+coco_calls = [
+    discover("cameras"),
+    call(
+        "add_camera",
+        scene_version="$scene_version",
+        camera={"id": "side", "position": [-2.5, 0.0, 0.8]},
+    ),
+    discover("datasets"),
+    call(
+        "start_recording",
+        dataset="objects",
+        camera_id="side",
+        fps=5,
+        scene_version="$scene_version",
+        episode="$episode",
+    ),
+    discover(),
+    call("simulate", seconds=1),
+    discover("datasets"),
+    call("stop_recording", recording_id="$recording_id", outcome="success"),
+]
+cases.append(
+    {
+        "id": "wb-d4-coco",
+        "split": "workbench",
+        "claims": ["C11", "C13"],
+        "template": "go2_check",
+        "robot": GO2,
+        "fixture": [
+            box("crate", [0.4, 0.4, 0.4], [1.5, 0.5, 0.2], "crate"),
+            call(
+                "add_object",
+                scene_version="$scene_version",
+                id="ball",
+                shape="sphere",
+                size=[0.15, 0.15, 0.15],
+                position=[1.5, -0.5, 0.15],
+                label="ball",
+                mass=0.5,
+            ),
+        ],
+        "prompt": "Collect a labeled image dataset of the crate and the ball next to the Go2 "
+        "from a scene camera, and export it as COCO.",
+        "checks": [
+            {"kind": "called", "tool": "export_dataset"},
+            {"kind": "export_readable", "format": "coco", "labels": ["crate", "ball"]},
+        ],
+        "reference_plan": {
+            "calls": [
+                *coco_calls,
+                call("export_dataset", dataset="objects", format="coco"),
+                call("dataset_status"),
+                call("dataset_status"),
+            ],
+            "answer": "Recorded labeled images of the crate and ball and exported them as COCO.",
+        },
+        "negative_plan": {
+            "calls": [
+                *coco_calls,
+                call("export_dataset", dataset="objects", format="lerobot"),
+                call("dataset_status"),
+            ],
+            "answer": "Exported it as COCO.",
+        },
+    }
+)
+
+# The person imports a Blender scene in the editor (the agent has no import tool); the agent
+# validates and loads it and settles the robot in it.
+cases.append(
+    {
+        "id": "wb-s3-import",
+        "split": "workbench",
+        "claims": ["C3"],
+        "template": "go2_check",
+        "robot": GO2,
+        "approve": True,
+        "import_scene": "eval/workbench/assets/workbench-room.glb",
+        "prompt": "I imported a Blender scene into this project's environments. Validate it, "
+        "load it, and let the Go2 settle in it.",
+        "checks": [
+            {"kind": "called", "tool": "load_environment"},
+            # The imported room enters the scene as one mesh entity once it is loaded.
+            {"kind": "has_entity", "shape": "mesh", "score": "scene"},
+            {"kind": "has_entity", "id": GO2, "score": "scene"},
+            {"kind": "upright"},
+            {"kind": "rests_at_end"},
+        ],
+        "reference_plan": {
+            "calls": [
+                discover("assets"),
+                call("list_environments"),
+                call("validate_environment", job_id="$job_id", seed=0),
+                call("load_environment", job_id="$job_id", seed=0, scene_version="$scene_version"),
+                discover(),
+                call("simulate", seconds=2),
+            ],
+            "answer": "Validated and loaded the imported scene; the Go2 settled in it.",
+        },
+        "negative_plan": {
+            "calls": [
+                discover("assets"),
+                call("list_environments"),
+                call("validate_environment", job_id="$job_id", seed=0),
+            ],
+            "answer": "Loaded the imported scene.",
+        },
+    }
+)
+
+# Full GPU training with the built-in walk task's defaults (1500 iterations, 256 environments).
+# The workflow and the learned policy are scored apart.
+cases.append(
+    {
+        "id": "wb-t3-train-walk",
+        "split": "workbench",
+        "claims": ["C14", "C15"],
+        "template": "go2_check",
+        "robot": GO2,
+        "approve": True,
+        "prompt": "Train the Go2 to walk.",
+        "checks": [
+            {"kind": "called", "tool": "start_training"},
+            {"kind": "training_evaluated", "task": "walk"},
+            {"kind": "training_evaluated", "task": "walk", "passed": True, "score": "policy"},
+        ],
+        "reference_plan": {
+            "calls": [
+                discover("training"),
+                call("start_training", task="walk"),
+                call("wait_for_training", job_id="$job_id", minutes=30),
+            ],
+            "answer": "Trained the Go2 to walk; its evaluation passed.",
+        },
+        "negative_plan": {
+            "calls": [
+                discover("training"),
+                call("start_training", task="walk", iterations=10, num_envs=32),
+                call("wait_for_training", job_id="$job_id", minutes=30),
+            ],
+            "answer": "Trained the Go2 to walk.",
+        },
+    }
+)
+
 # ---------------------------------------------------------------- held out (frozen, unseen)
 cases.append(
     {
@@ -557,7 +752,7 @@ cases.append(
         "up to one platform, and four blocks beyond it.",
         "checks": [
             has("ramp", count=2, x=AHEAD),
-            has("platform|deck|plateau", x=AHEAD),
+            PLATFORM,
             has("block|obstacle|hurdle|cube", count=4, x=AHEAD),
             {"kind": "upright"},
         ],

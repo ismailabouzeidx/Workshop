@@ -129,6 +129,8 @@ def run_once(
         if task.fixture:
             workbench.apply_fixture(runtime, task.fixture)
             snapshot = _ready(session, timeout=600)
+        if task.import_scene:
+            workbench.import_scene(runtime, ROOT / task.import_scene)
         if artifacts is not None:
             workbench.save_scene(snapshot, artifacts)
         identity = {
@@ -146,6 +148,29 @@ def run_once(
             # A case's plan stands in for an image-capable model, so a reference image is
             # attached exactly as for one; the plan itself ignores it.
             runtime.vision = True
+        reference = (
+            workbench.attach_reference(project, ROOT / task.reference) if task.reference else None
+        )
+        if condition in workbench.CLIENTS:
+            runtime.relay_question = lambda question: (
+                (approval.APPROVE if task.approve else approval.REFUSE)
+                if question.options == approval.OPTIONS
+                else task.answer
+            )
+            path = workbench.run_client(
+                condition,
+                connection.model,
+                project,
+                runtime,
+                task.prompt,
+                reference,
+                timeout,
+                artifacts,
+            )
+            if artifacts is not None:
+                workbench.render_views(runtime, artifacts / "views")
+                workbench.read_exports(project.file.parent, artifacts)
+            return path
         if condition == "scripted":
             if task.scripted is None:
                 raise ValueError(f"Task {task.id} has no scripted baseline.")
@@ -157,11 +182,6 @@ def run_once(
                 (approval.APPROVE if task.approve else approval.REFUSE)
                 if question.options == approval.OPTIONS
                 else task.answer
-            )
-            reference = (
-                workbench.attach_reference(project, ROOT / task.reference)
-                if task.reference
-                else None
             )
             request = LanguageRequest(
                 **identity, prompt=task.prompt, budget_usd=budget_usd, reference=reference
@@ -251,8 +271,10 @@ def run_batch(
         connection = dataclasses.replace(connection, model=model)
     if serving_provider:
         connection = dataclasses.replace(connection, serving_provider=serving_provider)
-    agent = any(condition.startswith("agent") for condition in conditions)
-    if agent and model_factory is None:
+    agent = any(
+        condition.startswith("agent") or condition in workbench.CLIENTS for condition in conditions
+    )
+    if agent and model_factory is None and not set(conditions) & set(workbench.CLIENTS):
         connection.validate()
     metadata = {
         "started_at": datetime.now(UTC).isoformat(),

@@ -34,17 +34,24 @@ def configuration(batch: Path, condition: str) -> str:
 
 def collect(batches):
     """Each case's trials, with verdicts judged again from the saved records by the current
-    checks, as the results table and the gate judge them (not the verdict stored at run time)."""
+    checks, as the results table and the gate judge them (not the verdict stored at run time).
+    A configuration's latest batch decides each case, as in the results table."""
     tasks = load_tasks(ROOT / "eval" / "workbench" / "cases.json")
-    cases = defaultdict(list)
+    latest = {}
     for batch in batches:
+        if "reliability" in batch.name:
+            continue
         for row in load(batch, tasks)[1]:
             views = batch / "trials" / row.get("run_id", "-") / "views"
             pictures = [views / f"{v}.jpg" for v in VIEWS]
             if row["condition"] == "negative" or not all(p.is_file() for p in pictures):
                 continue
             verdict = "PASS" if row["success"] else "FAIL"
-            cases[row["task"]].append((configuration(batch, row["condition"]), verdict, pictures))
+            name = configuration(batch, row["condition"])
+            latest[(row["task"], name)] = (name, verdict, pictures)
+    cases = defaultdict(list)
+    for (task, _), entry in latest.items():
+        cases[task].append(entry)
     return cases
 
 

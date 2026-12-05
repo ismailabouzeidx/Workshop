@@ -57,11 +57,31 @@ def dataset_links(record):
     return tuple(links.values())
 
 
+def call_trail(stages, shown=10):
+    """An outside agent's calls in order, repeats in a row folded (search_assets ×2), the
+    one still working marked with an ellipsis; the earliest give way to the latest."""
+    folded = []
+    for stage in stages:
+        if folded and folded[-1][0] == stage.title:
+            folded[-1][1] += 1
+        else:
+            folded.append([stage.title, 1])
+    names = [f"{title} ×{count}" if count > 1 else title for title, count in folded]
+    if stages and stages[-1].status == "running":
+        names[-1] += "…"
+    return " · ".join((["…"] if len(names) > shown else []) + names[-shown:])
+
+
 def activity_summary(record):
     if record.question:
         return "Waiting for your answer…"
     if not record.active:
         return record.message
+    client = getattr(record, "client", None)
+    if client:
+        if getattr(record, "live_reply", ""):
+            return "Writing…"
+        return call_trail(record.stages) or f"{client} is connected"
     active = next((s.title for s in record.stages if s.status == "running"), "")
     if active == "export_dataset":
         return "Preparing dataset export…"
@@ -123,6 +143,9 @@ class Turn(BaseModel):
     # The tail of the model's reasoning during the run, shown when thinking is toggled on;
     # never sent back to the model.
     thinking: str = Field(default="", max_length=THINKING_KEPT)
+    # The outside agent that worked this turn over MCP; None is Workshop's own agent. Its
+    # prompt is empty when the agent never relayed the person's request.
+    client: str | None = Field(default=None, max_length=120)
 
 
 class Transcript(BaseModel):
@@ -151,11 +174,15 @@ class Conversation:
             message
             for turn in self.data.turns[-CONTEXT_TURNS:]
             for message in (
-                {"role": "user", "content": turn.prompt},
+                {
+                    "role": "user",
+                    "content": turn.prompt or f"({turn.client} worked in this project.)",
+                },
                 {
                     "role": "assistant",
                     "content": (
-                        f"Answer opened: {opening(turn.response)}\n"
+                        (f"{turn.client}, over MCP: " if turn.client else "")
+                        + f"Answer opened: {opening(turn.response)}\n"
                         # "completed" alone says only that the run ended (F3).
                         f"Run status: {status_text(turn.status, turn.result)}. "
                         f"{turn.summary[:500]}"
@@ -166,10 +193,11 @@ class Conversation:
         )
 
     def complete(self, record):
+        client = getattr(record, "client", None)
         turn = Turn(
             id=record.id,
             datasets=dataset_links(record),
-            prompt=record.request.prompt,
+            prompt=record.request.prompt if getattr(record, "prompt_known", True) else "",
             response=(record.model_response or "")[:8000],
             status=record.status,
             summary=record.message[:2000],
@@ -177,6 +205,8 @@ class Conversation:
             result=getattr(record, "outcome", None),
             reference=getattr(record.request, "reference", None),
             thinking=(getattr(record, "thinking", "") or "")[-THINKING_KEPT:],
+            # As the client named itself in its handshake, which nothing bounds.
+            client=client[:120] if client else None,
         )
         self.data.turns = (*tuple(t for t in self.data.turns if t.id != turn.id), turn)[-40:]
         self.save()

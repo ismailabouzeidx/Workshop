@@ -129,6 +129,7 @@ class ConversationView(QTextBrowser):
                         thinking=turn.thinking if self.show_thinking else "",
                         dataset_html=self._datasets(turn.id, turn.datasets),
                         reference=turn.reference,
+                        agent=getattr(turn, "client", None) or "Workshop",
                     )
                     for turn in turns
                     if turn.id != current
@@ -162,7 +163,7 @@ class ConversationView(QTextBrowser):
         if record.active and not record.model_response:
             response = record.live_reply
         return self._turn(
-            record.request.prompt,
+            record.request.prompt if getattr(record, "prompt_known", True) else "",
             response,
             status_text(record.status, record.outcome),
             activity_summary(record),
@@ -171,6 +172,7 @@ class ConversationView(QTextBrowser):
             assumptions=self.assumed,
             dataset_html=self._datasets(record.id, dataset_links(record)),
             reference=record.request.reference,
+            agent=getattr(record, "client", None) or "Workshop",
         )
 
     def _round(self):
@@ -250,6 +252,7 @@ class ConversationView(QTextBrowser):
         reference=None,
         thinking="",
         assumptions=(),
+        agent="Workshop",
         dataset_html="",
     ):
         document = QTextDocument()
@@ -260,11 +263,16 @@ class ConversationView(QTextBrowser):
             if reference
             else ""
         )
-        return (
+        bubble = (
             f"<table width='100%' bgcolor='{BUBBLE}' cellspacing='0' cellpadding='14'><tr>"
             "<td><span style='color:#a1a1aa;font-size:11px'>You</span>"
             f"<p>{html.escape(prompt).replace(chr(10), '<br>')}{attachment}</p></td></tr></table>"
-            "<p style='color:#a1a1aa;font-size:11px;margin-top:26px'>Workshop</p>"
+            if prompt
+            else ""
+        )
+        return (
+            bubble
+            + f"<p style='color:#a1a1aa;font-size:11px;margin-top:26px'>{html.escape(agent)}</p>"
             + _thinking(thinking)
             + prose
             # Part of the answer, so above what the run produced and how it ended.

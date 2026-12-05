@@ -690,6 +690,7 @@ class AgentPanel(QFrame):
             # The user's own command-line agent takes the message, in a terminal beside
             # the scene; its calls come back through the hosted run.
             try:
+                self.runtime.conversation = self.conversation.context()
                 self.hosting.launch(
                     connection.provider, self.prompt.toPlainText().strip(), reference=reference
                 )
@@ -791,15 +792,13 @@ class AgentPanel(QFrame):
             self.activity_changed.emit()
         record = self.runtime.snapshot()
         self._show_question(record.question if record is not None else None)
+        # An outside agent moving on to a new request replaces its run within one call,
+        # between two refreshes; the ended run's turn is kept all the same.
+        for ended in self.runtime.ended():
+            self._keep_turn(ended)
         if record is not None and record != self._record:
             self._record = record
-            if (
-                record.profile == "language"
-                and not record.active
-                and record.id not in self._saved_turns
-            ):
-                self.conversation.complete(record)
-                self._saved_turns.add(record.id)
+            self._keep_turn(record)
             if not record.active and self.runtime.record_error:
                 # Shown where a failed conversation save is shown.
                 self.conversation.error = self.runtime.record_error
@@ -905,6 +904,16 @@ class AgentPanel(QFrame):
             self.export.setEnabled(not working)
         self._controls()
 
+    def _keep_turn(self, record):
+        """Save a finished language run's turn in the project conversation, once."""
+        if (
+            record.profile == "language"
+            and not record.active
+            and record.id not in self._saved_turns
+        ):
+            self.conversation.complete(record)
+            self._saved_turns.add(record.id)
+
     def _export(self):
         if self._record is None or self.runtime.working:
             return
@@ -924,13 +933,8 @@ class AgentPanel(QFrame):
         self.hosting.stop(remember=False)
         self.runtime.close()
         record = self.runtime.snapshot()
-        if (
-            record
-            and record.profile == "language"
-            and not record.active
-            and record.id not in self._saved_turns
-        ):
-            self.conversation.complete(record)
+        for ended in (*self.runtime.ended(), *((record,) if record else ())):
+            self._keep_turn(ended)
         try:
             self.conversation.data.draft_reference = self.reference.store(
                 self.runtime.environments.assets

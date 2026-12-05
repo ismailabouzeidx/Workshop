@@ -76,3 +76,6 @@ anything changes. The model is told not to ask again in that request.
 4. **The spend cap is checked between calls**, so a run can end slightly over it.
 5. **The loopback server trusts every local process.**
 6. **Dependencies are pinned but not scanned**: no Dependabot or CodeQL yet.
+7. **The client's own approval policy decides too.** Codex in headless mode refuses every gated
+   MCP tool without asking its user (Failure Matrix F37). This fails safe, but a client set to
+   accept every request removes the person's check (risk 2).
